@@ -75,7 +75,7 @@ offset_bottom = 274.0
 theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="HUD/Panel/Rows"]
-text = "HealerDuty（仮称） — Phase 0"
+text = "HealerDuty（仮称） — Phase 1B/C"
 theme_override_font_sizes/font_size = 20
 
 [node name="Instructions" type="Label" parent="HUD/Panel/Rows"]
@@ -102,5 +102,5 @@ text = "被弾 +15"
 visible = false
 
 [node name="Status" type="Label" parent="HUD/Panel/Rows"]
-text = "HPはRust game-coreが管理します。"
+text = "HPはRust game-coreが管理し、操作は次のfixed tickで反映します。"
 autowrap_mode = 3

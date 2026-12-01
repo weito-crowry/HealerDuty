@@ -16,6 +16,7 @@ const DAMAGE_AMOUNT := 15
 
 var core: Object
 var sense_unlocked := false
+var pending_hud_refresh := false
 
 
 func _ready() -> void:
@@ -24,6 +25,9 @@ func _ready() -> void:
 	heal_button.pressed.connect(_heal_ally)
 	damage_button.pressed.connect(_damage_ally)
 	if _load_core():
+		if not core.call("initialize_demo"):
+			status_label.text = "Rust game-coreでデモentityを作成できません。"
+			return
 		_refresh_hud()
 	else:
 		status_label.text = "Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。"
@@ -47,7 +51,10 @@ func _physics_process(delta: float) -> void:
 	player.position += movement * MOVE_SPEED * delta
 
 	core.call("advance_fixed_tick")
-	if Engine.get_physics_frames() % 12 == 0:
+	if pending_hud_refresh:
+		pending_hud_refresh = false
+		_refresh_hud()
+	elif Engine.get_physics_frames() % 12 == 0:
 		_refresh_hud()
 
 
@@ -84,24 +91,28 @@ func _unlock_sense() -> void:
 	damage_button.visible = true
 	sense_button.disabled = true
 	sense_button.text = "感知済み"
-	status_label.text = "味方の状態を感知しました。回復はRust game-coreに適用されます。"
+	status_label.text = "味方状態を仮表示中です。正式な観測境界はPhase 1Eで導入します。"
 	_refresh_hud()
 
 
 func _heal_ally() -> void:
 	if core == null or not sense_unlocked:
 		return
-	var restored: int = core.call("heal", HEAL_AMOUNT)
-	status_label.text = "回復: 実回復量 %d" % restored
-	_refresh_hud()
+	if core.call("queue_heal", HEAL_AMOUNT):
+		status_label.text = "回復commandを次のfixed tickへqueueしました。"
+		pending_hud_refresh = true
+	else:
+		status_label.text = "回復commandをqueueできませんでした。"
 
 
 func _damage_ally() -> void:
 	if core == null or not sense_unlocked:
 		return
-	var lost: int = core.call("apply_damage", DAMAGE_AMOUNT)
-	status_label.text = "検証用damage: 実減少量 %d" % lost
-	_refresh_hud()
+	if core.call("queue_damage", DAMAGE_AMOUNT):
+		status_label.text = "検証用damageを次のfixed tickへqueueしました。"
+		pending_hud_refresh = true
+	else:
+		status_label.text = "検証用damageをqueueできませんでした。"
 
 
 func _refresh_hud() -> void:

@@ -1,92 +1,234 @@
-use crate::Health;
+use crate::{EntityId, EntityIdOverflow, EntitySnapshot, Health, WorldState};
 
-/// Damage and healing applied during one fixed simulation tick.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct TickInput {
-    damage: u32,
-    healing: u32,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Command {
+    Damage { target: EntityId, amount: u32 },
+    Heal { target: EntityId, amount: u32 },
 }
 
-impl TickInput {
-    pub const fn new(damage: u32, healing: u32) -> Self {
-        Self { damage, healing }
+impl Command {
+    const fn target(self) -> EntityId {
+        match self {
+            Self::Damage { target, .. } | Self::Heal { target, .. } => target,
+        }
     }
 
-    pub const fn idle() -> Self {
-        Self::new(0, 0)
+    const fn amount(self) -> u32 {
+        match self {
+            Self::Damage { amount, .. } | Self::Heal { amount, .. } => amount,
+        }
     }
 }
 
-/// The minimal combat state shared by the CLI and the Godot adapter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SimulationEvent {
+    Damaged { target: EntityId, amount: u32 },
+    Healed { target: EntityId, amount: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RejectionReason {
+    UnknownEntity,
+    ZeroAmount,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RejectedCommand {
+    command_index: usize,
+    target: EntityId,
+    reason: RejectionReason,
+}
+
+impl RejectedCommand {
+    pub const fn command_index(self) -> usize {
+        self.command_index
+    }
+
+    pub const fn target(self) -> EntityId {
+        self.target
+    }
+
+    pub const fn reason(self) -> RejectionReason {
+        self.reason
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Simulation {
-    health: Health,
+pub struct SimulationSnapshot {
     tick: u64,
+    entities: Vec<EntitySnapshot>,
 }
 
-impl Simulation {
-    pub const fn new(health: Health) -> Self {
-        Self { health, tick: 0 }
-    }
-
-    pub fn current_hp(&self) -> u32 {
-        self.health.current_hp()
-    }
-
-    pub fn maximum_hp(&self) -> u32 {
-        self.health.maximum_hp()
-    }
-
+impl SimulationSnapshot {
     pub const fn tick(&self) -> u64 {
         self.tick
     }
 
-    pub fn apply_damage(&mut self, amount: u32) -> u32 {
-        self.health.apply_damage(amount)
+    pub fn entities(&self) -> &[EntitySnapshot] {
+        &self.entities
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TickResult {
+    snapshot: SimulationSnapshot,
+    events: Vec<SimulationEvent>,
+    rejections: Vec<RejectedCommand>,
+}
+
+impl TickResult {
+    pub const fn snapshot(&self) -> &SimulationSnapshot {
+        &self.snapshot
     }
 
-    pub fn heal(&mut self, amount: u32) -> u32 {
-        self.health.heal(amount)
+    pub fn events(&self) -> &[SimulationEvent] {
+        &self.events
     }
 
-    /// Advances one deterministic tick: increment, damage, then healing.
-    pub fn advance_fixed_tick(&mut self, input: TickInput) -> SimulationSnapshot {
-        self.tick = self.tick.saturating_add(1);
-        self.health.apply_damage(input.damage);
-        self.health.heal(input.healing);
+    pub fn rejections(&self) -> &[RejectedCommand] {
+        &self.rejections
+    }
+}
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SimulationError {
+    TickOverflow,
+}
+
+impl std::fmt::Display for SimulationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TickOverflow => formatter.write_str("simulation tick is exhausted"),
+        }
+    }
+}
+
+impl std::error::Error for SimulationError {}
+
+/// Owns the canonical world and advances it only at explicit fixed-tick
+/// boundaries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Simulation {
+    world: WorldState,
+    tick: u64,
+}
+
+impl Simulation {
+    pub fn new() -> Self {
+        Self {
+            world: WorldState::new(),
+            tick: 0,
+        }
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    pub fn world(&self) -> &WorldState {
+        &self.world
+    }
+
+    pub fn spawn_entity(&mut self, health: Health) -> Result<EntityId, EntityIdOverflow> {
+        self.world.spawn(health)
+    }
+
+    pub fn despawn_entity(&mut self, id: EntityId) -> bool {
+        self.world.despawn(id)
+    }
+
+    pub fn snapshot(&self) -> SimulationSnapshot {
         SimulationSnapshot {
             tick: self.tick,
-            current_hp: self.current_hp(),
-            maximum_hp: self.maximum_hp(),
+            entities: self.world.entities(),
         }
+    }
+
+    /// Advances one logical tick. Commands are considered in their slice order;
+    /// a rejected command has no effect, and later commands are still processed.
+    pub fn advance_fixed_tick(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<TickResult, SimulationError> {
+        let next_tick = self
+            .tick
+            .checked_add(1)
+            .ok_or(SimulationError::TickOverflow)?;
+        self.tick = next_tick;
+
+        let mut events = Vec::new();
+        let mut rejections = Vec::new();
+        for (command_index, command) in commands.iter().copied().enumerate() {
+            let target = command.target();
+            if command.amount() == 0 {
+                rejections.push(RejectedCommand {
+                    command_index,
+                    target,
+                    reason: RejectionReason::ZeroAmount,
+                });
+                continue;
+            }
+
+            let Some(health) = self.world.health_mut(target) else {
+                rejections.push(RejectedCommand {
+                    command_index,
+                    target,
+                    reason: RejectionReason::UnknownEntity,
+                });
+                continue;
+            };
+
+            let event = match command {
+                Command::Damage { amount, .. } => {
+                    let applied = health.apply_damage(amount);
+                    (applied > 0).then_some(SimulationEvent::Damaged {
+                        target,
+                        amount: applied,
+                    })
+                }
+                Command::Heal { amount, .. } => {
+                    let applied = health.heal(amount);
+                    (applied > 0).then_some(SimulationEvent::Healed {
+                        target,
+                        amount: applied,
+                    })
+                }
+            };
+            if let Some(event) = event {
+                events.push(event);
+            }
+        }
+        Ok(TickResult {
+            snapshot: self.snapshot(),
+            events,
+            rejections,
+        })
     }
 }
 
 impl Default for Simulation {
     fn default() -> Self {
-        Self::new(Health::default())
+        Self::new()
     }
 }
 
-/// Immutable result after a fixed tick.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SimulationSnapshot {
-    tick: u64,
-    current_hp: u32,
-    maximum_hp: u32,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl SimulationSnapshot {
-    pub const fn tick(self) -> u64 {
-        self.tick
-    }
+    #[test]
+    fn tick_overflow_rejects_the_whole_tick_without_applying_commands() {
+        let mut simulation = Simulation::new();
+        let target = simulation
+            .spawn_entity(Health::new(50, 100))
+            .expect("entity should be created");
+        simulation.tick = u64::MAX;
+        let before = simulation.snapshot();
 
-    pub const fn current_hp(self) -> u32 {
-        self.current_hp
-    }
-
-    pub const fn maximum_hp(self) -> u32 {
-        self.maximum_hp
+        assert_eq!(
+            simulation.advance_fixed_tick(&[Command::Damage { target, amount: 10 }]),
+            Err(SimulationError::TickOverflow)
+        );
+        assert_eq!(simulation.snapshot(), before);
     }
 }

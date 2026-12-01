@@ -2,12 +2,12 @@
 
 ## 作業範囲と進め方
 
-- 作業対象は現在のcheckout `D:\weito\Documents\src\codexapp\HealerDuty` のみとする。親・兄弟ディレクトリへ変更を加えない。
+- 作業対象は現在のcheckout rootのみとする。親・兄弟ディレクトリへ変更を加えない。
 - Windows native環境を基準とし、Windowsで実行できるPowerShell手順を利用者向けに記録する。
 - 追加worktreeを作成せず、サブエージェントへ委任しない。
 - ChatGPTで設計レビューを先に行い、合意した段階の範囲でCodexが実装・試験する。ロードマップの段階を飛ばして本番相当の全機能を一度に作らない。
 - 既に設計・合意された内容に、計画にない安全ゲートや承認段階を追加しない。実装上の矛盾や未決定点は該当段階の文書で明示する。
-- Phase 1Aは設計文書のみを変更し、既存コードを変更しない。後続実装は `docs/roadmap/phase1a-design-foundation.md` の契約と受入条件を基点に、段階ごとに進める。
+- Phase 1Aは設計文書のみを変更して完了した。この制約はPhase 1A当時の作業範囲である。現在はPhase 1B/Cへ移行し、`docs/roadmap/phase1a-design-foundation.md` の該当契約と受入条件に沿って実装・確認する。
 
 ## 言語と設計の扱い
 

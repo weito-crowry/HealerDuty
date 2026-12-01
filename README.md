@@ -7,10 +7,11 @@
 | 段階 | 状態 |
 | --- | --- |
 | Phase 0 技術スパイク | 受入済み。Rust core、CLI、Godot GDExtensionの接続を確認 |
-| Phase 1A 設計基盤 | 設計文書とPhase 1B〜Fの実装契約を整備 |
+| Phase 1A 設計基盤 | 完了。設計文書とPhase 1B〜Fの実装契約をmainへ統合 |
+| Phase 1B/C | 実装・自動受入確認済み。複数entity、固定tick、command/eventをcoreへ移行 |
 | 後続実装 | ロードマップに沿って段階的に進める |
 
-Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。この未実施項目はPhase 0受入とPhase 1A設計作業のブロッカーではありません。
+Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。Phase 0の受入記録とPhase 1Aの設計作業に関しては、当時の記録どおりGUI目視を受入条件にしていません。Phase 1B/Cの自動・headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
 ## 設計の入口
 
@@ -48,7 +49,9 @@ cargo test --workspace
 cargo run -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
+& .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 2
 .\scripts\export-windows.ps1
+& .\godot\export\HealerDuty.exe --headless --quit-after 2
 ```
 
-GUI実行とWindows exportの手順・依存はPhase 0技術記録を参照してください。ビルド、Godot cache、DLL、export成果物は追跡しません。
+Godot実行とWindows exportにはGodot 4.7.2 Standard、exportには対応templateが必要です。GUI確認は自動検証と区別して実施状況を[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。ビルド、Godot cache、DLL、export成果物は追跡しません。

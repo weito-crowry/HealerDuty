@@ -6,7 +6,8 @@ Phase 1Aは設計文書のみを整備する。既存コードを変更せず、
 
 - Phase 0 技術スパイク: **受入済み**。実測記録は `docs/architecture/phase0-spike.md` を参照。
 - GUI画面の目視確認: **未実施**。Phase 0受入とPhase 1Aのブロッカーではない。
-- Phase 1A: **文書作業**。
+- Phase 1A: **完了**。設計文書のみを変更し、合意された契約をmainへ統合済み。
+- Phase 1B/C: **実装・自動受入確認済み**。本書末尾に仕様と受入証跡を記録する。
 
 ## 設計上の優先順位
 
@@ -142,3 +143,47 @@ Phase 1Aは設計文書のみを整備する。既存コードを変更せず、
 - tick周波数と性能目標の実測条件
 - Godot空間処理と簡易空間アダプターが共有する範囲
 - セーブデータの導入段階、版管理方式
+
+## Phase 1B/C 実装記録（2026-12-02）
+
+### 確定した実装挙動
+
+- `healer-duty-core` の `WorldState` がlive entityとHPの正本を持つ。Godot Nodeは描画上の存在であり、HPを所有しない。
+- entity IDは同一simulation内の型付き`EntityId(u64)`。1から単調採番し、削除後も再利用しない。`u64::MAX`は一度だけ割り当て、その後のspawnは`EntityIdOverflow`を返す。永続IDは提供しない。
+- spawn/despawnは初期化・ライフサイクルAPIとしてtick外から行う。despawn済みIDはlookupで`None`、再度のdespawnは`false`となる。
+- `WorldState`は`BTreeMap`で管理し、entity一覧とtick snapshotをEntityId昇順で返す。
+- `Simulation`はworldと`u64` tickを所有する。`advance_fixed_tick(commands)`はtick overflowを先に検査し、次tickへ進めた後にsliceで渡されたcommandを先頭から順に適用し、更新後snapshotを返す。空command列でもtickは1進む。
+- commandは`Damage`または`Heal`。amountが0なら`ZeroAmount`、存在しない/削除済みIDなら`UnknownEntity`として、そのcommandだけを拒否する。amount=0と不明IDが同時の場合は`ZeroAmount`を先に返す。拒否はzero-based command indexとtarget IDを含む。
+- 拒否commandはHPを変更せず、tick内の先行commandを巻き戻さない。後続commandも入力順に処理する。過剰damage/healは既存`Health`の上下限処理で適用し、実際に変化した量だけをeventに記録する。上限/下限に達したno-op commandはeventを作らない。
+- eventとrejectionはそれぞれ入力順を維持する。snapshotはtick終了時の全live entityを含み、engine API型を含まない。
+- tickが`u64::MAX`の場合は`TickOverflow`を返し、そのtickのcommandを適用せずworld/tickを維持する。
+- この段階では乱数を使わないため、seed/RNGを追加しない。同一の初期状態とcommand列は、固定tick、安定ID順、明示command順で再現する。
+- Godot adapterはdemo allyのEntityIdと未適用command queueを保持し、既存`_physics_process`のfixed tickでqueueをcoreへ渡す。Godot UIには従来どおり感知後のHP scalarを表示するが、内部snapshot/event/rejectionの生データを表示・ログへ流さない。感知表示はPhase 0の仮UIで、正式な観測境界はPhase 1E。
+- CLIはcoreのみを使う決定的な複数entity診断シナリオを実行する。正式なPhase 1F CLI契約・入力形式はまだ作らない。
+
+### 今回の範囲外
+
+Phase 1D JSON content、Phase 1E正式PerceptionView、Phase 1F正式CLI、敵AI、本番戦闘規則、RNG/seed、実時間tick頻度の変更は対象外。Godot GUIの目視確認は強制せず、未実施として別記する。
+
+### 受入証跡
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS、警告なし、exit 0 |
+| `cargo test -p healer-duty-core` | PASS、unit 2件・integration 9件 |
+| `cargo test -p healer-duty-cli` | PASS、1件 |
+| `cargo test -p healer-duty-core --test fixed_tick_commands` | PASS、4件。削除済みIDへのcommand拒否と後続commandの適用を含む |
+| `cargo test --workspace` | PASS、合計12件、失敗なし。GDExtension test executableのリンクを含めtest profile完了まで13分09秒 |
+| `cargo run -p healer-duty-cli` | PASS、2 entity・4 tickの決定的core診断を出力 |
+| `cargo tree -p healer-duty-cli` | PASS、依存は`healer-duty-core`のみ。Godot crateなし |
+| `scripts/build-godot.ps1` | PASS、release DLLを`godot/bin`へコピー。VS 2022 x64 Native Tools環境で実行 |
+| `scripts/verify-godot.ps1` | PASS、GDExtension load status 2（既ロード）、queue反映・HP clamp・tick 2を確認 |
+| main scene headless（`--quit-after 2`） | PASS、exit 0 |
+| `scripts/export-windows.ps1` | PASS、`HealerDuty.exe` 109,127,680 bytesを生成 |
+| exported exe headless smoke（`--quit-after 2`） | PASS、exit 0 |
+| `git diff --check` | PASS、空白エラーなし |
+| GUI画面の目視確認 | NOT_RUN。自動/headless確認とは別。 |
+
+`verify_extension.gd`はGodot CLIのSceneTree entrypointを`_init()`に揃えた。以前の`_initialize()`では検証本体が呼ばれず、headless processが終了しなかった。Phase 0の技術記録`docs/architecture/phase0-spike.md`は歴史的記録として変更していない。

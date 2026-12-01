@@ -1,7 +1,7 @@
 extends SceneTree
 
 
-func _initialize() -> void:
+func _init() -> void:
 	print("GODOT_EXTENSION_VERIFY_BEGIN")
 	const extension_resource := "res://healer_duty.gdextension"
 	var extension_path := ProjectSettings.globalize_path(extension_resource)
@@ -18,26 +18,44 @@ func _initialize() -> void:
 	if core == null:
 		_fail("ClassDB could not instantiate HealerCore")
 		return
+	if not core.call("initialize_demo"):
+		_fail("demo entity could not be initialized")
+		return
 	if core.call("current_hp") != 70 or core.call("maximum_hp") != 100:
 		_fail("unexpected initial HP")
 		return
-	if core.call("heal", 80) != 30 or core.call("heal", 10) != 0:
-		_fail("heal amount or maximum HP clamp is incorrect")
+	if not core.call("queue_heal", 80):
+		_fail("valid healing command was not queued")
 		return
-	if core.call("apply_damage", 110) != 100 or core.call("current_hp") != 0:
-		_fail("damage amount or zero HP clamp is incorrect")
+	if core.call("current_hp") != 70 or core.call("current_tick") != 0:
+		_fail("queued healing changed state before the fixed tick")
 		return
-	if core.call("heal", -1) != 0:
-		_fail("negative healing must be ignored")
+	if core.call("queue_heal", 0) or core.call("queue_heal", -1):
+		_fail("zero and negative healing amounts must be rejected")
+		return
+	if core.call("queue_damage", 4294967296):
+		_fail("amounts outside the core command range must be rejected")
 		return
 	if core.call("advance_fixed_tick") != 1 or core.call("current_tick") != 1:
 		_fail("fixed tick did not advance once")
 		return
-	if core.call("status_text") != "HP 0/100 | tick 1":
+	if core.call("current_hp") != 100:
+		_fail("queued healing was not applied at the fixed tick boundary")
+		return
+	if not core.call("queue_damage", 110):
+		_fail("valid damage command was not queued")
+		return
+	if core.call("current_hp") != 100:
+		_fail("queued damage changed state before the fixed tick")
+		return
+	if core.call("advance_fixed_tick") != 2 or core.call("current_hp") != 0:
+		_fail("queued damage or zero HP clamp is incorrect")
+		return
+	if core.call("status_text") != "HP 0/100 | tick 2":
 		_fail("status text does not reflect the core state")
 		return
 
-	print("GODOT_EXTENSION_OK hp=0/100 tick=1 heal_cap=30")
+	print("GODOT_EXTENSION_OK hp=0/100 tick=2 queued_commands=true")
 	quit(0)
 
 
