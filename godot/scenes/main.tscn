@@ -1,0 +1,106 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/game_demo.gd" id="1_demo"]
+
+[sub_resource type="PlaneMesh" id="Plane_floor"]
+size = Vector2(24, 24)
+
+[sub_resource type="StandardMaterial3D" id="Material_floor"]
+albedo_color = Color(0.18, 0.23, 0.25, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="Box_player"]
+size = Vector3(1, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="Material_player"]
+albedo_color = Color(0.25, 0.58, 0.88, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="Box_ally"]
+size = Vector3(1, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="Material_ally"]
+albedo_color = Color(0.35, 0.78, 0.52, 1)
+roughness = 0.8
+
+[sub_resource type="Environment" id="Environment_world"]
+background_mode = 1
+background_color = Color(0.07, 0.09, 0.12, 1)
+ambient_light_source = 1
+ambient_light_color = Color(0.55, 0.62, 0.72, 1)
+ambient_light_energy = 0.7
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_demo")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_world")
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("Plane_floor")
+surface_material_override/0 = SubResource("Material_floor")
+
+[node name="Player" type="Node3D" parent="."]
+position = Vector3(-2, 0.5, 1)
+
+[node name="Body" type="MeshInstance3D" parent="Player"]
+mesh = SubResource("Box_player")
+surface_material_override/0 = SubResource("Material_player")
+
+[node name="Ally" type="Node3D" parent="."]
+position = Vector3(2, 0.5, 0)
+
+[node name="Body" type="MeshInstance3D" parent="Ally"]
+mesh = SubResource("Box_ally")
+surface_material_override/0 = SubResource("Material_ally")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0, 15, 16)
+current = true
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.82, 0.55, 0)
+light_energy = 1.25
+shadow_enabled = true
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Panel" type="PanelContainer" parent="HUD"]
+offset_left = 24.0
+offset_top = 24.0
+offset_right = 450.0
+offset_bottom = 274.0
+
+[node name="Rows" type="VBoxContainer" parent="HUD/Panel"]
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="HUD/Panel/Rows"]
+text = "HealerDuty（仮称） — Phase 0"
+theme_override_font_sizes/font_size = 20
+
+[node name="Instructions" type="Label" parent="HUD/Panel/Rows"]
+text = "WASD: 移動　F: 感知　Q: 回復"
+
+[node name="AllyHP" type="Label" parent="HUD/Panel/Rows"]
+text = "味方HP: 感知スキルで開示"
+
+[node name="Tick" type="Label" parent="HUD/Panel/Rows"]
+text = "Rust fixed tick: 0"
+
+[node name="Buttons" type="HBoxContainer" parent="HUD/Panel/Rows"]
+theme_override_constants/separation = 6
+
+[node name="SenseButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
+text = "感知 (F)"
+
+[node name="HealButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
+text = "回復 +25 (Q)"
+disabled = true
+
+[node name="DamageButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
+text = "被弾 +15"
+visible = false
+
+[node name="Status" type="Label" parent="HUD/Panel/Rows"]
+text = "HPはRust game-coreが管理します。"
+autowrap_mode = 3

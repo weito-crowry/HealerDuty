@@ -1,0 +1,9 @@
+/target/
+/build/
+/tools/godot/
+/godot/.godot/
+/godot/bin/
+/godot/export/
+*.pdb
+*.ilk
+*.exp
