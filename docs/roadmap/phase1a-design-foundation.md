@@ -8,6 +8,8 @@ Phase 1Aは設計文書のみを整備する。既存コードを変更せず、
 - GUI画面の目視確認: **未実施**。Phase 0受入とPhase 1Aのブロッカーではない。
 - Phase 1A: **完了**。設計文書のみを変更し、合意された契約をmainへ統合済み。
 - Phase 1B/C: **実装・自動受入確認済み**。本書末尾に仕様と受入証跡を記録する。
+- Phase 1D/E/F: **実装・自動受入確認済み**。本書末尾に仕様と受入証跡を記録する。
+- Phase 1全体: **1A〜1Fの契約範囲を実装済み**。Phase 2のフィールド移動・衝突・カメラ・ナビゲーション以降は未実装。
 
 ## 設計上の優先順位
 
@@ -187,3 +189,50 @@ Phase 1D JSON content、Phase 1E正式PerceptionView、Phase 1F正式CLI、敵AI
 | GUI画面の目視確認 | NOT_RUN。自動/headless確認とは別。 |
 
 `verify_extension.gd`はGodot CLIのSceneTree entrypointを`_init()`に揃えた。以前の`_initialize()`では検証本体が呼ばれず、headless processが終了しなかった。Phase 0の技術記録`docs/architecture/phase0-spike.md`は歴史的記録として変更していない。
+
+## Phase 1D/E/F 実装記録（2026-12-02）
+
+### Phase 1D — JSON content
+
+- `crates/game-core/content/demo.json` に `basic_heal -> heal_small (25)` と `practice_damage -> damage_small (15)` を定義する。CLIとGDExtensionは同一ファイルを `include_str!` で埋め込み、同じ `ContentPack` loaderを通す。
+- contentはスキルID、効果ID、Damage/Heal kind、正のu32 amountを持つ。loaderは小文字ASCII ID、重複skill/effect ID、未知effect、参照切れ、未知field、不正型、0/範囲外amount、必須fieldを拒否する。
+- `ContentError` はファイル名とJSON pathを持ち、Serdeの型・構文エラーはline/columnも示す。未知定義を既定値へ置き換えない。
+- JSON Schema基盤は今回作らない。runtime型/意味検証で現在必要な拒否条件と修正対象pathを示せる。複数editor/runtime間でschema共有する必要が出た時点で再評価する。
+- スキルからは既存 `Command::Damage` / `Command::Heal` への変換だけを行う。本格的なcast、cooldown、cost、対象検証はPhase 3。
+
+### Phase 1E — observer別PerceptionView
+
+- `Simulation` がlive observerごとに `Untrained` → `LifeSense` → `Precise` を保持し、despawn時に観測段階も削除する。これは全target共通の暫定段階である。
+- 未習得のHP区分は `current * 3 <= maximum` がCritical、`current * 3 <= maximum * 2` がWounded、それ以外がHealthy。最大HP0はCriticalとする。
+- 生命感知は `(current * 100 + maximum / 2) / maximum` による整数四捨五入の割合を返し、current/maxは返さない。最大HP0の割合は0。精密感知は実current/max。observer自身は常に正確なHPを受け取る。
+- 未知observer/targetは `PerceptionError`。viewはlive entityだけを含む。NPC AIは未実装だが、同じobserver IDを使うcore APIを利用できる。
+- event投影は `PerceivedEvent` を返し、精密段階または自身targetの場合のみ実適用量を含める。それ以外はamountを省く。raw `SimulationEvent` と `WorldState` は内部診断用で、Godot UI/NPCへ直接流さない。
+- Godot GDExtensionは `perception_view` と投影済み `observed_events` を公開し、`current_hp`、`maximum_hp`、raw `status_text` を廃止する。GDScriptはViewからHP表示を描き、WASD移動を維持する。Q/回復と検証用damageは未習得でも使用できる。
+- MP、status/buff、threat、telegraph、target別感知、NPC AI、対チート境界は未実装。完全な情報推測防止は目的にしない。
+
+### Phase 1F — 固定CLI
+
+- default scenarioはembedded demo content、player/ally/enemyの複数entity、player/allyの別観測段階、3 fixed tick、command、event projectionをcore APIで実行する。
+- default表示は各observerのPerceptionViewと投影eventのみ。`--internal` は明示的な検証用raw snapshot/event診断を追加表示する。
+- RNGを使わないためseed/RNG基盤は追加しない。CLI crateはcore以外にGodot依存を持たない。
+- Phase 2のフィールド移動・衝突・カメラ・ナビゲーションは対象外。既存GodotデモのWASD移動は維持する。
+
+### Phase 1D/E/F 受入証跡
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS、警告なし、exit 0 |
+| `cargo test -p healer-duty-core -p healer-duty-cli` | PASS、core 29件・CLI 2件 |
+| `cargo test --workspace` | PASS、合計31件（core 29・CLI 2）、失敗なし、29.6秒 |
+| `cargo run -p healer-duty-cli` | PASS、3 tick・複数observerのobserver-facing出力。繰返し結果一致を自動test |
+| `cargo run -p healer-duty-cli -- --internal` | PASS、明示したinternal diagnosticに限りraw snapshot/eventを表示 |
+| `cargo tree -p healer-duty-cli` | PASS、依存はcoreとJSON loaderのみ。Godot crateなし |
+| `scripts/build-godot.ps1` | PASS、VS 2022 x64環境でrelease DLLを生成・配置 |
+| `scripts/verify-godot.ps1` | PASS、load status 2。3段階PerceptionView、回復/damage、tick/clamp、投影eventを確認 |
+| main scene headless（`--quit-after 2`） | PASS、exit 0 |
+| `scripts/export-windows.ps1` | PASS、`HealerDuty.exe` 109,127,680 bytes |
+| exported exe headless smoke（`--quit-after 2`） | PASS、exit 0 |
+| `git diff --check` | PASS、空白エラーなし |
+| GUI画面の目視確認 | NOT_RUN。自動/headless確認とは別。 |

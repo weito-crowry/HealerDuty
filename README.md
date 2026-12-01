@@ -9,9 +9,14 @@
 | Phase 0 技術スパイク | 受入済み。Rust core、CLI、Godot GDExtensionの接続を確認 |
 | Phase 1A 設計基盤 | 完了。設計文書とPhase 1B〜Fの実装契約をmainへ統合 |
 | Phase 1B/C | 実装・自動受入確認済み。複数entity、固定tick、command/eventをcoreへ移行 |
+| Phase 1D | Damage/Healの型付きJSON content、参照検証、command変換を実装 |
+| Phase 1E | observer別のHP PerceptionView、段階解放、event投影を実装 |
+| Phase 1F | 共通content/core/perceptionを使う決定的な複数observer CLIを実装 |
 | 後続実装 | ロードマップに沿って段階的に進める |
 
-Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。Phase 0の受入記録とPhase 1Aの設計作業に関しては、当時の記録どおりGUI目視を受入条件にしていません。Phase 1B/Cの自動・headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
+Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
+
+Phase 1A〜Fの契約範囲は実装済みです。次のPhase 2（フィールド移動、衝突、カメラ、ナビゲーション）以降は未実装で、Phase 1のHP/content/perception/CLI基盤とは区別しています。
 
 ## 設計の入口
 
@@ -47,6 +52,8 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p healer-duty-cli
+cargo run -p healer-duty-cli -- --internal
+cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 2

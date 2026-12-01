@@ -82,7 +82,7 @@ theme_override_font_sizes/font_size = 20
 text = "WASD: 移動　F: 感知　Q: 回復"
 
 [node name="AllyHP" type="Label" parent="HUD/Panel/Rows"]
-text = "味方HP: 感知スキルで開示"
+text = "味方HP: 健康"
 
 [node name="Tick" type="Label" parent="HUD/Panel/Rows"]
 text = "Rust fixed tick: 0"
@@ -91,15 +91,13 @@ text = "Rust fixed tick: 0"
 theme_override_constants/separation = 6
 
 [node name="SenseButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "感知 (F)"
+text = "感知段階 (F)"
 
 [node name="HealButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "回復 +25 (Q)"
-disabled = true
+text = "回復 (Q)"
 
 [node name="DamageButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "被弾 +15"
-visible = false
+text = "検証用damage"
 
 [node name="Status" type="Label" parent="HUD/Panel/Rows"]
 text = "HPはRust game-coreが管理し、操作は次のfixed tickで反映します。"

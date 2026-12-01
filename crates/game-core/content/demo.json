@@ -1,0 +1,10 @@
+{
+  "effects": [
+    {"id": "heal_small", "kind": "heal", "amount": 25},
+    {"id": "damage_small", "kind": "damage", "amount": 15}
+  ],
+  "skills": [
+    {"id": "basic_heal", "effect_id": "heal_small"},
+    {"id": "practice_damage", "effect_id": "damage_small"}
+  ]
+}

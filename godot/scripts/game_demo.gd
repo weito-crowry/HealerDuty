@@ -2,8 +2,6 @@ extends Node3D
 
 const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
 const MOVE_SPEED := 4.0
-const HEAL_AMOUNT := 25
-const DAMAGE_AMOUNT := 15
 
 @onready var player: Node3D = $Player
 @onready var camera: Camera3D = $Camera3D
@@ -15,18 +13,19 @@ const DAMAGE_AMOUNT := 15
 @onready var status_label: Label = $HUD/Panel/Rows/Status
 
 var core: Object
-var sense_unlocked := false
 var pending_hud_refresh := false
 
 
 func _ready() -> void:
 	camera.look_at(Vector3.ZERO)
-	sense_button.pressed.connect(_unlock_sense)
+	sense_button.pressed.connect(_advance_sense)
 	heal_button.pressed.connect(_heal_ally)
 	damage_button.pressed.connect(_damage_ally)
+	heal_button.disabled = false
+	damage_button.visible = true
 	if _load_core():
 		if not core.call("initialize_demo"):
-			status_label.text = "Rust game-coreでデモentityを作成できません。"
+			status_label.text = "デモ初期化に失敗しました: %s" % core.call("last_error")
 			return
 		_refresh_hud()
 	else:
@@ -50,7 +49,10 @@ func _physics_process(delta: float) -> void:
 		movement = movement.normalized()
 	player.position += movement * MOVE_SPEED * delta
 
-	core.call("advance_fixed_tick")
+	var tick_result: int = core.call("advance_fixed_tick")
+	if tick_result < 0:
+		status_label.text = "core tickに失敗しました: %s" % core.call("last_error")
+		return
 	if pending_hud_refresh:
 		pending_hud_refresh = false
 		_refresh_hud()
@@ -62,8 +64,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if event.keycode == KEY_F:
-		_unlock_sense()
-	elif event.keycode == KEY_Q and sense_unlocked:
+		_advance_sense()
+	elif event.keycode == KEY_Q:
 		_heal_ally()
 
 
@@ -83,43 +85,82 @@ func _load_core() -> bool:
 	return true
 
 
-func _unlock_sense() -> void:
-	if core == null or sense_unlocked:
+func _advance_sense() -> void:
+	if core == null:
 		return
-	sense_unlocked = true
-	heal_button.disabled = false
-	damage_button.visible = true
-	sense_button.disabled = true
-	sense_button.text = "感知済み"
-	status_label.text = "味方状態を仮表示中です。正式な観測境界はPhase 1Eで導入します。"
+	var stage: String = core.call("advance_sense_stage")
+	if stage.is_empty():
+		status_label.text = "感知段階を更新できませんでした。"
+		return
+	sense_button.text = "感知: %s (F)" % _sense_stage_text(stage)
+	status_label.text = "観測Viewを更新しました。"
 	_refresh_hud()
 
 
+func _sense_stage_text(stage: String) -> String:
+	match stage:
+		"untrained":
+			return "未習得"
+		"life_sense":
+			return "生命感知"
+		"precise":
+			return "精密感知"
+		_:
+			return stage
+
+
 func _heal_ally() -> void:
-	if core == null or not sense_unlocked:
+	if core == null:
 		return
-	if core.call("queue_heal", HEAL_AMOUNT):
-		status_label.text = "回復commandを次のfixed tickへqueueしました。"
+	if core.call("queue_heal"):
+		status_label.text = "content定義の回復commandを次のfixed tickへqueueしました。"
 		pending_hud_refresh = true
 	else:
-		status_label.text = "回復commandをqueueできませんでした。"
+		status_label.text = "回復commandをqueueできませんでした: %s" % core.call("last_error")
 
 
 func _damage_ally() -> void:
-	if core == null or not sense_unlocked:
+	if core == null:
 		return
-	if core.call("queue_damage", DAMAGE_AMOUNT):
+	if core.call("queue_damage"):
 		status_label.text = "検証用damageを次のfixed tickへqueueしました。"
 		pending_hud_refresh = true
 	else:
-		status_label.text = "検証用damageをqueueできませんでした。"
+		status_label.text = "検証用damageをqueueできませんでした: %s" % core.call("last_error")
 
 
 func _refresh_hud() -> void:
 	if core == null:
 		return
-	if sense_unlocked:
-		ally_hp_label.text = "味方HP: %d / %d" % [core.call("current_hp"), core.call("maximum_hp")]
-	else:
-		ally_hp_label.text = "味方HP: 感知スキルで開示"
+	var view: Dictionary = core.call("perception_view")
+	var entities: Array = view.get("entities", [])
+	for value in entities:
+		if not value is Dictionary or value.get("role") != "ally":
+			continue
+		ally_hp_label.text = _health_text(value)
+		break
 	tick_label.text = "Rust fixed tick: %d" % core.call("current_tick")
+
+
+func _health_text(entity: Dictionary) -> String:
+	match entity.get("health_mode", ""):
+		"qualitative":
+			return "味方HP: %s" % _condition_text(entity.get("condition", "unknown"))
+		"percentage":
+			return "味方HP: 約%d%%" % entity.get("rounded_percent", 0)
+		"exact":
+			return "味方HP: %d / %d" % [entity.get("current_hp", 0), entity.get("maximum_hp", 0)]
+		_:
+			return "味方HP: 観測不能"
+
+
+func _condition_text(condition: String) -> String:
+	match condition:
+		"healthy":
+			return "健康"
+		"wounded":
+			return "負傷"
+		"critical":
+			return "危険"
+		_:
+			return "不明"

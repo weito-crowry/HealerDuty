@@ -1,4 +1,9 @@
-use crate::{EntityId, EntityIdOverflow, EntitySnapshot, Health, WorldState};
+use std::collections::BTreeMap;
+
+use crate::{
+    EntityId, EntityIdOverflow, EntitySnapshot, Health, PerceivedEntity, PerceivedEvent,
+    PerceivedEventKind, PerceptionError, PerceptionView, SenseLevel, WorldState,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -111,6 +116,7 @@ impl std::error::Error for SimulationError {}
 pub struct Simulation {
     world: WorldState,
     tick: u64,
+    sense_levels: BTreeMap<EntityId, SenseLevel>,
 }
 
 impl Simulation {
@@ -118,6 +124,7 @@ impl Simulation {
         Self {
             world: WorldState::new(),
             tick: 0,
+            sense_levels: BTreeMap::new(),
         }
     }
 
@@ -130,11 +137,103 @@ impl Simulation {
     }
 
     pub fn spawn_entity(&mut self, health: Health) -> Result<EntityId, EntityIdOverflow> {
-        self.world.spawn(health)
+        let id = self.world.spawn(health)?;
+        self.sense_levels.insert(id, SenseLevel::Untrained);
+        Ok(id)
     }
 
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
-        self.world.despawn(id)
+        if self.world.despawn(id) {
+            self.sense_levels.remove(&id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn sense_level(&self, observer: EntityId) -> Result<SenseLevel, PerceptionError> {
+        self.sense_levels
+            .get(&observer)
+            .copied()
+            .ok_or(PerceptionError::UnknownObserver(observer))
+    }
+
+    pub fn set_sense_level(
+        &mut self,
+        observer: EntityId,
+        sense_level: SenseLevel,
+    ) -> Result<(), PerceptionError> {
+        let Some(current) = self.sense_levels.get_mut(&observer) else {
+            return Err(PerceptionError::UnknownObserver(observer));
+        };
+        *current = sense_level;
+        Ok(())
+    }
+
+    pub fn advance_sense_level(
+        &mut self,
+        observer: EntityId,
+    ) -> Result<SenseLevel, PerceptionError> {
+        let next = self.sense_level(observer)?.next();
+        self.set_sense_level(observer, next)?;
+        Ok(next)
+    }
+
+    pub fn perception_view(&self, observer: EntityId) -> Result<PerceptionView, PerceptionError> {
+        let sense_level = self.sense_level(observer)?;
+        Ok(PerceptionView::from_world(
+            observer,
+            sense_level,
+            &self.world,
+        ))
+    }
+
+    /// Returns one target's observation or an explicit missing-observer/target error.
+    pub fn perceive_entity(
+        &self,
+        observer: EntityId,
+        target: EntityId,
+    ) -> Result<PerceivedEntity, PerceptionError> {
+        let sense_level = self.sense_level(observer)?;
+        let entity = self
+            .world
+            .entity(target)
+            .ok_or(PerceptionError::UnknownTarget(target))?;
+        Ok(PerceivedEntity::from_snapshot(
+            observer,
+            sense_level,
+            entity,
+        ))
+    }
+
+    pub fn project_events(
+        &self,
+        observer: EntityId,
+        events: &[SimulationEvent],
+    ) -> Result<Vec<PerceivedEvent>, PerceptionError> {
+        let sense_level = self.sense_level(observer)?;
+        let mut projected = Vec::with_capacity(events.len());
+        for event in events {
+            let (target, kind, amount) = match *event {
+                SimulationEvent::Damaged { target, amount } => {
+                    (target, PerceivedEventKind::Damaged, amount)
+                }
+                SimulationEvent::Healed { target, amount } => {
+                    (target, PerceivedEventKind::Healed, amount)
+                }
+            };
+            if self.world.entity(target).is_none() {
+                return Err(PerceptionError::UnknownTarget(target));
+            }
+            let amount =
+                (sense_level == SenseLevel::Precise || target == observer).then_some(amount);
+            projected.push(PerceivedEvent {
+                target,
+                kind,
+                amount,
+            });
+        }
+        Ok(projected)
     }
 
     pub fn snapshot(&self) -> SimulationSnapshot {

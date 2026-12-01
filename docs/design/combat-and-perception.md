@@ -28,6 +28,25 @@
 
 具体的な段階数や各スキルの解放項目は未確定。感知スキル以外に装備などの代替手段を設ける案がある。イベントの内部データを描画側にそのまま渡さず、PerceptionViewで公開範囲を整える。
 
+## Phase 1E 初期実装記録（2026-12-02）
+
+### 確定した実装挙動
+
+- coreはobserverごとに `Untrained`、`LifeSense`、`Precise` を保持する。段階は仮実装で、全entityへ共通に適用する。
+- `PerceptionView` はlive entityとHP観測だけを含む。未習得は `Critical`（現在HPが最大HPの1/3以下）、`Wounded`（1/3超〜2/3以下）、`Healthy`（2/3超）の区分を返す。
+- 生命感知は `(current_hp * 100 + maximum_hp / 2) / maximum_hp` の整数四捨五入割合だけを返し、current/maxは含めない。最大HPが0なら割合0、未習得時の区分はCriticalとする。
+- 精密感知はcurrent/maxを返す。observer自身はどの段階でも正確なHPを得る。
+- observerまたはtargetの不在は `PerceptionError` として扱う。entity削除時はobserver段階も削除し、後続viewからentityを除く。
+- event投影はobserver向け `PerceivedEvent` を作る。精密段階または自分自身がtargetのときだけ実適用量を含み、それ以外は量を含めない。内部 `SimulationEvent` はcore診断用で、ゲームUIへ直接渡さない。
+- Godot UIはGDExtensionの `perception_view()` と投影済み `observed_events()` を使う。正確なHP getterと生のstatus文字列APIは公開しない。回復・検証用damageは感知未習得でもqueueできる。
+
+### 後続へ残す範囲
+
+- HP以外のMP、状態異常、バフ、ヘイト、攻撃予兆は未実装で、PerceptionViewにも実体を作らない。
+- NPC AIは未実装だが、observer IDを受け取る同じcore観測APIを利用できる。
+- 段階解放とHP区分の閾値は暫定。target別の感知、装備・スキルによる解放表は固定していない。
+- このゲーム内情報境界はシングルプレイヤー向けであり、チート耐性や推測可能性の完全排除を目的にしない。
+
 ## 時間と更新
 
 ### 設計案

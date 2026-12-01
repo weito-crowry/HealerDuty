@@ -26,6 +26,14 @@ CLI (crates/healer-cli)
 
 Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `HealerCore` はcoreを呼び出して値をGodotに公開する。Phase 1以降もGodot側に戦闘HPや独立した戦闘状態を複製しない。
 
+### Phase 1D〜Fで確定した実装境界
+
+- `healer-duty-core` は `ContentPack` で小さなJSON定義を読み、skill/effect ID、Damage/Heal kind、正のu32量、重複、参照を検証して既存commandへ変換する。
+- CLIとGDExtensionは同じ `crates/game-core/content/demo.json` を `include_str!` で組み込み、同じcore loaderを使う。Godotのexport実行時にJSONファイルの外部配置を要求しない。
+- JSON Schema基盤は追加しない。現在の対象は小さく閉じた実行時contentで、Serdeの型検査と意味検証が必要なエラーpathを返せるため。外部editorや複数実装間でschema共有が必要になった段階で再検討する。
+- CLIの通常出力はobserverごとのPerceptionViewと投影eventを表示する。`--internal` は検証者向けのraw snapshot/event診断であり、プレイヤー観測モードから明確に分ける。
+- 現段階で職業、一般DSL、未実行効果、hot reload、save用content版管理は実装しない。
+
 workspaceは当面、既存のcore、CLI、GDExtensionの最小crate構成を維持する。機能ごとにcrateを増やすことや、汎用エンジン層を先回りして作ることは要求しない。
 
 ## ECSの採否
