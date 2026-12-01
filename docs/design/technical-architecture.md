@@ -1,0 +1,76 @@
+# 技術アーキテクチャ
+
+## 確定方針
+
+- Godot Standard + Rust + godot-rust GDExtensionを使う。
+- pure Rustの `healer-duty-core` をゲーム状態と規則の正本にし、Godot crateやエンジンAPIへ依存させない。
+- CLIとGodot GDExtensionは同じcoreを利用する。
+- Godotは描画、UI、入力、音声、空間アダプターを担う。移動入力は初期段階ではGodot側でもよいが、入力と移動の責務を混ぜない。
+- `Cargo.lock` を追跡する。Rust toolchainとgodot-rust crate/API版を不用意に変えない。
+- `bevy_ecs` をPhase 0/1の必須依存にしない。採否は必要性が分かる段階で判断する。
+
+## 現在のworkspaceと境界
+
+```text
+Godot project (godot/)
+       │ input, rendering, UI, audio, space adapter
+       ▼
+GDExtension adapter (crates/godot-extension)
+       │ translate commands / expose observations
+       ▼
+Rust core (crates/game-core)
+       ▲
+       │ same public core behavior
+CLI (crates/healer-cli)
+```
+
+Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `HealerCore` はcoreを呼び出して値をGodotに公開する。Phase 1以降もGodot側に戦闘HPや独立した戦闘状態を複製しない。
+
+workspaceは当面、既存のcore、CLI、GDExtensionの最小crate構成を維持する。機能ごとにcrateを増やすことや、汎用エンジン層を先回りして作ることは要求しない。
+
+## ECSの採否
+
+`bevy_ecs` は候補の一つだが、Phase 0/1の必須依存ではない。entity数、並列更新、system構成などの要求が見えてから、既存のRust設計で足りるかを比較して採否を決める。
+
+## コア内の責務案
+
+### 設計案
+
+- **状態**: entity、party、戦闘、資源、効果、位置などゲームの正本。
+- **command**: CLIやGodotから来るプレイヤー意図・外部操作をcoreが理解する形式。
+- **simulation**: 固定tickでcommandを適用し、AIや戦闘規則を進める。
+- **event / observation**: 状態変化を伝え、PerceptionViewを通して観測可能情報を公開する。
+- **content**: JSON定義を読み、参照や値の整合性を検証する。
+
+この分割は理解しやすさを保つための責務整理である。Phase 1では既存core内で必要な範囲から作り、汎用サブシステムや拡張フレームワークに先行投資しない。
+
+## 再現性と空間
+
+### 設計案
+
+同じ初期状態、乱数seed、command列を与えたとき、coreの状態遷移と出力が再現することを目指す。entityやcommandの処理順を明示する。保存形式や乱数実装の詳細は該当段階で決める。
+
+Godotの物理エンジンと、CLI/テスト用の簡易空間アダプターがすべての衝突・移動結果まで一致することは前提にしない。両者が共有する座標・命令境界と、各実行環境で確認する範囲を後続の移動設計で定める。
+
+## コンテンツとアセット
+
+### 設計案
+
+職業、スキル、ステータス、アイテム、敵、マップ、AIをJSONで駆動する。初期の実装対象は必要なデータを読んで検証する小さな仕組みとし、スクリプト言語やデータ編集フレームワークは追加しない。
+
+3DアセットはBlenderからglTFを利用する案がある。共通素体と部位差分、自動生成を用いて、冒険者や敵の種類を増やしやすくする。これは後続の制作方針であり、Phase 1Aではアセットパイプラインを作らない。
+
+## 検証の考え方
+
+### 設計案
+
+- Rust core: unit test、統合test、seed固定のシナリオ検証。
+- CLI: coreと同じ入力から同じ主要結果を確認する。
+- Godot/GDExtension: Windows nativeでの起動、ロード、入力・表示を確認する。
+- GUIの目視確認は人間が行う。自動headless検証と実画面の受入を区別する。
+
+Phase 0のGUI目視は未実施だが、技術スパイクの受入とPhase 1Aの開始を止めない。必要なGUI確認は、画面や操作が実装された段階で行う。
+
+## 性能
+
+戦闘20Hz、移動60Hz、AI 5〜10Hzは暫定設計値。性能目標も仮置きとし、対象NPC数や狩場規模のサンプルができてから計測条件と目標を定める。
