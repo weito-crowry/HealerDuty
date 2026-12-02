@@ -1,0 +1,213 @@
+use crate::content::{AreaTargetShape, AreaTargeting, EffectDefinition};
+use crate::{
+    CombatRejectionReason, EntityId, InternalEffectEvent, LineOfSight, LineOfSightResults,
+    SimulationEvent, WorldPosition,
+};
+
+use super::{Simulation, combat::EffectAttribution};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TelegraphId {
+    caster: EntityId,
+    started_at_tick: u64,
+}
+
+impl TelegraphId {
+    pub const fn caster(self) -> EntityId {
+        self.caster
+    }
+
+    pub const fn started_at_tick(self) -> u64 {
+        self.started_at_tick
+    }
+}
+
+/// Shape-only warning data for rendering. Damage and exact impact timing stay in core.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TelegraphVisual {
+    id: TelegraphId,
+    caster: EntityId,
+    center: WorldPosition,
+    direction: WorldPosition,
+    shape: AreaTargetShape,
+}
+
+impl TelegraphVisual {
+    pub const fn id(self) -> TelegraphId {
+        self.id
+    }
+
+    pub const fn caster(self) -> EntityId {
+        self.caster
+    }
+
+    pub const fn center(self) -> WorldPosition {
+        self.center
+    }
+
+    pub const fn direction(self) -> WorldPosition {
+        self.direction
+    }
+
+    pub const fn shape(self) -> AreaTargetShape {
+        self.shape
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct AreaCastSnapshot {
+    pub visual: TelegraphVisual,
+    pub impact_tick: u64,
+}
+
+impl Simulation {
+    pub fn telegraph_visuals(&self) -> Vec<TelegraphVisual> {
+        self.combatants
+            .values()
+            .filter_map(|state| state.cast.as_ref()?.area.map(|area| area.visual))
+            .collect()
+    }
+
+    pub(super) fn snapshot_area_cast(
+        &self,
+        caster: EntityId,
+        target: EntityId,
+        targeting: AreaTargeting,
+        impact_tick: u64,
+    ) -> Option<AreaCastSnapshot> {
+        let center = self.world.entity(caster)?.position();
+        let target_position = self.world.entity(target)?.position();
+        let direction = planar_direction(center, target_position)
+            .or_else(|| planar_direction(center, self.world.entity(caster)?.position()))
+            .unwrap_or(WorldPosition::try_new(0.0, 0.0, -1.0).expect("finite forward direction"));
+        let visual = TelegraphVisual {
+            id: TelegraphId {
+                caster,
+                started_at_tick: self.tick,
+            },
+            caster,
+            center,
+            direction,
+            shape: targeting.shape(),
+        };
+        Some(AreaCastSnapshot {
+            visual,
+            impact_tick,
+        })
+    }
+
+    pub(super) fn resolve_area_cast(
+        &mut self,
+        caster: EntityId,
+        skill_id: &str,
+        area: AreaCastSnapshot,
+        content: &crate::ContentPack,
+        line_of_sight: &LineOfSightResults,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> Result<(), CombatRejectionReason> {
+        let caster_entity = self
+            .world
+            .entity(caster)
+            .filter(|entity| entity.is_alive())
+            .ok_or(CombatRejectionReason::ActorDead)?;
+        let skill = content
+            .skill(skill_id)
+            .ok_or(CombatRejectionReason::UnknownSkill)?;
+        debug_assert!(self.tick >= area.impact_tick);
+        if !self
+            .world
+            .mana_mut(caster)
+            .expect("live caster has mana")
+            .consume(skill.mana_cost())
+        {
+            return Err(CombatRejectionReason::NotEnoughMana);
+        }
+        internal_effects.push(InternalEffectEvent::ManaSpent {
+            actor: caster,
+            amount: skill.mana_cost(),
+        });
+
+        let caster_faction = caster_entity.faction();
+        let targets = self
+            .world
+            .entities()
+            .into_iter()
+            .filter(|entity| {
+                entity.is_alive()
+                    && caster_faction.is_hostile_to(entity.faction())
+                    && inside_shape(area.visual, entity.position())
+                    && line_of_sight.get(caster, entity.id()) == Some(LineOfSight::Clear)
+            })
+            .map(|entity| entity.id())
+            .collect::<Vec<_>>();
+
+        for effect in content
+            .effects_for_skill(skill_id)
+            .ok_or(CombatRejectionReason::UnknownSkill)?
+        {
+            match effect {
+                EffectDefinition::Damage { amount } => {
+                    for target in targets.iter().copied() {
+                        self.apply_damage_effect(
+                            EffectAttribution {
+                                source: caster,
+                                skill_id: Some(skill_id),
+                                status_id: None,
+                            },
+                            target,
+                            amount,
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    }
+                }
+                _ => {
+                    return Err(CombatRejectionReason::InvalidTarget);
+                }
+            }
+        }
+
+        let state = self
+            .combatants
+            .get_mut(&caster)
+            .expect("live caster has combat state");
+        state.cooldowns.insert(
+            skill_id.to_owned(),
+            self.tick.saturating_add(u64::from(skill.cooldown_ticks())),
+        );
+        state.recovery_until_tick = self.tick.saturating_add(u64::from(skill.recovery_ticks()));
+        Ok(())
+    }
+}
+
+fn planar_direction(source: WorldPosition, target: WorldPosition) -> Option<WorldPosition> {
+    let dx = target.x() - source.x();
+    let dz = target.z() - source.z();
+    let length = dx.hypot(dz);
+    (length > 0.0001).then(|| {
+        WorldPosition::try_new(dx / length, 0.0, dz / length).expect("normalized finite direction")
+    })
+}
+
+fn inside_shape(visual: TelegraphVisual, target: WorldPosition) -> bool {
+    let AreaTargetShape::Cone {
+        range_m,
+        half_angle_degrees,
+    } = visual.shape();
+    let origin = visual.center();
+    let dx = target.x() - origin.x();
+    let dz = target.z() - origin.z();
+    let distance = dx.hypot(dz);
+    if distance > f32::from(range_m) {
+        return false;
+    }
+    if distance <= 0.0001 {
+        return true;
+    }
+    let direction = visual.direction();
+    let dot = (dx * direction.x() + dz * direction.z()) / distance;
+    let minimum_dot = f32::from(half_angle_degrees).to_radians().cos();
+    dot + 0.0001 >= minimum_dot
+}

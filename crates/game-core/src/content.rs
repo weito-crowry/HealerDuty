@@ -34,6 +34,7 @@ pub struct NpcRoleDefinition {
     defense_skill: Option<String>,
     defense_status: Option<String>,
     mana_restore_skill: Option<String>,
+    area_skill: Option<String>,
     preferred_range_m: u16,
 }
 
@@ -55,6 +56,9 @@ impl NpcRoleDefinition {
     }
     pub fn mana_restore_skill(&self) -> Option<&str> {
         self.mana_restore_skill.as_deref()
+    }
+    pub fn area_skill(&self) -> Option<&str> {
+        self.area_skill.as_deref()
     }
     pub const fn preferred_range_m(&self) -> u16 {
         self.preferred_range_m
@@ -82,6 +86,31 @@ pub struct SkillDefinition {
     gcd_ticks: u32,
     recovery_ticks: u32,
     interrupt_on_movement: bool,
+    area_targeting: Option<AreaTargeting>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AreaTargeting {
+    shape: AreaTargetShape,
+    telegraph_ticks: u32,
+}
+
+impl AreaTargeting {
+    pub const fn shape(self) -> AreaTargetShape {
+        self.shape
+    }
+
+    pub const fn telegraph_ticks(self) -> u32 {
+        self.telegraph_ticks
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AreaTargetShape {
+    Cone {
+        range_m: u16,
+        half_angle_degrees: u16,
+    },
 }
 
 impl SkillDefinition {
@@ -114,6 +143,9 @@ impl SkillDefinition {
     }
     pub const fn interrupt_on_movement(&self) -> bool {
         self.interrupt_on_movement
+    }
+    pub const fn area_targeting(&self) -> Option<AreaTargeting> {
+        self.area_targeting
     }
 }
 
@@ -275,6 +307,8 @@ struct RawNpcRole {
     defense_status: Option<String>,
     #[serde(default)]
     mana_restore_skill: Option<String>,
+    #[serde(default)]
+    area_skill: Option<String>,
     preferred_range_m: NonZeroU16,
 }
 
@@ -320,6 +354,17 @@ struct RawSkill {
     gcd_ticks: u32,
     recovery_ticks: u32,
     interrupt_on_movement: bool,
+    #[serde(default)]
+    area: Option<RawAreaTargeting>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAreaTargeting {
+    kind: String,
+    range_m: NonZeroU16,
+    half_angle_degrees: u16,
+    telegraph_ticks: u32,
 }
 
 #[derive(Deserialize)]
@@ -450,6 +495,59 @@ impl ContentPack {
                 ));
             }
 
+            let area_targeting = if let Some(area) = raw_skill.area {
+                let area_path = format!("{path}.area");
+                if area.kind != "cone" {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{area_path}.kind"),
+                        format!("unsupported area shape '{}'", area.kind),
+                    ));
+                }
+                if !(1..=90).contains(&area.half_angle_degrees) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{area_path}.half_angle_degrees"),
+                        "cone half angle must be between 1 and 90 degrees".to_owned(),
+                    ));
+                }
+                if raw_skill.target != TargetRule::Hostile {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.target"),
+                        "area damage skills require target hostile".to_owned(),
+                    ));
+                }
+                if area.telegraph_ticks == 0 || area.telegraph_ticks != raw_skill.cast_ticks {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{area_path}.telegraph_ticks"),
+                        "telegraph_ticks must be positive and equal cast_ticks".to_owned(),
+                    ));
+                }
+                if effect_ids.iter().any(|effect_id| {
+                    !matches!(
+                        effects.get(effect_id),
+                        Some(EffectDefinition::Damage { .. })
+                    )
+                }) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.effect_ids"),
+                        "area skills support damage effects only".to_owned(),
+                    ));
+                }
+                Some(AreaTargeting {
+                    shape: AreaTargetShape::Cone {
+                        range_m: area.range_m.get(),
+                        half_angle_degrees: area.half_angle_degrees,
+                    },
+                    telegraph_ticks: area.telegraph_ticks,
+                })
+            } else {
+                None
+            };
+
             let id = raw_skill.id;
             let definition = SkillDefinition {
                 effect_ids,
@@ -462,6 +560,7 @@ impl ContentPack {
                 gcd_ticks: raw_skill.gcd_ticks,
                 recovery_ticks: raw_skill.recovery_ticks,
                 interrupt_on_movement: raw_skill.interrupt_on_movement,
+                area_targeting,
             };
             if skills.insert(id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(
@@ -617,6 +716,22 @@ impl ContentPack {
                     |effect| matches!(effect, EffectDefinition::RestoreMana { .. }),
                 )?;
             }
+            if let Some(skill_id) = &raw_role.area_skill {
+                let Some(skill) = skills.get(skill_id) else {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.area_skill"),
+                        format!("unknown skill ID '{skill_id}'"),
+                    ));
+                };
+                if skill.target() != TargetRule::Hostile || skill.area_targeting().is_none() {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.area_skill"),
+                        format!("skill '{skill_id}' is not a hostile area skill"),
+                    ));
+                }
+            }
             let definition = NpcRoleDefinition {
                 role: raw_role.role,
                 attack_skill: raw_role.attack_skill,
@@ -624,6 +739,7 @@ impl ContentPack {
                 defense_skill: raw_role.defense_skill,
                 defense_status: raw_role.defense_status,
                 mana_restore_skill: raw_role.mana_restore_skill,
+                area_skill: raw_role.area_skill,
                 preferred_range_m,
             };
             if npc_roles.insert(definition.role, definition).is_some() {

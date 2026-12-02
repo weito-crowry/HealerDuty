@@ -8,8 +8,8 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 | --- | --- | --- |
 | 4A | 決定的な共通判断、AI入力/観測境界、状態・候補行動・移動意図 | 実装・自動受入済み |
 | 4B | tank/melee/mage/enemyの自律行動とプレイヤーヒーラー参加ループ | 実装・自動受入済み |
-| 4C | 戦闘位置取り、AoE危険回避 | 将来 |
-| 4D | 指示、狩り行動 | 将来 |
+| 4C | 戦闘位置取り、AoE危険回避 | 実装中 |
+| 4D | 指示、狩り行動 | 実装中 |
 | 4E | 個性、熟練度 | 将来 |
 | 4F | 総合プレイテスト | 将来 |
 
@@ -33,7 +33,18 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 
 ## 今回の対象外
 
-4C以降の高度な位置取り、AoE回避、狩り指示、性格/熟練度、複数敵の探索/respawn、スキル習得ツリー、ECS、外部LLMは追加しない。4Bは既存の4人partyと訓練敵1体を使う。
+4E以降の性格/熟練度、4Fの総合プレイテスト、複数敵の探索/respawn、スキル習得ツリー、ECS、外部LLMは追加しない。4C/Dは既存の4人partyと訓練敵1体を使う。
+
+## 4C/D今回の確定契約（2026-12-03）
+
+- AIの位置/対象/危険判断、敵対向き、party order、休憩回復、予兆とAoE解決はcoreが正本とする。GodotはNavigationServer/physics raycastで候補の到達可能性・候補地点から対象へのLOSを返し、選択規則を複製しない。CLIは全候補到達可能な簡易空間adapterで同じcoreを呼ぶ。
+- Tankは敵の向く側に立ち、meleeは側面/背面、mageはcontentで定義した距離帯とclear LOSを優先する。敵はcoreの脅威対象へ接近する。候補の評価は役割方向・距離帯・経路距離・危険を用い、同点はEntityId/候補順で決定する。LOS遮蔽時は距離内でも射線再取得の候補へ移動し、候補なし/到達不能は待機理由を示す。詠唱中は通常の再位置取りをせず、危険回避時だけ明示的に中断する。
+- 通常敵の範囲攻撃はJSON定義の前方扇形のみを導入する。telegraph_ticksはcast_ticksと同値にし、cast開始時に中心・向き・対象形状・発動tickを固定して予兆を公開する。発動時は元targetの生存/位置に依存せず、その時点で扇形内かつcasterからLOSが通る全ての生存敵対者へ通常damage処理を一度ずつ適用する。遮蔽対象には当たらない。MP/CDは既存cast完了時に一度だけ消費し、中断/KO/session終了/reset時に予兆も破棄する。
+- 予兆表示は地面の色付き扇形とし、正確なdamage量・発動までの残tickはAI専用のcore判断以外へ投影しない。回避は攻撃より優先し、安全な候補へ移動した後に攻撃へ戻る。playerは自動回避しない。
+- Party orderはFollow/Wait/Gather/Attack(target)/Retreat/Rest。既存NPC assignmentをroster正本として再利用し、第二のrosterを持たない。Waitは指定時の位置、Gatherはplayer近辺、Followはrole formation位置、Attackは指定中の有効敵へ集中する。Camp huntingはanchor付近で待ち/戦闘後に戻り、MoveWithPlayerは追従から明示Attackへ移る。自動pull、spawn/respawn、複数群探索は行わない。
+- 戦闘中のFollow/Wait/Gatherも通常交戦と危険回避を継続し、戦闘放棄にはRetreatを使う。Restは戦闘外のみ、固定tickで最大HPの3%/秒・最大MPの5%/秒を回復し、KOは蘇生しない。order変更でRestを停止する。order拒否理由はcore APIと簡易HUDへ表示する。
+- UIは既存F1〜F6/WASD/skill操作を維持し、orderボタンと狩りモード表示を追加する。F5は選択中敵（未選択時は訓練敵）へのAttack開始/切替、F6はRetreatを維持する。本格report/UIはPhase 5、個性/熟練度は4E、総合受入は4F、敵種/spawn/ボス/狩場はPhase 6へ残す。
+- この段階は4人PTと訓練敵1体、CLI fixture、Godot実main sceneを受入対象とする。Godot物理とCLI簡易空間の完全一致、全NPCの完全回避、GUI目視は受入条件にしない。暫定値と未実施確認はcloseoutへ記録する。
 
 ## 受入とcloseout
 

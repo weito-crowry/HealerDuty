@@ -135,8 +135,8 @@ impl Simulation {
                 None => Some(CastCancelReason::ActorDead),
                 Some(entity) if !entity.is_alive() => Some(CastCancelReason::ActorDead),
                 _ => {
-                    let target_is_unavailable =
-                        self.world.entity(cast.target).is_none_or(|target| {
+                    let target_is_unavailable = cast.area.is_none()
+                        && self.world.entity(cast.target).is_none_or(|target| {
                             match cast.target_rule {
                                 TargetRule::FriendlyKnockedOut => target.is_alive(),
                                 _ => !target.is_alive(),
@@ -199,15 +199,28 @@ impl Simulation {
             else {
                 continue;
             };
-            match self.resolve_skill(
-                actor,
-                cast.target,
-                &cast.skill_id,
-                content,
-                line_of_sight,
-                events,
-                internal_effects,
-            ) {
+            let result = if let Some(area) = cast.area {
+                self.resolve_area_cast(
+                    actor,
+                    &cast.skill_id,
+                    area,
+                    content,
+                    line_of_sight,
+                    events,
+                    internal_effects,
+                )
+            } else {
+                self.resolve_skill(
+                    actor,
+                    cast.target,
+                    &cast.skill_id,
+                    content,
+                    line_of_sight,
+                    events,
+                    internal_effects,
+                )
+            };
+            match result {
                 Ok(()) => combat_events.push(CombatEvent::CastCompleted {
                     actor,
                     target: cast.target,

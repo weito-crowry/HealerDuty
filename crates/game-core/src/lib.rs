@@ -14,8 +14,9 @@ pub use ai::{
     NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    ContentError, ContentPack, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect,
-    StatusClassification, StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
+    AreaTargetShape, AreaTargeting, ContentError, ContentPack, NpcRole, NpcRoleDefinition,
+    SkillDefinition, SkillEffect, StatusClassification, StatusDefinition, StatusModifier,
+    StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use perception::{
@@ -29,7 +30,7 @@ pub use simulation::{
     CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError, CombatSessionSummary,
     CombatStatus, DiagnosticCommand, InternalEffectEvent, RejectedCombatRequest, RejectedCommand,
     RejectionReason, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
-    StatusObservation, TickResult, TrainingCommand,
+    StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, SpaceQuery, SpatialQueryError, SpatialQueryResult,

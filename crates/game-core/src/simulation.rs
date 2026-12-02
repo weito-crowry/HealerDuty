@@ -7,11 +7,13 @@ use crate::ai::{
 };
 
 mod combat;
+mod hazards;
 mod report;
 mod status;
 mod threat;
 
 use combat::EffectAttribution;
+pub use hazards::{TelegraphId, TelegraphVisual};
 use report::CombatSessionState;
 pub use report::{
     ActorCombatReport, CombatOutcome, CombatReport, CombatSessionError, CombatSessionSummary,
@@ -404,6 +406,7 @@ struct ActiveCast {
     started_at_tick: u64,
     completes_at_tick: u64,
     interrupt_on_movement: bool,
+    area: Option<hazards::AreaCastSnapshot>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1162,6 +1165,10 @@ impl Simulation {
                             });
                         }
                     } else {
+                        let area = skill.area_targeting().map(|targeting| {
+                            self.snapshot_area_cast(*actor, *target, targeting, completes_at_tick)
+                                .expect("validated live area caster and target have positions")
+                        });
                         self.combatants
                             .get_mut(actor)
                             .expect("live actors have combat state")
@@ -1173,6 +1180,7 @@ impl Simulation {
                             started_at_tick: self.tick,
                             completes_at_tick,
                             interrupt_on_movement: skill.interrupt_on_movement(),
+                            area,
                         });
                     }
                 }
@@ -1664,7 +1672,9 @@ impl Simulation {
         for (&caster, state) in &mut self.combatants {
             if caster == actor
                 || !state.cast.as_ref().is_some_and(|cast| {
-                    cast.target == actor && cast.target_rule != TargetRule::FriendlyKnockedOut
+                    cast.target == actor
+                        && cast.area.is_none()
+                        && cast.target_rule != TargetRule::FriendlyKnockedOut
                 })
             {
                 continue;

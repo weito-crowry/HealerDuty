@@ -8,6 +8,7 @@
     {"id": "damage_tank_strike", "kind": "damage", "amount": 4},
     {"id": "damage_melee_strike", "kind": "damage", "amount": 20},
     {"id": "damage_enemy_strike", "kind": "damage", "amount": 35},
+    {"id": "damage_enemy_sweep", "kind": "damage", "amount": 24},
     {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
     {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
     {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
@@ -46,6 +47,8 @@
     {"id": "tank_strike", "effect_id": "damage_tank_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "melee_strike", "effect_id": "damage_melee_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "enemy_strike", "effect_id": "damage_enemy_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 30, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "enemy_sweep", "effect_id": "damage_enemy_sweep", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 20, "cooldown_ticks": 80, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
+      "area": {"kind": "cone", "range_m": 5, "half_angle_degrees": 40, "telegraph_ticks": 20}},
     {"id": "tank_guard", "effect_id": "apply_protection", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
   ],
   "diagnostic_effects": [
@@ -56,6 +59,6 @@
     {"role": "tank", "attack_skill": "tank_strike", "taunt_skill": "taunt", "defense_skill": "tank_guard", "defense_status": "protection", "preferred_range_m": 1},
     {"role": "melee", "attack_skill": "melee_strike", "preferred_range_m": 1},
     {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "preferred_range_m": 8},
-    {"role": "enemy", "attack_skill": "enemy_strike", "preferred_range_m": 1}
+    {"role": "enemy", "attack_skill": "enemy_strike", "area_skill": "enemy_sweep", "preferred_range_m": 1}
   ]
 }

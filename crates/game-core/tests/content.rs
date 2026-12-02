@@ -1,4 +1,21 @@
-use healer_duty_core::{ContentPack, DiagnosticCommand, EntityId, TargetRule};
+use healer_duty_core::{AreaTargetShape, ContentPack, DiagnosticCommand, EntityId, TargetRule};
+
+const AREA_CONTENT: &str = r#"
+{
+  "effects": [{"id":"area_damage", "kind":"damage", "amount":24}],
+  "skills": [{"id":"enemy_sweep", "effect_id":"area_damage", "target":"hostile", "range_m":12, "requires_line_of_sight":true, "mana_cost":4, "cast_ticks":20, "cooldown_ticks":60, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true,
+    "area":{"kind":"cone", "range_m":5, "half_angle_degrees":35, "telegraph_ticks":20}}
+  ]
+}
+"#;
+
+const AREA_ROLE_CONTENT: &str = r#"
+{
+  "effects": [{"id":"damage", "kind":"damage", "amount":10}],
+  "skills": [{"id":"tank_strike", "effect_id":"damage", "target":"hostile", "range_m":2, "requires_line_of_sight":true, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":false}],
+  "npc_roles": [{"role":"tank", "attack_skill":"tank_strike", "preferred_range_m":2}]
+}
+"#;
 
 const VALID_CONTENT: &str = r#"
 {
@@ -112,6 +129,106 @@ fn required_values_and_unknown_fields_are_reported() {
             .unwrap_err()
             .to_string()
             .contains("unknown")
+    );
+}
+
+#[test]
+fn area_telegraph_cone_skill_is_accepted_with_existing_cast_fields() {
+    let content = ContentPack::load_json("area.json", AREA_CONTENT).unwrap();
+    let skill = content.skill("enemy_sweep").unwrap();
+    let area = skill.area_targeting().unwrap();
+    assert_eq!(
+        area.shape(),
+        AreaTargetShape::Cone {
+            range_m: 5,
+            half_angle_degrees: 35,
+        }
+    );
+    assert_eq!(area.telegraph_ticks(), 20);
+}
+
+#[test]
+fn area_telegraph_rejects_a_zero_half_angle_at_its_field_path() {
+    let source = AREA_CONTENT.replace("\"half_angle_degrees\":35", "\"half_angle_degrees\":0");
+    let error = ContentPack::load_json("area.json", &source).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("skills[0].area.half_angle_degrees"),
+        "{error}"
+    );
+}
+
+#[test]
+fn area_telegraph_rejects_invalid_activation_and_non_damage_effects() {
+    let late_telegraph = AREA_CONTENT.replace("\"telegraph_ticks\":20", "\"telegraph_ticks\":21");
+    let error = ContentPack::load_json("area.json", &late_telegraph).unwrap_err();
+    assert!(
+        error.to_string().contains("skills[0].area.telegraph_ticks"),
+        "{error}"
+    );
+
+    let no_cast = AREA_CONTENT.replace("\"cast_ticks\":20", "\"cast_ticks\":0");
+    let error = ContentPack::load_json("area.json", &no_cast).unwrap_err();
+    assert!(
+        error.to_string().contains("skills[0].area.telegraph_ticks"),
+        "{error}"
+    );
+
+    let heal_effect = AREA_CONTENT.replace("\"kind\":\"damage\"", "\"kind\":\"heal\"");
+    let error = ContentPack::load_json("area.json", &heal_effect).unwrap_err();
+    assert!(
+        error.to_string().contains("skills[0].effect_ids"),
+        "{error}"
+    );
+}
+
+#[test]
+fn area_telegraph_duration_matches_the_cast_completion_tick() {
+    let early_telegraph = AREA_CONTENT.replace("\"telegraph_ticks\":20", "\"telegraph_ticks\":19");
+    let error = ContentPack::load_json("area.json", &early_telegraph).unwrap_err();
+    assert!(
+        error.to_string().contains("skills[0].area.telegraph_ticks"),
+        "{error}"
+    );
+}
+
+#[test]
+fn area_telegraph_rejects_unsupported_shape_and_angle() {
+    let circle = AREA_CONTENT.replace("\"kind\":\"cone\"", "\"kind\":\"circle\"");
+    let error = ContentPack::load_json("area.json", &circle).unwrap_err();
+    assert!(error.to_string().contains("skills[0].area.kind"), "{error}");
+
+    let wide = AREA_CONTENT.replace("\"half_angle_degrees\":35", "\"half_angle_degrees\":91");
+    let error = ContentPack::load_json("area.json", &wide).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("skills[0].area.half_angle_degrees"),
+        "{error}"
+    );
+}
+
+#[test]
+fn npc_area_skill_must_reference_a_hostile_area_definition() {
+    let missing = AREA_ROLE_CONTENT.replace(
+        "\"preferred_range_m\":2}",
+        "\"area_skill\":\"missing_sweep\", \"preferred_range_m\":2}",
+    );
+    let error = ContentPack::load_json("roles.json", &missing).unwrap_err();
+    assert!(
+        error.to_string().contains("npc_roles[0].area_skill"),
+        "{error}"
+    );
+
+    let ordinary_skill = AREA_ROLE_CONTENT.replace(
+        "\"preferred_range_m\":2}",
+        "\"area_skill\":\"tank_strike\", \"preferred_range_m\":2}",
+    );
+    let error = ContentPack::load_json("roles.json", &ordinary_skill).unwrap_err();
+    assert!(
+        error.to_string().contains("npc_roles[0].area_skill"),
+        "{error}"
     );
 }
 
