@@ -257,6 +257,18 @@ impl CombatSessionState {
         self.completed.as_ref()
     }
 
+    pub fn rosters(&self) -> Option<(&[EntityId], &[EntityId])> {
+        self.active
+            .as_ref()
+            .map(|active| (active.allies.as_slice(), active.enemies.as_slice()))
+    }
+
+    pub fn retreat_requested(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.retreat_requested)
+    }
+
     pub fn request_retreat(&mut self) -> bool {
         let Some(active) = self.active.as_mut() else {
             return false;
@@ -283,9 +295,14 @@ impl CombatSessionState {
         }
     }
 
-    pub fn finish_tick(&mut self, world: &WorldState, tick: u64, events: &[InternalEffectEvent]) {
+    pub fn finish_tick(
+        &mut self,
+        world: &WorldState,
+        tick: u64,
+        events: &[InternalEffectEvent],
+    ) -> bool {
         let Some(active) = self.active.as_mut() else {
-            return;
+            return false;
         };
         for event in events {
             match event {
@@ -398,6 +415,9 @@ impl CombatSessionState {
                 ended_at_tick: tick,
                 actors: active.actors,
             });
+            true
+        } else {
+            false
         }
     }
 }

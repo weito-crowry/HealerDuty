@@ -1,5 +1,6 @@
 //! Godot-independent health and fixed-tick state for HealerDuty.
 
+mod ai;
 mod content;
 mod health;
 mod perception;
@@ -8,9 +9,13 @@ mod simulation;
 mod space;
 mod world;
 
+pub use ai::{
+    AutonomousSessionError, NPC_DECISION_INTERVAL_TICKS, NpcAction, NpcAiState, NpcAssignment,
+    NpcMovementIntent, NpcMovementKind,
+};
 pub use content::{
-    ContentError, ContentPack, SkillDefinition, SkillEffect, StatusClassification,
-    StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
+    ContentError, ContentPack, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect,
+    StatusClassification, StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use perception::{

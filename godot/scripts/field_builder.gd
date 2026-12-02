@@ -113,7 +113,7 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	role_label.outline_size = 5
 	role_label.modulate = Color(0.96, 0.98, 1.0)
 	actor.add_child(role_label)
-	if role != "player" and role != "training_enemy":
+	if role != "player":
 		var navigation_agent := NavigationAgent3D.new()
 		navigation_agent.name = "NavigationAgent3D"
 		navigation_agent.radius = 0.52

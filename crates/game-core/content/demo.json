@@ -5,6 +5,9 @@
     {"id": "heal_greater", "kind": "heal", "amount": 60},
     {"id": "damage_magic", "kind": "damage", "amount": 20},
     {"id": "damage_practice", "kind": "damage", "amount": 15},
+    {"id": "damage_tank_strike", "kind": "damage", "amount": 4},
+    {"id": "damage_melee_strike", "kind": "damage", "amount": 20},
+    {"id": "damage_enemy_strike", "kind": "damage", "amount": 35},
     {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
     {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
     {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
@@ -39,10 +42,20 @@
     {"id": "taunt", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "fade", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "resurrection", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true}
+    {"id": "resurrection", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "tank_strike", "effect_id": "damage_tank_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "melee_strike", "effect_id": "damage_melee_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "enemy_strike", "effect_id": "damage_enemy_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 30, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "tank_guard", "effect_id": "apply_protection", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
   ],
   "diagnostic_effects": [
     {"id": "practice_heal", "effect_id": "heal_small"},
     {"id": "practice_damage", "effect_id": "damage_practice"}
+  ],
+  "npc_roles": [
+    {"role": "tank", "attack_skill": "tank_strike", "taunt_skill": "taunt", "defense_skill": "tank_guard", "defense_status": "protection", "preferred_range_m": 1},
+    {"role": "melee", "attack_skill": "melee_strike", "preferred_range_m": 1},
+    {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "preferred_range_m": 8},
+    {"role": "enemy", "attack_skill": "enemy_strike", "preferred_range_m": 1}
   ]
 }

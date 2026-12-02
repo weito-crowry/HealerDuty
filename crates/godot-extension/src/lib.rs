@@ -1,9 +1,9 @@
 use godot::prelude::*;
 use healer_duty_core::{
     CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
-    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent,
-    PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
-    StatusClassification, TrainingCommand, WorldPosition,
+    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
+    NpcAssignment, NpcRole, PerceivedEvent, PerceivedEventKind, RejectedCombatRequest, SenseLevel,
+    Simulation, SimulationError, SpaceQuery, StatusClassification, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -59,9 +59,9 @@ impl HealerCore {
         };
         let definitions = [
             ("player", Health::new(100, 100), Mana::new(100, 100)),
-            ("tank", Health::default(), Mana::new(100, 100)),
-            ("melee_dps", Health::default(), Mana::new(100, 100)),
-            ("magic_dps", Health::default(), Mana::new(100, 100)),
+            ("tank", Health::new(180, 180), Mana::new(100, 100)),
+            ("melee_dps", Health::new(110, 110), Mana::new(0, 0)),
+            ("magic_dps", Health::new(120, 120), Mana::new(100, 100)),
         ];
         let mut party = Vec::with_capacity(definitions.len());
         for (role, health, mana) in definitions {
@@ -82,7 +82,7 @@ impl HealerCore {
             }
         }
         let enemy = match self.simulation.spawn_entity_with_state(
-            Health::new(100, 100),
+            Health::new(750, 750),
             Mana::new(0, 0),
             Faction::Enemy,
             WorldPosition::ZERO,
@@ -282,7 +282,34 @@ impl HealerCore {
             .iter()
             .map(|member| member.id)
             .collect::<Vec<_>>();
-        match self.simulation.start_combat_session(&allies, &[enemy.id]) {
+        let Some(player) = self.player_id else {
+            self.last_error = Some("player actor is not initialized".to_owned());
+            return false;
+        };
+        let assignments = [
+            NpcAssignment::new(self.role_id("tank").unwrap(), NpcRole::Tank, Some(player)),
+            NpcAssignment::new(
+                self.role_id("melee_dps").unwrap(),
+                NpcRole::Melee,
+                Some(player),
+            ),
+            NpcAssignment::new(
+                self.role_id("magic_dps").unwrap(),
+                NpcRole::Mage,
+                Some(player),
+            ),
+            NpcAssignment::new(enemy.id, NpcRole::Enemy, None),
+        ];
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("demo content is not initialized".to_owned());
+            return false;
+        };
+        match self.simulation.start_autonomous_combat_session(
+            content,
+            &allies,
+            &[enemy.id],
+            &assignments,
+        ) {
             Ok(()) => {
                 self.last_error = None;
                 true
@@ -434,13 +461,15 @@ impl HealerCore {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
         };
-        let result = match self.simulation.advance_combat_tick_with_training(
-            content,
-            &self.pending_requests,
-            &[],
-            &self.pending_training_commands,
-            &line_of_sight,
-        ) {
+        let result = match self
+            .simulation
+            .advance_autonomous_combat_tick_with_training(
+                content,
+                &self.pending_requests,
+                &[],
+                &self.pending_training_commands,
+                &line_of_sight,
+            ) {
             Ok(result) => result,
             Err(SimulationError::TickOverflow) => {
                 self.last_error = Some(SimulationError::TickOverflow.to_string());
@@ -645,6 +674,15 @@ impl HealerCore {
     }
 
     #[func]
+    fn npc_actions(&self) -> VarArray {
+        let mut actions = VarArray::new();
+        for action in self.simulation.npc_actions() {
+            actions.push(&npc_action_dictionary(self, &action));
+        }
+        actions
+    }
+
+    #[func]
     fn combat_status(&self, actor_raw: i64) -> VarDictionary {
         let mut dictionary = VarDictionary::new();
         let Ok(actor) = u64::try_from(actor_raw) else {
@@ -714,6 +752,13 @@ impl HealerCore {
 }
 
 impl HealerCore {
+    fn role_id(&self, role: &str) -> Option<EntityId> {
+        self.party
+            .iter()
+            .find(|member| member.role == role)
+            .map(|member| member.id)
+    }
+
     fn entities_array(&self, members: &[PartyEntity]) -> VarArray {
         let mut entities = VarArray::new();
         for member in members {
@@ -788,6 +833,31 @@ fn godot_id(id: EntityId) -> i64 {
     i64::try_from(id.as_u64()).unwrap_or(i64::MAX)
 }
 
+fn npc_action_dictionary(core: &HealerCore, action: &NpcAction) -> VarDictionary {
+    let mut dictionary = VarDictionary::new();
+    dictionary.set("actor_id", godot_id(action.actor()));
+    dictionary.set("role", npc_role_name(action.role()));
+    dictionary.set("state", action.state().as_str());
+    dictionary.set("target_id", action.target().map(godot_id).unwrap_or(-1));
+    dictionary.set(
+        "target_role",
+        action.target().map_or("", |target| core.role_for(target)),
+    );
+    dictionary.set("reason", action.reason());
+    let movement = action.movement();
+    dictionary.set("movement_kind", movement.kind().as_str());
+    dictionary.set(
+        "movement_target_id",
+        movement.target().map(godot_id).unwrap_or(-1),
+    );
+    dictionary.set(
+        "movement_target_role",
+        movement.target().map_or("", |target| core.role_for(target)),
+    );
+    dictionary.set("preferred_range_m", i64::from(movement.preferred_range_m()));
+    dictionary
+}
+
 const fn sense_level_name(level: SenseLevel) -> &'static str {
     match level {
         SenseLevel::Untrained => "untrained",
@@ -817,6 +887,15 @@ const fn combat_outcome_name(outcome: CombatOutcome) -> &'static str {
         CombatOutcome::Defeat => "defeat",
         CombatOutcome::Retreat => "retreat",
         CombatOutcome::Interrupted => "interrupted",
+    }
+}
+
+const fn npc_role_name(role: NpcRole) -> &'static str {
+    match role {
+        NpcRole::Tank => "tank",
+        NpcRole::Melee => "melee",
+        NpcRole::Mage => "mage",
+        NpcRole::Enemy => "enemy",
     }
 }
 

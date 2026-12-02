@@ -1,5 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ai::{
+    AutonomousSessionError, NPC_DECISION_INTERVAL_TICKS, NpcAction, NpcAiState, NpcAssignment,
+    NpcDecisionInput, NpcMovementIntent, NpcMovementKind, NpcRuntime, action, decide_npc_action,
+    empty_action, idle_or_follow_action,
+};
+
 mod combat;
 mod report;
 mod status;
@@ -18,9 +24,9 @@ use crate::content::{TargetRule, ThreatMode};
 use crate::space::evaluate_target_space;
 use crate::{
     ContentPack, EntityId, EntityIdOverflow, EntitySnapshot, Faction, Health, LineOfSight,
-    LineOfSightResults, Mana, PerceivedEntity, PerceivedEvent, PerceivedEventKind, PerceptionError,
-    PerceptionView, PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError,
-    SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
+    LineOfSightResults, Mana, NpcRole, PerceivedEntity, PerceivedEvent, PerceivedEventKind,
+    PerceptionError, PerceptionView, PositionCommitError, SenseLevel, SpaceQuery,
+    SpatialQueryError, SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -140,6 +146,7 @@ pub enum CastCancelReason {
     Movement,
     ActorDead,
     TargetUnavailable,
+    SessionEnded,
     InvalidAtCompletion(CombatRejectionReason),
 }
 
@@ -150,6 +157,7 @@ impl std::fmt::Display for CastCancelReason {
             Self::Movement => formatter.write_str("movement"),
             Self::ActorDead => formatter.write_str("actor_dead"),
             Self::TargetUnavailable => formatter.write_str("target_unavailable"),
+            Self::SessionEnded => formatter.write_str("session_ended"),
             Self::InvalidAtCompletion(reason) => write!(formatter, "{reason}"),
         }
     }
@@ -479,6 +487,7 @@ pub struct Simulation {
     threats: ThreatStore,
     threat_targets: BTreeMap<EntityId, EntityId>,
     combat_session: CombatSessionState,
+    npc_actors: BTreeMap<EntityId, NpcRuntime>,
 }
 
 impl Simulation {
@@ -493,6 +502,7 @@ impl Simulation {
             threats: ThreatStore::default(),
             threat_targets: BTreeMap::new(),
             combat_session: CombatSessionState::default(),
+            npc_actors: BTreeMap::new(),
         }
     }
 
@@ -596,6 +606,8 @@ impl Simulation {
             }
         }
         self.refresh_threat_targets();
+        self.npc_actors.remove(&id);
+        self.refresh_npc_actor_states();
         true
     }
 
@@ -725,7 +737,113 @@ impl Simulation {
         enemies: &[EntityId],
     ) -> Result<(), CombatSessionError> {
         self.combat_session
+            .start(&self.world, self.tick, allies, enemies)?;
+        self.npc_actors.clear();
+        Ok(())
+    }
+
+    pub fn start_autonomous_combat_session(
+        &mut self,
+        content: &ContentPack,
+        allies: &[EntityId],
+        enemies: &[EntityId],
+        assignments: &[NpcAssignment],
+    ) -> Result<(), AutonomousSessionError> {
+        let ally_set = allies.iter().copied().collect::<BTreeSet<_>>();
+        let enemy_set = enemies.iter().copied().collect::<BTreeSet<_>>();
+        let roster = ally_set.union(&enemy_set).copied().collect::<BTreeSet<_>>();
+        let mut assigned = BTreeSet::new();
+        for assignment in assignments {
+            let actor = assignment.actor();
+            if !assigned.insert(actor) {
+                return Err(AutonomousSessionError::DuplicateNpc(actor));
+            }
+            if !roster.contains(&actor) {
+                return Err(AutonomousSessionError::NpcNotInSession(actor));
+            }
+            if content.npc_role(assignment.role()).is_none() {
+                return Err(AutonomousSessionError::UnknownRole(assignment.role()));
+            }
+            let expected_faction = if assignment.role() == NpcRole::Enemy {
+                Faction::Enemy
+            } else {
+                Faction::Ally
+            };
+            let faction_matches = self
+                .world
+                .entity(actor)
+                .is_some_and(|entity| entity.faction() == expected_faction);
+            if !faction_matches
+                || (assignment.role() == NpcRole::Enemy && !enemy_set.contains(&actor))
+                || (assignment.role() != NpcRole::Enemy && !ally_set.contains(&actor))
+            {
+                return Err(AutonomousSessionError::RoleFactionMismatch(actor));
+            }
+            if let Some(follow_target) = assignment.follow_target()
+                && (actor == follow_target
+                    || !ally_set.contains(&follow_target)
+                    || self
+                        .world
+                        .entity(follow_target)
+                        .is_none_or(|entity| !entity.is_alive()))
+            {
+                return Err(AutonomousSessionError::InvalidFollowTarget(actor));
+            }
+        }
+
+        self.combat_session
             .start(&self.world, self.tick, allies, enemies)
+            .map_err(AutonomousSessionError::Session)?;
+        self.npc_actors.clear();
+        for assignment in assignments {
+            let role = assignment.role();
+            let preferred_range_m = content
+                .npc_role(role)
+                .expect("NPC role was validated")
+                .preferred_range_m();
+            let action = if role == NpcRole::Enemy {
+                empty_action(*assignment, NpcAiState::Idle, "戦闘開始時の脅威対象を待機")
+            } else {
+                idle_or_follow_action(*assignment, true)
+            };
+            self.npc_actors.insert(
+                assignment.actor(),
+                NpcRuntime {
+                    assignment: *assignment,
+                    next_decision_tick: self.tick.saturating_add(1),
+                    focus_target: None,
+                    opening_taunt_pending: role == NpcRole::Tank,
+                    preferred_range_m,
+                    action,
+                },
+            );
+        }
+        if let Some(tank) = assignments
+            .iter()
+            .filter(|assignment| assignment.role() == NpcRole::Tank)
+            .map(|assignment| assignment.actor())
+            .min()
+        {
+            for &enemy in enemies {
+                self.threats.establish_engagement(&self.world, tank, enemy);
+            }
+            self.refresh_threat_targets();
+        }
+        Ok(())
+    }
+
+    pub fn npc_actions(&self) -> Vec<NpcAction> {
+        self.npc_actors
+            .values()
+            .map(|runtime| runtime.action.clone())
+            .collect()
+    }
+
+    pub fn npc_movement_intents(&self) -> Vec<NpcMovementIntent> {
+        self.npc_actors
+            .values()
+            .map(|runtime| runtime.action.movement())
+            .collect()
     }
 
     pub fn combat_session_summary(&self) -> Option<CombatSessionSummary> {
@@ -738,7 +856,14 @@ impl Simulation {
     }
 
     pub fn request_combat_retreat(&mut self) -> bool {
-        self.combat_session.request_retreat()
+        let accepted = self.combat_session.request_retreat();
+        if accepted {
+            let mut events = Vec::new();
+            self.cancel_session_casts(&mut events);
+            self.pending_combat_events.extend(events);
+            self.restore_npc_following();
+        }
+        accepted
     }
 
     /// Applies Phase 1 raw effects through the explicit diagnostic path.
@@ -752,8 +877,13 @@ impl Simulation {
         let (events, rejections) = self.apply_diagnostic_commands(commands, &mut internal_effects);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
-        self.combat_session
-            .finish_tick(&self.world, self.tick, &internal_effects);
+        if self
+            .combat_session
+            .finish_tick(&self.world, self.tick, &internal_effects)
+        {
+            self.cleanup_finished_session(&mut combat_events);
+        }
+        self.refresh_npc_actor_states();
         Ok(self.result(
             events,
             rejections,
@@ -793,6 +923,59 @@ impl Simulation {
         training_commands: &[TrainingCommand],
         line_of_sight: &LineOfSightResults,
     ) -> Result<TickResult, SimulationError> {
+        self.advance_combat_tick_inner(
+            content,
+            requests,
+            diagnostics,
+            training_commands,
+            line_of_sight,
+            false,
+        )
+    }
+
+    /// Advances NPC decisions and ordinary player requests through the same core tick.
+    pub fn advance_autonomous_combat_tick(
+        &mut self,
+        content: &ContentPack,
+        player_requests: &[CombatRequest],
+        line_of_sight: &LineOfSightResults,
+    ) -> Result<TickResult, SimulationError> {
+        self.advance_autonomous_combat_tick_with_training(
+            content,
+            player_requests,
+            &[],
+            &[],
+            line_of_sight,
+        )
+    }
+
+    pub fn advance_autonomous_combat_tick_with_training(
+        &mut self,
+        content: &ContentPack,
+        player_requests: &[CombatRequest],
+        diagnostics: &[DiagnosticCommand],
+        training_commands: &[TrainingCommand],
+        line_of_sight: &LineOfSightResults,
+    ) -> Result<TickResult, SimulationError> {
+        self.advance_combat_tick_inner(
+            content,
+            player_requests,
+            diagnostics,
+            training_commands,
+            line_of_sight,
+            true,
+        )
+    }
+
+    fn advance_combat_tick_inner(
+        &mut self,
+        content: &ContentPack,
+        requests: &[CombatRequest],
+        diagnostics: &[DiagnosticCommand],
+        training_commands: &[TrainingCommand],
+        line_of_sight: &LineOfSightResults,
+        run_npc_ai: bool,
+    ) -> Result<TickResult, SimulationError> {
         self.advance_tick_number()?;
         let mut events = Vec::new();
         let mut internal_effects = Vec::new();
@@ -800,14 +983,24 @@ impl Simulation {
         let mut combat_rejections = Vec::new();
 
         self.advance_status_effects(content, &mut events, &mut internal_effects);
-        self.cancel_invalid_or_moved_casts(&mut combat_events);
-        self.complete_due_casts(
-            content,
-            line_of_sight,
-            &mut events,
-            &mut internal_effects,
-            &mut combat_events,
-        );
+        let retreat_pending = self.combat_session.retreat_requested();
+        if retreat_pending {
+            self.cancel_session_casts(&mut combat_events);
+        } else {
+            self.cancel_invalid_or_moved_casts(&mut combat_events);
+            self.complete_due_casts(
+                content,
+                line_of_sight,
+                &mut events,
+                &mut internal_effects,
+                &mut combat_events,
+            );
+        }
+        let npc_requests = if run_npc_ai && !retreat_pending {
+            self.decide_npc_actions(content, line_of_sight)
+        } else {
+            Vec::new()
+        };
         let (diagnostic_events, rejections) =
             self.apply_diagnostic_commands(diagnostics, &mut internal_effects);
         events.extend(diagnostic_events);
@@ -858,7 +1051,8 @@ impl Simulation {
             }
         }
 
-        for (request_index, request) in requests.iter().enumerate() {
+        let session_requests: &[CombatRequest] = if retreat_pending { &[] } else { requests };
+        for (request_index, request) in session_requests.iter().chain(&npc_requests).enumerate() {
             match request {
                 CombatRequest::CancelCast { actor } => {
                     if self.world.entity(*actor).is_none() {
@@ -988,8 +1182,13 @@ impl Simulation {
         self.cancel_invalid_or_moved_casts(&mut combat_events);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
-        self.combat_session
-            .finish_tick(&self.world, self.tick, &internal_effects);
+        if self
+            .combat_session
+            .finish_tick(&self.world, self.tick, &internal_effects)
+        {
+            self.cleanup_finished_session(&mut combat_events);
+        }
+        self.refresh_npc_actor_states();
         Ok(self.result(
             events,
             rejections,
@@ -1070,6 +1269,7 @@ impl Simulation {
         self.threat_targets.clear();
         self.pending_combat_events.clear();
         self.combat_session.reset();
+        self.npc_actors.clear();
     }
 
     fn refresh_threat_targets(&mut self) {
@@ -1087,6 +1287,331 @@ impl Simulation {
                     self.threat_targets.remove(&owner);
                 }
             }
+        }
+    }
+
+    fn decide_npc_actions(
+        &mut self,
+        content: &ContentPack,
+        line_of_sight: &LineOfSightResults,
+    ) -> Vec<CombatRequest> {
+        let Some((allies, enemies)) = self.combat_session.rosters() else {
+            self.restore_npc_following();
+            return Vec::new();
+        };
+        let allies = allies.to_vec();
+        let enemies = enemies.to_vec();
+        let mut actor_ids = self.npc_actors.keys().copied().collect::<Vec<_>>();
+        actor_ids.sort_by_key(|actor| {
+            let role = self
+                .npc_actors
+                .get(actor)
+                .map(|runtime| runtime.assignment.role())
+                .unwrap_or(NpcRole::Enemy);
+            (npc_role_order(role), *actor)
+        });
+        let mut requests = Vec::new();
+
+        for actor in actor_ids {
+            let Some(mut runtime) = self.npc_actors.get(&actor).cloned() else {
+                continue;
+            };
+            let Some(entity) = self.world.entity(actor) else {
+                self.npc_actors.remove(&actor);
+                continue;
+            };
+            if !entity.is_alive() {
+                runtime.action = empty_action(
+                    runtime.assignment,
+                    NpcAiState::KnockedOut,
+                    "戦闘不能のため行動停止",
+                );
+                self.npc_actors.insert(actor, runtime);
+                continue;
+            }
+            let role = runtime.assignment.role();
+            let candidates = if role == NpcRole::Enemy {
+                &allies
+            } else {
+                &enemies
+            };
+            let old_target = runtime.action.target();
+            let target_lost = old_target.is_some_and(|target| {
+                candidates.contains(&target)
+                    && self
+                        .world
+                        .entity(target)
+                        .is_none_or(|entity| !entity.is_alive())
+            });
+            let current_enemy_target = if role == NpcRole::Enemy {
+                if self.threat_target(actor).is_none() {
+                    let actor_position = entity.position();
+                    let next_target = allies
+                        .iter()
+                        .filter_map(|target| {
+                            let candidate = self.world.entity(*target)?;
+                            candidate.is_alive().then_some((
+                                actor_position.distance_to(candidate.position()),
+                                *target,
+                            ))
+                        })
+                        .min_by(|(left_distance, left_id), (right_distance, right_id)| {
+                            left_distance
+                                .total_cmp(right_distance)
+                                .then_with(|| left_id.cmp(right_id))
+                        })
+                        .map(|(_, target)| target);
+                    if let Some(target) = next_target {
+                        self.threats
+                            .establish_engagement(&self.world, actor, target);
+                        self.refresh_threat_targets();
+                    }
+                }
+                self.threat_target(actor)
+            } else {
+                None
+            };
+            let enemy_target_changed = role == NpcRole::Enemy && current_enemy_target != old_target;
+            let tank_target = if role == NpcRole::Tank {
+                runtime.focus_target
+            } else {
+                self.npc_actors
+                    .values()
+                    .filter(|candidate| candidate.assignment.role() == NpcRole::Tank)
+                    .filter_map(|candidate| candidate.focus_target)
+                    .find(|target| {
+                        enemies.contains(target)
+                            && self
+                                .world
+                                .entity(*target)
+                                .is_some_and(|target| target.is_alive())
+                    })
+            };
+            let urgent = target_lost || enemy_target_changed;
+            if self.tick < runtime.next_decision_tick && !urgent {
+                continue;
+            }
+            let Ok(perception) = self.perception_view(actor) else {
+                runtime.action =
+                    empty_action(runtime.assignment, NpcAiState::Wait, "自己の感知情報を待機");
+                runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
+                self.npc_actors.insert(actor, runtime);
+                continue;
+            };
+            let Some(combat_status) = self.combat_status(actor) else {
+                runtime.action =
+                    empty_action(runtime.assignment, NpcAiState::Wait, "自己の戦闘状態を待機");
+                self.npc_actors.insert(actor, runtime);
+                continue;
+            };
+            let profile = content
+                .npc_role(role)
+                .expect("NPC assignment role is validated at session start");
+            let positions = self
+                .world
+                .entities()
+                .into_iter()
+                .map(|entity| (entity.id(), entity.position()))
+                .collect::<BTreeMap<_, _>>();
+            let taunt_required = role == NpcRole::Tank
+                && runtime
+                    .focus_target
+                    .is_some_and(|enemy| self.threat_target(enemy) != Some(actor));
+            let defense_status_active = profile.defense_status().is_some_and(|status_id| {
+                perception
+                    .self_statuses()
+                    .iter()
+                    .any(|status| status.id() == status_id)
+            });
+            let decision = decide_npc_action(
+                NpcDecisionInput {
+                    actor,
+                    role,
+                    active_session: true,
+                    perception: &perception,
+                    combat_status: &combat_status,
+                    content,
+                    positions: &positions,
+                    target_candidates: candidates,
+                    follow_target: runtime.assignment.follow_target(),
+                    tank_target,
+                    enemy_threat_target: current_enemy_target,
+                    opening_taunt_pending: runtime.opening_taunt_pending,
+                    taunt_required,
+                    defense_status_active,
+                    line_of_sight,
+                },
+                profile,
+            );
+            if role == NpcRole::Tank {
+                runtime.focus_target = decision.target().filter(|target| enemies.contains(target));
+            }
+            if let (Some(taunt_skill), Some(CombatRequest::UseSkill { skill_id, .. })) =
+                (profile.taunt_skill(), decision.request())
+                && taunt_skill == skill_id
+            {
+                runtime.opening_taunt_pending = false;
+            }
+            if let Some(request) = decision.request() {
+                requests.push(request.clone());
+            }
+            runtime.action = decision;
+            runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
+            self.npc_actors.insert(actor, runtime);
+        }
+        requests
+    }
+
+    fn refresh_npc_actor_states(&mut self) {
+        let Some((allies, enemies)) = self.combat_session.rosters() else {
+            self.restore_npc_following();
+            return;
+        };
+        let allies = allies.to_vec();
+        let enemies = enemies.to_vec();
+        let selected_targets = self
+            .npc_actors
+            .keys()
+            .copied()
+            .map(|actor| (actor, self.threat_target(actor)))
+            .collect::<BTreeMap<_, _>>();
+        for runtime in self.npc_actors.values_mut() {
+            let actor = runtime.assignment.actor();
+            if self
+                .world
+                .entity(actor)
+                .is_none_or(|entity| !entity.is_alive())
+            {
+                runtime.action = empty_action(
+                    runtime.assignment,
+                    NpcAiState::KnockedOut,
+                    "戦闘不能のため行動停止",
+                );
+                continue;
+            }
+            if runtime.assignment.role() == NpcRole::Enemy {
+                let target = selected_targets
+                    .get(&actor)
+                    .copied()
+                    .flatten()
+                    .filter(|target| {
+                        allies.contains(target)
+                            && self
+                                .world
+                                .entity(*target)
+                                .is_some_and(|entity| entity.is_alive())
+                    });
+                if target != runtime.action.target() {
+                    runtime.action = if let Some(target) = target {
+                        action(
+                            runtime.assignment,
+                            NpcAiState::Approach,
+                            Some(target),
+                            None,
+                            NpcMovementKind::Approach,
+                            Some(target),
+                            runtime.preferred_range_m,
+                            "coreの新しい脅威対象へ移動",
+                        )
+                    } else {
+                        empty_action(
+                            runtime.assignment,
+                            NpcAiState::Idle,
+                            "脅威対象がいないため停止",
+                        )
+                    };
+                    runtime.next_decision_tick = self.tick;
+                }
+            } else if let Some(target) = runtime.focus_target
+                && (!enemies.contains(&target)
+                    || self
+                        .world
+                        .entity(target)
+                        .is_none_or(|entity| !entity.is_alive()))
+            {
+                runtime.focus_target = None;
+                runtime.action = empty_action(
+                    runtime.assignment,
+                    NpcAiState::Wait,
+                    "対象のKO/消失を確認し停止",
+                );
+                runtime.next_decision_tick = self.tick.saturating_add(1);
+            }
+        }
+    }
+
+    fn cancel_session_casts(&mut self, combat_events: &mut Vec<CombatEvent>) {
+        let actors = if let Some((allies, enemies)) = self.combat_session.rosters() {
+            allies.iter().chain(enemies).copied().collect::<Vec<_>>()
+        } else {
+            self.combat_session
+                .report()
+                .map(|report| {
+                    report
+                        .actor_reports()
+                        .map(|actor| actor.actor())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        for actor in actors {
+            if let Some(cast) = self
+                .combatants
+                .get_mut(&actor)
+                .and_then(|state| state.cast.take())
+            {
+                combat_events.push(CombatEvent::CastCancelled {
+                    actor,
+                    target: cast.target,
+                    skill_id: cast.skill_id,
+                    reason: CastCancelReason::SessionEnded,
+                });
+            }
+        }
+    }
+
+    fn cleanup_finished_session(&mut self, combat_events: &mut Vec<CombatEvent>) {
+        let actors = self
+            .combat_session
+            .report()
+            .map(|report| {
+                report
+                    .actor_reports()
+                    .map(|actor| actor.actor())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.cancel_session_casts(combat_events);
+        for actor in actors {
+            self.threats.clear_actor(actor);
+        }
+        self.refresh_threat_targets();
+        self.restore_npc_following();
+    }
+
+    fn restore_npc_following(&mut self) {
+        for runtime in self.npc_actors.values_mut() {
+            runtime.focus_target = None;
+            runtime.opening_taunt_pending = false;
+            let actor_alive = self
+                .world
+                .entity(runtime.assignment.actor())
+                .is_some_and(|entity| entity.is_alive());
+            runtime.action = if !actor_alive {
+                empty_action(
+                    runtime.assignment,
+                    NpcAiState::KnockedOut,
+                    "戦闘不能のため行動停止",
+                )
+            } else {
+                let target_alive = runtime
+                    .assignment
+                    .follow_target()
+                    .and_then(|target| self.world.entity(target))
+                    .is_some_and(|target| target.is_alive());
+                idle_or_follow_action(runtime.assignment, target_alive)
+            };
+            runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
         }
     }
 
@@ -1270,6 +1795,15 @@ fn rejected(
         target,
         skill_id,
         reason,
+    }
+}
+
+const fn npc_role_order(role: NpcRole) -> u8 {
+    match role {
+        NpcRole::Tank => 0,
+        NpcRole::Melee => 1,
+        NpcRole::Mage => 2,
+        NpcRole::Enemy => 3,
     }
 }
 

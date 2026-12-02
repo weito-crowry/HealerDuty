@@ -7,7 +7,7 @@
 - 追加worktreeを作成せず、サブエージェントへ委任しない。
 - ChatGPTで設計レビューを先に行い、合意した段階の範囲でCodexが実装・試験する。ロードマップの段階を飛ばして本番相当の全機能を一度に作らない。
 - 既に設計・合意された内容に、計画にない安全ゲートや承認段階を追加しない。実装上の矛盾や未決定点は該当段階の文書で明示する。
-- Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/Dは実装・自動受入済みで、各closeoutをロードマップに記録した。後続作業は`docs/roadmap/phase3-combat.md`の3E以降を基に設計・合意し、対象段階の契約と受入条件に沿って進める。
+- Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/Bは実装・自動受入済みで、各closeoutをロードマップに記録する。後続作業は`docs/roadmap/phase4-npc-ai.md`の4C以降を基に設計・合意し、対象段階の契約と受入条件に沿って進める。
 
 ## 言語と設計の扱い
 
@@ -24,6 +24,13 @@
 - `rust-toolchain.toml` のRust版とgodot-rustのcrate/API版を維持し、`Cargo.lock` を追跡・commitする。
 - 最小の既存Cargo workspaceを基点にする。`bevy_ecs` は必須依存とせず、必要性が明らかになった段階で採否を判断する。
 - 固定tick、乱数seed、更新順による再現性を設計目標とする。Godot物理と簡易空間アダプターの完全一致は前提にしない。
+
+## Phase 4A/B実装範囲
+
+- NPC判断は`crates/game-core/src/ai.rs`の純Rust moduleで行い、`PerceptionView`、自己`CombatStatus`、公開位置/生存、同一session roster、敵自身の`threat_target`を入力とする。内部HP/MP/threat診断値をAIやGodot HUDへ出さない。
+- AIは決定的な行動と理由、`CombatRequest`、移動意図を返す。HP/MP/状態変更とskill可否の最終判定は既存core戦闘経路に委ねる。role skill設定は`crates/game-core/content/demo.json`で共通skill IDを参照する。
+- 4A/Bは既存forest 4PTと訓練敵1体を対象とする。4Cの高度な位置取り/AoE回避、4Dの指示/狩り、4Eの個性/熟練度、4Fの総合プレイテストを先行実装しない。Phase4契約と受入結果は`docs/roadmap/phase4-npc-ai.md`を参照する。
+- Godot操作: F5で開始、F6で撤退、練習リセットで位置/HP/MP/AI/path/reportを初期化する。GUI起動と全操作はREADMEの「Godot GUI起動と操作」に記録する。
 
 ## 生成物
 

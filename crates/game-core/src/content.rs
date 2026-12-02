@@ -14,6 +14,51 @@ pub struct ContentPack {
     effects: BTreeMap<String, EffectDefinition>,
     statuses: BTreeMap<String, StatusDefinition>,
     diagnostics: BTreeMap<String, String>,
+    npc_roles: BTreeMap<NpcRole, NpcRoleDefinition>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NpcRole {
+    Tank,
+    Melee,
+    Mage,
+    Enemy,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NpcRoleDefinition {
+    role: NpcRole,
+    attack_skill: String,
+    taunt_skill: Option<String>,
+    defense_skill: Option<String>,
+    defense_status: Option<String>,
+    mana_restore_skill: Option<String>,
+    preferred_range_m: u16,
+}
+
+impl NpcRoleDefinition {
+    pub const fn role(&self) -> NpcRole {
+        self.role
+    }
+    pub fn attack_skill(&self) -> &str {
+        &self.attack_skill
+    }
+    pub fn taunt_skill(&self) -> Option<&str> {
+        self.taunt_skill.as_deref()
+    }
+    pub fn defense_skill(&self) -> Option<&str> {
+        self.defense_skill.as_deref()
+    }
+    pub fn defense_status(&self) -> Option<&str> {
+        self.defense_status.as_deref()
+    }
+    pub fn mana_restore_skill(&self) -> Option<&str> {
+        self.mana_restore_skill.as_deref()
+    }
+    pub const fn preferred_range_m(&self) -> u16 {
+        self.preferred_range_m
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
@@ -213,6 +258,24 @@ struct RawContentPack {
     statuses: Vec<RawStatus>,
     #[serde(default)]
     diagnostic_effects: Vec<RawDiagnosticEffect>,
+    #[serde(default)]
+    npc_roles: Vec<RawNpcRole>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNpcRole {
+    role: NpcRole,
+    attack_skill: String,
+    #[serde(default)]
+    taunt_skill: Option<String>,
+    #[serde(default)]
+    defense_skill: Option<String>,
+    #[serde(default)]
+    defense_status: Option<String>,
+    #[serde(default)]
+    mana_restore_skill: Option<String>,
+    preferred_range_m: NonZeroU16,
 }
 
 #[derive(Deserialize)]
@@ -445,11 +508,139 @@ impl ContentPack {
             }
         }
 
+        let mut npc_roles = BTreeMap::new();
+        for (index, raw_role) in raw.npc_roles.into_iter().enumerate() {
+            let path = format!("$.npc_roles[{index}]");
+            let skill_reference = |field: &str,
+                                   skill_id: &str,
+                                   expected_target: Option<TargetRule>,
+                                   expected_effect: fn(&EffectDefinition) -> bool|
+             -> Result<(), ContentError> {
+                let Some(skill) = skills.get(skill_id) else {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.{field}"),
+                        format!("unknown skill ID '{skill_id}'"),
+                    ));
+                };
+                if expected_target.is_some_and(|target| skill.target() != target) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.{field}"),
+                        format!("skill '{skill_id}' has an incompatible target rule"),
+                    ));
+                }
+                if !skill
+                    .effect_ids()
+                    .iter()
+                    .any(|effect_id| effects.get(effect_id).is_some_and(expected_effect))
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.{field}"),
+                        format!("skill '{skill_id}' does not provide the required effect"),
+                    ));
+                }
+                Ok(())
+            };
+            skill_reference(
+                "attack_skill",
+                &raw_role.attack_skill,
+                Some(TargetRule::Hostile),
+                |effect| matches!(effect, EffectDefinition::Damage { .. }),
+            )?;
+            let attack = skills
+                .get(&raw_role.attack_skill)
+                .expect("attack skill was validated");
+            let preferred_range_m = raw_role.preferred_range_m.get();
+            if preferred_range_m > 12 || preferred_range_m > attack.range_m() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.preferred_range_m"),
+                    format!(
+                        "preferred distance {preferred_range_m}m must be at most 12m and no greater than attack skill range {}m",
+                        attack.range_m()
+                    ),
+                ));
+            }
+            if let Some(skill_id) = &raw_role.taunt_skill {
+                skill_reference(
+                    "taunt_skill",
+                    skill_id,
+                    Some(TargetRule::Hostile),
+                    |effect| {
+                        matches!(
+                            effect,
+                            EffectDefinition::ModifyThreat {
+                                mode: ThreatMode::Taunt { .. }
+                            }
+                        )
+                    },
+                )?;
+            }
+            if let Some(skill_id) = &raw_role.defense_skill {
+                let Some(skill) = skills.get(skill_id) else {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.defense_skill"),
+                        format!("unknown skill ID '{skill_id}'"),
+                    ));
+                };
+                if !matches!(skill.target(), TargetRule::SelfOnly | TargetRule::Friendly)
+                    || !skill.effect_ids().iter().any(|effect_id| {
+                        effects.get(effect_id).is_some_and(|effect| {
+                            matches!(effect, EffectDefinition::ApplyStatus { .. })
+                        })
+                    })
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.defense_skill"),
+                        format!("skill '{skill_id}' is not a friendly defensive status skill"),
+                    ));
+                }
+            }
+            if let Some(status_id) = &raw_role.defense_status
+                && !statuses.contains_key(status_id)
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.defense_status"),
+                    format!("unknown status ID '{status_id}'"),
+                ));
+            }
+            if let Some(skill_id) = &raw_role.mana_restore_skill {
+                skill_reference(
+                    "mana_restore_skill",
+                    skill_id,
+                    Some(TargetRule::SelfOnly),
+                    |effect| matches!(effect, EffectDefinition::RestoreMana { .. }),
+                )?;
+            }
+            let definition = NpcRoleDefinition {
+                role: raw_role.role,
+                attack_skill: raw_role.attack_skill,
+                taunt_skill: raw_role.taunt_skill,
+                defense_skill: raw_role.defense_skill,
+                defense_status: raw_role.defense_status,
+                mana_restore_skill: raw_role.mana_restore_skill,
+                preferred_range_m,
+            };
+            if npc_roles.insert(definition.role, definition).is_some() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.role"),
+                    format!("duplicate NPC role '{:?}'", raw_role.role).to_lowercase(),
+                ));
+            }
+        }
+
         Ok(Self {
             skills,
             effects,
             statuses,
             diagnostics,
+            npc_roles,
         })
     }
 
@@ -467,6 +658,10 @@ impl ContentPack {
 
     pub fn status(&self, status_id: &str) -> Option<&StatusDefinition> {
         self.statuses.get(status_id)
+    }
+
+    pub fn npc_role(&self, role: NpcRole) -> Option<&NpcRoleDefinition> {
+        self.npc_roles.get(&role)
     }
 
     pub(crate) fn effects_for_skill(&self, skill_id: &str) -> Option<Vec<EffectDefinition>> {

@@ -17,11 +17,11 @@ offset_bottom = 690.0
 theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="HUD/Panel/Rows"]
-text = "HealerDuty（仮称） — Phase 3 KO・蘇生・戦闘"
+text = "HealerDuty（仮称） — Phase 4 NPC自律戦闘"
 theme_override_font_sizes/font_size = 20
 
 [node name="Instructions" type="Label" parent="HUD/Panel/Rows"]
-text = "WASD: 移動　wheel: ズーム　F: 感知　F1-F4/E: 対象　1-0: skill　U: 蘇生　M/T/R: MP/挑発/敵視下げ　Esc: cast中断"
+text = "WASD: 移動　wheel: ズーム　F: 感知　F1-F4/E: 対象　1-0: skill　U: 蘇生　M/T/R: MP/挑発/敵視下げ　Esc: cast中断　F5:開始 F6:撤退"
 
 [node name="PlayerMP" type="Label" parent="HUD/Panel/Rows"]
 text = "自分 MP: 100 / 100"
@@ -43,6 +43,10 @@ text = "GCD: 0　recovery: 0"
 
 [node name="Tick" type="Label" parent="HUD/Panel/Rows"]
 text = "Combat tick (20Hz): 0"
+
+[node name="NpcAI" type="Label" parent="HUD/Panel/Rows"]
+text = "NPC: 戦闘開始待ち"
+autowrap_mode = 3
 
 [node name="Buttons" type="HBoxContainer" parent="HUD/Panel/Rows"]
 theme_override_constants/separation = 6

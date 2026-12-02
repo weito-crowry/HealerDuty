@@ -21,7 +21,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -103,7 +103,10 @@ func _init() -> void:
 		_fail("training enemy should be a live hostile entity")
 		return
 
-	if not core.call("queue_practice_damage") or core.call("advance_combat_tick", los) != 1:
+	var practice_damage_queued := true
+	for _hit in range(4):
+		practice_damage_queued = practice_damage_queued and core.call("queue_practice_damage")
+	if not practice_damage_queued or core.call("advance_combat_tick", los) != 1:
 		_fail("explicit practice damage should be applied on the combat tick")
 		return
 	tank_view = _entity(core.call("perception_view"), "tank")
@@ -112,7 +115,7 @@ func _init() -> void:
 		_fail("training damage should use the common threat path and respect observer HP projection")
 		return
 	var hidden_damage_events: Array = core.call("observed_events")
-	if hidden_damage_events.size() != 1 or hidden_damage_events[0].has("effective"):
+	if hidden_damage_events.size() != 4 or hidden_damage_events.any(func(event): return event.has("effective")):
 		_fail("untrained projected damage event exposed its amount")
 		return
 
@@ -190,7 +193,7 @@ func _init() -> void:
 		return
 	var precise_view: Dictionary = core.call("perception_view")
 	tank_view = _entity(precise_view, "tank")
-	if tank_view.get("health_mode") != "exact" or tank_view.get("current_hp") != 80 or tank_view.get("maximum_hp") != 100:
+	if tank_view.get("health_mode") != "exact" or tank_view.get("current_hp") != 145 or tank_view.get("maximum_hp") != 180:
 		_fail("Precise should restore exact HP observation")
 		return
 
@@ -216,7 +219,7 @@ func _init() -> void:
 	var status_view: Dictionary = core.call("perception_view")
 	tank_view = _entity(status_view, "tank")
 	var shield_events: Array = core.call("observed_events")
-	if shield_events.size() != 4 or tank_view.get("current_hp") != 100:
+	if shield_events.size() != 4 or tank_view.get("current_hp") != 180:
 		_fail("the training damage should be absorbed by the barrier before reaching HP")
 		return
 	for event in shield_events:
@@ -322,7 +325,7 @@ func _init() -> void:
 	if not core.call("combat_report").is_empty():
 		_fail("active combat must not expose a detailed report")
 		return
-	for _hit in range(7):
+	for _hit in range(12):
 		if not core.call("queue_practice_damage"):
 			_fail("training damage should queue for the KO acceptance check")
 			return
@@ -337,8 +340,14 @@ func _init() -> void:
 		_fail("KO should remain targetable while the session exposes only its active summary (alive=%s summary=%s report=%s)" % [str(not tank_ko), str(active_after_ko), str(report_after_ko)])
 		return
 	var ko_events: Array = core.call("combat_events")
-	if ko_events.size() != 1 or ko_events[0].get("kind") != "knocked_out" or ko_events[0].get("actor") != target_id:
-		_fail("a single KO transition should be visible in the combat event stream")
+	var ko_transition_count := 0
+	var tank_ko_transition_found := false
+	for event in ko_events:
+		if event is Dictionary and event.get("kind") == "knocked_out":
+			ko_transition_count += 1
+			tank_ko_transition_found = int(event.get("actor", -1)) == target_id
+	if ko_transition_count != 1 or not tank_ko_transition_found:
+		_fail("a single KO transition should be visible in the combat event stream (events=%s)" % str(ko_events))
 		return
 	if not core.call("queue_skill", source_id, target_id, "resurrection") or core.call("advance_combat_tick", los) != 157:
 		_fail("Resurrection should start through the normal cast request path")

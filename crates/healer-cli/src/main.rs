@@ -2,9 +2,9 @@ use std::{fmt::Write as _, process};
 
 use healer_duty_core::{
     CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
-    HealthCondition, HealthObservation, LineOfSightResults, Mana, PerceivedEvent,
-    PerceivedEventKind, PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult,
-    TrainingCommand, WorldPosition,
+    HealthCondition, HealthObservation, LineOfSightResults, Mana, NpcAssignment, NpcMovementKind,
+    NpcRole, PerceivedEvent, PerceivedEventKind, PerceptionView, SenseLevel, Simulation,
+    SimulationEvent, TickResult, TrainingCommand, WorldPosition,
 };
 
 fn main() {
@@ -14,9 +14,12 @@ fn main() {
         [flag] if flag == "--internal" => "internal",
         [flag] if flag == "--combat" => "combat",
         [flag] if flag == "--combat-report" => "combat_report",
+        [flag] if flag == "--autonomous-combat" => "autonomous_combat",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
-            eprintln!("使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report]");
+            eprintln!(
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat]"
+            );
             process::exit(2);
         }
     };
@@ -26,6 +29,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 3 combat report scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "autonomous_combat" {
+        match run_autonomous_combat_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 4 autonomous combat scenario error: {error}");
                 process::exit(1);
             }
         }
@@ -450,6 +463,397 @@ fn run_combat_report_scenario() -> Result<String, String> {
         );
     }
     Ok(output)
+}
+
+#[derive(Clone, Copy)]
+struct AutonomousBattleResult {
+    outcome: CombatOutcome,
+    elapsed_ticks: u64,
+    healer_effective: u64,
+    tank_knockouts: u64,
+    enemy_hp: u32,
+}
+
+fn run_autonomous_combat_scenario() -> Result<String, String> {
+    let unsupported = run_autonomous_battle(false)?;
+    let supported = run_autonomous_battle(true)?;
+    if unsupported.outcome != CombatOutcome::Defeat {
+        return Err(format!(
+            "unsupported party expected Defeat, got {:?}",
+            unsupported.outcome
+        ));
+    }
+    if supported.outcome != CombatOutcome::Victory {
+        return Err(format!(
+            "supported party expected Victory, got {:?}",
+            supported.outcome
+        ));
+    }
+    let (healer_target_seen, tank_reclaimed, handoff_ticks) = run_threat_handoff()?;
+    if !healer_target_seen || !tank_reclaimed {
+        return Err(format!(
+            "threat handoff missing: healer_target={healer_target_seen}, tank_reclaimed={tank_reclaimed}"
+        ));
+    }
+
+    let mut output = String::from(
+        "HealerDuty Phase 4A/B autonomous combat (core 20Hz ticks; CLI movement adapter)\n",
+    );
+    let _ = writeln!(
+        output,
+        "battle support=none outcome={:?} ticks={} seconds={:.1} tank_ko={} enemy_hp={}",
+        unsupported.outcome,
+        unsupported.elapsed_ticks,
+        unsupported.elapsed_ticks as f64 / 20.0,
+        unsupported.tank_knockouts,
+        unsupported.enemy_hp
+    );
+    let _ = writeln!(
+        output,
+        "battle support=healer outcome={:?} ticks={} seconds={:.1} tank_ko={} healer_effective={} enemy_hp={}",
+        supported.outcome,
+        supported.elapsed_ticks,
+        supported.elapsed_ticks as f64 / 20.0,
+        supported.tank_knockouts,
+        supported.healer_effective,
+        supported.enemy_hp
+    );
+    let _ = writeln!(
+        output,
+        "threat_handoff healer_target_seen={healer_target_seen} tank_reclaimed={tank_reclaimed} ticks={handoff_ticks} final=retreat"
+    );
+    output.push_str(
+        "movement=0.22m/tick; LOS=clear fixture; Godot physics equivalence=not claimed\n",
+    );
+    Ok(output)
+}
+
+fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-4.0, 0.0, 2.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-4.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let melee = simulation
+        .spawn_entity_with_state(
+            Health::new(110, 110),
+            Mana::new(0, 0),
+            Faction::Ally,
+            WorldPosition::try_new(-5.0, 0.0, 1.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mage = simulation
+        .spawn_entity_with_state(
+            Health::new(120, 120),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-3.0, 0.0, 2.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(750, 750),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::try_new(-4.0, 0.0, 10.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    simulation
+        .set_sense_level(player, SenseLevel::Precise)
+        .map_err(|error| error.to_string())?;
+    let allies = [player, tank, melee, mage];
+    let enemies = [enemy];
+    let assignments = [
+        NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+        NpcAssignment::new(melee, NpcRole::Melee, Some(player)),
+        NpcAssignment::new(mage, NpcRole::Mage, Some(player)),
+        NpcAssignment::new(enemy, NpcRole::Enemy, None),
+    ];
+    simulation
+        .start_autonomous_combat_session(&content, &allies, &enemies, &assignments)
+        .map_err(|error| error.to_string())?;
+
+    for _ in 0..1200 {
+        resolve_cli_movement(&mut simulation)?;
+        let line_of_sight = cli_line_of_sight(&simulation);
+        let requests = if support {
+            player_support_request(&simulation, &content, player, tank)
+                .into_iter()
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        simulation
+            .advance_autonomous_combat_tick(&content, &requests, &line_of_sight)
+            .map_err(|error| error.to_string())?;
+        if simulation.combat_session_summary().is_none() {
+            break;
+        }
+    }
+    let report = simulation.combat_report().ok_or_else(|| {
+        let state = [player, tank, melee, mage, enemy]
+            .iter()
+            .filter_map(|actor| {
+                simulation.world().entity(*actor).map(|entity| {
+                    format!(
+                        "{}={}/{}@({:.1},{:.1})",
+                        actor.as_u64(),
+                        entity.current_hp(),
+                        entity.maximum_hp(),
+                        entity.position().x(),
+                        entity.position().z()
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let actions = simulation
+            .npc_actions()
+            .iter()
+            .map(|action| {
+                format!(
+                    "{:?}:{}->{:?}/{}",
+                    action.role(),
+                    action.state().as_str(),
+                    action.target().map(EntityId::as_u64),
+                    action.reason()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "support={support} battle exceeded 1200 ticks at tick {}: {state}; {actions}",
+            simulation.tick()
+        )
+    })?;
+    let tank_report = report.actor_report(tank).ok_or("tank report is missing")?;
+    let healer_effective = report
+        .actor_report(player)
+        .ok_or("healer report is missing")?
+        .healing_effective();
+    let enemy_hp = simulation
+        .world()
+        .entity(enemy)
+        .ok_or("enemy disappeared")?
+        .current_hp();
+    Ok(AutonomousBattleResult {
+        outcome: report.outcome(),
+        elapsed_ticks: report.duration_ticks(),
+        healer_effective,
+        tank_knockouts: tank_report.knockouts(),
+        enemy_hp,
+    })
+}
+
+fn run_threat_handoff() -> Result<(bool, bool, u64), String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(1000, 1000),
+            Faction::Ally,
+            WorldPosition::try_new(-1.5, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(1000, 1000),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    let melee = simulation
+        .spawn_entity_with_state(
+            Health::new(110, 110),
+            Mana::new(0, 0),
+            Faction::Ally,
+            WorldPosition::try_new(-2.0, 0.0, 1.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mage = simulation
+        .spawn_entity_with_state(
+            Health::new(120, 120),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-2.0, 0.0, -1.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(10_000, 10_000),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::try_new(1.5, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    simulation
+        .set_sense_level(player, SenseLevel::Precise)
+        .map_err(|error| error.to_string())?;
+    let allies = [player, tank, melee, mage];
+    let enemies = [enemy];
+    let assignments = [
+        NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+        NpcAssignment::new(enemy, NpcRole::Enemy, None),
+    ];
+    simulation
+        .start_autonomous_combat_session(&content, &allies, &enemies, &assignments)
+        .map_err(|error| error.to_string())?;
+
+    let mut healer_target_seen = false;
+    let mut tank_reclaimed = false;
+    let mut handoff_ticks = 0;
+    for _ in 0..1000 {
+        resolve_cli_movement(&mut simulation)?;
+        let line_of_sight = cli_line_of_sight(&simulation);
+        let request = player_support_request(&simulation, &content, player, tank);
+        simulation
+            .advance_autonomous_combat_tick(
+                &content,
+                &request.into_iter().collect::<Vec<_>>(),
+                &line_of_sight,
+            )
+            .map_err(|error| error.to_string())?;
+        let selected = simulation.threat_target(enemy);
+        if selected == Some(player) {
+            healer_target_seen = true;
+        } else if healer_target_seen && selected == Some(tank) {
+            tank_reclaimed = true;
+            handoff_ticks = simulation.tick();
+            break;
+        }
+    }
+    if !healer_target_seen || !tank_reclaimed {
+        return Ok((healer_target_seen, tank_reclaimed, handoff_ticks));
+    }
+    if !simulation.request_combat_retreat() {
+        return Err("threat handoff session could not retreat".to_owned());
+    }
+    let los = cli_line_of_sight(&simulation);
+    simulation
+        .advance_autonomous_combat_tick(&content, &[], &los)
+        .map_err(|error| error.to_string())?;
+    if simulation.combat_report().map(|report| report.outcome()) != Some(CombatOutcome::Retreat) {
+        return Err("threat handoff did not close with a retreat report".to_owned());
+    }
+    Ok((healer_target_seen, tank_reclaimed, handoff_ticks))
+}
+
+fn player_support_request(
+    simulation: &Simulation,
+    content: &ContentPack,
+    player: EntityId,
+    tank: EntityId,
+) -> Option<CombatRequest> {
+    let status = simulation.combat_status(player)?;
+    if status.cast().is_some()
+        || status.global_cooldown_remaining_ticks() > 0
+        || status.recovery_remaining_ticks() > 0
+    {
+        return None;
+    }
+    let tank_hp = match simulation
+        .perception_view(player)
+        .ok()?
+        .entity(tank)?
+        .health()
+    {
+        HealthObservation::Exact {
+            current_hp,
+            maximum_hp,
+        } if maximum_hp > 0 => current_hp.saturating_mul(100) / maximum_hp,
+        _ => return None,
+    };
+    if tank_hp < 40 && cli_skill_ready(&status, content, "quick_heal") {
+        return Some(CombatRequest::use_skill(player, tank, "quick_heal"));
+    }
+    if tank_hp < 96 && cli_skill_ready(&status, content, "basic_heal") {
+        return Some(CombatRequest::use_skill(player, tank, "basic_heal"));
+    }
+    if status.current_mp() < 8 && cli_skill_ready(&status, content, "meditation") {
+        return Some(CombatRequest::use_skill(player, player, "meditation"));
+    }
+    None
+}
+
+fn cli_skill_ready(
+    status: &healer_duty_core::CombatStatus,
+    content: &ContentPack,
+    skill_id: &str,
+) -> bool {
+    content.skill(skill_id).is_some_and(|skill| {
+        status.current_mp() >= skill.mana_cost() && status.cooldown_remaining_ticks(skill_id) == 0
+    })
+}
+
+fn resolve_cli_movement(simulation: &mut Simulation) -> Result<(), String> {
+    let mut updates = Vec::new();
+    for intent in simulation.npc_movement_intents() {
+        let Some(target) = intent.target() else {
+            continue;
+        };
+        if intent.kind() == NpcMovementKind::Stop {
+            continue;
+        }
+        let Some(actor_entity) = simulation.world().entity(intent.actor()) else {
+            continue;
+        };
+        let Some(target_entity) = simulation.world().entity(target) else {
+            continue;
+        };
+        let actor_position = actor_entity.position();
+        let target_position = target_entity.position();
+        let dx = target_position.x() - actor_position.x();
+        let dz = target_position.z() - actor_position.z();
+        let distance = f64::from(dx).hypot(f64::from(dz));
+        let preferred = if intent.kind() == NpcMovementKind::Follow {
+            2.5
+        } else {
+            f64::from(intent.preferred_range_m())
+        };
+        if distance <= preferred || distance <= f64::EPSILON {
+            continue;
+        }
+        let step = (distance - preferred + 0.02).min(0.22);
+        let ratio = (step / distance) as f32;
+        let position = WorldPosition::try_new(
+            actor_position.x() + dx * ratio,
+            actor_position.y(),
+            actor_position.z() + dz * ratio,
+        )
+        .map_err(|error| error.to_string())?;
+        updates.push((intent.actor(), position));
+    }
+    simulation
+        .commit_space_positions(&updates)
+        .map_err(|error| error.to_string())
+}
+
+fn cli_line_of_sight(simulation: &Simulation) -> LineOfSightResults {
+    let entities = simulation.world().entities();
+    let mut results = LineOfSightResults::new();
+    for source in &entities {
+        for target in &entities {
+            if source.id() != target.id() {
+                results.clear(source.id(), target.id());
+            }
+        }
+    }
+    results
 }
 
 fn format_combat_tick(output: &mut String, result: &TickResult) {

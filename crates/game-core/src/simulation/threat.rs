@@ -27,6 +27,39 @@ impl ThreatStore {
             .unwrap_or_default()
     }
 
+    /// Creates the ordinary minimum threat relationship used by explicit combat starts.
+    pub fn establish_engagement(
+        &mut self,
+        world: &WorldState,
+        source: EntityId,
+        target: EntityId,
+    ) -> bool {
+        let (Some(source_entity), Some(target_entity)) =
+            (world.entity(source), world.entity(target))
+        else {
+            return false;
+        };
+        if !source_entity.is_alive()
+            || !target_entity.is_alive()
+            || !source_entity
+                .faction()
+                .is_hostile_to(target_entity.faction())
+        {
+            return false;
+        }
+        self.tables
+            .entry(target)
+            .or_default()
+            .entry(source)
+            .or_insert(1);
+        self.tables
+            .entry(source)
+            .or_default()
+            .entry(target)
+            .or_insert(1);
+        true
+    }
+
     pub fn record_hostile_damage(
         &mut self,
         world: &WorldState,
