@@ -7,11 +7,12 @@ use serde::Deserialize;
 
 use crate::{DiagnosticCommand, EntityId};
 
-/// Validated skill and diagnostic definitions shared by the CLI and Godot.
+/// Validated skill, effect, status and diagnostic definitions shared by all adapters.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentPack {
     skills: BTreeMap<String, SkillDefinition>,
     effects: BTreeMap<String, EffectDefinition>,
+    statuses: BTreeMap<String, StatusDefinition>,
     diagnostics: BTreeMap<String, String>,
 }
 
@@ -25,7 +26,7 @@ pub enum TargetRule {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinition {
-    effect_id: String,
+    effect_ids: Vec<String>,
     target: TargetRule,
     range_m: u16,
     requires_line_of_sight: bool,
@@ -38,6 +39,9 @@ pub struct SkillDefinition {
 }
 
 impl SkillDefinition {
+    pub fn effect_ids(&self) -> &[String] {
+        &self.effect_ids
+    }
     pub const fn target(&self) -> TargetRule {
         self.target
     }
@@ -68,15 +72,98 @@ impl SkillDefinition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusClassification {
+    Beneficial,
+    Harmful,
+}
+
+impl StatusClassification {
+    pub const fn is_harmful(self) -> bool {
+        matches!(self, Self::Harmful)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusStacking {
+    Refresh,
+    Stack { maximum_stacks: u8 },
+}
+
+impl StatusStacking {
+    pub const fn maximum_stacks(self) -> u8 {
+        match self {
+            Self::Refresh => 1,
+            Self::Stack { maximum_stacks } => maximum_stacks,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusModifier {
+    HealOverTime { amount: u32 },
+    DamageOverTime { amount: u32 },
+    Shield { amount: u32 },
+    DamageBonus { basis_points: u32 },
+    DamageReduction { basis_points: u32 },
+    HealingReceivedReduction { basis_points: u32 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatusDefinition {
+    id: String,
+    classification: StatusClassification,
+    duration_ticks: u32,
+    period_ticks: Option<u32>,
+    dispellable: bool,
+    stacking: StatusStacking,
+    modifiers: Vec<StatusModifier>,
+}
+
+impl StatusDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub const fn classification(&self) -> StatusClassification {
+        self.classification
+    }
+    pub const fn duration_ticks(&self) -> u32 {
+        self.duration_ticks
+    }
+    pub const fn period_ticks(&self) -> Option<u32> {
+        self.period_ticks
+    }
+    pub const fn dispellable(&self) -> bool {
+        self.dispellable
+    }
+    pub const fn stacking(&self) -> StatusStacking {
+        self.stacking
+    }
+    pub fn modifiers(&self) -> &[StatusModifier] {
+        &self.modifiers
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillEffect {
     Damage { amount: u32 },
     Heal { amount: u32 },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum EffectDefinition {
+    Damage { amount: u32 },
+    Heal { amount: u32 },
+    ApplyStatus { status_id: String },
+    RemoveStatus { status_id: String },
+    Cleanse { maximum_count: u16 },
+    RestoreMana { amount: u32 },
+    ModifyThreat { mode: ThreatMode },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EffectDefinition {
-    Damage { amount: NonZeroU32 },
-    Heal { amount: NonZeroU32 },
+pub enum ThreatMode {
+    Taunt { margin: u64 },
+    Fade { basis_points: u16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,6 +208,8 @@ struct RawContentPack {
     effects: Vec<RawEffect>,
     skills: Vec<RawSkill>,
     #[serde(default)]
+    statuses: Vec<RawStatus>,
+    #[serde(default)]
     diagnostic_effects: Vec<RawDiagnosticEffect>,
 }
 
@@ -129,14 +218,30 @@ struct RawContentPack {
 struct RawEffect {
     id: String,
     kind: String,
-    amount: NonZeroU32,
+    #[serde(default)]
+    amount: Option<NonZeroU32>,
+    #[serde(default)]
+    status_id: Option<String>,
+    #[serde(default)]
+    maximum_count: Option<NonZeroU16>,
+    #[serde(default)]
+    resource: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    margin: Option<u64>,
+    #[serde(default)]
+    basis_points: Option<u32>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSkill {
     id: String,
-    effect_id: String,
+    #[serde(default)]
+    effect_id: Option<String>,
+    #[serde(default)]
+    effect_ids: Option<Vec<String>>,
     target: TargetRule,
     range_m: NonZeroU16,
     requires_line_of_sight: bool,
@@ -150,13 +255,38 @@ struct RawSkill {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawStatus {
+    id: String,
+    classification: String,
+    duration_ticks: NonZeroU32,
+    #[serde(default)]
+    period_ticks: Option<NonZeroU32>,
+    dispellable: bool,
+    stacking: String,
+    #[serde(default)]
+    maximum_stacks: Option<u8>,
+    modifiers: Vec<RawStatusModifier>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStatusModifier {
+    kind: String,
+    #[serde(default)]
+    amount: Option<NonZeroU32>,
+    #[serde(default)]
+    basis_points: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDiagnosticEffect {
     id: String,
     effect_id: String,
 }
 
 impl ContentPack {
-    /// Loads JSON and validates typed skill fields, identifiers and references.
+    /// Loads JSON and validates identifiers, references and bounded typed fields.
     pub fn load_json(file: impl Into<String>, source: &str) -> Result<Self, ContentError> {
         let file = file.into();
         let mut deserializer = serde_json::Deserializer::from_str(source);
@@ -166,22 +296,24 @@ impl ContentPack {
             .end()
             .map_err(|error| from_json_error(&file, "$", error))?;
 
+        let mut statuses = BTreeMap::new();
+        for (index, raw_status) in raw.statuses.into_iter().enumerate() {
+            let status = parse_status(&file, index, raw_status)?;
+            let id = status.id.clone();
+            if statuses.insert(id.clone(), status).is_some() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("$.statuses[{index}].id"),
+                    format!("duplicate status ID '{id}'"),
+                ));
+            }
+        }
+
         let mut effects = BTreeMap::new();
         for (index, raw_effect) in raw.effects.into_iter().enumerate() {
-            let RawEffect { id, kind, amount } = raw_effect;
-            let effect = match kind.as_str() {
-                "damage" => EffectDefinition::Damage { amount },
-                "heal" => EffectDefinition::Heal { amount },
-                _ => {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("$.effects[{index}].kind"),
-                        format!("unknown effect kind '{kind}'"),
-                    ));
-                }
-            };
-            validate_id(&file, &format!("$.effects[{index}].id"), &id)?;
-            if effects.insert(id.clone(), effect).is_some() {
+            let effect = parse_effect(&file, index, raw_effect, &statuses)?;
+            let id = effect.0;
+            if effects.insert(id.clone(), effect.1).is_some() {
                 return Err(ContentError::semantic(
                     &file,
                     format!("$.effects[{index}].id"),
@@ -192,17 +324,52 @@ impl ContentPack {
 
         let mut skills = BTreeMap::new();
         for (index, raw_skill) in raw.skills.into_iter().enumerate() {
-            validate_id(&file, &format!("$.skills[{index}].id"), &raw_skill.id)?;
-            if !effects.contains_key(&raw_skill.effect_id) {
-                return Err(ContentError::semantic(
-                    &file,
-                    format!("$.skills[{index}].effect_id"),
-                    format!("unknown effect ID '{}'", raw_skill.effect_id),
-                ));
+            let path = format!("$.skills[{index}]");
+            validate_id(&file, &format!("{path}.id"), &raw_skill.id)?;
+            let uses_legacy_effect_id = raw_skill.effect_ids.is_none();
+            let effect_ids = match (raw_skill.effect_id, raw_skill.effect_ids) {
+                (Some(_), Some(_)) => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.effect_id"),
+                        "use either effect_id or effect_ids, not both".to_owned(),
+                    ));
+                }
+                (Some(effect_id), None) => vec![effect_id],
+                (None, Some(effect_ids)) if !effect_ids.is_empty() => effect_ids,
+                (None, Some(_)) => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.effect_ids"),
+                        "effect_ids must not be empty".to_owned(),
+                    ));
+                }
+                (None, None) => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.effect_id"),
+                        "missing effect_id or effect_ids".to_owned(),
+                    ));
+                }
+            };
+            for (effect_index, effect_id) in effect_ids.iter().enumerate() {
+                if !effects.contains_key(effect_id) {
+                    let reference_path = if effect_ids.len() == 1 && uses_legacy_effect_id {
+                        format!("{path}.effect_id")
+                    } else {
+                        format!("{path}.effect_ids[{effect_index}]")
+                    };
+                    return Err(ContentError::semantic(
+                        &file,
+                        reference_path,
+                        format!("unknown effect ID '{effect_id}'"),
+                    ));
+                }
             }
+
             let id = raw_skill.id;
             let definition = SkillDefinition {
-                effect_id: raw_skill.effect_id,
+                effect_ids,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
                 requires_line_of_sight: raw_skill.requires_line_of_sight,
@@ -216,7 +383,7 @@ impl ContentPack {
             if skills.insert(id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(
                     &file,
-                    format!("$.skills[{index}].id"),
+                    format!("{path}.id"),
                     format!("duplicate skill ID '{id}'"),
                 ));
             }
@@ -229,11 +396,21 @@ impl ContentPack {
                 &format!("$.diagnostic_effects[{index}].id"),
                 &diagnostic.id,
             )?;
-            if !effects.contains_key(&diagnostic.effect_id) {
+            let Some(effect) = effects.get(&diagnostic.effect_id) else {
                 return Err(ContentError::semantic(
                     &file,
                     format!("$.diagnostic_effects[{index}].effect_id"),
                     format!("unknown effect ID '{}'", diagnostic.effect_id),
+                ));
+            };
+            if !matches!(
+                effect,
+                EffectDefinition::Damage { .. } | EffectDefinition::Heal { .. }
+            ) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("$.diagnostic_effects[{index}].effect_id"),
+                    "diagnostics support only raw damage and heal effects".to_owned(),
                 ));
             }
             if diagnostics
@@ -251,6 +428,7 @@ impl ContentPack {
         Ok(Self {
             skills,
             effects,
+            statuses,
             diagnostics,
         })
     }
@@ -267,20 +445,28 @@ impl ContentPack {
         self.skills.get(skill_id)
     }
 
-    pub(crate) fn effect_for_skill(&self, skill_id: &str) -> Option<SkillEffect> {
-        let skill = self.skills.get(skill_id)?;
-        self.effect(&skill.effect_id)
+    pub fn status(&self, status_id: &str) -> Option<&StatusDefinition> {
+        self.statuses.get(status_id)
     }
 
-    fn effect(&self, effect_id: &str) -> Option<SkillEffect> {
-        self.effects.get(effect_id).map(|effect| match effect {
-            EffectDefinition::Damage { amount } => SkillEffect::Damage {
-                amount: amount.get(),
-            },
-            EffectDefinition::Heal { amount } => SkillEffect::Heal {
-                amount: amount.get(),
-            },
-        })
+    pub(crate) fn effects_for_skill(&self, skill_id: &str) -> Option<Vec<EffectDefinition>> {
+        let skill = self.skills.get(skill_id)?;
+        Some(
+            skill
+                .effect_ids
+                .iter()
+                .map(|effect_id| {
+                    self.effects
+                        .get(effect_id)
+                        .expect("validated skill effect reference")
+                        .clone()
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn status_definition(&self, status_id: &str) -> Option<&StatusDefinition> {
+        self.statuses.get(status_id)
     }
 
     /// Converts a diagnostic-only definition into a raw diagnostic command.
@@ -297,12 +483,374 @@ impl ContentPack {
             ));
         };
         Ok(
-            match self.effect(effect_id).expect("validated effect reference") {
-                SkillEffect::Damage { amount } => DiagnosticCommand::Damage { target, amount },
-                SkillEffect::Heal { amount } => DiagnosticCommand::Heal { target, amount },
+            match self
+                .effects
+                .get(effect_id)
+                .expect("validated diagnostic effect reference")
+            {
+                EffectDefinition::Damage { amount } => DiagnosticCommand::Damage {
+                    target,
+                    amount: *amount,
+                },
+                EffectDefinition::Heal { amount } => DiagnosticCommand::Heal {
+                    target,
+                    amount: *amount,
+                },
+                _ => unreachable!("diagnostic effects are validated as raw damage or heal"),
             },
         )
     }
+}
+
+fn parse_effect(
+    file: &str,
+    index: usize,
+    raw: RawEffect,
+    statuses: &BTreeMap<String, StatusDefinition>,
+) -> Result<(String, EffectDefinition), ContentError> {
+    let base = format!("$.effects[{index}]");
+    validate_id(file, &format!("{base}.id"), &raw.id)?;
+    let (allow_amount, allow_status, allow_count, allow_resource, allow_mode) =
+        match raw.kind.as_str() {
+            "damage" | "heal" => (true, false, false, false, false),
+            "apply_status" | "remove_status" => (false, true, false, false, false),
+            "cleanse" => (false, false, true, false, false),
+            "restore_resource" => (true, false, false, true, false),
+            "modify_threat" => (false, false, false, false, true),
+            _ => {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.kind"),
+                    format!("unknown effect kind '{}'", raw.kind),
+                ));
+            }
+        };
+    for (field, present, allowed) in [
+        ("amount", raw.amount.is_some(), allow_amount),
+        ("status_id", raw.status_id.is_some(), allow_status),
+        ("maximum_count", raw.maximum_count.is_some(), allow_count),
+        ("resource", raw.resource.is_some(), allow_resource),
+        ("mode", raw.mode.is_some(), allow_mode),
+        ("margin", raw.margin.is_some(), allow_mode),
+        ("basis_points", raw.basis_points.is_some(), allow_mode),
+    ] {
+        if present && !allowed {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.{field}"),
+                format!(
+                    "field '{field}' is not valid for effect kind '{}'",
+                    raw.kind
+                ),
+            ));
+        }
+    }
+    let amount = || required_amount(file, &base, raw.amount);
+    let effect = match raw.kind.as_str() {
+        "damage" => EffectDefinition::Damage { amount: amount()? },
+        "heal" => EffectDefinition::Heal { amount: amount()? },
+        "apply_status" => {
+            let status_id = required_string(file, &base, "status_id", raw.status_id)?;
+            if !statuses.contains_key(&status_id) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.status_id"),
+                    format!("unknown status ID '{status_id}'"),
+                ));
+            }
+            EffectDefinition::ApplyStatus { status_id }
+        }
+        "remove_status" => {
+            let status_id = required_string(file, &base, "status_id", raw.status_id)?;
+            if !statuses.contains_key(&status_id) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.status_id"),
+                    format!("unknown status ID '{status_id}'"),
+                ));
+            }
+            EffectDefinition::RemoveStatus { status_id }
+        }
+        "cleanse" => EffectDefinition::Cleanse {
+            maximum_count: raw
+                .maximum_count
+                .ok_or_else(|| {
+                    ContentError::semantic(
+                        file,
+                        format!("{base}.maximum_count"),
+                        "missing required field".to_owned(),
+                    )
+                })?
+                .get(),
+        },
+        "restore_resource" => {
+            let resource = required_string(file, &base, "resource", raw.resource)?;
+            if resource != "mp" {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.resource"),
+                    format!("unsupported resource '{resource}'"),
+                ));
+            }
+            EffectDefinition::RestoreMana { amount: amount()? }
+        }
+        "modify_threat" => {
+            let mode = required_string(file, &base, "mode", raw.mode)?;
+            let threat_mode = match mode.as_str() {
+                "taunt" if raw.basis_points.is_none() => ThreatMode::Taunt {
+                    margin: raw.margin.ok_or_else(|| {
+                        ContentError::semantic(
+                            file,
+                            format!("{base}.margin"),
+                            "taunt requires a margin".to_owned(),
+                        )
+                    })?,
+                },
+                "fade" if raw.margin.is_none() => {
+                    let basis_points = raw.basis_points.ok_or_else(|| {
+                        ContentError::semantic(
+                            file,
+                            format!("{base}.basis_points"),
+                            "fade requires basis_points".to_owned(),
+                        )
+                    })?;
+                    if basis_points > 10_000 {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{base}.basis_points"),
+                            "fade basis_points must be between 0 and 10000".to_owned(),
+                        ));
+                    }
+                    ThreatMode::Fade {
+                        basis_points: basis_points as u16,
+                    }
+                }
+                "taunt" | "fade" => {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{base}.mode"),
+                        "threat mode has missing or conflicting fields".to_owned(),
+                    ));
+                }
+                _ => {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{base}.mode"),
+                        format!("unknown threat mode '{mode}'"),
+                    ));
+                }
+            };
+            EffectDefinition::ModifyThreat { mode: threat_mode }
+        }
+        _ => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.kind"),
+                format!("unknown effect kind '{}'", raw.kind),
+            ));
+        }
+    };
+    Ok((raw.id, effect))
+}
+
+fn parse_status(
+    file: &str,
+    index: usize,
+    raw: RawStatus,
+) -> Result<StatusDefinition, ContentError> {
+    let base = format!("$.statuses[{index}]");
+    validate_id(file, &format!("{base}.id"), &raw.id)?;
+    let classification = match raw.classification.as_str() {
+        "beneficial" => StatusClassification::Beneficial,
+        "harmful" => StatusClassification::Harmful,
+        _ => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.classification"),
+                format!("unknown status classification '{}'", raw.classification),
+            ));
+        }
+    };
+    let stacking = match raw.stacking.as_str() {
+        "refresh" if raw.maximum_stacks.is_none() => StatusStacking::Refresh,
+        "stack" => {
+            let Some(maximum_stacks @ 1..=10) = raw.maximum_stacks else {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.maximum_stacks"),
+                    "stack maximum_stacks must be between 1 and 10".to_owned(),
+                ));
+            };
+            StatusStacking::Stack { maximum_stacks }
+        }
+        "refresh" => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.maximum_stacks"),
+                "refresh does not accept maximum_stacks".to_owned(),
+            ));
+        }
+        _ => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.stacking"),
+                format!("unknown stacking rule '{}'", raw.stacking),
+            ));
+        }
+    };
+    if raw.modifiers.is_empty() {
+        return Err(ContentError::semantic(
+            file,
+            format!("{base}.modifiers"),
+            "status must have at least one modifier".to_owned(),
+        ));
+    }
+
+    let mut periodic = false;
+    let mut modifiers = Vec::with_capacity(raw.modifiers.len());
+    for (modifier_index, modifier) in raw.modifiers.into_iter().enumerate() {
+        let modifier_path = format!("{base}.modifiers[{modifier_index}]");
+        let (allow_amount, allow_basis_points) = match modifier.kind.as_str() {
+            "hot" | "dot" | "shield" => (true, false),
+            "damage_bonus" | "damage_reduction" | "healing_received_reduction" => (false, true),
+            _ => {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.kind"),
+                    format!("unknown status modifier kind '{}'", modifier.kind),
+                ));
+            }
+        };
+        if modifier.amount.is_some() && !allow_amount {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.amount"),
+                "amount is not valid for this status modifier".to_owned(),
+            ));
+        }
+        if modifier.basis_points.is_some() && !allow_basis_points {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.basis_points"),
+                "basis_points is not valid for this status modifier".to_owned(),
+            ));
+        }
+        let amount = || {
+            modifier
+                .amount
+                .ok_or_else(|| {
+                    ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.amount"),
+                        "missing required positive amount".to_owned(),
+                    )
+                })
+                .map(NonZeroU32::get)
+        };
+        let basis_points = |maximum: u32| -> Result<u32, ContentError> {
+            let value = modifier.basis_points.ok_or_else(|| {
+                ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.basis_points"),
+                    "missing required basis_points".to_owned(),
+                )
+            })?;
+            if value > maximum {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.basis_points"),
+                    format!("basis_points must not exceed {maximum}"),
+                ));
+            }
+            Ok(value)
+        };
+        modifiers.push(match modifier.kind.as_str() {
+            "hot" => {
+                periodic = true;
+                StatusModifier::HealOverTime { amount: amount()? }
+            }
+            "dot" => {
+                periodic = true;
+                StatusModifier::DamageOverTime { amount: amount()? }
+            }
+            "shield" => StatusModifier::Shield { amount: amount()? },
+            "damage_bonus" => StatusModifier::DamageBonus {
+                basis_points: basis_points(100_000)?,
+            },
+            "damage_reduction" => StatusModifier::DamageReduction {
+                basis_points: basis_points(100_000)?,
+            },
+            "healing_received_reduction" => StatusModifier::HealingReceivedReduction {
+                basis_points: basis_points(100_000)?,
+            },
+            _ => unreachable!("modifier kind validated above"),
+        });
+    }
+
+    let period_ticks = raw.period_ticks.map(NonZeroU32::get);
+    match (periodic, period_ticks) {
+        (true, None) => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.period_ticks"),
+                "HoT/DoT requires period_ticks".to_owned(),
+            ));
+        }
+        (false, Some(_)) => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.period_ticks"),
+                "period_ticks is only valid for HoT/DoT".to_owned(),
+            ));
+        }
+        (true, Some(period)) if period > raw.duration_ticks.get() => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.period_ticks"),
+                "period_ticks must not exceed duration_ticks".to_owned(),
+            ));
+        }
+        _ => {}
+    }
+
+    Ok(StatusDefinition {
+        id: raw.id,
+        classification,
+        duration_ticks: raw.duration_ticks.get(),
+        period_ticks,
+        dispellable: raw.dispellable,
+        stacking,
+        modifiers,
+    })
+}
+
+fn required_amount(
+    file: &str,
+    base: &str,
+    amount: Option<NonZeroU32>,
+) -> Result<u32, ContentError> {
+    amount.map(NonZeroU32::get).ok_or_else(|| {
+        ContentError::semantic(
+            file,
+            format!("{base}.amount"),
+            "missing required positive amount".to_owned(),
+        )
+    })
+}
+
+fn required_string(
+    file: &str,
+    base: &str,
+    field: &str,
+    value: Option<String>,
+) -> Result<String, ContentError> {
+    value.ok_or_else(|| {
+        ContentError::semantic(
+            file,
+            format!("{base}.{field}"),
+            "missing required field".to_owned(),
+        )
+    })
 }
 
 impl ContentError {

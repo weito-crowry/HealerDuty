@@ -124,3 +124,170 @@ fn unknown_diagnostic_id_does_not_fall_back_to_a_game_skill() {
             .is_err()
     );
 }
+
+#[test]
+fn legacy_and_ordered_multi_effect_skill_references_are_supported() {
+    let input = r#"
+    {
+      "effects": [
+        {"id":"heal", "kind":"heal", "amount":25},
+        {"id":"restore", "kind":"restore_resource", "resource":"mp", "amount":7}
+      ],
+      "skills": [
+        {"id":"legacy", "effect_id":"heal", "target":"friendly", "range_m":12, "requires_line_of_sight":true, "mana_cost":8, "cast_ticks":20, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true},
+        {"id":"combo", "effect_ids":["heal", "restore"], "target":"friendly", "range_m":12, "requires_line_of_sight":true, "mana_cost":8, "cast_ticks":20, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}
+      ]
+    }
+    "#;
+    let content = ContentPack::load_json("multi.json", input).unwrap();
+
+    assert_eq!(
+        content
+            .skill("legacy")
+            .unwrap()
+            .effect_ids()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["heal"]
+    );
+    assert_eq!(
+        content
+            .skill("combo")
+            .unwrap()
+            .effect_ids()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["heal", "restore"]
+    );
+}
+
+#[test]
+fn typed_status_effects_and_periodic_definition_load() {
+    let input = r#"
+    {
+      "effects": [
+        {"id":"apply", "kind":"apply_status", "status_id":"venom"},
+        {"id":"cleanse", "kind":"cleanse", "maximum_count":2},
+        {"id":"remove", "kind":"remove_status", "status_id":"venom"},
+        {"id":"taunt", "kind":"modify_threat", "mode":"taunt", "margin":50},
+        {"id":"fade", "kind":"modify_threat", "mode":"fade", "basis_points":5000}
+      ],
+      "statuses": [
+        {"id":"venom", "classification":"harmful", "duration_ticks":100, "period_ticks":20, "dispellable":true, "stacking":"stack", "maximum_stacks":3, "modifiers":[{"kind":"dot", "amount":4}, {"kind":"healing_received_reduction", "basis_points":2000}]}
+      ],
+      "skills": [
+        {"id":"combo", "effect_ids":["apply", "cleanse", "remove", "taunt", "fade"], "target":"friendly", "range_m":12, "requires_line_of_sight":true, "mana_cost":8, "cast_ticks":20, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}
+      ]
+    }
+    "#;
+    let content = ContentPack::load_json("typed.json", input).unwrap();
+
+    assert_eq!(content.skill("combo").unwrap().effect_ids().len(), 5);
+    assert_eq!(content.status("venom").unwrap().duration_ticks(), 100);
+    assert_eq!(content.status("venom").unwrap().period_ticks(), Some(20));
+}
+
+#[test]
+fn duplicate_status_ids_are_rejected_at_the_second_definition() {
+    let status = r#"{"id":"venom", "classification":"harmful", "duration_ticks":100, "period_ticks":20, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"dot", "amount":4}]}"#;
+    let input = format!(
+        r#"{{"effects":[{{"id":"apply","kind":"apply_status","status_id":"venom"}}],"statuses":[{status},{status}],"skills":[]}}"#
+    );
+    let error = ContentPack::load_json("duplicate-status.json", &input).unwrap_err();
+
+    assert!(error.to_string().contains("statuses[1].id"), "{error}");
+    assert!(error.to_string().contains("duplicate"), "{error}");
+}
+
+#[test]
+fn status_references_and_period_multiplier_and_stack_limits_are_validated() {
+    let valid = r#"
+    {
+      "effects": [{"id":"apply", "kind":"apply_status", "status_id":"venom"}],
+      "statuses": [{"id":"venom", "classification":"harmful", "duration_ticks":100, "period_ticks":20, "dispellable":true, "stacking":"stack", "maximum_stacks":3, "modifiers":[{"kind":"dot", "amount":4}, {"kind":"healing_received_reduction", "basis_points":2000}]}],
+      "skills": [{"id":"poison", "effect_id":"apply", "target":"hostile", "range_m":12, "requires_line_of_sight":true, "mana_cost":8, "cast_ticks":0, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":false}]
+    }
+    "#;
+
+    for (input, expected_path) in [
+        (
+            valid.replace("\"period_ticks\":20", "\"period_ticks\":101"),
+            "statuses[0].period_ticks",
+        ),
+        (
+            valid.replace("\"basis_points\":2000", "\"basis_points\":100001"),
+            "statuses[0].modifiers[1].basis_points",
+        ),
+        (
+            valid.replace("\"maximum_stacks\":3", "\"maximum_stacks\":11"),
+            "statuses[0].maximum_stacks",
+        ),
+        (
+            valid.replace("\"status_id\":\"venom\"", "\"status_id\":\"missing\""),
+            "effects[0].status_id",
+        ),
+    ] {
+        let error = ContentPack::load_json("invalid-status.json", &input).unwrap_err();
+        assert!(error.to_string().contains(expected_path), "{error}");
+    }
+}
+
+#[test]
+fn a_skill_cannot_mix_legacy_and_multi_effect_fields() {
+    let input = r#"
+    {
+      "effects": [{"id":"heal", "kind":"heal", "amount":25}],
+      "skills": [{"id":"bad", "effect_id":"heal", "effect_ids":["heal"], "target":"friendly", "range_m":12, "requires_line_of_sight":true, "mana_cost":8, "cast_ticks":20, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}]
+    }
+    "#;
+
+    let error = ContentPack::load_json("ambiguous-effects.json", input).unwrap_err();
+    assert!(error.to_string().contains("effect_id"), "{error}");
+}
+
+#[test]
+fn typed_effects_reject_fields_from_other_effect_kinds() {
+    let input = r#"
+    {
+      "effects": [{"id":"cleanse", "kind":"cleanse", "maximum_count":2, "amount":10}],
+      "skills": []
+    }
+    "#;
+
+    let error = ContentPack::load_json("mixed-effect-fields.json", input).unwrap_err();
+    assert!(error.to_string().contains("effects[0].amount"), "{error}");
+}
+
+#[test]
+fn typed_status_modifiers_reject_irrelevant_fields() {
+    let input = r#"
+    {
+      "effects": [],
+      "statuses": [{"id":"ward", "classification":"beneficial", "duration_ticks":10, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"shield", "amount":20, "basis_points":500}]}],
+      "skills": []
+    }
+    "#;
+
+    let error = ContentPack::load_json("mixed-status-fields.json", input).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("statuses[0].modifiers[0].basis_points"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_zero_taunt_margin_is_valid_and_keeps_the_maximum_threat_value() {
+    let input = r#"
+    {
+      "effects": [{"id":"taunt", "kind":"modify_threat", "mode":"taunt", "margin":0}],
+      "skills": [{"id":"taunt", "effect_id":"taunt", "target":"hostile", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":false}]
+    }
+    "#;
+    let content = ContentPack::load_json("zero-taunt-margin.json", input).unwrap();
+
+    assert!(content.skill("taunt").is_some());
+}

@@ -26,12 +26,15 @@ const SKILL_IDS := ["basic_heal", "quick_heal", "greater_heal", "magic_bolt"]
 
 @onready var ally_hp_label: Label = $HUD/Panel/Rows/AllyHP
 @onready var player_mp_label: Label = $HUD/Panel/Rows/PlayerMP
+@onready var self_status_label: Label = $HUD/Panel/Rows/SelfStatuses
+@onready var enemy_target_label: Label = $HUD/Panel/Rows/EnemyTarget
 @onready var cast_status_label: Label = $HUD/Panel/Rows/CastStatus
 @onready var cooldown_status_label: Label = $HUD/Panel/Rows/CooldownStatus
 @onready var tick_label: Label = $HUD/Panel/Rows/Tick
 @onready var sense_button: Button = $HUD/Panel/Rows/Buttons/SenseButton
 @onready var heal_button: Button = $HUD/Panel/Rows/Buttons/HealButton
 @onready var damage_button: Button = $HUD/Panel/Rows/Buttons/DamageButton
+@onready var poison_button: Button = $HUD/Panel/Rows/Buttons/PoisonButton
 @onready var self_button: Button = $HUD/Panel/Rows/TargetButtons/SelfButton
 @onready var tank_button: Button = $HUD/Panel/Rows/TargetButtons/TankButton
 @onready var melee_button: Button = $HUD/Panel/Rows/TargetButtons/MeleeButton
@@ -79,6 +82,7 @@ func _connect_hud() -> void:
 	sense_button.pressed.connect(_advance_sense)
 	heal_button.pressed.connect(_heal_selected)
 	damage_button.pressed.connect(_damage_ally)
+	poison_button.pressed.connect(_poison_ally)
 	self_button.pressed.connect(_select_player_target)
 	tank_button.pressed.connect(_select_tank_target)
 	melee_button.pressed.connect(_select_melee_target)
@@ -149,6 +153,33 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			KEY_4:
 				_submit_skill("magic_bolt")
+				get_viewport().set_input_as_handled()
+			KEY_5:
+				_submit_skill("regen")
+				get_viewport().set_input_as_handled()
+			KEY_6:
+				_submit_skill("barrier")
+				get_viewport().set_input_as_handled()
+			KEY_7:
+				_submit_skill("blessing")
+				get_viewport().set_input_as_handled()
+			KEY_8:
+				_submit_skill("protection")
+				get_viewport().set_input_as_handled()
+			KEY_9:
+				_submit_skill("poison")
+				get_viewport().set_input_as_handled()
+			KEY_0:
+				_submit_skill("cleanse")
+				get_viewport().set_input_as_handled()
+			KEY_M:
+				_submit_skill("meditation")
+				get_viewport().set_input_as_handled()
+			KEY_T:
+				_submit_skill("taunt")
+				get_viewport().set_input_as_handled()
+			KEY_R:
+				_submit_skill("fade")
 				get_viewport().set_input_as_handled()
 			KEY_F1:
 				_choose_target("player")
@@ -465,14 +496,19 @@ func _cancel_cast() -> void:
 
 func _damage_ally() -> void:
 	if core != null and core.call("queue_practice_damage"):
-		status_label.text = "debug damageを次のcombat tickへqueueしました。"
+		status_label.text = "訓練用の敵damageをcoreの通常damage/threat経路へqueueしました。"
+
+
+func _poison_ally() -> void:
+	if core != null and core.call("queue_practice_poison"):
+		status_label.text = "訓練用の毒をTankへqueueしました。状態周期は通常core経路で進みます。"
 
 
 func _reset_training() -> void:
 	if core == null:
 		return
 	core.call("reset_training")
-	status_label.text = "練習用にHP/MPとcombat timerを初期化しました。"
+	status_label.text = "練習用にHP/MP、状態、脅威表、castを初期化しました。"
 	_refresh_hud()
 
 
@@ -482,6 +518,7 @@ func _refresh_hud() -> void:
 	var view: Dictionary = core.call("perception_view")
 	var entities: Array = view.get("entities", [])
 	var selected: Dictionary = {}
+	var enemy: Dictionary = {}
 	for value in entities:
 		if not value is Dictionary:
 			continue
@@ -489,7 +526,12 @@ func _refresh_hud() -> void:
 			player_mp_label.text = "自分 MP: %d / %d" % [value.get("current_mp", 0), value.get("maximum_mp", 0)]
 		if value.get("role") == selected_target_role:
 			selected = value
+		if value.get("role") == "training_enemy":
+			enemy = value
 	_show_selected_hp(selected)
+	_update_self_statuses(view.get("self_statuses", []))
+	var threat_target: String = enemy.get("threat_target_role", "")
+	enemy_target_label.text = "敵の注意対象 (threat): %s" % _role_text(threat_target) if not threat_target.is_empty() else "敵の注意対象 (threat): なし"
 	tick_label.text = "Combat tick (20Hz): %d" % core.call("current_tick")
 	_update_target_button_labels()
 	_update_combat_status()
@@ -500,7 +542,23 @@ func _show_selected_hp(entity: Dictionary) -> void:
 		ally_hp_label.text = "対象HP: 未選択"
 		return
 	var state: String = "" if entity.get("alive", true) else " [死亡]"
-	ally_hp_label.text = "対象 %s: %s%s" % [_role_text(selected_target_role), _health_text(entity), state]
+	var status_hint := " / 状態あり" if entity.get("status_present", false) else ""
+	ally_hp_label.text = "対象 %s: %s%s%s" % [_role_text(selected_target_role), _health_text(entity), state, status_hint]
+
+
+func _update_self_statuses(statuses: Array) -> void:
+	if statuses.is_empty():
+		self_status_label.text = "自分の状態: なし"
+		return
+	var labels := PackedStringArray()
+	for status in statuses:
+		if not status is Dictionary:
+			continue
+		var text := "%s x%d 残り%d tick" % [status.get("id", "?"), status.get("stacks", 1), status.get("remaining_ticks", 0)]
+		if status.has("remaining_shield"):
+			text += " 盾%d" % status.get("remaining_shield", 0)
+		labels.append(text)
+	self_status_label.text = "自分の状態: %s" % "、".join(labels) if not labels.is_empty() else "自分の状態: なし"
 
 
 func _update_combat_status() -> void:

@@ -2,14 +2,14 @@
 
 ## 目的と段階
 
-Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを正本とする固定tickの戦闘・スキル実行を追加する。数値は遊びを確認するための仮値で、調整可能とする。設計済みの段階を飛ばさず、3A/Bを今回の実装対象とし、後続機能は下表の範囲に留める。
+Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを正本とする固定tickの戦闘・スキル実行を追加する。数値は遊びを確認するための仮値で、調整可能とする。3A/Bおよび3C/Dのcloseoutを保持し、次の段階は3Eの設計・合意から始める。
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
-| 3A | HP/MP、陣営、生存、効果量と観測投影 | 今回実装 |
-| 3B | 型付きskill content、共通要求、cast/CD/GCD/recovery、移動中断、Godot/CLI接続 | 今回実装 |
-| 3C | 状態異常、buff、DoT/HoT、shield | 将来段階 |
-| 3D | threatとengagement | 将来段階 |
+| 3A | HP/MP、陣営、生存、効果量と観測投影 | closeout済み |
+| 3B | 型付きskill content、共通要求、cast/CD/GCD/recovery、移動中断、Godot/CLI接続 | closeout済み |
+| 3C | 状態異常、buff、DoT/HoT、shield | 本branch実装・自動受入済み |
+| 3D | threatとengagement | 本branch実装・自動受入済み |
 | 3E | KO/reviveのゲーム仕様、combat report | 将来段階 |
 | 3F | 統合・操作/情報境界の仕上げ | 将来段階 |
 
@@ -59,12 +59,11 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 - Godot adapterはphysics frameで同期されたpositionから対象pairのraycastをcombat tickごとに採り、`clear`/`blocked`/`missing`をcoreへ渡す。古い値の再利用や無条件clearをしない。CLI fixtureはpairごとに結果を明示する。
 - 既存CLI観測scenarioは診断経路として維持し、新しいcombat scenarioは同じcore skill要求/効果経路を駆動する。
 
-## 3C〜3Fの範囲
+## 3C〜3Fの段階分割履歴
 
-- 3Cでstatus/buff/DoT/HoT/shieldの型、時間、重複規則を設計する。3A/Bに未使用の拡張基盤は先行追加しない。
-- 3Dでthreat/engagementと敵行動との関係を定義する。
+- 3C/Dはこの文書の下段「3C/D 実装・受入記録」と、詳細な[実装契約](../design/phase3cd-status-threat-contract.md)に沿って実装した。3A/Bに未使用の汎用拡張基盤は追加していない。
 - 3EでKO/revive、報告対象、戦闘終了条件を決める。
-- 3Fで各段階を統合し、操作と観測情報境界を確認する。
+- 3Fで各段階を統合し、操作と観測情報境界の総合受入を行う。
 
 ## 3A/B 受入条件
 
@@ -100,5 +99,32 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | exported EXE headless smoke（8 frames） | PASS、exit 0、1.77秒 |
 | Windows GUI目視 | NOT_RUN。自動/headless受入のブロッカーではない |
 | `git diff --check` | PASS、exit 0、0.12秒 |
+
+## 3C/D 完了記録
+
+### 実装closeout（2026-12-02）
+
+- 3C/Dを[暫定実装契約](../design/phase3cd-status-threat-contract.md)に沿って実装した。型付きJSON複数effect、状態効果、共通damage/heal、独立enemy threat table、taunt/fade、対象選択とGodot/CLI訓練表示をcore正本に接続した。既存4 skillの値と3AB request/MP/射程/LOS/cast/CD/GCD契約を維持した。
+- tickは、状態期限→HoT/DoT→cast中断→期限cast→raw diagnostic→訓練command→通常requestの順。付与tickには周期発動せず、期限は排他的。Refreshは周期を一本のまま更新し、StackはJSON上限まで。damageは攻撃強化→軽減→安定順shield吸収→HP。
+- threat/heal係数、taunt margin、fade、各status数値は調整可能な仮値。0 threatはtarget選択から除外するが、table行がある限りengagementは維持し、明示clear/KO/despawnで終了する。NPC自律攻撃・追跡はPhase 4。
+- 操作は既存1〜4を維持し、5 regen、6 barrier、7 blessing、8 protection、9 poison、0 cleanse、M meditation、T taunt、R fadeを追加。training damage/poisonは通常skill requestと別commandだが、coreの通常effect/threat helperを通す。
+- Phase 1EのHP投影を維持し、selfのみ状態詳細とcombat statusを返す。他entityは状態有無だけ。Godotの`combat_status`は他actor IDへ空dictを返す。内部effect event/threat tableはGodot UIへ出さず、CLI `--combat --internal`だけが内部tableを表示する。
+- Windows GUI目視は`NOT_RUN`。許可済みの自動/headless確認でPhase 3C/Dを受入。3EのKO/revive完全仕様とcombat report、3F総合受入、Phase 4戦闘AIは後続。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0、0.50秒 |
+| `cargo check --workspace` | PASS、exit 0、1.55秒 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS、警告なし、exit 0、2.59秒 |
+| `cargo test --workspace` | PASS、88件（core 84・CLI 4・GDExtension 0）、失敗なし、16.09秒 |
+| CLI default / `--internal` / `--combat` / `--combat --internal` | PASS、exit 0、2.04秒 / 0.33秒 / 0.32秒 / 0.26秒。combat fixtureはtick 21 heal、tick 46 damage、敵ごと別tableを確認 |
+| `scripts/build-godot.ps1` | PASS、release GDExtension配置、exit 0、12.07秒 |
+| `scripts/verify-godot.ps1` | PASS、HoT/DoT/shield/Cleanse/MP、threat heal+taunt、self-only投影と他actor combat status隠蔽、1.08秒 |
+| `scripts/verify-field.ps1` | PASS、20Hz/cast/MP/movement cancel/collision/navigation/LOS/button後移動/core sync、13.79秒 |
+| main scene headless（8 frames） | PASS、exit 0、0.43秒 |
+| `scripts/export-windows.ps1` | PASS、`HealerDuty.exe` 109,127,680 bytes、16.86秒 |
+| exported EXE headless smoke（8 frames） | PASS、exit 0、2.45秒 |
+| Windows GUI目視 | NOT_RUN。自動/headless受入のブロッカーではない |
+| `git diff --check` | PASS、exit 0 |
 
 起動はx64 Native Tools PowerShellで`.\scripts\build-godot.ps1`を実行し、`& .\tools\godot\Godot_v4.7.2-stable_win64.exe --path .\godot`を起動する。Rust/CLIのみなら`cargo run -p healer-duty-cli -- --combat`で固定tick fixtureを確認できる。

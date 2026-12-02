@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use crate::simulation::StatusObservation;
 use crate::{EntityId, EntitySnapshot, Faction, Mana, WorldState};
 
 /// Provisional awareness level retained independently for each live observer.
@@ -56,6 +59,7 @@ pub struct PerceivedEntity {
     faction: Faction,
     alive: bool,
     mana: Option<ManaObservation>,
+    status_present: bool,
 }
 
 impl PerceivedEntity {
@@ -79,10 +83,15 @@ impl PerceivedEntity {
         self.mana
     }
 
+    pub const fn has_statuses(self) -> bool {
+        self.status_present
+    }
+
     pub(crate) fn from_snapshot(
         observer: EntityId,
         sense_level: SenseLevel,
         entity: EntitySnapshot,
+        status_present: bool,
     ) -> Self {
         Self {
             id: entity.id(),
@@ -96,16 +105,18 @@ impl PerceivedEntity {
                     maximum_mp: mana.maximum_mp(),
                 }
             }),
+            status_present,
         }
     }
 }
 
-/// HP-only observer-facing projection of the current live world.
+/// Observer-facing projection of the current live world.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PerceptionView {
     observer: EntityId,
     sense_level: SenseLevel,
     entities: Vec<PerceivedEntity>,
+    self_statuses: Vec<StatusObservation>,
 }
 
 impl PerceptionView {
@@ -125,20 +136,34 @@ impl PerceptionView {
         self.entities.iter().find(|entity| entity.id == id)
     }
 
+    pub fn self_statuses(&self) -> &[StatusObservation] {
+        &self.self_statuses
+    }
+
     pub(crate) fn from_world(
         observer: EntityId,
         sense_level: SenseLevel,
         world: &WorldState,
+        status_bearers: &BTreeSet<EntityId>,
+        self_statuses: Vec<StatusObservation>,
     ) -> Self {
         let entities = world
             .entities()
             .into_iter()
-            .map(|entity| PerceivedEntity::from_snapshot(observer, sense_level, entity))
+            .map(|entity| {
+                PerceivedEntity::from_snapshot(
+                    observer,
+                    sense_level,
+                    entity,
+                    status_bearers.contains(&entity.id()),
+                )
+            })
             .collect();
         Self {
             observer,
             sense_level,
             entities,
+            self_statuses,
         }
     }
 }

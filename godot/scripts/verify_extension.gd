@@ -18,10 +18,10 @@ func _init() -> void:
 	if core == null or not core.call("initialize_demo"):
 		_fail("demo core and typed content could not be initialized")
 		return
-	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot"):
+	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "advance_combat_tick", "combat_status"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -46,6 +46,10 @@ func _init() -> void:
 		if not ids_by_role.has(role):
 			_fail("demo role mapping is missing %s" % role)
 			return
+	var other_combat_status: Dictionary = core.call("combat_status", int(ids_by_role["tank"]))
+	if not other_combat_status.is_empty():
+		_fail("combat status API must not expose another entity's MP or cast details")
+		return
 
 	var party_positions := PackedVector3Array([
 		Vector3(-2.0, 0.0, 1.0), Vector3(1.0, 0.0, 0.0),
@@ -103,8 +107,9 @@ func _init() -> void:
 		_fail("explicit practice damage should be applied on the combat tick")
 		return
 	tank_view = _entity(core.call("perception_view"), "tank")
-	if tank_view.get("condition") != "wounded" or _has_numeric_hp(tank_view):
-		_fail("diagnostic damage should respect observer HP projection")
+	var enemy_target_view := _entity(core.call("perception_view"), "training_enemy")
+	if tank_view.get("condition") != "wounded" or _has_numeric_hp(tank_view) or enemy_target_view.get("threat_target_role") != "tank":
+		_fail("training damage should use the common threat path and respect observer HP projection")
 		return
 	var hidden_damage_events: Array = core.call("observed_events")
 	if hidden_damage_events.size() != 1 or hidden_damage_events[0].has("effective"):
@@ -189,7 +194,128 @@ func _init() -> void:
 		_fail("Precise should restore exact HP observation")
 		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 logical_tick=20Hz cast+MP=true self_mp=true other_mp_hidden=true projection=true")
+	all_positions[4] = Vector3(4.0, 0.0, 2.0)
+	if not core.call("commit_demo_positions", all_positions):
+		_fail("training positions should be restored before status/threat checks")
+		return
+	core.call("reset_training")
+	if not core.call("queue_skill", source_id, source_id, "barrier") or not core.call("queue_skill", target_id, target_id, "barrier") or core.call("advance_combat_tick", los) != 25:
+		_fail("barrier should use the normal skill path for self and target")
+		return
+	var self_statuses: Array = core.call("perception_view").get("self_statuses", [])
+	if self_statuses.size() != 1 or self_statuses[0].get("id") != "barrier" or self_statuses[0].get("remaining_shield") != 60:
+		_fail("self status projection should include the barrier and its remaining shield")
+		return
+	for _hit in range(4):
+		if not core.call("queue_practice_damage"):
+			_fail("training damage should be accepted for the shield check")
+			return
+	if not core.call("queue_practice_poison") or core.call("advance_combat_tick", los) != 26:
+		_fail("debug damage and poison should enter the explicit training command path")
+		return
+	var status_view: Dictionary = core.call("perception_view")
+	tank_view = _entity(status_view, "tank")
+	var shield_events: Array = core.call("observed_events")
+	if shield_events.size() != 4 or tank_view.get("current_hp") != 100:
+		_fail("the training damage should be absorbed by the barrier before reaching HP")
+		return
+	for event in shield_events:
+		if event.get("kind") != "damage" or event.get("effective") != 0:
+			_fail("fully absorbed damage should report zero HP damage")
+			return
+	if not tank_view.get("status_present", false) or tank_view.has("status_id") or tank_view.has("remaining_ticks") or tank_view.has("remaining_shield") or tank_view.has("stacks"):
+		_fail("other entity status projection must expose presence only")
+		return
+	if _entity(status_view, "training_enemy").get("threat_target_role") != "tank":
+		_fail("enemy target result should follow the threat engagement")
+		return
+	for _tick in range(18):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before the cleanse acceptance check")
+			return
+	if not core.call("queue_skill", source_id, target_id, "cleanse") or core.call("advance_combat_tick", los) != 45:
+		_fail("cleanse should use the regular skill request path")
+		return
+	status_view = core.call("perception_view")
+	if _entity(status_view, "tank").get("status_present", true):
+		_fail("cleanse should remove the training poison")
+		return
+	self_statuses = status_view.get("self_statuses", [])
+	if self_statuses.size() != 1 or self_statuses[0].get("remaining_shield") != 60:
+		_fail("other entity cleanse must not hide the player's own barrier details")
+		return
+	for _tick in range(19):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before the healing threat check")
+			return
+	if not core.call("queue_practice_damage") or not core.call("queue_skill", source_id, target_id, "quick_heal") or core.call("advance_combat_tick", los) != 65:
+		_fail("healing during an enemy engagement should use common damage and threat paths")
+		return
+	if _entity(core.call("perception_view"), "training_enemy").get("threat_target_role") != "player":
+		_fail("effective healing should add the healer to this enemy's target choices")
+		return
+	if not core.call("queue_skill", int(ids_by_role["tank"]), int(ids_by_role["training_enemy"]), "taunt") or core.call("advance_combat_tick", los) != 66:
+		_fail("tank taunt should run through its regular skill request")
+		return
+	if _entity(core.call("perception_view"), "training_enemy").get("threat_target_role") != "tank":
+		_fail("taunt should reclaim the threat-selected target")
+		return
+	for _tick in range(18):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before MP restoration")
+			return
+	if not core.call("queue_skill", source_id, source_id, "meditation") or core.call("advance_combat_tick", los) != 85:
+		_fail("meditation should use the regular MP restoration skill")
+		return
+	if _entity(core.call("perception_view"), "player").get("current_mp") != 96:
+		_fail("MP restoration should read back through the owner's observation")
+		return
+	for _tick in range(19):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before the HoT acceptance check")
+			return
+	if not core.call("queue_skill", source_id, target_id, "regen") or core.call("advance_combat_tick", los) != 105:
+		_fail("HoT should apply through the normal skill path")
+		return
+	for _tick in range(18):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before the HoT pulse")
+			return
+	if not core.call("queue_practice_damage") or core.call("advance_combat_tick", los) != 124:
+		_fail("training damage should leave the HoT target wounded before its pulse")
+		return
+	if not core.call("queue_skill", source_id, int(ids_by_role["training_enemy"]), "poison") or core.call("advance_combat_tick", los) != 125:
+		_fail("HoT period should pulse at its configured tick")
+		return
+	var hot_events: Array = core.call("observed_events")
+	if hot_events.size() != 1 or hot_events[0].get("kind") != "heal" or hot_events[0].get("effective") != 5:
+		_fail("HoT should resolve through the common healing projection")
+		return
+	for _tick in range(9):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed while poison was casting")
+			return
+	if core.call("advance_combat_tick", los) != 135:
+		_fail("poison cast should complete on its configured tick")
+		return
+	var poison_view: Dictionary = core.call("perception_view")
+	enemy_view = _entity(poison_view, "training_enemy")
+	if not enemy_view.get("status_present", false) or enemy_view.has("status_id") or poison_view.get("self_statuses", []).is_empty():
+		_fail("DoT presence and self-only detail projection should remain separate")
+		return
+	for _tick in range(19):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed before the DoT pulse")
+			return
+	if core.call("advance_combat_tick", los) != 155:
+		_fail("DoT period should pulse at its configured tick")
+		return
+	var dot_events: Array = core.call("observed_events")
+	if dot_events.size() != 1 or dot_events[0].get("kind") != "damage" or dot_events[0].get("effective") != 4:
+		_fail("DoT should use the common observer-safe damage projection")
+		return
+
+	print("GODOT_EXTENSION_OK demo_entities=5 logical_tick=20Hz status=HoT+DoT+shield+cleanse mp=true threat=heal+taunt projection=self-only=true")
 	quit(0)
 
 

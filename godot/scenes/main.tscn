@@ -11,23 +11,29 @@ script = ExtResource("1_demo")
 offset_left = 24.0
 offset_top = 24.0
 offset_right = 724.0
-offset_bottom = 448.0
+offset_bottom = 540.0
 
 [node name="Rows" type="VBoxContainer" parent="HUD/Panel"]
 theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="HUD/Panel/Rows"]
-text = "HealerDuty（仮称） — Phase 3A/B 戦闘・スキル"
+text = "HealerDuty（仮称） — Phase 3C/D 状態・脅威"
 theme_override_font_sizes/font_size = 20
 
 [node name="Instructions" type="Label" parent="HUD/Panel/Rows"]
-text = "WASD: 移動　wheel: ズーム　F: 感知　F1-F4/E: 対象　1-4: skill　Q: 回復　Esc: cast中断"
+text = "WASD: 移動　wheel: ズーム　F: HP感知　F1-F4/E: 対象　1-0: skill　M/T/R: MP/挑発/敵視下げ　Esc: cast中断"
 
 [node name="PlayerMP" type="Label" parent="HUD/Panel/Rows"]
 text = "自分 MP: 100 / 100"
 
 [node name="AllyHP" type="Label" parent="HUD/Panel/Rows"]
 text = "対象 Tank HP: 健康"
+
+[node name="SelfStatuses" type="Label" parent="HUD/Panel/Rows"]
+text = "自分の状態: なし"
+
+[node name="EnemyTarget" type="Label" parent="HUD/Panel/Rows"]
+text = "敵の注意対象 (threat): なし"
 
 [node name="CastStatus" type="Label" parent="HUD/Panel/Rows"]
 text = "cast: なし"
@@ -48,7 +54,10 @@ text = "感知 (F)"
 text = "基本回復 (Q/1)"
 
 [node name="DamageButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "debug damage"
+text = "訓練: 敵のdamage"
+
+[node name="PoisonButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
+text = "訓練: 毒付与"
 
 [node name="TargetButtons" type="HBoxContainer" parent="HUD/Panel/Rows"]
 theme_override_constants/separation = 6

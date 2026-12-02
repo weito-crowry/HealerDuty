@@ -1,9 +1,9 @@
 use godot::prelude::*;
 use healer_duty_core::{
-    CombatEvent, CombatRequest, ContentPack, DiagnosticCommand, EntityId, Faction, Health,
-    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent,
-    PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
-    WorldPosition,
+    CombatEvent, CombatRequest, ContentPack, EntityId, Faction, Health, HealthCondition,
+    HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent, PerceivedEventKind,
+    RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    StatusClassification, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -20,10 +20,11 @@ struct HealerCore {
     training_enemy: Option<PartyEntity>,
     content: Option<ContentPack>,
     pending_requests: Vec<CombatRequest>,
-    pending_diagnostics: Vec<DiagnosticCommand>,
+    pending_training_commands: Vec<TrainingCommand>,
     observed_events: Vec<PerceivedEvent>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
+    enemy_target: Option<EntityId>,
     last_error: Option<String>,
 }
 
@@ -218,17 +219,44 @@ impl HealerCore {
 
     #[func]
     fn queue_practice_damage(&mut self) -> bool {
-        let Some(target) = self
-            .party
-            .iter()
-            .find(|member| member.role == "tank")
-            .map(|member| member.id)
-        else {
+        let (Some(source), Some(target)) = (
+            self.training_enemy,
+            self.party
+                .iter()
+                .find(|member| member.role == "tank")
+                .copied(),
+        ) else {
             self.last_error = Some("training tank is not initialized".to_owned());
             return false;
         };
-        self.pending_diagnostics
-            .push(DiagnosticCommand::Damage { target, amount: 15 });
+        self.pending_training_commands
+            .push(TrainingCommand::Damage {
+                source: source.id,
+                target: target.id,
+                amount: 15,
+            });
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_practice_poison(&mut self) -> bool {
+        let (Some(source), Some(target)) = (
+            self.training_enemy,
+            self.party
+                .iter()
+                .find(|member| member.role == "tank")
+                .copied(),
+        ) else {
+            self.last_error = Some("training tank is not initialized".to_owned());
+            return false;
+        };
+        self.pending_training_commands
+            .push(TrainingCommand::ApplyStatus {
+                source: source.id,
+                target: target.id,
+                status_id: "poison".to_owned(),
+            });
         self.last_error = None;
         true
     }
@@ -237,10 +265,11 @@ impl HealerCore {
     fn reset_training(&mut self) {
         self.simulation.reset_training_state();
         self.pending_requests.clear();
-        self.pending_diagnostics.clear();
+        self.pending_training_commands.clear();
         self.observed_events.clear();
         self.combat_events.clear();
         self.combat_rejections.clear();
+        self.enemy_target = None;
         self.last_error = None;
     }
 
@@ -284,10 +313,11 @@ impl HealerCore {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
         };
-        let result = match self.simulation.advance_combat_tick_with_diagnostics(
+        let result = match self.simulation.advance_combat_tick_with_training(
             content,
             &self.pending_requests,
-            &self.pending_diagnostics,
+            &[],
+            &self.pending_training_commands,
             &line_of_sight,
         ) {
             Ok(result) => result,
@@ -297,9 +327,14 @@ impl HealerCore {
             }
         };
         self.pending_requests.clear();
-        self.pending_diagnostics.clear();
+        self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
+        if let Some(enemy) = self.training_enemy {
+            self.enemy_target = self
+                .simulation
+                .select_threat_target(enemy.id, self.enemy_target);
+        }
         self.observed_events = match self.simulation.project_events(observer, result.events()) {
             Ok(events) => events,
             Err(error) => {
@@ -323,12 +358,19 @@ impl HealerCore {
         view_dictionary.set("observer", godot_id(observer));
         view_dictionary.set("sense_level", sense_level_name(view.sense_level()));
         let mut entities = VarArray::new();
+        let target_enemy = self.training_enemy;
         for entity in view.entities() {
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", godot_id(entity.id()));
             dictionary.set("role", self.role_for(entity.id()));
             dictionary.set("alive", entity.is_alive());
             dictionary.set("faction", faction_name(entity.faction()));
+            dictionary.set("status_present", entity.has_statuses());
+            if target_enemy.is_some_and(|enemy| enemy.id == entity.id())
+                && let Some(target) = self.enemy_target
+            {
+                dictionary.set("threat_target_role", self.role_for(target));
+            }
             match entity.health() {
                 HealthObservation::Qualitative(condition) => {
                     dictionary.set("health_mode", "qualitative");
@@ -354,6 +396,28 @@ impl HealerCore {
             entities.push(&dictionary);
         }
         view_dictionary.set("entities", &entities);
+        let mut self_statuses = VarArray::new();
+        for status in view.self_statuses() {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("id", status.id());
+            dictionary.set(
+                "classification",
+                status_classification_name(status.classification()),
+            );
+            dictionary.set(
+                "remaining_ticks",
+                i64::try_from(status.remaining_ticks()).unwrap_or(i64::MAX),
+            );
+            dictionary.set("stacks", i64::from(status.stacks()));
+            if let Some(remaining_shield) = status.remaining_shield() {
+                dictionary.set(
+                    "remaining_shield",
+                    i64::try_from(remaining_shield).unwrap_or(i64::MAX),
+                );
+            }
+            self_statuses.push(&dictionary);
+        }
+        view_dictionary.set("self_statuses", &self_statuses);
         view_dictionary
     }
 
@@ -461,7 +525,11 @@ impl HealerCore {
         let Ok(actor) = u64::try_from(actor_raw) else {
             return dictionary;
         };
-        let Some(status) = self.simulation.combat_status(EntityId::from_raw(actor)) else {
+        let actor = EntityId::from_raw(actor);
+        if self.player_id != Some(actor) {
+            return dictionary;
+        }
+        let Some(status) = self.simulation.combat_status(actor) else {
             return dictionary;
         };
         dictionary.set("current_mp", i64::from(status.current_mp()));
@@ -615,6 +683,13 @@ const fn faction_name(faction: Faction) -> &'static str {
     match faction {
         Faction::Ally => "ally",
         Faction::Enemy => "enemy",
+    }
+}
+
+const fn status_classification_name(classification: StatusClassification) -> &'static str {
+    match classification {
+        StatusClassification::Beneficial => "beneficial",
+        StatusClassification::Harmful => "harmful",
     }
 }
 

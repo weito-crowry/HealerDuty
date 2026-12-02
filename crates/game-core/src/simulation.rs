@@ -1,11 +1,21 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+mod combat;
+mod status;
+mod threat;
+
+use combat::EffectAttribution;
+pub use status::StatusObservation;
+use status::StatusStore;
+use threat::ThreatStore;
+
+use crate::content::ThreatMode;
 use crate::space::evaluate_target_space;
 use crate::{
     ContentPack, EntityId, EntityIdOverflow, EntitySnapshot, Faction, Health, LineOfSight,
     LineOfSightResults, Mana, PerceivedEntity, PerceivedEvent, PerceivedEventKind, PerceptionError,
-    PerceptionView, PositionCommitError, SenseLevel, SkillEffect, SpaceQuery, SpatialQueryError,
-    SpatialQueryResult, TargetRule, WorldPosition, WorldState,
+    PerceptionView, PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError,
+    SpatialQueryResult, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -17,6 +27,21 @@ pub const CAST_MOVEMENT_INTERRUPT_DISTANCE_M: f64 = 0.1;
 pub enum DiagnosticCommand {
     Damage { target: EntityId, amount: u32 },
     Heal { target: EntityId, amount: u32 },
+}
+
+/// Debug-only training commands that bypass skill gates but use core effect processing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TrainingCommand {
+    Damage {
+        source: EntityId,
+        target: EntityId,
+        amount: u32,
+    },
+    ApplyStatus {
+        source: EntityId,
+        target: EntityId,
+        status_id: String,
+    },
 }
 
 impl DiagnosticCommand {
@@ -186,6 +211,60 @@ pub enum SimulationEvent {
     },
 }
 
+/// Exact effect result retained inside the core for diagnostics and tests.
+/// Adapters must use `PerceivedEvent`; this type is never observer-projected.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InternalEffectEvent {
+    Damage {
+        source: EntityId,
+        target: EntityId,
+        skill_id: Option<String>,
+        status_id: Option<String>,
+        requested: u32,
+        modified: u32,
+        absorbed: u32,
+        effective: u32,
+    },
+    Heal {
+        source: EntityId,
+        target: EntityId,
+        skill_id: Option<String>,
+        status_id: Option<String>,
+        requested: u32,
+        modified: u32,
+        effective: u32,
+        overheal: u32,
+    },
+    StatusApplied {
+        source: EntityId,
+        target: EntityId,
+        skill_id: Option<String>,
+        status_id: String,
+        stacks: u8,
+    },
+    StatusRemoved {
+        source: EntityId,
+        status_source: Option<EntityId>,
+        target: EntityId,
+        skill_id: Option<String>,
+        status_id: String,
+    },
+    ManaRestored {
+        source: EntityId,
+        target: EntityId,
+        skill_id: Option<String>,
+        requested: u32,
+        effective: u32,
+    },
+    ThreatModified {
+        source: EntityId,
+        target: EntityId,
+        previous: u64,
+        current: u64,
+        mode: ThreatMode,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RejectionReason {
     UnknownEntity,
@@ -308,6 +387,7 @@ pub struct TickResult {
     rejections: Vec<RejectedCommand>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
+    internal_effects: Vec<InternalEffectEvent>,
 }
 
 impl TickResult {
@@ -325,6 +405,9 @@ impl TickResult {
     }
     pub fn combat_rejections(&self) -> &[RejectedCombatRequest] {
         &self.combat_rejections
+    }
+    pub fn internal_effects(&self) -> &[InternalEffectEvent] {
+        &self.internal_effects
     }
 }
 
@@ -351,6 +434,8 @@ pub struct Simulation {
     sense_levels: BTreeMap<EntityId, SenseLevel>,
     combatants: BTreeMap<EntityId, CombatantState>,
     pending_combat_events: Vec<CombatEvent>,
+    statuses: StatusStore,
+    threats: ThreatStore,
 }
 
 impl Simulation {
@@ -361,6 +446,8 @@ impl Simulation {
             sense_levels: BTreeMap::new(),
             combatants: BTreeMap::new(),
             pending_combat_events: Vec::new(),
+            statuses: StatusStore::default(),
+            threats: ThreatStore::default(),
         }
     }
 
@@ -449,6 +536,8 @@ impl Simulation {
         }
         self.sense_levels.remove(&id);
         self.combatants.remove(&id);
+        self.statuses.clear_actor(id);
+        self.threats.clear_actor(id);
         for (&actor, state) in &mut self.combatants {
             if state.cast.as_ref().is_some_and(|cast| cast.target == id)
                 && let Some(cast) = state.cast.take()
@@ -494,10 +583,19 @@ impl Simulation {
 
     pub fn perception_view(&self, observer: EntityId) -> Result<PerceptionView, PerceptionError> {
         let sense_level = self.sense_level(observer)?;
+        let status_bearers = self
+            .world
+            .entities()
+            .into_iter()
+            .filter(|entity| self.statuses.has_status(entity.id()))
+            .map(|entity| entity.id())
+            .collect::<BTreeSet<_>>();
         Ok(PerceptionView::from_world(
             observer,
             sense_level,
             &self.world,
+            &status_bearers,
+            self.statuses.observations(observer, self.tick),
         ))
     }
 
@@ -515,6 +613,7 @@ impl Simulation {
             observer,
             sense_level,
             entity,
+            self.statuses.has_status(target),
         ))
     }
 
@@ -580,8 +679,9 @@ impl Simulation {
         commands: &[DiagnosticCommand],
     ) -> Result<TickResult, SimulationError> {
         self.advance_tick_number()?;
-        let (events, rejections) = self.apply_diagnostic_commands(commands);
-        Ok(self.result(events, rejections, Vec::new(), Vec::new()))
+        let mut internal_effects = Vec::new();
+        let (events, rejections) = self.apply_diagnostic_commands(commands, &mut internal_effects);
+        Ok(self.result(events, rejections, Vec::new(), Vec::new(), internal_effects))
     }
 
     /// Advances one 20Hz combat tick, completing casts before ordered new requests.
@@ -602,15 +702,82 @@ impl Simulation {
         diagnostics: &[DiagnosticCommand],
         line_of_sight: &LineOfSightResults,
     ) -> Result<TickResult, SimulationError> {
+        self.advance_combat_tick_with_training(content, requests, diagnostics, &[], line_of_sight)
+    }
+
+    /// Combat tick with explicit debug-only training commands in addition to raw diagnostics.
+    pub fn advance_combat_tick_with_training(
+        &mut self,
+        content: &ContentPack,
+        requests: &[CombatRequest],
+        diagnostics: &[DiagnosticCommand],
+        training_commands: &[TrainingCommand],
+        line_of_sight: &LineOfSightResults,
+    ) -> Result<TickResult, SimulationError> {
         self.advance_tick_number()?;
         let mut events = Vec::new();
+        let mut internal_effects = Vec::new();
         let mut combat_events = std::mem::take(&mut self.pending_combat_events);
         let mut combat_rejections = Vec::new();
 
+        self.advance_status_effects(content, &mut events, &mut internal_effects);
         self.cancel_invalid_or_moved_casts(&mut combat_events);
-        self.complete_due_casts(content, line_of_sight, &mut events, &mut combat_events);
-        let (diagnostic_events, rejections) = self.apply_diagnostic_commands(diagnostics);
+        self.complete_due_casts(
+            content,
+            line_of_sight,
+            &mut events,
+            &mut internal_effects,
+            &mut combat_events,
+        );
+        let (diagnostic_events, rejections) =
+            self.apply_diagnostic_commands(diagnostics, &mut internal_effects);
         events.extend(diagnostic_events);
+        for command in training_commands {
+            match command {
+                TrainingCommand::Damage {
+                    source,
+                    target,
+                    amount,
+                } => {
+                    if self
+                        .world
+                        .entity(*source)
+                        .is_some_and(|entity| entity.is_alive())
+                        && self
+                            .world
+                            .entity(*target)
+                            .is_some_and(|entity| entity.is_alive())
+                    {
+                        self.apply_damage_effect(
+                            EffectAttribution {
+                                source: *source,
+                                skill_id: None,
+                                status_id: None,
+                            },
+                            *target,
+                            *amount,
+                            content,
+                            &mut events,
+                            &mut internal_effects,
+                        );
+                    }
+                }
+                TrainingCommand::ApplyStatus {
+                    source,
+                    target,
+                    status_id,
+                } => {
+                    self.apply_status_by_id(
+                        content,
+                        *source,
+                        *target,
+                        status_id,
+                        None,
+                        &mut internal_effects,
+                    );
+                }
+            }
+        }
 
         for (request_index, request) in requests.iter().enumerate() {
             match request {
@@ -706,6 +873,7 @@ impl Simulation {
                             content,
                             line_of_sight,
                             &mut events,
+                            &mut internal_effects,
                         ) {
                             combat_events.push(CombatEvent::CastCancelled {
                                 actor: *actor,
@@ -737,7 +905,14 @@ impl Simulation {
             }
         }
 
-        Ok(self.result(events, rejections, combat_events, combat_rejections))
+        self.cancel_invalid_or_moved_casts(&mut combat_events);
+        Ok(self.result(
+            events,
+            rejections,
+            combat_events,
+            combat_rejections,
+            internal_effects,
+        ))
     }
 
     pub fn combat_status(&self, actor: EntityId) -> Option<CombatStatus> {
@@ -764,6 +939,36 @@ impl Simulation {
         })
     }
 
+    /// Returns the threat-derived hostile target while applying the 110% switch rule.
+    pub fn select_threat_target(
+        &self,
+        actor: EntityId,
+        current_target: Option<EntityId>,
+    ) -> Option<EntityId> {
+        self.threats
+            .select_target(&self.world, actor, current_target)
+    }
+
+    /// Explicit internal diagnostic accessor; adapters should expose only target selection.
+    pub fn threat_for_internal(&self, actor: EntityId, target: EntityId) -> u64 {
+        self.threats.threat_for(actor, target)
+    }
+
+    /// Explicit internal diagnostic snapshot in EntityId order.
+    pub fn threat_table_internal(&self, actor: EntityId) -> Vec<(EntityId, u64)> {
+        self.threats.table(actor)
+    }
+
+    /// Ends this actor's engagement and removes its rows from every other table.
+    pub fn clear_engagement(&mut self, actor: EntityId) -> bool {
+        self.threats.clear_actor(actor)
+    }
+
+    /// Ends only the relationship between two actors, retaining their other engagements.
+    pub fn clear_engagement_pair(&mut self, left: EntityId, right: EntityId) -> bool {
+        self.threats.clear_engagement_pair(left, right)
+    }
+
     /// Explicit demo-only reset for repeated resource-use practice.
     pub fn reset_training_state(&mut self) {
         for entity in self.world.entities() {
@@ -777,250 +982,9 @@ impl Simulation {
                 *state = CombatantState::default();
             }
         }
+        self.statuses = StatusStore::default();
+        self.threats = ThreatStore::default();
         self.pending_combat_events.clear();
-    }
-
-    fn validate_skill_request(
-        &self,
-        actor: EntityId,
-        target: EntityId,
-        skill_id: &str,
-        content: &ContentPack,
-        line_of_sight: &LineOfSightResults,
-        check_readiness: bool,
-    ) -> Result<(), CombatRejectionReason> {
-        let actor_entity = self
-            .world
-            .entity(actor)
-            .ok_or(CombatRejectionReason::UnknownActor)?;
-        if !actor_entity.is_alive() {
-            return Err(CombatRejectionReason::ActorDead);
-        }
-        let target_entity = self
-            .world
-            .entity(target)
-            .ok_or(CombatRejectionReason::UnknownTarget)?;
-        if !target_entity.is_alive() {
-            return Err(CombatRejectionReason::TargetDead);
-        }
-        let skill = content
-            .skill(skill_id)
-            .ok_or(CombatRejectionReason::UnknownSkill)?;
-        let target_is_valid = match skill.target() {
-            TargetRule::SelfOnly => actor == target,
-            TargetRule::Friendly => actor_entity
-                .faction()
-                .is_friendly_to(target_entity.faction()),
-            TargetRule::Hostile => actor_entity
-                .faction()
-                .is_hostile_to(target_entity.faction()),
-        };
-        if !target_is_valid {
-            return Err(CombatRejectionReason::InvalidTarget);
-        }
-        if actor_entity
-            .position()
-            .distance_to(target_entity.position())
-            > f64::from(skill.range_m())
-        {
-            return Err(CombatRejectionReason::OutOfRange);
-        }
-        if skill.requires_line_of_sight() && actor != target {
-            match line_of_sight.get(actor, target) {
-                None => return Err(CombatRejectionReason::LineOfSightUnavailable),
-                Some(LineOfSight::Blocked) => {
-                    return Err(CombatRejectionReason::LineOfSightBlocked);
-                }
-                Some(LineOfSight::Clear) => {}
-                Some(LineOfSight::NotQueried) => {
-                    return Err(CombatRejectionReason::LineOfSightUnavailable);
-                }
-            }
-        }
-        if actor_entity.mana().current_mp() < skill.mana_cost() {
-            return Err(CombatRejectionReason::NotEnoughMana);
-        }
-        if check_readiness {
-            let state = self
-                .combatants
-                .get(&actor)
-                .ok_or(CombatRejectionReason::UnknownActor)?;
-            if state.cast.is_some() {
-                return Err(CombatRejectionReason::AlreadyCasting);
-            }
-            if self.tick < state.gcd_until_tick {
-                return Err(CombatRejectionReason::GlobalCooldown);
-            }
-            if self.tick < state.recovery_until_tick {
-                return Err(CombatRejectionReason::Recovery);
-            }
-            if state
-                .cooldowns
-                .get(skill_id)
-                .is_some_and(|until| self.tick < *until)
-            {
-                return Err(CombatRejectionReason::Cooldown);
-            }
-        }
-        Ok(())
-    }
-
-    fn cancel_invalid_or_moved_casts(&mut self, events: &mut Vec<CombatEvent>) {
-        let actors: Vec<_> = self.combatants.keys().copied().collect();
-        for actor in actors {
-            let Some(cast) = self
-                .combatants
-                .get(&actor)
-                .and_then(|state| state.cast.as_ref())
-                .cloned()
-            else {
-                continue;
-            };
-            let reason = match self.world.entity(actor) {
-                None => Some(CastCancelReason::ActorDead),
-                Some(entity) if !entity.is_alive() => Some(CastCancelReason::ActorDead),
-                _ if self
-                    .world
-                    .entity(cast.target)
-                    .is_none_or(|target| !target.is_alive()) =>
-                {
-                    Some(CastCancelReason::TargetUnavailable)
-                }
-                Some(entity)
-                    if cast.interrupt_on_movement
-                        && entity.position().distance_to(cast.start_position)
-                            >= CAST_MOVEMENT_INTERRUPT_DISTANCE_M =>
-                {
-                    Some(CastCancelReason::Movement)
-                }
-                _ => None,
-            };
-            if let Some(reason) = reason
-                && let Some(active) = self
-                    .combatants
-                    .get_mut(&actor)
-                    .and_then(|state| state.cast.take())
-            {
-                events.push(CombatEvent::CastCancelled {
-                    actor,
-                    target: active.target,
-                    skill_id: active.skill_id,
-                    reason,
-                });
-            }
-        }
-    }
-
-    fn complete_due_casts(
-        &mut self,
-        content: &ContentPack,
-        line_of_sight: &LineOfSightResults,
-        events: &mut Vec<SimulationEvent>,
-        combat_events: &mut Vec<CombatEvent>,
-    ) {
-        let actors: Vec<_> = self.combatants.keys().copied().collect();
-        for actor in actors {
-            let due = self
-                .combatants
-                .get(&actor)
-                .and_then(|state| state.cast.as_ref())
-                .is_some_and(|cast| cast.completes_at_tick <= self.tick);
-            if !due {
-                continue;
-            }
-            let Some(cast) = self
-                .combatants
-                .get_mut(&actor)
-                .and_then(|state| state.cast.take())
-            else {
-                continue;
-            };
-            match self.resolve_skill(
-                actor,
-                cast.target,
-                &cast.skill_id,
-                content,
-                line_of_sight,
-                events,
-            ) {
-                Ok(()) => combat_events.push(CombatEvent::CastCompleted {
-                    actor,
-                    target: cast.target,
-                    skill_id: cast.skill_id,
-                }),
-                Err(reason) => combat_events.push(CombatEvent::CastCancelled {
-                    actor,
-                    target: cast.target,
-                    skill_id: cast.skill_id,
-                    reason: CastCancelReason::InvalidAtCompletion(reason),
-                }),
-            }
-        }
-    }
-
-    fn resolve_skill(
-        &mut self,
-        actor: EntityId,
-        target: EntityId,
-        skill_id: &str,
-        content: &ContentPack,
-        line_of_sight: &LineOfSightResults,
-        events: &mut Vec<SimulationEvent>,
-    ) -> Result<(), CombatRejectionReason> {
-        self.validate_skill_request(actor, target, skill_id, content, line_of_sight, false)?;
-        let skill = content
-            .skill(skill_id)
-            .ok_or(CombatRejectionReason::UnknownSkill)?;
-        let effect = content
-            .effect_for_skill(skill_id)
-            .ok_or(CombatRejectionReason::UnknownSkill)?;
-        if !self
-            .world
-            .mana_mut(actor)
-            .expect("live actor has mana")
-            .consume(skill.mana_cost())
-        {
-            return Err(CombatRejectionReason::NotEnoughMana);
-        }
-        match effect {
-            SkillEffect::Damage { amount } => {
-                let effective = self
-                    .world
-                    .health_mut(target)
-                    .expect("live target has health")
-                    .apply_damage(amount);
-                events.push(SimulationEvent::Damaged {
-                    target,
-                    requested: amount,
-                    effective,
-                });
-            }
-            SkillEffect::Heal { amount } => {
-                let outcome = self
-                    .world
-                    .health_mut(target)
-                    .expect("live target has health")
-                    .apply_healing(amount);
-                events.push(SimulationEvent::Healed {
-                    target,
-                    hp_before: outcome.hp_before(),
-                    hp_after: outcome.hp_after(),
-                    requested: amount,
-                    effective: outcome.effective(),
-                    overheal: outcome.overheal(),
-                });
-            }
-        }
-        let state = self
-            .combatants
-            .get_mut(&actor)
-            .expect("live actor has combat state");
-        state.cooldowns.insert(
-            skill_id.to_owned(),
-            self.tick.saturating_add(u64::from(skill.cooldown_ticks())),
-        );
-        state.recovery_until_tick = self.tick.saturating_add(u64::from(skill.recovery_ticks()));
-        Ok(())
     }
 
     fn advance_tick_number(&mut self) -> Result<(), SimulationError> {
@@ -1034,6 +998,7 @@ impl Simulation {
     fn apply_diagnostic_commands(
         &mut self,
         commands: &[DiagnosticCommand],
+        internal_effects: &mut Vec<InternalEffectEvent>,
     ) -> (Vec<SimulationEvent>, Vec<RejectedCommand>) {
         let mut events = Vec::new();
         let mut rejections = Vec::new();
@@ -1047,17 +1012,21 @@ impl Simulation {
                 });
                 continue;
             }
-            let Some(health) = self.world.health_mut(target) else {
+            if self.world.health_mut(target).is_none() {
                 rejections.push(RejectedCommand {
                     command_index,
                     target,
                     reason: RejectionReason::UnknownEntity,
                 });
                 continue;
-            };
+            }
             match command {
                 DiagnosticCommand::Damage { amount, .. } => {
-                    let effective = health.apply_damage(amount);
+                    let effective = self
+                        .world
+                        .health_mut(target)
+                        .expect("target existence was checked")
+                        .apply_damage(amount);
                     if effective > 0 {
                         events.push(SimulationEvent::Damaged {
                             target,
@@ -1065,9 +1034,20 @@ impl Simulation {
                             effective,
                         });
                     }
+                    if self
+                        .world
+                        .entity(target)
+                        .is_some_and(|entity| !entity.is_alive())
+                    {
+                        self.cleanup_actor_state(target, internal_effects);
+                    }
                 }
                 DiagnosticCommand::Heal { amount, .. } => {
-                    let outcome = health.apply_healing(amount);
+                    let outcome = self
+                        .world
+                        .health_mut(target)
+                        .expect("target existence was checked")
+                        .apply_healing(amount);
                     if outcome.effective() > 0 {
                         events.push(SimulationEvent::Healed {
                             target,
@@ -1090,6 +1070,7 @@ impl Simulation {
         rejections: Vec<RejectedCommand>,
         combat_events: Vec<CombatEvent>,
         combat_rejections: Vec<RejectedCombatRequest>,
+        internal_effects: Vec<InternalEffectEvent>,
     ) -> TickResult {
         TickResult {
             snapshot: self.snapshot(),
@@ -1097,6 +1078,7 @@ impl Simulation {
             rejections,
             combat_events,
             combat_rejections,
+            internal_effects,
         }
     }
 }

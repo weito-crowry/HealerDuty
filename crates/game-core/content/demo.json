@@ -4,13 +4,40 @@
     {"id": "heal_quick", "kind": "heal", "amount": 15},
     {"id": "heal_greater", "kind": "heal", "amount": 60},
     {"id": "damage_magic", "kind": "damage", "amount": 20},
-    {"id": "damage_practice", "kind": "damage", "amount": 15}
+    {"id": "damage_practice", "kind": "damage", "amount": 15},
+    {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
+    {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
+    {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
+    {"id": "apply_protection", "kind": "apply_status", "status_id": "protection"},
+    {"id": "apply_poison", "kind": "apply_status", "status_id": "poison"},
+    {"id": "cleanse_harmful", "kind": "cleanse", "maximum_count": 3},
+    {"id": "restore_mana", "kind": "restore_resource", "resource": "mp", "amount": 30},
+    {"id": "taunt_effect", "kind": "modify_threat", "mode": "taunt", "margin": 50},
+    {"id": "fade_effect", "kind": "modify_threat", "mode": "fade", "basis_points": 5000},
+    {"id": "damage_training_strike", "kind": "damage", "amount": 5}
+  ],
+  "statuses": [
+    {"id": "regeneration", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
+    {"id": "barrier", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "shield", "amount": 60}]},
+    {"id": "blessing", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_bonus", "basis_points": 1500}]},
+    {"id": "protection", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
+    {"id": "poison", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}, {"kind": "healing_received_reduction", "basis_points": 2000}]}
   ],
   "skills": [
     {"id": "basic_heal", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
     {"id": "quick_heal", "effect_id": "heal_quick", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "greater_heal", "effect_id": "heal_greater", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 22, "cast_ticks": 50, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "magic_bolt", "effect_id": "damage_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true}
+    {"id": "magic_bolt", "effect_id": "damage_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "regen", "effect_id": "apply_regeneration", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "barrier", "effect_id": "apply_barrier", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 14, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "blessing", "effect_id": "apply_blessing", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "protection", "effect_id": "apply_protection", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "poison", "effect_id": "apply_poison", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 10, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "cleanse", "effect_id": "cleanse_harmful", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "meditation", "effect_id": "restore_mana", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "taunt", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "fade", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
   ],
   "diagnostic_effects": [
     {"id": "practice_heal", "effect_id": "heal_small"},

@@ -8,7 +8,10 @@ mod simulation;
 mod space;
 mod world;
 
-pub use content::{ContentError, ContentPack, SkillDefinition, SkillEffect, TargetRule};
+pub use content::{
+    ContentError, ContentPack, SkillDefinition, SkillEffect, StatusClassification,
+    StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
+};
 pub use health::{HealingOutcome, Health, Mana};
 pub use perception::{
     HealthCondition, HealthObservation, ManaObservation, PerceivedEntity, PerceivedEvent,
@@ -18,8 +21,9 @@ pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPosi
 pub use simulation::{
     CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ, COMBAT_TICK_MILLISECONDS, CastCancelReason,
     CastProgress, CombatEvent, CombatRejectionReason, CombatRequest, CombatStatus,
-    DiagnosticCommand, RejectedCombatRequest, RejectedCommand, RejectionReason, Simulation,
-    SimulationError, SimulationEvent, SimulationSnapshot, TickResult,
+    DiagnosticCommand, InternalEffectEvent, RejectedCombatRequest, RejectedCommand,
+    RejectionReason, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
+    StatusObservation, TickResult, TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, SpaceQuery, SpatialQueryError, SpatialQueryResult,

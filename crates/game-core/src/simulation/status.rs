@@ -1,0 +1,533 @@
+use std::collections::BTreeMap;
+
+use super::combat::EffectAttribution;
+use crate::{ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
+use crate::{EntityId, StatusClassification, StatusDefinition, StatusModifier, StatusStacking};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatusObservation {
+    id: String,
+    classification: StatusClassification,
+    remaining_ticks: u64,
+    stacks: u8,
+    remaining_shield: Option<u64>,
+}
+
+impl StatusObservation {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub const fn classification(&self) -> StatusClassification {
+        self.classification
+    }
+
+    pub const fn remaining_ticks(&self) -> u64 {
+        self.remaining_ticks
+    }
+
+    pub const fn stacks(&self) -> u8 {
+        self.stacks
+    }
+
+    pub const fn remaining_shield(&self) -> Option<u64> {
+        self.remaining_shield
+    }
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct StatusKey {
+    target: EntityId,
+    status_id: String,
+    source: EntityId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct StatusInstance {
+    classification: StatusClassification,
+    expires_at_tick: u64,
+    next_period_tick: Option<u64>,
+    stacks: u8,
+    remaining_shield: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct StatusStore {
+    entries: BTreeMap<StatusKey, StatusInstance>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct StatusPulse {
+    pub source: EntityId,
+    pub target: EntityId,
+    pub status_id: String,
+    pub stacks: u8,
+    pub modifiers: Vec<StatusModifier>,
+}
+
+impl StatusStore {
+    pub fn apply(
+        &mut self,
+        definition: &StatusDefinition,
+        source: EntityId,
+        target: EntityId,
+        tick: u64,
+    ) -> u8 {
+        let status_id = definition.id();
+        let key = StatusKey {
+            target,
+            status_id: status_id.to_owned(),
+            source,
+        };
+        let expires_at_tick = expiration_tick(tick, definition.duration_ticks());
+        let next_period_tick = definition
+            .period_ticks()
+            .map(|period| tick.saturating_add(u64::from(period)));
+        let shield = shield_amount_per_stack(definition.modifiers());
+
+        if let Some(existing) = self.entries.get_mut(&key) {
+            existing.classification = definition.classification();
+            match definition.stacking() {
+                StatusStacking::Refresh => {
+                    existing.stacks = 1;
+                    existing.remaining_shield = shield;
+                }
+                StatusStacking::Stack { maximum_stacks } => {
+                    if existing.stacks < maximum_stacks {
+                        existing.stacks += 1;
+                        if let (Some(current), Some(additional)) =
+                            (existing.remaining_shield.as_mut(), shield)
+                        {
+                            *current = current.saturating_add(additional);
+                        }
+                    }
+                }
+            }
+            existing.expires_at_tick = expires_at_tick;
+            existing.next_period_tick = next_period_tick;
+            existing.stacks
+        } else {
+            self.entries.insert(
+                key,
+                StatusInstance {
+                    classification: definition.classification(),
+                    expires_at_tick,
+                    next_period_tick,
+                    stacks: 1,
+                    remaining_shield: shield,
+                },
+            );
+            1
+        }
+    }
+
+    pub fn expire(&mut self, tick: u64) -> Vec<(EntityId, EntityId, String)> {
+        let expired: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, instance)| instance.expires_at_tick <= tick)
+            .map(|(key, _)| (key.target, key.source, key.status_id.clone()))
+            .collect();
+        self.entries
+            .retain(|_, instance| instance.expires_at_tick > tick);
+        expired
+    }
+
+    pub fn take_due_pulses(&mut self, tick: u64, content: &crate::ContentPack) -> Vec<StatusPulse> {
+        let mut pulses = Vec::new();
+        for (key, instance) in &mut self.entries {
+            let Some(next_period_tick) = instance.next_period_tick else {
+                continue;
+            };
+            if next_period_tick > tick {
+                continue;
+            }
+            let Some(definition) = content.status_definition(&key.status_id) else {
+                continue;
+            };
+            let Some(period) = definition.period_ticks() else {
+                continue;
+            };
+            instance.next_period_tick = Some(tick.saturating_add(u64::from(period)));
+            pulses.push(StatusPulse {
+                source: key.source,
+                target: key.target,
+                status_id: key.status_id.clone(),
+                stacks: instance.stacks,
+                modifiers: definition.modifiers().to_vec(),
+            });
+        }
+        pulses
+    }
+
+    pub fn has_status(&self, target: EntityId) -> bool {
+        self.entries.keys().any(|key| key.target == target)
+    }
+
+    pub fn observations(&self, target: EntityId, tick: u64) -> Vec<StatusObservation> {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.target == target)
+            .map(|(key, instance)| StatusObservation {
+                id: key.status_id.clone(),
+                classification: instance.classification,
+                remaining_ticks: instance
+                    .expires_at_tick
+                    .saturating_sub(tick.saturating_add(1)),
+                stacks: instance.stacks,
+                remaining_shield: instance.remaining_shield,
+            })
+            .collect()
+    }
+
+    pub fn damage_bonus_basis_points(
+        &self,
+        source: EntityId,
+        content: &crate::ContentPack,
+    ) -> u128 {
+        self.modifier_basis_points(source, content, |modifier| match modifier {
+            StatusModifier::DamageBonus { basis_points } => Some(*basis_points),
+            _ => None,
+        })
+    }
+
+    pub fn damage_reduction_basis_points(
+        &self,
+        target: EntityId,
+        content: &crate::ContentPack,
+    ) -> u128 {
+        self.modifier_basis_points(target, content, |modifier| match modifier {
+            StatusModifier::DamageReduction { basis_points } => Some(*basis_points),
+            _ => None,
+        })
+        .min(10_000)
+    }
+
+    pub fn healing_reduction_basis_points(
+        &self,
+        target: EntityId,
+        content: &crate::ContentPack,
+    ) -> u128 {
+        self.modifier_basis_points(target, content, |modifier| match modifier {
+            StatusModifier::HealingReceivedReduction { basis_points } => Some(*basis_points),
+            _ => None,
+        })
+        .min(10_000)
+    }
+
+    fn modifier_basis_points(
+        &self,
+        target: EntityId,
+        content: &crate::ContentPack,
+        select: impl Fn(&StatusModifier) -> Option<u32>,
+    ) -> u128 {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.target == target)
+            .filter_map(|(key, instance)| {
+                let definition = content.status_definition(&key.status_id)?;
+                Some(
+                    definition
+                        .modifiers()
+                        .iter()
+                        .fold(0_u128, |total, modifier| {
+                            total.saturating_add(
+                                u128::from(select(modifier).unwrap_or_default())
+                                    .saturating_mul(u128::from(instance.stacks)),
+                            )
+                        }),
+                )
+            })
+            .fold(0_u128, u128::saturating_add)
+    }
+
+    pub fn absorb_shields(
+        &mut self,
+        target: EntityId,
+        amount: u32,
+    ) -> (u32, Vec<(EntityId, String)>) {
+        let mut remaining = u64::from(amount);
+        let mut depleted = Vec::new();
+        for (key, instance) in &mut self.entries {
+            if key.target != target || remaining == 0 {
+                continue;
+            }
+            let Some(shield) = instance.remaining_shield.as_mut() else {
+                continue;
+            };
+            let absorbed = remaining.min(*shield);
+            *shield -= absorbed;
+            remaining -= absorbed;
+            if *shield == 0 {
+                depleted.push((key.source, key.status_id.clone()));
+            }
+        }
+        for (source, status_id) in &depleted {
+            self.entries.remove(&StatusKey {
+                target,
+                status_id: status_id.clone(),
+                source: *source,
+            });
+        }
+        (amount - remaining as u32, depleted)
+    }
+
+    pub fn remove_dispellable(
+        &mut self,
+        content: &crate::ContentPack,
+        target: EntityId,
+        status_id: &str,
+    ) -> Vec<(EntityId, String)> {
+        let keys: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|key| key.target == target && key.status_id == status_id)
+            .filter(|key| {
+                content
+                    .status_definition(&key.status_id)
+                    .is_some_and(StatusDefinition::dispellable)
+            })
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| {
+                self.entries
+                    .remove(&key)
+                    .map(|_| (key.source, key.status_id))
+            })
+            .collect()
+    }
+
+    pub fn cleanse(
+        &mut self,
+        content: &crate::ContentPack,
+        target: EntityId,
+        maximum_count: u16,
+    ) -> Vec<(EntityId, String)> {
+        let keys: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|key| key.target == target)
+            .filter(|key| {
+                content
+                    .status_definition(&key.status_id)
+                    .is_some_and(|definition| {
+                        definition.dispellable() && definition.classification().is_harmful()
+                    })
+            })
+            .take(usize::from(maximum_count))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| {
+                self.entries
+                    .remove(&key)
+                    .map(|_| (key.source, key.status_id))
+            })
+            .collect()
+    }
+
+    pub fn clear_actor(&mut self, actor: EntityId) -> Vec<(EntityId, EntityId, String)> {
+        let keys: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|key| key.target == actor || key.source == actor)
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| {
+                self.entries
+                    .remove(&key)
+                    .map(|_| (key.target, key.source, key.status_id))
+            })
+            .collect()
+    }
+}
+
+fn expiration_tick(current_tick: u64, duration_ticks: u32) -> u64 {
+    current_tick
+        .saturating_add(u64::from(duration_ticks))
+        .saturating_add(1)
+}
+
+fn shield_amount_per_stack(modifiers: &[StatusModifier]) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut found = false;
+    for modifier in modifiers {
+        if let StatusModifier::Shield { amount } = modifier {
+            found = true;
+            total = total.saturating_add(u64::from(*amount));
+        }
+    }
+    found.then_some(total)
+}
+
+impl Simulation {
+    pub(super) fn advance_status_effects(
+        &mut self,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) {
+        for (target, source, status_id) in self.statuses.expire(self.tick) {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source,
+                status_source: Some(source),
+                target,
+                skill_id: None,
+                status_id,
+            });
+        }
+
+        let pulses = self.statuses.take_due_pulses(self.tick, content);
+        for pulse in pulses {
+            if self
+                .world
+                .entity(pulse.source)
+                .is_none_or(|entity| !entity.is_alive())
+                || self
+                    .world
+                    .entity(pulse.target)
+                    .is_none_or(|entity| !entity.is_alive())
+            {
+                continue;
+            }
+            for modifier in pulse.modifiers {
+                if self
+                    .world
+                    .entity(pulse.target)
+                    .is_none_or(|entity| !entity.is_alive())
+                {
+                    break;
+                }
+                match modifier {
+                    StatusModifier::HealOverTime { amount } => {
+                        self.apply_heal_effect(
+                            EffectAttribution {
+                                source: pulse.source,
+                                skill_id: None,
+                                status_id: Some(&pulse.status_id),
+                            },
+                            pulse.target,
+                            amount.saturating_mul(u32::from(pulse.stacks)),
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    }
+                    StatusModifier::DamageOverTime { amount } => {
+                        self.apply_damage_effect(
+                            EffectAttribution {
+                                source: pulse.source,
+                                skill_id: None,
+                                status_id: Some(&pulse.status_id),
+                            },
+                            pulse.target,
+                            amount.saturating_mul(u32::from(pulse.stacks)),
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    }
+                    StatusModifier::Shield { .. }
+                    | StatusModifier::DamageBonus { .. }
+                    | StatusModifier::DamageReduction { .. }
+                    | StatusModifier::HealingReceivedReduction { .. } => {}
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_status_by_id(
+        &mut self,
+        content: &ContentPack,
+        source: EntityId,
+        target: EntityId,
+        status_id: &str,
+        skill_id: Option<&str>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> bool {
+        if self
+            .world
+            .entity(source)
+            .is_none_or(|entity| !entity.is_alive())
+            || self
+                .world
+                .entity(target)
+                .is_none_or(|entity| !entity.is_alive())
+        {
+            return false;
+        }
+        let Some(definition) = content.status_definition(status_id) else {
+            return false;
+        };
+        let stacks = self.statuses.apply(definition, source, target, self.tick);
+        internal_effects.push(InternalEffectEvent::StatusApplied {
+            source,
+            target,
+            skill_id: skill_id.map(str::to_owned),
+            status_id: status_id.to_owned(),
+            stacks,
+        });
+        true
+    }
+
+    pub(super) fn remove_status_effect(
+        &mut self,
+        content: &ContentPack,
+        source: EntityId,
+        target: EntityId,
+        status_id: &str,
+        skill_id: Option<&str>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) {
+        for (status_source, status_id) in
+            self.statuses.remove_dispellable(content, target, status_id)
+        {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source,
+                status_source: Some(status_source),
+                target,
+                skill_id: skill_id.map(str::to_owned),
+                status_id,
+            });
+        }
+    }
+
+    pub(super) fn cleanse_statuses(
+        &mut self,
+        content: &ContentPack,
+        source: EntityId,
+        target: EntityId,
+        maximum_count: u16,
+        skill_id: Option<&str>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) {
+        for (status_source, status_id) in self.statuses.cleanse(content, target, maximum_count) {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source,
+                status_source: Some(status_source),
+                target,
+                skill_id: skill_id.map(str::to_owned),
+                status_id,
+            });
+        }
+    }
+
+    pub(super) fn cleanup_actor_state(
+        &mut self,
+        actor: EntityId,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) {
+        for (target, source, status_id) in self.statuses.clear_actor(actor) {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source: actor,
+                status_source: Some(source),
+                target,
+                skill_id: None,
+                status_id,
+            });
+        }
+        self.threats.clear_actor(actor);
+    }
+}

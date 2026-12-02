@@ -40,12 +40,20 @@
 - event投影はobserver向け `PerceivedEvent` を作る。精密段階または自分自身がtargetのときだけ実適用量を含み、それ以外は量を含めない。内部 `SimulationEvent` はcore診断用で、ゲームUIへ直接渡さない。
 - Godot UIはGDExtensionの `perception_view()` と投影済み `observed_events()` を使う。正確なHP getterと生のstatus文字列APIは公開しない。回復・検証用damageは感知未習得でもqueueできる。
 
-### 後続へ残す範囲
+### Phase 1E時点で後続へ残した範囲
 
 - HP以外のMP、状態異常、バフ、ヘイト、攻撃予兆は未実装で、PerceptionViewにも実体を作らない。
 - NPC AIは未実装だが、observer IDを受け取る同じcore観測APIを利用できる。
 - 段階解放とHP区分の閾値は暫定。target別の感知、装備・スキルによる解放表は固定していない。
 - このゲーム内情報境界はシングルプレイヤー向けであり、チート耐性や推測可能性の完全排除を目的にしない。
+
+## Phase 3C/D 実装記録（2026-12-02）
+
+- 状態情報はHP感知段階を流用せず、observer本人にだけ状態名・classification・残りtick・stack数・盾残量を返す。他entityは状態の有無だけを返す。状態の有無は定性的な見た目相当情報として許可し、詳細はGodotへ渡さない。
+- `PerceptionView`は敵ごとのthreat数値や内部effect eventを含まない。Godotにはcoreが選んだ敵のtarget actorだけを投影し、CLIの完全な脅威表は`--combat --internal`で明示的に要求したときだけ出す。
+- 通常skill eventは投影済み`PerceivedEvent`を経由する。GDExtensionにraw HP getter、WorldState snapshot、内部effect event、threat tableのAPIを追加していない。Phase 1EのHP tierは従来どおり維持する。
+- 感知skill tree、他人の状態名・残り時間表示、戦闘AIは未実装。3EのKO/reviveとcombat reportは3E、総合受入は3Fで扱う。
+- tick順、Refresh/Stack、整数倍率、盾順序、source attribution、engagement/threat閾値と仮デモ値の詳細は[Phase 3C/D実装契約](phase3cd-status-threat-contract.md)を参照する。
 
 ## 時間と更新
 

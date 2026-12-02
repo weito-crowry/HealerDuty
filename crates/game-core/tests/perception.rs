@@ -1,6 +1,7 @@
 use healer_duty_core::{
-    DiagnosticCommand, Faction, Health, HealthCondition, HealthObservation, Mana,
-    PerceivedEventKind, PerceptionError, SenseLevel, Simulation, SimulationEvent,
+    ContentPack, DiagnosticCommand, Faction, Health, HealthCondition, HealthObservation,
+    LineOfSightResults, Mana, PerceivedEventKind, PerceptionError, SenseLevel, Simulation,
+    SimulationEvent, StatusClassification, TrainingCommand,
 };
 
 fn create_world() -> (
@@ -286,4 +287,67 @@ fn own_mp_is_exact_but_other_mp_is_not_projected_and_alive_is_visible() {
     );
     assert_eq!(view.entity(ally).unwrap().mana(), None);
     assert!(!view.entity(ally).unwrap().is_alive());
+}
+
+#[test]
+fn status_details_are_self_only_and_do_not_follow_hp_sense_tiers() {
+    let mut simulation = Simulation::new();
+    let observer = simulation.spawn_entity(Health::new(90, 100)).unwrap();
+    let source = simulation.spawn_entity(Health::new(100, 100)).unwrap();
+    let target = simulation.spawn_entity(Health::new(40, 100)).unwrap();
+    let content = ContentPack::embedded_demo().unwrap();
+    let result = simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[
+                TrainingCommand::ApplyStatus {
+                    source,
+                    target,
+                    status_id: "poison".to_owned(),
+                },
+                TrainingCommand::ApplyStatus {
+                    source,
+                    target,
+                    status_id: "barrier".to_owned(),
+                },
+            ],
+            &LineOfSightResults::new(),
+        )
+        .unwrap();
+
+    // Exact internal status/effect data stays separate from observer projection.
+    assert_eq!(result.internal_effects().len(), 2);
+    let untrained = simulation.perception_view(observer).unwrap();
+    assert!(untrained.entity(target).unwrap().has_statuses());
+    assert!(untrained.self_statuses().is_empty());
+    assert_eq!(
+        untrained.entity(target).unwrap().health(),
+        HealthObservation::Qualitative(HealthCondition::Wounded)
+    );
+
+    let self_view = simulation.perception_view(target).unwrap();
+    assert_eq!(self_view.self_statuses().len(), 2);
+    assert_eq!(self_view.self_statuses()[0].id(), "barrier");
+    assert_eq!(self_view.self_statuses()[0].remaining_shield(), Some(60));
+    assert_eq!(
+        self_view.self_statuses()[1].classification(),
+        StatusClassification::Harmful
+    );
+    assert_eq!(self_view.self_statuses()[1].remaining_ticks(), 100);
+
+    simulation
+        .set_sense_level(observer, SenseLevel::Precise)
+        .unwrap();
+    let precise = simulation.perception_view(observer).unwrap();
+    assert!(precise.entity(target).unwrap().has_statuses());
+    assert!(precise.self_statuses().is_empty());
+    assert_eq!(
+        precise.entity(target).unwrap().health(),
+        HealthObservation::Exact {
+            current_hp: 40,
+            maximum_hp: 100,
+        }
+    );
 }
