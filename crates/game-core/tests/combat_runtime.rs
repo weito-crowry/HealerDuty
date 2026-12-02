@@ -1,7 +1,7 @@
 use healer_duty_core::{
     CastCancelReason, CombatEvent, CombatRejectionReason, CombatRequest, ContentPack,
-    DiagnosticCommand, EntityId, Faction, Health, LineOfSightResults, Mana, Simulation,
-    SimulationEvent, WorldPosition,
+    DiagnosticCommand, EntityId, Faction, Health, LineOfSight, LineOfSightResults, Mana,
+    Simulation, SimulationEvent, WorldPosition,
 };
 
 struct Fixture {
@@ -133,6 +133,584 @@ fn cast_resolves_at_start_tick_plus_duration_and_applies_mp_only_on_success() {
         92
     );
     assert!(finish.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "basic_heal")));
+}
+
+#[test]
+fn resurrection_can_start_only_on_a_friendly_knocked_out_target() {
+    let mut f = fixture(100, 50);
+    let los = clear_pairs(&f);
+
+    let alive_target = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(f.player, f.ally, "resurrection")],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        format!("{:?}", alive_target.combat_rejections()[0].reason()),
+        "TargetNotKnockedOut"
+    );
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        100
+    );
+    assert!(
+        f.simulation
+            .combat_status(f.player)
+            .unwrap()
+            .cast()
+            .is_none()
+    );
+
+    f.simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.ally,
+            amount: 100,
+        }])
+        .unwrap();
+    let started = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(f.player, f.ally, "resurrection")],
+            &los,
+        )
+        .unwrap();
+    assert!(started.combat_rejections().is_empty());
+    assert_eq!(
+        f.simulation
+            .combat_status(f.player)
+            .unwrap()
+            .cast()
+            .unwrap()
+            .completes_at_tick(),
+        f.simulation.tick() + 60
+    );
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        100
+    );
+}
+
+#[test]
+fn resurrection_rejects_hostile_ko_targets_and_ko_casters() {
+    let mut f = fixture(100, 50);
+    let los = clear_pairs(&f);
+    f.simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.enemy,
+            amount: 100,
+        }])
+        .unwrap();
+
+    let hostile = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(f.player, f.enemy, "resurrection")],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        hostile.combat_rejections()[0].reason(),
+        CombatRejectionReason::InvalidTarget
+    );
+
+    f.simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.player,
+            amount: 100,
+        }])
+        .unwrap();
+    let self_revive = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(f.player, f.player, "resurrection")],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        self_revive.combat_rejections()[0].reason(),
+        CombatRejectionReason::ActorDead
+    );
+}
+
+#[test]
+fn ordinary_healing_cannot_revive_a_knocked_out_entity() {
+    let mut f = fixture(100, 50);
+    f.simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.ally,
+            amount: 100,
+        }])
+        .unwrap();
+
+    let result = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(f.player, f.ally, "quick_heal")],
+            &clear_pairs(&f),
+        )
+        .unwrap();
+
+    assert_eq!(
+        result.combat_rejections()[0].reason(),
+        CombatRejectionReason::TargetDead
+    );
+    assert_eq!(hp(&f, f.ally), 0);
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        100
+    );
+}
+
+#[test]
+fn resurrection_completes_with_floored_hp_and_mp_percentages() {
+    let mut f = fixture(100, 0);
+    let los = clear_pairs(&f);
+    let started = combat_tick!(
+        f,
+        &[CombatRequest::use_skill(f.player, f.ally, "resurrection")],
+        &los
+    );
+    assert!(started.combat_rejections().is_empty());
+
+    for _ in 0..60 {
+        combat_tick!(f, &[], &los);
+    }
+
+    assert_eq!(hp(&f, f.ally), 30);
+    assert_eq!(
+        f.simulation
+            .world()
+            .entity(f.ally)
+            .unwrap()
+            .mana()
+            .current_mp(),
+        5
+    );
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        70
+    );
+}
+
+#[test]
+fn resurrection_refuses_an_entity_with_zero_maximum_hp() {
+    let mut f = fixture(100, 50);
+    let no_health = f
+        .simulation
+        .spawn_entity_with_state(
+            Health::new(0, 0),
+            Mana::new(0, 0),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let result = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(
+                f.player,
+                no_health,
+                "resurrection",
+            )],
+            &clear_pairs(&f),
+        )
+        .unwrap();
+
+    assert_eq!(
+        format!("{:?}", result.combat_rejections()[0].reason()),
+        "TargetCannotBeRevived"
+    );
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        100
+    );
+}
+
+#[test]
+fn competing_resurrection_casts_charge_only_the_first_success_and_keep_old_cooldowns() {
+    let mut f = fixture(100, 0);
+    let second_caster = f
+        .simulation
+        .spawn_entity_with_state(
+            Health::default(),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let los = clear_pairs(&f);
+    let started = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[
+                CombatRequest::use_skill(f.player, f.ally, "resurrection"),
+                CombatRequest::use_skill(second_caster, f.ally, "resurrection"),
+            ],
+            &los,
+        )
+        .unwrap();
+    assert!(started.combat_rejections().is_empty());
+
+    let mut completion = started;
+    for _ in 0..60 {
+        completion = f
+            .simulation
+            .advance_combat_tick(&f.content, &[], &los)
+            .unwrap();
+    }
+    assert_eq!(hp(&f, f.ally), 30);
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        70
+    );
+    assert_eq!(
+        f.simulation
+            .combat_status(second_caster)
+            .unwrap()
+            .current_mp(),
+        100
+    );
+    assert!(completion.combat_rejections().is_empty());
+    assert!(completion.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastCancelled {
+            actor,
+            reason: CastCancelReason::InvalidAtCompletion(CombatRejectionReason::TargetNotKnockedOut),
+            ..
+        } if *actor == second_caster
+    )));
+    assert!(
+        f.simulation
+            .combat_status(f.player)
+            .unwrap()
+            .cooldown_remaining_ticks("resurrection")
+            > 0
+    );
+    assert_eq!(
+        f.simulation
+            .combat_status(second_caster)
+            .unwrap()
+            .cooldown_remaining_ticks("resurrection"),
+        0
+    );
+
+    f.simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.player,
+            amount: 100,
+        }])
+        .unwrap();
+    let revived_player = f
+        .simulation
+        .advance_combat_tick(
+            &f.content,
+            &[CombatRequest::use_skill(
+                second_caster,
+                f.player,
+                "resurrection",
+            )],
+            &los,
+        )
+        .unwrap();
+    assert!(revived_player.combat_rejections().is_empty());
+    for _ in 0..60 {
+        f.simulation
+            .advance_combat_tick(&f.content, &[], &los)
+            .unwrap();
+    }
+    assert_eq!(hp(&f, f.player), 30);
+    assert!(
+        f.simulation
+            .combat_status(f.player)
+            .unwrap()
+            .cooldown_remaining_ticks("resurrection")
+            > 0
+    );
+}
+
+#[test]
+fn knockout_then_same_tick_revive_cleans_old_status_threat_and_cast_once() {
+    use healer_duty_core::InternalEffectEvent;
+
+    let content = ContentPack::load_json(
+        "same-tick-revive.json",
+        r#"
+        {
+          "effects": [
+            {"id":"fatal_damage", "kind":"damage", "amount":100},
+            {"id":"revive", "kind":"revive", "hp_percent":30, "mp_percent":10},
+            {"id":"small_heal", "kind":"heal", "amount":10},
+            {"id":"poison_apply", "kind":"apply_status", "status_id":"poison"},
+            {"id":"apply_ward", "kind":"apply_status", "status_id":"ward"},
+            {"id":"small_hit", "kind":"damage", "amount":1}
+          ],
+          "statuses": [
+            {"id":"poison", "classification":"harmful", "duration_ticks":20, "period_ticks":1, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"dot", "amount":7}]}
+            ,{"id":"ward", "classification":"beneficial", "duration_ticks":20, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"shield", "amount":10}]}
+          ],
+          "skills": [
+            {"id":"fatal", "effect_id":"fatal_damage", "target":"hostile", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":false},
+            {"id":"revive", "effect_ids":["small_heal", "revive", "apply_ward"], "target":"friendly_knocked_out", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":false},
+            {"id":"slow_heal", "effect_id":"small_heal", "target":"friendly", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":5, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":true},
+            {"id":"apply_poison", "effect_id":"poison_apply", "target":"friendly", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":false},
+            {"id":"small_hit", "effect_id":"small_hit", "target":"hostile", "range_m":12, "requires_line_of_sight":false, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":0, "gcd_ticks":0, "recovery_ticks":0, "interrupt_on_movement":false}
+          ]
+        }
+        "#,
+    ).unwrap();
+    let mut simulation = Simulation::new();
+    let healer = simulation
+        .spawn_entity_with_state(
+            Health::default(),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let target = simulation
+        .spawn_entity_with_state(
+            Health::default(),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::default(),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let los = LineOfSightResults::new();
+    let started_cast = simulation
+        .advance_combat_tick(
+            &content,
+            &[
+                CombatRequest::use_skill(target, enemy, "small_hit"),
+                CombatRequest::use_skill(target, healer, "slow_heal"),
+                CombatRequest::use_skill(healer, target, "apply_poison"),
+            ],
+            &los,
+        )
+        .unwrap();
+    assert!(
+        started_cast.combat_events().iter().any(
+            |event| matches!(event, CombatEvent::CastStarted { actor, .. } if *actor == target)
+        )
+    );
+    assert!(simulation.threat_for_internal(target, enemy) > 0);
+    assert_eq!(
+        simulation
+            .perception_view(target)
+            .unwrap()
+            .self_statuses()
+            .len(),
+        1
+    );
+
+    let same_tick = simulation
+        .advance_combat_tick(
+            &content,
+            &[
+                CombatRequest::use_skill(enemy, target, "fatal"),
+                CombatRequest::use_skill(healer, target, "revive"),
+            ],
+            &los,
+        )
+        .unwrap();
+
+    assert_eq!(simulation.world().entity(target).unwrap().current_hp(), 30);
+    assert!(simulation.combat_status(target).unwrap().cast().is_none());
+    let revived_view = simulation.perception_view(target).unwrap();
+    let revived_statuses = revived_view.self_statuses();
+    assert_eq!(revived_statuses.len(), 1);
+    assert_eq!(revived_statuses[0].id(), "ward");
+    assert!(simulation.threat_table_internal(target).is_empty());
+    assert_eq!(simulation.threat_for_internal(enemy, target), 0);
+    assert_eq!(
+        same_tick
+            .combat_events()
+            .iter()
+            .filter(|event| matches!(event, CombatEvent::KnockedOut { actor } if *actor == target))
+            .count(),
+        1
+    );
+    assert_eq!(same_tick.combat_events().iter().filter(|event| matches!(event, CombatEvent::Revived { source, target: revived } if *source == healer && *revived == target)).count(), 1);
+    assert!(same_tick.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCancelled { actor, reason: CastCancelReason::ActorDead, .. } if *actor == target)));
+    assert!(same_tick.internal_effects().iter().any(|event| matches!(event, InternalEffectEvent::StatusRemoved { target: removed, status_id, .. } if *removed == target && status_id == "poison")));
+
+    let next_tick = simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    assert_eq!(simulation.world().entity(target).unwrap().current_hp(), 30);
+    assert!(!next_tick.internal_effects().iter().any(|event| matches!(event, InternalEffectEvent::Damage { status_id: Some(id), .. } if id == "poison")));
+}
+
+#[test]
+fn resurrection_rechecks_target_range_and_los_at_completion() {
+    let mut out_of_range = fixture(100, 0);
+    let clear = clear_pairs(&out_of_range);
+    combat_tick!(
+        out_of_range,
+        &[CombatRequest::use_skill(
+            out_of_range.player,
+            out_of_range.ally,
+            "resurrection",
+        )],
+        &clear
+    );
+    out_of_range
+        .simulation
+        .commit_space_positions(&[(
+            out_of_range.ally,
+            WorldPosition::try_new(20.0, 0.0, 0.0).unwrap(),
+        )])
+        .unwrap();
+    for _ in 0..59 {
+        out_of_range
+            .simulation
+            .advance_combat_tick(&out_of_range.content, &[], &clear)
+            .unwrap();
+    }
+    let out_of_range_result = out_of_range
+        .simulation
+        .advance_combat_tick(&out_of_range.content, &[], &clear)
+        .unwrap();
+    assert!(out_of_range_result.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastCancelled {
+            actor,
+            reason: CastCancelReason::InvalidAtCompletion(CombatRejectionReason::OutOfRange),
+            ..
+        } if *actor == out_of_range.player
+    )));
+    assert_eq!(
+        out_of_range
+            .simulation
+            .combat_status(out_of_range.player)
+            .unwrap()
+            .current_mp(),
+        100
+    );
+    assert_eq!(hp(&out_of_range, out_of_range.ally), 0);
+
+    let mut blocked = fixture(100, 0);
+    let clear = clear_pairs(&blocked);
+    combat_tick!(
+        blocked,
+        &[CombatRequest::use_skill(
+            blocked.player,
+            blocked.ally,
+            "resurrection"
+        )],
+        &clear
+    );
+    for _ in 0..59 {
+        blocked
+            .simulation
+            .advance_combat_tick(&blocked.content, &[], &clear)
+            .unwrap();
+    }
+    let mut blocked_los = clear.clone();
+    blocked_los.set(blocked.player, blocked.ally, LineOfSight::Blocked);
+    let blocked_result = blocked
+        .simulation
+        .advance_combat_tick(&blocked.content, &[], &blocked_los)
+        .unwrap();
+    assert!(blocked_result.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastCancelled {
+            actor,
+            reason: CastCancelReason::InvalidAtCompletion(CombatRejectionReason::LineOfSightBlocked),
+            ..
+        } if *actor == blocked.player
+    )));
+    assert_eq!(
+        blocked
+            .simulation
+            .combat_status(blocked.player)
+            .unwrap()
+            .current_mp(),
+        100
+    );
+    assert_eq!(hp(&blocked, blocked.ally), 0);
+}
+
+#[test]
+fn resurrection_cast_is_cancelled_when_the_caster_moves() {
+    let mut f = fixture(100, 0);
+    let los = clear_pairs(&f);
+    combat_tick!(
+        f,
+        &[CombatRequest::use_skill(f.player, f.ally, "resurrection")],
+        &los
+    );
+    f.simulation
+        .commit_space_positions(&[(f.player, WorldPosition::try_new(1.0, 0.0, 0.0).unwrap())])
+        .unwrap();
+
+    let result = f
+        .simulation
+        .advance_combat_tick(&f.content, &[], &los)
+        .unwrap();
+
+    assert!(result.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastCancelled {
+            actor,
+            reason: CastCancelReason::Movement,
+            ..
+        } if *actor == f.player
+    )));
+    assert_eq!(
+        f.simulation.combat_status(f.player).unwrap().current_mp(),
+        100
+    );
+    assert_eq!(hp(&f, f.ally), 0);
+}
+
+#[test]
+fn raw_diagnostic_knockout_transition_is_emitted_only_once() {
+    let mut f = fixture(100, 50);
+    let knocked_out = f
+        .simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.ally,
+            amount: 100,
+        }])
+        .unwrap();
+    let repeated = f
+        .simulation
+        .advance_diagnostic_tick(&[DiagnosticCommand::Damage {
+            target: f.ally,
+            amount: 100,
+        }])
+        .unwrap();
+
+    assert_eq!(
+        knocked_out
+            .combat_events()
+            .iter()
+            .filter(|event| matches!(event, CombatEvent::KnockedOut { actor } if *actor == f.ally))
+            .count(),
+        1
+    );
+    assert!(
+        !repeated
+            .combat_events()
+            .iter()
+            .any(|event| matches!(event, CombatEvent::KnockedOut { actor } if *actor == f.ally))
+    );
+    assert_eq!(hp(&f, f.ally), 0);
 }
 
 #[test]

@@ -21,7 +21,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -315,7 +315,73 @@ func _init() -> void:
 		_fail("DoT should use the common observer-safe damage projection")
 		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 logical_tick=20Hz status=HoT+DoT+shield+cleanse mp=true threat=heal+taunt projection=self-only=true")
+	core.call("reset_training")
+	if not core.call("start_combat_session"):
+		_fail("demo roster should start an explicit combat session")
+		return
+	if not core.call("combat_report").is_empty():
+		_fail("active combat must not expose a detailed report")
+		return
+	for _hit in range(7):
+		if not core.call("queue_practice_damage"):
+			_fail("training damage should queue for the KO acceptance check")
+			return
+	if core.call("advance_combat_tick", los) != 156:
+		_fail("practice damage should KO the tank through the common combat path")
+		return
+	var ko_view: Dictionary = core.call("perception_view")
+	var tank_ko: bool = not _entity(ko_view, "tank").get("alive", true)
+	var active_after_ko: Dictionary = core.call("combat_session_summary")
+	var report_after_ko: Dictionary = core.call("combat_report")
+	if not tank_ko or not active_after_ko.get("active", false) or not report_after_ko.is_empty():
+		_fail("KO should remain targetable while the session exposes only its active summary (alive=%s summary=%s report=%s)" % [str(not tank_ko), str(active_after_ko), str(report_after_ko)])
+		return
+	var ko_events: Array = core.call("combat_events")
+	if ko_events.size() != 1 or ko_events[0].get("kind") != "knocked_out" or ko_events[0].get("actor") != target_id:
+		_fail("a single KO transition should be visible in the combat event stream")
+		return
+	if not core.call("queue_skill", source_id, target_id, "resurrection") or core.call("advance_combat_tick", los) != 157:
+		_fail("Resurrection should start through the normal cast request path")
+		return
+	for _tick in range(60):
+		if core.call("advance_combat_tick", los) < 0:
+			_fail("combat tick failed during the Resurrection cast")
+			return
+	if not _entity(core.call("perception_view"), "tank").get("alive", false):
+		_fail("Resurrection should restore the tank through the core effect path")
+		return
+	if not core.call("combat_report").is_empty():
+		_fail("the detailed report must stay hidden until combat ends")
+		return
+	var revive_events: Array = core.call("combat_events")
+	var saw_revive := false
+	for event in revive_events:
+		if event.get("kind") == "revived" and event.get("source") == source_id and event.get("target") == target_id:
+			saw_revive = true
+	if not saw_revive:
+		_fail("successful Resurrection should emit one core revive event")
+		return
+	if not core.call("request_combat_retreat") or core.call("advance_combat_tick", los) != 218:
+		_fail("explicit retreat should complete the training encounter on the next tick")
+		return
+	var combat_report: Dictionary = core.call("combat_report")
+	if combat_report.get("outcome") != "retreat" or combat_report.get("duration_ticks") != 63:
+		_fail("completed report should expose the retreat result and exact 20Hz duration")
+		return
+	var healer_report := _actor_report(combat_report, source_id)
+	var tank_report := _actor_report(combat_report, target_id)
+	if healer_report.get("mana_spent") != 30 or healer_report.get("revives") != 1:
+		_fail("report should attribute successful revive cost and count to its caster")
+		return
+	if tank_report.get("knockouts") != 1 or tank_report.get("mana_restored") != 0:
+		_fail("report should count one KO and avoid calling a reduction from full MP a restoration")
+		return
+	core.call("reset_training")
+	if not core.call("combat_report").is_empty() or not core.call("combat_session_summary").is_empty():
+		_fail("practice reset should clear the completed report and session")
+		return
+
+	print("GODOT_EXTENSION_OK demo_entities=5 logical_tick=20Hz status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt projection=self-only=true")
 	quit(0)
 
 
@@ -340,6 +406,13 @@ func _entity(view: Dictionary, role: String) -> Dictionary:
 
 func _has_numeric_hp(entity: Dictionary) -> bool:
 	return entity.has("current_hp") or entity.has("maximum_hp")
+
+
+func _actor_report(report: Dictionary, actor_id: int) -> Dictionary:
+	for actor in report.get("actors", []):
+		if actor is Dictionary and actor.get("actor_id") == actor_id:
+			return actor
+	return {}
 
 
 func _fail(message: String) -> void:

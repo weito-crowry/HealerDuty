@@ -74,6 +74,12 @@ impl Mana {
         self.current_mp - before
     }
 
+    pub(crate) fn set_for_revive(&mut self, current_mp: u32) -> u32 {
+        let previous = self.current_mp;
+        self.current_mp = current_mp.min(self.maximum_mp);
+        self.current_mp.saturating_sub(previous)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_current(&mut self, current_mp: u32) {
         self.current_mp = current_mp.min(self.maximum_mp);
@@ -147,6 +153,14 @@ impl Health {
 
     pub(crate) fn reset_to_max(&mut self) {
         self.current_hp = self.maximum_hp;
+    }
+
+    pub(crate) fn revive(&mut self, current_hp: u32) -> bool {
+        if self.current_hp != 0 || self.maximum_hp == 0 {
+            return false;
+        }
+        self.current_hp = current_hp.clamp(1, self.maximum_hp);
+        true
     }
 }
 

@@ -11,7 +11,7 @@
 - 定義は一意なID、beneficial/harmful分類、1以上のduration tick、dispellable、Refreshまたは上限付きStack、1つ以上の型付き効果を持つ。Stack上限は1〜10。HoT/DoTはperiodを持ち、`1 <= period <= duration`のみ受理する。HoT/DoT以外にperiodを指定した定義は拒否する。
 - 効果種別はApplyStatus、RemoveStatus、Cleanse、RestoreResource(MP)、および状態内のHoT/DoT、shield、damage bonus、damage reduction、healing received reduction。未対応種別、重複定義ID、参照切れ、空効果、無効時間・倍率・stack上限はcontent load時に拒否する。
 - 状態キーは`(status_id, source_actor)`。Refreshはstack数を1へ戻し、期限と次回周期を更新する。Stackは上限まで1ずつ加算し、上限時も期限を更新する。周期は状態ごとに1本とし、再付与で二重発生させない。
-- tick Nで付与した状態はN+1以降に有効となる。期限は`N + duration + 1`（排他的）とし、周期は`N + period`から開始する。tick開始時に期限切れを除き、その後に期限未到来の周期効果を適用する。周期の順はtarget ID、status ID、source IDの昇順。期限境界tickに期限後の周期発動はない。
+- 状態の直接効果（強化、軽減、shield）は付与直後から有効で、同tickの後続効果にも作用する。期限は`N + duration + 1`（排他的）とし、周期は`N + period`から開始する。tick開始時に期限切れを除き、その後に期限未到来の周期効果を適用する。周期の順はtarget ID、status ID、source IDの昇順。期限境界tickに期限後の周期発動はない。
 - 1 tickの順は、tick加算 → 状態期限処理 → HoT/DoT周期処理 → 死亡/移動cast中断 → 期限cast完了 → raw diagnostic → 訓練用Damage/ApplyStatus command → 通常requestを入力順に処理 → KO/期限状態の掃除と死亡actorのcast中断。訓練用Damageはraw diagnosticと分け、通常damage helperを通して軽減・shield・threatを反映する。周期効果や先行cast完了、同tickの即時効果でactorが0 HPになった場合、そのtick終端までに進行castを中断する。
 - damageはJSON基礎量に攻撃強化を加算し、軽減を適用し、盾を吸収し、残量をHPへ適用する。各basis point計算は整数除算で切り捨て、途中値はu128、最終効果量はu32上限へclampする。damage bonus、damage reduction、healing received reductionは1効果あたり0〜100,000 bps。減算率の合計はdamage/healingごとに10,000 bpsへclampする。
 - 複数shieldは`(status_id, source_actor)`昇順で吸収する。shield量は残量として保持し、枯渇した状態を終了する。通常heal/DoTは0 HP対象へHPを戻さず、蘇生しない。HealingOutcomeのoverhealは軽減後の要求量から実回復を引いた値。
@@ -23,8 +23,8 @@
 
 - 各actorが独立した`BTreeMap<EntityId, u64>`脅威表を持つ。敵対damage actionで双方向engagementを開始し、被害側の表へ攻撃元の実HP damageを加算する。攻撃元の表には被害actorをengagement開始値1で記録し、被害側が敵対対象を選べる関係も保持する。盾吸収量はdamage threatへ含めないが、全吸収でもengagement開始分の1を記録する。
 - 実HP回復があったときだけ、回復対象と交戦中で、回復対象にhostileな生存actorの表へ、回復実量の半分（整数除算、切り捨て）を回復者へ加算する。実回復1はthreat 0の行でengagement参加を記録し、0脅威の対象選択はしない。overhealだけなら行を追加しない。HoT/DoTは元の付与actorへ帰属する。shield付与/吸収、buff、cleanse、MP回復はthreatを生まない。
-- Tauntはskillのcasterを指定敵の最大threat+JSON marginへ設定する。marginは0以上、u64で飽和し、同値はEntity ID昇順。Fadeはcasterの全engagementでthreatを指定bps分、`floor(value*bps/10000)`減らす。0 threatはtarget候補から除外する。
-- Engagementは脅威table行の存在で保持し、threatが0になっても明示clearまでは継続する。これにより対象選択から外れたactorにも、交戦中の味方への回復でthreatを加算できる。候補は生存し、table ownerとhostileで、threatが0より大きいentity。最大threatを優先し同値はEntity ID昇順。現在targetが候補でなければ即再選択し、候補ならchallengerが`best*100 >= current*110`（u128整数比較）のときだけ切り替える。候補なしはNone。
+- Tauntはskillのcasterを指定敵の最大threat+JSON marginへ設定し、成功時にその敵の現在targetをcasterへ一度だけ即時変更する。marginは0以上、u64で飽和し、同値はEntity ID昇順。Fadeはcasterの全engagementでthreatを指定bps分、`floor(value*bps/10000)`減らす。0 threatは通常target候補から除外する。
+- Engagementは脅威table行の存在で保持し、threatが0になっても明示clearまでは継続する。これにより対象選択から外れたactorにも、交戦中の味方への回復でthreatを加算できる。候補は生存し、table ownerとhostileで、threatが0より大きいentity。最大threatを優先し同値はEntity ID昇順。現在targetが候補でなければ即再選択し、候補ならchallengerが`best*100 >= current*110`（u128整数比較）のときだけ切り替える。Taunt成功後の後続切替はこの通常規則を使う。候補なしはNone。選択中targetはcoreが保持し、Godot/CLIから別のcurrent値を渡さない。
 - `clear_engagement(actor)`はactor所有表と全表のactor行を取り除く。KO/despawn時も同じ整合性掃除をする。NPCの自律攻撃・追跡は実装せず、coreはthreat由来の選択結果のみ返す。完全なtable/数値はCLI `--combat --internal`診断に限る。
 
 ## 仮デモ値と実装順

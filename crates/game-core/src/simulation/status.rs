@@ -56,6 +56,12 @@ pub(super) struct StatusStore {
     entries: BTreeMap<StatusKey, StatusInstance>,
 }
 
+pub(super) struct ShieldAbsorption {
+    pub total_absorbed: u32,
+    pub by_source: Vec<(EntityId, String, u32)>,
+    pub depleted: Vec<(EntityId, String)>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StatusPulse {
     pub source: EntityId,
@@ -241,12 +247,9 @@ impl StatusStore {
             .fold(0_u128, u128::saturating_add)
     }
 
-    pub fn absorb_shields(
-        &mut self,
-        target: EntityId,
-        amount: u32,
-    ) -> (u32, Vec<(EntityId, String)>) {
+    pub fn absorb_shields(&mut self, target: EntityId, amount: u32) -> ShieldAbsorption {
         let mut remaining = u64::from(amount);
+        let mut absorbed_by_source = Vec::new();
         let mut depleted = Vec::new();
         for (key, instance) in &mut self.entries {
             if key.target != target || remaining == 0 {
@@ -258,6 +261,9 @@ impl StatusStore {
             let absorbed = remaining.min(*shield);
             *shield -= absorbed;
             remaining -= absorbed;
+            if absorbed > 0 {
+                absorbed_by_source.push((key.source, key.status_id.clone(), absorbed as u32));
+            }
             if *shield == 0 {
                 depleted.push((key.source, key.status_id.clone()));
             }
@@ -269,7 +275,11 @@ impl StatusStore {
                 source: *source,
             });
         }
-        (amount - remaining as u32, depleted)
+        ShieldAbsorption {
+            total_absorbed: amount - remaining as u32,
+            by_source: absorbed_by_source,
+            depleted,
+        }
     }
 
     pub fn remove_dispellable(
@@ -467,6 +477,7 @@ impl Simulation {
             target,
             skill_id: skill_id.map(str::to_owned),
             status_id: status_id.to_owned(),
+            classification: definition.classification(),
             stacks,
         });
         true
@@ -504,6 +515,12 @@ impl Simulation {
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) {
         for (status_source, status_id) in self.statuses.cleanse(content, target, maximum_count) {
+            internal_effects.push(InternalEffectEvent::Cleansed {
+                source,
+                target,
+                status_source,
+                status_id: status_id.clone(),
+            });
             internal_effects.push(InternalEffectEvent::StatusRemoved {
                 source,
                 status_source: Some(status_source),

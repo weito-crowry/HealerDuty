@@ -8,6 +8,10 @@ pub(super) struct ThreatStore {
 }
 
 impl ThreatStore {
+    pub fn owners(&self) -> Vec<EntityId> {
+        self.tables.keys().copied().collect()
+    }
+
     pub fn threat_for(&self, owner: EntityId, target: EntityId) -> u64 {
         self.tables
             .get(&owner)

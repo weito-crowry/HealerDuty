@@ -2,16 +2,16 @@
 
 ## 目的と段階
 
-Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを正本とする固定tickの戦闘・スキル実行を追加する。数値は遊びを確認するための仮値で、調整可能とする。3A/Bおよび3C/Dのcloseoutを保持し、次の段階は3Eの設計・合意から始める。
+Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを正本とする固定tickの戦闘・スキル実行を追加する。数値は遊びを確認するための仮値で、調整可能とする。3A/B、3C/D、3E/Fはそれぞれのcloseout記録を保持する。後続はPhase 4のNPC戦闘AI。
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | 3A | HP/MP、陣営、生存、効果量と観測投影 | closeout済み |
 | 3B | 型付きskill content、共通要求、cast/CD/GCD/recovery、移動中断、Godot/CLI接続 | closeout済み |
-| 3C | 状態異常、buff、DoT/HoT、shield | 本branch実装・自動受入済み |
-| 3D | threatとengagement | 本branch実装・自動受入済み |
-| 3E | KO/reviveのゲーム仕様、combat report | 将来段階 |
-| 3F | 統合・操作/情報境界の仕上げ | 将来段階 |
+| 3C | 状態異常、buff、DoT/HoT、shield | closeout済み |
+| 3D | threatとengagement | closeout済み |
+| 3E | KO/reviveのゲーム仕様、combat report | closeout済み |
+| 3F | 統合・操作/情報境界の仕上げ | closeout済み |
 
 ## 3A — 戦闘状態と観測
 
@@ -62,8 +62,7 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 ## 3C〜3Fの段階分割履歴
 
 - 3C/Dはこの文書の下段「3C/D 実装・受入記録」と、詳細な[実装契約](../design/phase3cd-status-threat-contract.md)に沿って実装した。3A/Bに未使用の汎用拡張基盤は追加していない。
-- 3EでKO/revive、報告対象、戦闘終了条件を決める。
-- 3Fで各段階を統合し、操作と観測情報境界の総合受入を行う。
+- 当初の分割では3EでKO/revive、報告対象、戦闘終了条件を決め、3Fで操作と観測情報境界を含む総合受入を行う計画とした。後続合意により3E/Fを一括実装し、確定契約とcloseoutを下記へ追記した。
 
 ## 3A/B 受入条件
 
@@ -128,3 +127,31 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | `git diff --check` | PASS、exit 0 |
 
 起動はx64 Native Tools PowerShellで`.\scripts\build-godot.ps1`を実行し、`& .\tools\godot\Godot_v4.7.2-stable_win64.exe --path .\godot`を起動する。Rust/CLIのみなら`cargo run -p healer-duty-cli -- --combat`で固定tick fixtureを確認できる。
+
+## 3E/F 完了記録
+
+### 実装closeout（2026-12-02）
+
+- 3E/Fは[実装契約](../design/phase3ef-ko-revive-report-contract.md)に沿ってcloseoutした。3C/Dの履歴と受入証跡は保持し、同tick status直接効果とTaunt強制targetの不整合修正だけを3C/D契約へ追記した。
+- KOはHP=0で同一entity/ID/位置を保持し、coreの生死遷移helperがイベントを一度生成する。KO時にcast/status/threatを即時掃除し、既存cooldownを保持する。ResurrectionはMP30、60tick詠唱、300tick cooldown、HP30%/MP10%（切捨て、正HP最小1、最大HP0は不可）。受付/完了時に対象/LOS/射程/MP等を再検証し、同一対象の競合castは先に成功した一人だけ消費する。
+- 戦闘は明示rosterを持つ単一sessionとし、複数enemyを許す。結果はVictory/Defeat/Retreat/Interrupted。tick末尾にroster despawn、味方全KO、撤退、敵全KOを評価し、同tick全滅はDefeatを優先する。reportは終了後だけ公開し、実damage/heal/overheal/shield、MP spend/restore、KO/revive、cleanse、beneficial status付与回数をactor IDへ帰属して凍結する。raw diagnosticは量とKO数に計上せず、training commandは通常effect経路として計上する。残存HoTは次session開始後のpulseから次reportへ計上する。
+- GodotはU/ボタン蘇生、練習戦闘start/retreat/reset、KO bodyの姿勢/色表示と移動/follow停止、終了後actor別report表示を追加した。CLIは既存`--combat`を保ち、`--combat-report`で複数actor/enemyのKO→蘇生→撤退を実行する。進行中のsession APIは経過tickだけを返す。Phase 4 NPC戦闘AIとPhase 5本格report UIは範囲外。
+- Windows GUI目視は`NOT_RUN`。headless bridge/main scene/field、CLI、export/smokeの自動受入を根拠とする。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0、0.89秒 |
+| `cargo check --workspace` | PASS、exit 0、2.14秒 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS、警告なし、exit 0、5.83秒 |
+| `cargo test --workspace` | PASS、合計112件（core 107・CLI 5・GDExtension 0）、失敗なし、24.02秒 |
+| CLI default / `--internal` / `--combat` / `--combat --internal` / `--combat-report` | PASS、exit 0、各0.28 / 0.03 / 0.03 / 0.03 / 0.03秒。既存mode維持、report fixtureの蘇生・途中非公開・複数actor/effect帰属を確認 |
+| `scripts/build-godot.ps1` | PASS、release GDExtension配置、16.76秒 |
+| `scripts/verify-godot.ps1` | PASS、KO/revive/session report bridge、進行中の詳細非公開、0.94秒 |
+| `scripts/verify-field.ps1` | PASS、実main sceneのKO表示・移動停止・蘇生・retreat/report、field regression、13.68秒 |
+| main scene headless（8 frames） | PASS、exit 0、0.29秒 |
+| `scripts/export-windows.ps1` | PASS、`HealerDuty.exe` 109,127,680 bytes、12.70秒 |
+| exported EXE headless smoke（8 frames） | PASS、exit 0、1.22秒 |
+| Windows GUI目視 | NOT_RUN。自動/headless受入のブロッカーではない |
+| `git diff --check` | PASS、exit 0、約0.1秒 |
+
+基本戦闘の自動受入を完了した。Phase 4 NPC自律戦闘AI、Phase 5本格レポートUI、GUI目視は未実施。その他の未確認事項はない。

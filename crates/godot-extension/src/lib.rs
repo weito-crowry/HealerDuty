@@ -1,8 +1,8 @@
 use godot::prelude::*;
 use healer_duty_core::{
-    CombatEvent, CombatRequest, ContentPack, EntityId, Faction, Health, HealthCondition,
-    HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent, PerceivedEventKind,
-    RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
+    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent,
+    PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
     StatusClassification, TrainingCommand, WorldPosition,
 };
 
@@ -24,7 +24,6 @@ struct HealerCore {
     observed_events: Vec<PerceivedEvent>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
-    enemy_target: Option<EntityId>,
     last_error: Option<String>,
 }
 
@@ -269,8 +268,130 @@ impl HealerCore {
         self.observed_events.clear();
         self.combat_events.clear();
         self.combat_rejections.clear();
-        self.enemy_target = None;
         self.last_error = None;
+    }
+
+    #[func]
+    fn start_combat_session(&mut self) -> bool {
+        let Some(enemy) = self.training_enemy else {
+            self.last_error = Some("training enemy is not initialized".to_owned());
+            return false;
+        };
+        let allies = self
+            .party
+            .iter()
+            .map(|member| member.id)
+            .collect::<Vec<_>>();
+        match self.simulation.start_combat_session(&allies, &[enemy.id]) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn request_combat_retreat(&mut self) -> bool {
+        let accepted = self.simulation.request_combat_retreat();
+        if accepted {
+            self.last_error = None;
+        } else {
+            self.last_error = Some("no active combat session to retreat from".to_owned());
+        }
+        accepted
+    }
+
+    #[func]
+    fn combat_session_summary(&self) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let Some(summary) = self.simulation.combat_session_summary() else {
+            return dictionary;
+        };
+        dictionary.set("active", true);
+        dictionary.set(
+            "started_at_tick",
+            i64::try_from(summary.started_at_tick()).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "elapsed_ticks",
+            i64::try_from(summary.elapsed_ticks()).unwrap_or(i64::MAX),
+        );
+        dictionary
+    }
+
+    #[func]
+    fn combat_report(&self) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let Some(report) = self.simulation.combat_report() else {
+            return dictionary;
+        };
+        dictionary.set("outcome", combat_outcome_name(report.outcome()));
+        dictionary.set(
+            "started_at_tick",
+            i64::try_from(report.started_at_tick()).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "ended_at_tick",
+            i64::try_from(report.ended_at_tick()).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "duration_ticks",
+            i64::try_from(report.duration_ticks()).unwrap_or(i64::MAX),
+        );
+        dictionary.set("duration_seconds", report.duration_seconds());
+        let mut actors = VarArray::new();
+        for actor in report.actor_reports() {
+            let mut details = VarDictionary::new();
+            details.set("actor_id", godot_id(actor.actor()));
+            details.set(
+                "damage_dealt",
+                i64::try_from(actor.damage_dealt()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "healing_effective",
+                i64::try_from(actor.healing_effective()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "overheal",
+                i64::try_from(actor.overheal()).unwrap_or(i64::MAX),
+            );
+            details.set("healing_efficiency", actor.healing_efficiency());
+            details.set(
+                "shield_absorbed",
+                i64::try_from(actor.shield_absorbed()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "mana_spent",
+                i64::try_from(actor.mana_spent()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "mana_restored",
+                i64::try_from(actor.mana_restored()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "knockouts",
+                i64::try_from(actor.knockouts()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "revives",
+                i64::try_from(actor.revives()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "cleansed_status_count",
+                i64::try_from(actor.cleansed_status_count()).unwrap_or(i64::MAX),
+            );
+            details.set(
+                "beneficial_status_applications",
+                i64::try_from(actor.beneficial_status_applications()).unwrap_or(i64::MAX),
+            );
+            actors.push(&details);
+        }
+        dictionary.set("actors", &actors);
+        dictionary
     }
 
     #[func]
@@ -330,11 +451,6 @@ impl HealerCore {
         self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
-        if let Some(enemy) = self.training_enemy {
-            self.enemy_target = self
-                .simulation
-                .select_threat_target(enemy.id, self.enemy_target);
-        }
         self.observed_events = match self.simulation.project_events(observer, result.events()) {
             Ok(events) => events,
             Err(error) => {
@@ -367,7 +483,7 @@ impl HealerCore {
             dictionary.set("faction", faction_name(entity.faction()));
             dictionary.set("status_present", entity.has_statuses());
             if target_enemy.is_some_and(|enemy| enemy.id == entity.id())
-                && let Some(target) = self.enemy_target
+                && let Some(target) = self.simulation.threat_target(entity.id())
             {
                 dictionary.set("threat_target_role", self.role_for(target));
             }
@@ -454,6 +570,15 @@ impl HealerCore {
         for event in &self.combat_events {
             let mut dictionary = VarDictionary::new();
             match event {
+                CombatEvent::KnockedOut { actor } => {
+                    dictionary.set("kind", "knocked_out");
+                    dictionary.set("actor", godot_id(*actor));
+                }
+                CombatEvent::Revived { source, target } => {
+                    dictionary.set("kind", "revived");
+                    dictionary.set("source", godot_id(*source));
+                    dictionary.set("target", godot_id(*target));
+                }
                 CombatEvent::CastStarted {
                     actor,
                     target,
@@ -683,6 +808,15 @@ const fn faction_name(faction: Faction) -> &'static str {
     match faction {
         Faction::Ally => "ally",
         Faction::Enemy => "enemy",
+    }
+}
+
+const fn combat_outcome_name(outcome: CombatOutcome) -> &'static str {
+    match outcome {
+        CombatOutcome::Victory => "victory",
+        CombatOutcome::Defeat => "defeat",
+        CombatOutcome::Retreat => "retreat",
+        CombatOutcome::Interrupted => "interrupted",
     }
 }
 

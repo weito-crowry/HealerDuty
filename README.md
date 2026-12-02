@@ -11,12 +11,12 @@
 | Phase 2 | closeout済み。仮森林、物理移動、追従、空間queryを実装し、workspace/Godot/exportを自動受入 |
 | Phase 3A/B | closeout済み。HP/MP、陣営、skill cast、固定tick戦闘、Godot/CLI接続を自動受入 |
 | Phase 3C/D | 状態効果、脅威表、投影境界、CLI/Godot訓練経路を実装・自動受入 |
-| Phase 3E/F | KO/revive/report仕様と総合受入は後続段階 |
+| Phase 3E/F | KO/revive、単一combat session/report、CLI/Godot操作を実装・自動受入済み |
 | Phase 4 | 戦闘AIは後続段階 |
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
-Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/Dの契約範囲はcloseout済みです。3C/DはJSON定義のHoT/DoT、shield、damage/healing modifiers、Cleanse/MP回復と敵ごとのthreat/target選択を、Godot非依存coreへ追加しました。全数値は調整可能な仮値です。KO/reviveの完全仕様・戦闘報告は3E、総合受入は3F、NPC戦闘AIはPhase 4に残しています。詳細な暫定ルールと受入結果は[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)と[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)を参照してください。
+Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/Fの合意範囲はcloseout済みです。Phase 3はGodot非依存coreを正本に、状態効果/threat、KO/revive、単一combat sessionと終了後reportまでを実装・自動受入しました。数値は調整可能な仮値です。NPC戦闘AIはPhase 4、本格report UIはPhase 5に残しています。詳細な契約と受入結果は[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
 
 ## 設計の入口
 
@@ -57,6 +57,7 @@ cargo run -p healer-duty-cli
 cargo run -p healer-duty-cli -- --internal
 cargo run -p healer-duty-cli -- --combat
 cargo run -p healer-duty-cli -- --combat --internal
+cargo run -p healer-duty-cli -- --combat-report
 cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
@@ -80,9 +81,11 @@ Visual Studio 2022のx64 Native Tools PowerShellで、まずGDExtensionをビル
 - **WASD**: ヒーラーを移動。斜め移動は正規化され、カメラの向きに沿います。
 - **マウスホイール**: Orthographicカメラをズーム。範囲は12〜36です。
 - **F** / 感知ボタン: 感知段階を切り替えます。
-- **F1〜F4 / E**: 自分、Tank、Melee、Mage、訓練用敵を対象に選択します。
-- **1 / Q**: Basic Heal、**2**: Quick Heal、**3**: Greater Heal、**4**: Magic Bolt、**5**: Regen、**6**: Barrier、**7**: Blessing、**8**: Protection、**9**: Poison、**0**: Cleanseを要求します。**M**はMeditation、**T**はTaunt、**R**はFadeです。対象と距離/LOS/MP/cast状態はcoreが判定します。
+- **F1〜F4 / E**: 自分、Tank、Melee、Mage、訓練用敵を対象に選択します。KO中の味方も蘇生対象として選択できます。
+- **1 / Q**: Basic Heal、**2**: Quick Heal、**3**: Greater Heal、**4**: Magic Bolt、**5**: Regen、**6**: Barrier、**7**: Blessing、**8**: Protection、**9**: Poison、**0**: Cleanse、**U**: Resurrectionを要求します。**M**はMeditation、**T**はTaunt、**R**はFadeです。対象と距離/LOS/MP/cast状態はcoreが判定します。
 - **Esc**: castを中断します。HUDに対象HP観測、自己MP、cast進行、GCD/recovery/CD、発動/拒否理由を表示します。
 - **訓練: 敵のdamage / 毒付与**: 通常skill要求とは別の訓練commandでTankへ敵のdamage/poisonを適用し、coreの通常damage・status・threat処理を進めます。HUDは自分の状態名・残りtick・盾残量と、敵の脅威選択先を表示します。他entityの状態は有無だけを示します。
 - **練習リセット**: HP/MP、状態、脅威表、castを初期化します。
+- **戦闘開始 / 撤退**: 単一の練習sessionを開始し、撤退は次のcore tickで終了します。進行中は経過tickだけを表示し、結果/actor別reportはsession終了後に表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
+- CLI `--combat-report`: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - フィールドとcombatの受入確認: `& .\scripts\verify-field.ps1`（実main sceneをGodot headlessで固定physics frame実行）

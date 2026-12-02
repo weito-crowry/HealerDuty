@@ -45,7 +45,11 @@ const SKILL_IDS := ["basic_heal", "quick_heal", "greater_heal", "magic_bolt"]
 @onready var magic_bolt_button: Button = $HUD/Panel/Rows/SkillButtons/MagicBoltButton
 @onready var cancel_button: Button = $HUD/Panel/Rows/UtilityButtons/CancelButton
 @onready var reset_button: Button = $HUD/Panel/Rows/UtilityButtons/ResetButton
+@onready var start_combat_button: Button = $HUD/Panel/Rows/UtilityButtons/StartCombatButton
+@onready var retreat_button: Button = $HUD/Panel/Rows/UtilityButtons/RetreatButton
+@onready var resurrection_button: Button = $HUD/Panel/Rows/SkillButtons/ResurrectionButton
 @onready var status_label: Label = $HUD/Panel/Rows/Status
+@onready var combat_session_label: Label = $HUD/Panel/Rows/CombatSession
 
 var core: Object
 var player: CharacterBody3D
@@ -53,6 +57,7 @@ var camera: Camera3D
 var navigation_region: NavigationRegion3D
 var party_nodes: Dictionary = {}
 var entity_ids_by_role: Dictionary = {}
+var knocked_out_roles: Dictionary = {}
 var selected_target_role := "tank"
 var combat_frame_accumulator := 0
 var last_follow_targets: Dictionary = {}
@@ -93,6 +98,9 @@ func _connect_hud() -> void:
 	magic_bolt_button.pressed.connect(_magic_bolt)
 	cancel_button.pressed.connect(_cancel_cast)
 	reset_button.pressed.connect(_reset_training)
+	start_combat_button.pressed.connect(_start_combat_session)
+	retreat_button.pressed.connect(_retreat_combat_session)
+	resurrection_button.pressed.connect(_revive_selected)
 
 
 func _disable_hud_focus(node: Node) -> void:
@@ -172,6 +180,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_0:
 				_submit_skill("cleanse")
 				get_viewport().set_input_as_handled()
+			KEY_U:
+				_revive_selected()
+				get_viewport().set_input_as_handled()
 			KEY_M:
 				_submit_skill("meditation")
 				get_viewport().set_input_as_handled()
@@ -220,7 +231,9 @@ func _movement_input_direction() -> Vector3:
 
 
 func _move_player(delta: float) -> void:
-	var movement := _movement_input_direction()
+	var movement := Vector3.ZERO
+	if not knocked_out_roles.get("player", false):
+		movement = _movement_input_direction()
 	player.velocity.x = movement.x * PLAYER_SPEED
 	player.velocity.z = movement.z * PLAYER_SPEED
 	if player.is_on_floor():
@@ -234,6 +247,10 @@ func _move_player(delta: float) -> void:
 func _move_followers(delta: float) -> void:
 	for role in ["tank", "melee_dps", "magic_dps"]:
 		var body := party_nodes[role] as CharacterBody3D
+		if knocked_out_roles.get(role, false):
+			follower_status[role] = "knocked_out"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			continue
 		var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
 		var target := _follow_target_position(role)
 		_update_follow_target(role, agent, target)
@@ -475,6 +492,7 @@ func _heal_selected() -> void: _submit_skill("basic_heal")
 func _quick_heal() -> void: _submit_skill("quick_heal")
 func _greater_heal() -> void: _submit_skill("greater_heal")
 func _magic_bolt() -> void: _submit_skill("magic_bolt")
+func _revive_selected() -> void: _submit_skill("resurrection")
 
 
 func _submit_skill(skill_id: String) -> void:
@@ -512,11 +530,32 @@ func _reset_training() -> void:
 	_refresh_hud()
 
 
+func _start_combat_session() -> void:
+	if core == null:
+		return
+	if core.call("start_combat_session"):
+		status_label.text = "練習戦闘を開始しました。"
+	else:
+		status_label.text = "練習戦闘を開始できません: %s" % core.call("last_error")
+	_refresh_combat_session()
+
+
+func _retreat_combat_session() -> void:
+	if core == null:
+		return
+	if core.call("request_combat_retreat"):
+		status_label.text = "撤退を要求しました。次のcore tickで戦闘を終了します。"
+	else:
+		status_label.text = "撤退できません: %s" % core.call("last_error")
+	_refresh_combat_session()
+
+
 func _refresh_hud() -> void:
 	if core == null:
 		return
 	var view: Dictionary = core.call("perception_view")
 	var entities: Array = view.get("entities", [])
+	knocked_out_roles.clear()
 	var selected: Dictionary = {}
 	var enemy: Dictionary = {}
 	for value in entities:
@@ -528,6 +567,11 @@ func _refresh_hud() -> void:
 			selected = value
 		if value.get("role") == "training_enemy":
 			enemy = value
+		var role: String = value.get("role", "")
+		var is_alive: bool = value.get("alive", true)
+		if not is_alive:
+			knocked_out_roles[role] = true
+		_update_knockout_visual(role, not is_alive)
 	_show_selected_hp(selected)
 	_update_self_statuses(view.get("self_statuses", []))
 	var threat_target: String = enemy.get("threat_target_role", "")
@@ -535,13 +579,82 @@ func _refresh_hud() -> void:
 	tick_label.text = "Combat tick (20Hz): %d" % core.call("current_tick")
 	_update_target_button_labels()
 	_update_combat_status()
+	_refresh_combat_session()
+
+
+func _refresh_combat_session() -> void:
+	if core == null:
+		return
+	var active: Dictionary = core.call("combat_session_summary")
+	if active.get("active", false):
+		var ticks := int(active.get("elapsed_ticks", 0))
+		combat_session_label.text = "戦闘中: %d tick / %.1f 秒" % [ticks, float(ticks) / 20.0]
+		return
+	var report: Dictionary = core.call("combat_report")
+	if report.is_empty():
+		combat_session_label.text = "練習戦闘: 未開始"
+		return
+	var lines := PackedStringArray()
+	lines.append("結果: %s　%d tick / %.1f 秒" % [
+		_outcome_text(str(report.get("outcome", "unknown"))),
+		int(report.get("duration_ticks", 0)),
+		float(report.get("duration_seconds", 0.0)),
+	])
+	for actor in report.get("actors", []):
+		if not actor is Dictionary:
+			continue
+		lines.append("ID%d dmg%d heal%d+%d over shield%d MP-%d/+%d KO%d 蘇%d 浄%d buff%d" % [
+			int(actor.get("actor_id", 0)),
+			int(actor.get("damage_dealt", 0)),
+			int(actor.get("healing_effective", 0)),
+			int(actor.get("overheal", 0)),
+			int(actor.get("shield_absorbed", 0)),
+			int(actor.get("mana_spent", 0)),
+			int(actor.get("mana_restored", 0)),
+			int(actor.get("knockouts", 0)),
+			int(actor.get("revives", 0)),
+			int(actor.get("cleansed_status_count", 0)),
+			int(actor.get("beneficial_status_applications", 0)),
+		])
+	combat_session_label.text = "\n".join(lines)
+
+
+func _outcome_text(outcome: String) -> String:
+	match outcome:
+		"victory": return "勝利"
+		"defeat": return "全滅"
+		"retreat": return "撤退"
+		"interrupted": return "中断"
+		_: return outcome
+
+
+func _update_knockout_visual(role: String, knocked_out: bool) -> void:
+	if not party_nodes.has(role):
+		return
+	var body := party_nodes[role] as CharacterBody3D
+	var body_mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
+	if body_mesh != null and body_mesh.material_override is StandardMaterial3D:
+		var material := body_mesh.material_override as StandardMaterial3D
+		if not body_mesh.has_meta("alive_color"):
+			body_mesh.set_meta("alive_color", material.albedo_color)
+		material.albedo_color = Color(0.34, 0.36, 0.38) if knocked_out else body_mesh.get_meta("alive_color")
+		body_mesh.rotation.z = PI / 2.0 if knocked_out else 0.0
+		body_mesh.position.y = 0.46 if knocked_out else 0.84
+	var role_label := body.get_node_or_null("RoleLabel") as Label3D
+	if role_label != null:
+		role_label.text = "%s [KO]" % _role_text(role) if knocked_out else _role_text(role)
+		role_label.position.y = 1.05 if knocked_out else 2.05
+	for detail_name in ["Shield", "Blade", "Staff"]:
+		var detail := body.get_node_or_null(detail_name)
+		if detail != null:
+			detail.visible = not knocked_out
 
 
 func _show_selected_hp(entity: Dictionary) -> void:
 	if entity.is_empty():
 		ally_hp_label.text = "対象HP: 未選択"
 		return
-	var state: String = "" if entity.get("alive", true) else " [死亡]"
+	var state: String = "" if entity.get("alive", true) else " [戦闘不能]"
 	var status_hint := " / 状態あり" if entity.get("status_present", false) else ""
 	ally_hp_label.text = "対象 %s: %s%s%s" % [_role_text(selected_target_role), _health_text(entity), state, status_hint]
 

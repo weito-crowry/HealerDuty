@@ -14,7 +14,8 @@
     {"id": "restore_mana", "kind": "restore_resource", "resource": "mp", "amount": 30},
     {"id": "taunt_effect", "kind": "modify_threat", "mode": "taunt", "margin": 50},
     {"id": "fade_effect", "kind": "modify_threat", "mode": "fade", "basis_points": 5000},
-    {"id": "damage_training_strike", "kind": "damage", "amount": 5}
+    {"id": "damage_training_strike", "kind": "damage", "amount": 5},
+    {"id": "resurrect", "kind": "revive", "hp_percent": 30, "mp_percent": 10}
   ],
   "statuses": [
     {"id": "regeneration", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
@@ -37,7 +38,8 @@
     {"id": "meditation", "effect_id": "restore_mana", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "taunt", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "fade", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
+    {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "resurrection", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true}
   ],
   "diagnostic_effects": [
     {"id": "practice_heal", "effect_id": "heal_small"},

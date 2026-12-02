@@ -4,7 +4,7 @@ use crate::{
     InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent, TargetRule,
 };
 
-use super::{CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation};
+use super::{CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, status::ShieldAbsorption};
 
 #[derive(Clone, Copy)]
 pub(super) struct EffectAttribution<'a> {
@@ -30,21 +30,42 @@ impl Simulation {
         if !actor_entity.is_alive() {
             return Err(CombatRejectionReason::ActorDead);
         }
+        let skill = content
+            .skill(skill_id)
+            .ok_or(CombatRejectionReason::UnknownSkill)?;
         let target_entity = self
             .world
             .entity(target)
             .ok_or(CombatRejectionReason::UnknownTarget)?;
-        if !target_entity.is_alive() {
+        if matches!(skill.target(), TargetRule::FriendlyKnockedOut) {
+            if target_entity.is_alive() {
+                return Err(CombatRejectionReason::TargetNotKnockedOut);
+            }
+            if target == actor
+                || !actor_entity
+                    .faction()
+                    .is_friendly_to(target_entity.faction())
+            {
+                return Err(CombatRejectionReason::InvalidTarget);
+            }
+            if target_entity.maximum_hp() == 0 {
+                return Err(CombatRejectionReason::TargetCannotBeRevived);
+            }
+        } else if !target_entity.is_alive() {
             return Err(CombatRejectionReason::TargetDead);
         }
-        let skill = content
-            .skill(skill_id)
-            .ok_or(CombatRejectionReason::UnknownSkill)?;
         let target_is_valid = match skill.target() {
             TargetRule::SelfOnly => actor == target,
             TargetRule::Friendly => actor_entity
                 .faction()
                 .is_friendly_to(target_entity.faction()),
+            TargetRule::FriendlyKnockedOut => {
+                actor != target
+                    && !target_entity.is_alive()
+                    && actor_entity
+                        .faction()
+                        .is_friendly_to(target_entity.faction())
+            }
             TargetRule::Hostile => actor_entity
                 .faction()
                 .is_hostile_to(target_entity.faction()),
@@ -113,21 +134,29 @@ impl Simulation {
             let reason = match self.world.entity(actor) {
                 None => Some(CastCancelReason::ActorDead),
                 Some(entity) if !entity.is_alive() => Some(CastCancelReason::ActorDead),
-                _ if self
-                    .world
-                    .entity(cast.target)
-                    .is_none_or(|target| !target.is_alive()) =>
-                {
-                    Some(CastCancelReason::TargetUnavailable)
+                _ => {
+                    let target_is_unavailable =
+                        self.world.entity(cast.target).is_none_or(|target| {
+                            match cast.target_rule {
+                                TargetRule::FriendlyKnockedOut => target.is_alive(),
+                                _ => !target.is_alive(),
+                            }
+                        });
+                    if target_is_unavailable {
+                        Some(CastCancelReason::TargetUnavailable)
+                    } else {
+                        match self.world.entity(actor) {
+                            Some(entity)
+                                if cast.interrupt_on_movement
+                                    && entity.position().distance_to(cast.start_position)
+                                        >= CAST_MOVEMENT_INTERRUPT_DISTANCE_M =>
+                            {
+                                Some(CastCancelReason::Movement)
+                            }
+                            _ => None,
+                        }
+                    }
                 }
-                Some(entity)
-                    if cast.interrupt_on_movement
-                        && entity.position().distance_to(cast.start_position)
-                            >= CAST_MOVEMENT_INTERRUPT_DISTANCE_M =>
-                {
-                    Some(CastCancelReason::Movement)
-                }
-                _ => None,
             };
             if let Some(reason) = reason
                 && let Some(active) = self
@@ -221,14 +250,19 @@ impl Simulation {
         {
             return Err(CombatRejectionReason::NotEnoughMana);
         }
+        internal_effects.push(InternalEffectEvent::ManaSpent {
+            actor,
+            amount: skill.mana_cost(),
+        });
 
         for effect in effects {
-            if self
-                .world
-                .entity(target)
-                .is_none_or(|entity| !entity.is_alive())
+            if !matches!(effect, EffectDefinition::Revive { .. })
+                && self
+                    .world
+                    .entity(target)
+                    .is_none_or(|entity| !entity.is_alive())
             {
-                break;
+                continue;
             }
             match effect {
                 EffectDefinition::Damage { amount } => {
@@ -259,6 +293,17 @@ impl Simulation {
                         internal_effects,
                     );
                 }
+                EffectDefinition::Revive {
+                    hp_percent,
+                    mp_percent,
+                } => self.apply_revive_effect(
+                    actor,
+                    target,
+                    skill_id,
+                    hp_percent,
+                    mp_percent,
+                    internal_effects,
+                )?,
                 EffectDefinition::ApplyStatus { status_id } => {
                     self.apply_status_by_id(
                         content,
@@ -340,13 +385,21 @@ impl Simulation {
             .damage_reduction_basis_points(target, content)
             .min(10_000);
         let modified = scale_down(boosted, reduction);
-        let (absorbed, depleted) = self.statuses.absorb_shields(target, modified);
+        let ShieldAbsorption {
+            total_absorbed: absorbed,
+            by_source: absorbed_by_source,
+            depleted,
+        } = self.statuses.absorb_shields(target, modified);
         let hp_damage = modified.saturating_sub(absorbed);
-        let effective = self
-            .world
-            .health_mut(target)
-            .expect("live target has health")
-            .apply_damage(hp_damage);
+        let (hp_before, effective, hp_after) = {
+            let health = self
+                .world
+                .health_mut(target)
+                .expect("live target has health");
+            let hp_before = health.current_hp();
+            let effective = health.apply_damage(hp_damage);
+            (hp_before, effective, health.current_hp())
+        };
         events.push(SimulationEvent::Damaged {
             target,
             requested,
@@ -362,6 +415,14 @@ impl Simulation {
             absorbed,
             effective,
         });
+        for (shield_source, status_id, amount) in absorbed_by_source {
+            internal_effects.push(InternalEffectEvent::ShieldAbsorbed {
+                source: shield_source,
+                target,
+                status_id,
+                amount,
+            });
+        }
         self.threats
             .record_hostile_damage(&self.world, attribution.source, target, effective);
         for (shield_source, depleted_status) in depleted {
@@ -373,14 +434,65 @@ impl Simulation {
                 status_id: depleted_status,
             });
         }
-        if self
+        self.record_health_transition(target, hp_before, hp_after, None, true, internal_effects);
+        effective
+    }
+
+    fn apply_revive_effect(
+        &mut self,
+        source: EntityId,
+        target: EntityId,
+        skill_id: &str,
+        hp_percent: u8,
+        mp_percent: u8,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> Result<(), CombatRejectionReason> {
+        let target_entity = self
             .world
             .entity(target)
-            .is_some_and(|entity| !entity.is_alive())
-        {
-            self.cleanup_actor_state(target, internal_effects);
+            .ok_or(CombatRejectionReason::UnknownTarget)?;
+        if target_entity.is_alive() {
+            // A previous Revive effect in this ordered list already completed.
+            return Ok(());
         }
-        effective
+        let maximum_hp = target_entity.maximum_hp();
+        if maximum_hp == 0 {
+            return Err(CombatRejectionReason::TargetCannotBeRevived);
+        }
+        let maximum_mp = target_entity.mana().maximum_mp();
+        let hp_after = ((u64::from(maximum_hp) * u64::from(hp_percent)) / 100)
+            .max(1)
+            .min(u64::from(maximum_hp)) as u32;
+        let mp_after = ((u64::from(maximum_mp) * u64::from(mp_percent)) / 100) as u32;
+        if !self
+            .world
+            .health_mut(target)
+            .expect("validated revive target has health")
+            .revive(hp_after)
+        {
+            return Ok(());
+        }
+        let mp_restored = self
+            .world
+            .mana_mut(target)
+            .expect("validated revive target has mana")
+            .set_for_revive(mp_after);
+        self.record_health_transition(target, 0, hp_after, Some(source), true, internal_effects);
+        internal_effects.push(InternalEffectEvent::ManaRestored {
+            source,
+            target,
+            skill_id: Some(skill_id.to_owned()),
+            requested: mp_after,
+            effective: mp_restored,
+        });
+        internal_effects.push(InternalEffectEvent::ReviveApplied {
+            source,
+            target,
+            skill_id: skill_id.to_owned(),
+            hp_restored: hp_after,
+            mp_restored,
+        });
+        Ok(())
     }
 
     pub(super) fn apply_heal_effect(
@@ -444,6 +556,7 @@ impl Simulation {
                 if let Some((previous, current)) =
                     self.threats.taunt(&self.world, source, target, margin)
                 {
+                    self.threat_targets.insert(target, source);
                     internal_effects.push(InternalEffectEvent::ThreatModified {
                         source,
                         target,

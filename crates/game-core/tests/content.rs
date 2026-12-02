@@ -164,6 +164,73 @@ fn legacy_and_ordered_multi_effect_skill_references_are_supported() {
 }
 
 #[test]
+fn typed_revive_content_accepts_a_friendly_knocked_out_target() {
+    let input = r#"
+    {
+      "effects": [
+        {"id":"revive_effect", "kind":"revive", "hp_percent":30, "mp_percent":10}
+      ],
+      "skills": [
+        {"id":"resurrection", "effect_id":"revive_effect", "target":"friendly_knocked_out", "range_m":12, "requires_line_of_sight":true, "mana_cost":30, "cast_ticks":60, "cooldown_ticks":300, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}
+      ]
+    }
+    "#;
+    let content = ContentPack::load_json("revive.json", input).unwrap();
+    let skill = content.skill("resurrection").unwrap();
+
+    assert_eq!(format!("{:?}", skill.target()), "FriendlyKnockedOut");
+    assert_eq!(skill.mana_cost(), 30);
+    assert_eq!(skill.cast_ticks(), 60);
+    assert_eq!(skill.cooldown_ticks(), 300);
+    assert!(skill.interrupt_on_movement());
+}
+
+#[test]
+fn demo_resurrection_uses_the_agreed_cost_cast_and_cooldown() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let skill = content.skill("resurrection").unwrap();
+
+    assert_eq!(format!("{:?}", skill.target()), "FriendlyKnockedOut");
+    assert_eq!(skill.mana_cost(), 30);
+    assert_eq!(skill.cast_ticks(), 60);
+    assert_eq!(skill.cooldown_ticks(), 300);
+    assert!(skill.requires_line_of_sight());
+    assert!(skill.interrupt_on_movement());
+}
+
+#[test]
+fn revive_content_rejects_invalid_percentages_and_incompatible_target_rules() {
+    let valid = r#"
+    {
+      "effects": [{"id":"revive_effect", "kind":"revive", "hp_percent":30, "mp_percent":10}],
+      "skills": [{"id":"resurrection", "effect_id":"revive_effect", "target":"friendly_knocked_out", "range_m":12, "requires_line_of_sight":true, "mana_cost":30, "cast_ticks":60, "cooldown_ticks":300, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}]
+    }
+    "#;
+
+    for (input, path) in [
+        (
+            valid.replace("\"mp_percent\":10", "\"mp_percent\":101"),
+            "effects[0].mp_percent",
+        ),
+        (
+            valid.replace("\"hp_percent\":30", "\"hp_percent\":0"),
+            "effects[0].hp_percent",
+        ),
+        (
+            valid.replace(", \"mp_percent\":10", ""),
+            "effects[0].mp_percent",
+        ),
+        (
+            valid.replace("friendly_knocked_out", "friendly"),
+            "skills[0].target",
+        ),
+    ] {
+        let error = ContentPack::load_json("invalid-revive.json", &input).unwrap_err();
+        assert!(error.to_string().contains(path), "{error}");
+    }
+}
+
+#[test]
 fn typed_status_effects_and_periodic_definition_load() {
     let input = r#"
     {

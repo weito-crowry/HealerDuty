@@ -480,3 +480,48 @@ fn remove_status_removes_the_named_dispellable_status_for_all_sources() {
             .is_empty()
     );
 }
+
+#[test]
+fn direct_status_effects_apply_in_the_same_tick() {
+    let content = content();
+    let mut simulation = Simulation::new();
+    let buffer = spawn(&mut simulation, Faction::Ally, 100, 100);
+    let attacker = spawn(&mut simulation, Faction::Ally, 100, 100);
+    let enemy = spawn(&mut simulation, Faction::Enemy, 100, 100);
+
+    let result = advance(
+        &mut simulation,
+        &content,
+        &[
+            CombatRequest::use_skill(buffer, attacker, "blessing"),
+            CombatRequest::use_skill(buffer, attacker, "a_shell"),
+            CombatRequest::use_skill(buffer, attacker, "guard"),
+            CombatRequest::use_skill(attacker, enemy, "damage"),
+            CombatRequest::use_skill(enemy, attacker, "damage"),
+        ],
+    );
+
+    assert!(result.internal_effects().iter().any(|event| matches!(
+        event,
+        InternalEffectEvent::Damage {
+            source,
+            target,
+            requested: 40,
+            modified: 60,
+            effective: 60,
+            ..
+        } if *source == attacker && *target == enemy
+    )));
+    assert!(result.internal_effects().iter().any(|event| matches!(
+        event,
+        InternalEffectEvent::Damage {
+            source,
+            target,
+            requested: 40,
+            modified: 30,
+            absorbed: 20,
+            effective: 10,
+            ..
+        } if *source == enemy && *target == attacker
+    )));
+}

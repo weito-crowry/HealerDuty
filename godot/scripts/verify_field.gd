@@ -382,7 +382,74 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz cast+MP+movement-cancel=true collision=true nav=detour+follow+unreachable los=blocked+clear camera=orthographic button_input=true core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
+	core.call("reset_training")
+	main.get_node("HUD/Panel/Rows/UtilityButtons/StartCombatButton").pressed.emit()
+	if not core.call("combat_session_summary").get("active", false):
+		_fail("the real HUD start button should begin the core combat session")
+		_finish(1)
+		return
+	for _hit in range(7):
+		main.get_node("HUD/Panel/Rows/Buttons/DamageButton").pressed.emit()
+	var ko_los: PackedInt64Array = main.call("_collect_combat_los")
+	if core.call("advance_combat_tick", ko_los) < 0:
+		_fail("training damage should KO the tank in the real scene")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	var tank_visual := tank.get_node("ProfessionBody") as MeshInstance3D
+	var tank_label := tank.get_node("RoleLabel") as Label3D
+	if core.call("combat_report").size() != 0 or core.call("combat_session_summary").get("active", false) != true:
+		_fail("the real scene must hide actor detail while its report is in progress")
+		_finish(1)
+		return
+	if not main.get("knocked_out_roles").has("tank") or not is_equal_approx(tank_visual.rotation.z, PI / 2.0) or not tank_label.text.contains("KO"):
+		_fail("the tank body should be visibly marked as knocked out")
+		_finish(1)
+		return
+	tank.velocity = Vector3(4.0, 0.0, -3.0)
+	main.call("_move_followers", 0.2)
+	if not is_zero_approx(tank.velocity.x) or not is_zero_approx(tank.velocity.z) or not tank.is_on_floor():
+		_fail("a knocked-out follower should stop horizontal movement and stay on the field")
+		_finish(1)
+		return
+	main.call("_choose_target", "tank")
+	var revive_key := InputEventKey.new()
+	revive_key.keycode = KEY_U
+	revive_key.pressed = true
+	main.call("_unhandled_input", revive_key)
+	if core.call("advance_combat_tick", main.call("_collect_combat_los")) < 0:
+		_fail("U should queue Resurrection for the selected KO target")
+		_finish(1)
+		return
+	for _tick in range(60):
+		if core.call("advance_combat_tick", main.call("_collect_combat_los")) < 0:
+			_fail("the real scene should complete the Resurrection cast")
+			_finish(1)
+			return
+	main.call("_refresh_hud")
+	if not _role_observation(core.call("perception_view"), "tank").get("alive", false):
+		_fail("the selected KO tank should be revived through the real scene bridge")
+		_finish(1)
+		return
+	if core.call("combat_report").size() != 0 or not tank.is_on_floor():
+		_fail("revival should remain in the active scene without early report or floor loss")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/UtilityButtons/RetreatButton").pressed.emit()
+	var finish_los: PackedInt64Array = main.call("_collect_combat_los")
+	if core.call("advance_combat_tick", finish_los) < 0:
+		_fail("the real HUD retreat should end the training session on the next tick")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	var completed_report: Dictionary = core.call("combat_report")
+	var session_label := main.get_node("HUD/Panel/Rows/CombatSession") as Label
+	if completed_report.get("outcome") != "retreat" or not session_label.text.contains("撤退"):
+		_fail("completed real scene report should display the retreat result")
+		_finish(1)
+		return
+
+	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz cast+MP+KO-stop+revive+report=true collision=true nav=detour+follow+unreachable los=blocked+clear camera=orthographic button_input=true core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)
 
 

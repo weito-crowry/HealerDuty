@@ -1,9 +1,10 @@
 use std::{fmt::Write as _, process};
 
 use healer_duty_core::{
-    CombatEvent, CombatRequest, ContentPack, EntityId, Faction, Health, HealthCondition,
-    HealthObservation, LineOfSightResults, Mana, PerceivedEvent, PerceivedEventKind,
-    PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult, WorldPosition,
+    CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
+    HealthCondition, HealthObservation, LineOfSightResults, Mana, PerceivedEvent,
+    PerceivedEventKind, PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult,
+    TrainingCommand, WorldPosition,
 };
 
 fn main() {
@@ -12,13 +13,24 @@ fn main() {
         [] => "observer",
         [flag] if flag == "--internal" => "internal",
         [flag] if flag == "--combat" => "combat",
+        [flag] if flag == "--combat-report" => "combat_report",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
-            eprintln!("使い方: healer-duty-cli [--internal|--combat [--internal]]");
+            eprintln!("使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report]");
             process::exit(2);
         }
     };
 
+    if mode == "combat_report" {
+        match run_combat_report_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 3 combat report scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
     if mode.starts_with("combat") {
         match run_combat_scenario_with_internal(mode == "combat_internal") {
             Ok(output) => print!("{output}"),
@@ -204,8 +216,8 @@ fn run_combat_scenario_with_internal(internal: bool) -> Result<String, String> {
         )
         .map_err(|error| error.to_string())?;
     format_combat_tick(&mut output, &taunt);
-    let enemy_one_target = simulation.select_threat_target(enemy_one, Some(player));
-    let enemy_two_target = simulation.select_threat_target(enemy_two, None);
+    let enemy_one_target = simulation.threat_target(enemy_one);
+    let enemy_two_target = simulation.threat_target(enemy_two);
     let _ = writeln!(
         output,
         "enemy_target enemy={} target={:?}",
@@ -281,9 +293,185 @@ fn run_combat_scenario_with_internal(internal: bool) -> Result<String, String> {
     Ok(output)
 }
 
+fn run_combat_report_scenario() -> Result<String, String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new();
+    let healer = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    let fallen = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(0, 100),
+            Faction::Ally,
+            WorldPosition::try_new(2.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let dps = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(3.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let enemy_one = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(4.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let enemy_two = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(5.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mut los = LineOfSightResults::new();
+    let roster = [healer, fallen, dps, enemy_one, enemy_two];
+    for &source in &roster {
+        for &target in &roster {
+            if source != target {
+                los.clear(source, target);
+            }
+        }
+    }
+    simulation
+        .start_combat_session(&[healer, fallen, dps], &[enemy_one, enemy_two])
+        .map_err(|error| error.to_string())?;
+
+    let mut output = String::from("HealerDuty Phase 3E/F KO, revive, and combat report fixture\n");
+    let summary = simulation
+        .combat_session_summary()
+        .ok_or("active combat summary is missing")?;
+    if simulation.combat_report().is_some() {
+        return Err("detailed report must remain hidden while combat is active".to_owned());
+    }
+    let _ = writeln!(
+        output,
+        "active elapsed_ticks={} details_available=false",
+        summary.elapsed_ticks()
+    );
+
+    let ko = simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[TrainingCommand::Damage {
+                source: enemy_one,
+                target: fallen,
+                amount: 100,
+            }],
+            &los,
+        )
+        .map_err(|error| error.to_string())?;
+    format_combat_tick(&mut output, &ko);
+    if simulation.combat_report().is_some() {
+        return Err("KO alone must not publish a detailed combat report".to_owned());
+    }
+
+    let start = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(healer, fallen, "resurrection")],
+            &los,
+        )
+        .map_err(|error| error.to_string())?;
+    format_combat_tick(&mut output, &start);
+    for _ in 0..60 {
+        let result = simulation
+            .advance_combat_tick(&content, &[], &los)
+            .map_err(|error| error.to_string())?;
+        if result
+            .combat_events()
+            .iter()
+            .any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "resurrection"))
+        {
+            format_combat_tick(&mut output, &result);
+        }
+    }
+    if simulation
+        .world()
+        .entity(fallen)
+        .is_none_or(|entity| !entity.is_alive())
+    {
+        return Err("resurrection should restore the KO ally".to_owned());
+    }
+    if simulation.combat_report().is_some() {
+        return Err("detailed report must remain hidden until the outcome".to_owned());
+    }
+    if !simulation.request_combat_retreat() {
+        return Err("active session should accept an explicit retreat".to_owned());
+    }
+    simulation
+        .advance_combat_tick(&content, &[], &los)
+        .map_err(|error| error.to_string())?;
+
+    let report = simulation
+        .combat_report()
+        .ok_or("completed combat report is missing")?;
+    if report.outcome() != CombatOutcome::Retreat {
+        return Err(format!("expected Retreat, received {:?}", report.outcome()));
+    }
+    let _ = writeln!(
+        output,
+        "report outcome={:?} started_at={} ended_at={} duration_ticks={} duration_seconds={:.2}",
+        report.outcome(),
+        report.started_at_tick(),
+        report.ended_at_tick(),
+        report.duration_ticks(),
+        report.duration_seconds()
+    );
+    for actor in report.actor_reports() {
+        let _ = writeln!(
+            output,
+            "actor id={} damage={} healing={} overheal={} shield={} mp_spent={} mp_restored={} ko={} revived={} cleansed={} buffs={}",
+            actor.actor().as_u64(),
+            actor.damage_dealt(),
+            actor.healing_effective(),
+            actor.overheal(),
+            actor.shield_absorbed(),
+            actor.mana_spent(),
+            actor.mana_restored(),
+            actor.knockouts(),
+            actor.revives(),
+            actor.cleansed_status_count(),
+            actor.beneficial_status_applications(),
+        );
+    }
+    Ok(output)
+}
+
 fn format_combat_tick(output: &mut String, result: &TickResult) {
     for event in result.combat_events() {
         match event {
+            CombatEvent::KnockedOut { actor } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} knocked_out actor={}",
+                    result.snapshot().tick(),
+                    actor.as_u64()
+                );
+            }
+            CombatEvent::Revived { source, target } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} revived source={} target={}",
+                    result.snapshot().tick(),
+                    source.as_u64(),
+                    target.as_u64()
+                );
+            }
             CombatEvent::CastStarted {
                 actor,
                 target,
@@ -506,7 +694,10 @@ const fn health_condition_name(condition: HealthCondition) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_observation, run_combat_scenario_with_internal, run_fixed_scenario};
+    use super::{
+        format_observation, run_combat_report_scenario, run_combat_scenario_with_internal,
+        run_fixed_scenario,
+    };
     use healer_duty_core::{EntityId, HealthObservation, PerceivedEventKind, SenseLevel};
 
     #[test]
@@ -585,5 +776,24 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.contains("internal_threat enemy=4 table=[1:32,2:62]"));
         assert!(first.contains("internal_threat enemy=5 table=[3:1]"));
+    }
+
+    #[test]
+    fn combat_report_fixture_is_deterministic_and_hides_active_details() {
+        let first = run_combat_report_scenario().unwrap();
+        let second = run_combat_report_scenario().unwrap();
+
+        assert_eq!(first, second);
+        assert!(first.contains("active elapsed_ticks=0 details_available=false"));
+        assert!(!first.contains("active elapsed_ticks=0 details_available=false hp="));
+        assert!(!first.contains("active elapsed_ticks=0 details_available=false mp="));
+        assert!(first.contains("knocked_out actor=2"));
+        assert!(first.contains("revived source=1 target=2"));
+        assert!(first.contains("report outcome=Retreat"));
+        assert!(first.contains("actor id=1 damage=0 healing=0 overheal=0 shield=0 mp_spent=30"));
+        assert!(first.contains(
+            "actor id=2 damage=0 healing=0 overheal=0 shield=0 mp_spent=0 mp_restored=10 ko=1"
+        ));
+        assert!(first.contains("actor id=5 "));
     }
 }

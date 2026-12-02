@@ -108,10 +108,7 @@ fn enemy_tables_are_independent_healing_joins_only_relevant_engagements_and_over
     );
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 25);
     assert_eq!(f.simulation.threat_for_internal(f.enemy_two, f.healer), 0);
-    assert_eq!(
-        f.simulation.select_threat_target(f.enemy_one, Some(f.tank)),
-        Some(f.healer)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.healer));
 
     // Fill the tank and confirm a subsequent overheal does not add threat.
     tick!(f, &[CombatRequest::use_skill(f.healer, f.tank, "heal")]);
@@ -141,17 +138,11 @@ fn target_switch_uses_integer_110_percent_boundary_and_ties_choose_low_entity_id
 
     tick!(f, &[CombatRequest::use_skill(f.healer, f.tank, "heal")]);
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 109);
-    assert_eq!(
-        f.simulation.select_threat_target(f.enemy_one, Some(f.tank)),
-        Some(f.tank)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.tank));
 
     tick!(f, &[CombatRequest::use_skill(f.healer, f.tank, "heal_two")]);
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 110);
-    assert_eq!(
-        f.simulation.select_threat_target(f.enemy_one, Some(f.tank)),
-        Some(f.healer)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.healer));
 
     // Make the tank and the lower-ID healer equally threatening; stable ID wins.
     f.simulation.clear_engagement(f.enemy_one);
@@ -171,10 +162,7 @@ fn target_switch_uses_integer_110_percent_boundary_and_ties_choose_low_entity_id
             &LineOfSightResults::new(),
         )
         .unwrap();
-    assert_eq!(
-        f.simulation.select_threat_target(f.enemy_one, None),
-        Some(f.tank)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.tank));
 }
 
 #[test]
@@ -191,11 +179,7 @@ fn taunt_fade_clear_death_and_despawn_keep_tables_consistent() {
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 25);
     tick!(f, &[CombatRequest::use_skill(f.tank, f.enemy_one, "taunt")]);
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.tank), 150);
-    assert_eq!(
-        f.simulation
-            .select_threat_target(f.enemy_one, Some(f.healer)),
-        Some(f.tank)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.tank));
 
     tick!(f, &[CombatRequest::use_skill(f.healer, f.healer, "fade")]);
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 13);
@@ -210,7 +194,7 @@ fn taunt_fade_clear_death_and_despawn_keep_tables_consistent() {
     tick!(f, &[CombatRequest::use_skill(f.enemy_two, f.tank, "hit")]);
     assert!(f.simulation.despawn_entity(f.enemy_two));
     assert!(f.simulation.threat_table_internal(f.tank).is_empty());
-    assert_eq!(f.simulation.select_threat_target(f.tank, None), None);
+    assert_eq!(f.simulation.threat_target(f.tank), None);
 }
 
 #[test]
@@ -241,17 +225,14 @@ fn fade_to_zero_keeps_engagement_open_for_healing_until_explicit_clear() {
             }),
         Some(0)
     );
-    assert_eq!(f.simulation.select_threat_target(f.enemy_one, None), None);
+    assert_eq!(f.simulation.threat_target(f.enemy_one), None);
 
     tick!(
         f,
         &[CombatRequest::use_skill(f.healer, f.tank, "small_heal")]
     );
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 25);
-    assert_eq!(
-        f.simulation.select_threat_target(f.enemy_one, None),
-        Some(f.healer)
-    );
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.healer));
 
     assert!(f.simulation.clear_engagement_pair(f.enemy_one, f.tank));
     assert_eq!(f.simulation.threat_for_internal(f.enemy_one, f.healer), 25);
@@ -339,7 +320,7 @@ fn target_candidates_disappear_immediately_after_ko_and_runs_are_deterministic()
         (
             all_events,
             f.simulation.threat_table_internal(f.enemy_one),
-            f.simulation.select_threat_target(f.enemy_one, None),
+            f.simulation.threat_target(f.enemy_one),
         )
     }
 
@@ -359,13 +340,69 @@ fn taunt_on_an_empty_engagement_starts_at_its_configured_margin() {
 }
 
 #[test]
+fn taunt_success_forces_selected_target_even_below_hysteresis_threshold() {
+    let content = ContentPack::load_json("threat-test.json", CONTENT_JSON).unwrap();
+    let mut simulation = Simulation::new();
+    let spawn = |simulation: &mut Simulation, faction| {
+        simulation
+            .spawn_entity_with_state(
+                Health::new(u32::MAX, u32::MAX),
+                Mana::default(),
+                faction,
+                WorldPosition::ZERO,
+            )
+            .unwrap()
+    };
+    let current = spawn(&mut simulation, Faction::Ally);
+    let challenger = spawn(&mut simulation, Faction::Ally);
+    let taunter = spawn(&mut simulation, Faction::Ally);
+    let enemy = spawn(&mut simulation, Faction::Enemy);
+    let los = LineOfSightResults::new();
+    let train_damage = |simulation: &mut Simulation, source, amount| {
+        simulation
+            .advance_combat_tick_with_training(
+                &content,
+                &[],
+                &[],
+                &[TrainingCommand::Damage {
+                    source,
+                    target: enemy,
+                    amount,
+                }],
+                &los,
+            )
+            .unwrap();
+    };
+
+    train_damage(&mut simulation, current, 1_000);
+    assert_eq!(simulation.threat_target(enemy), Some(current));
+    train_damage(&mut simulation, challenger, 1_040);
+    assert_eq!(
+        simulation.threat_target(enemy),
+        Some(current),
+        "1041 threat remains below the current target's 110% switch threshold"
+    );
+
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(taunter, enemy, "taunt")],
+            &los,
+        )
+        .unwrap();
+
+    assert_eq!(simulation.threat_for_internal(enemy, taunter), 1_091);
+    assert_eq!(
+        simulation.threat_target(enemy),
+        Some(taunter),
+        "a successful taunt must force one immediate target change"
+    );
+}
+
+#[test]
 fn malformed_entity_handles_are_not_candidates() {
     let f = fixture(100, 100);
-    assert_eq!(
-        f.simulation
-            .select_threat_target(EntityId::from_raw(999), None),
-        None
-    );
+    assert_eq!(f.simulation.threat_target(EntityId::from_raw(999)), None);
 }
 
 #[test]

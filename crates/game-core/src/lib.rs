@@ -19,9 +19,10 @@ pub use perception::{
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use simulation::{
-    CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ, COMBAT_TICK_MILLISECONDS, CastCancelReason,
-    CastProgress, CombatEvent, CombatRejectionReason, CombatRequest, CombatStatus,
-    DiagnosticCommand, InternalEffectEvent, RejectedCombatRequest, RejectedCommand,
+    ActorCombatReport, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
+    COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatOutcome,
+    CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError, CombatSessionSummary,
+    CombatStatus, DiagnosticCommand, InternalEffectEvent, RejectedCombatRequest, RejectedCommand,
     RejectionReason, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
     StatusObservation, TickResult, TrainingCommand,
 };

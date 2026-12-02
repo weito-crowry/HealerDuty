@@ -21,6 +21,7 @@ pub struct ContentPack {
 pub enum TargetRule {
     SelfOnly,
     Friendly,
+    FriendlyKnockedOut,
     Hostile,
 }
 
@@ -153,6 +154,7 @@ pub enum SkillEffect {
 pub(crate) enum EffectDefinition {
     Damage { amount: u32 },
     Heal { amount: u32 },
+    Revive { hp_percent: u8, mp_percent: u8 },
     ApplyStatus { status_id: String },
     RemoveStatus { status_id: String },
     Cleanse { maximum_count: u16 },
@@ -232,6 +234,10 @@ struct RawEffect {
     margin: Option<u64>,
     #[serde(default)]
     basis_points: Option<u32>,
+    #[serde(default)]
+    hp_percent: Option<u8>,
+    #[serde(default)]
+    mp_percent: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -365,6 +371,20 @@ impl ContentPack {
                         format!("unknown effect ID '{effect_id}'"),
                     ));
                 }
+            }
+
+            let has_revive = effect_ids.iter().any(|effect_id| {
+                matches!(
+                    effects.get(effect_id),
+                    Some(EffectDefinition::Revive { .. })
+                )
+            });
+            if has_revive != matches!(raw_skill.target, TargetRule::FriendlyKnockedOut) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.target"),
+                    "Revive effects require target friendly_knocked_out, and that target rule requires a Revive effect".to_owned(),
+                ));
             }
 
             let id = raw_skill.id;
@@ -510,13 +530,14 @@ fn parse_effect(
 ) -> Result<(String, EffectDefinition), ContentError> {
     let base = format!("$.effects[{index}]");
     validate_id(file, &format!("{base}.id"), &raw.id)?;
-    let (allow_amount, allow_status, allow_count, allow_resource, allow_mode) =
+    let (allow_amount, allow_status, allow_count, allow_resource, allow_mode, allow_revive) =
         match raw.kind.as_str() {
-            "damage" | "heal" => (true, false, false, false, false),
-            "apply_status" | "remove_status" => (false, true, false, false, false),
-            "cleanse" => (false, false, true, false, false),
-            "restore_resource" => (true, false, false, true, false),
-            "modify_threat" => (false, false, false, false, true),
+            "damage" | "heal" => (true, false, false, false, false, false),
+            "apply_status" | "remove_status" => (false, true, false, false, false, false),
+            "cleanse" => (false, false, true, false, false, false),
+            "restore_resource" => (true, false, false, true, false, false),
+            "modify_threat" => (false, false, false, false, true, false),
+            "revive" => (false, false, false, false, false, true),
             _ => {
                 return Err(ContentError::semantic(
                     file,
@@ -533,6 +554,8 @@ fn parse_effect(
         ("mode", raw.mode.is_some(), allow_mode),
         ("margin", raw.margin.is_some(), allow_mode),
         ("basis_points", raw.basis_points.is_some(), allow_mode),
+        ("hp_percent", raw.hp_percent.is_some(), allow_revive),
+        ("mp_percent", raw.mp_percent.is_some(), allow_revive),
     ] {
         if present && !allowed {
             return Err(ContentError::semantic(
@@ -549,6 +572,40 @@ fn parse_effect(
     let effect = match raw.kind.as_str() {
         "damage" => EffectDefinition::Damage { amount: amount()? },
         "heal" => EffectDefinition::Heal { amount: amount()? },
+        "revive" => {
+            let hp_percent = raw.hp_percent.ok_or_else(|| {
+                ContentError::semantic(
+                    file,
+                    format!("{base}.hp_percent"),
+                    "missing required hp_percent".to_owned(),
+                )
+            })?;
+            if !(1..=100).contains(&hp_percent) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.hp_percent"),
+                    "hp_percent must be between 1 and 100".to_owned(),
+                ));
+            }
+            let mp_percent = raw.mp_percent.ok_or_else(|| {
+                ContentError::semantic(
+                    file,
+                    format!("{base}.mp_percent"),
+                    "missing required mp_percent".to_owned(),
+                )
+            })?;
+            if mp_percent > 100 {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{base}.mp_percent"),
+                    "mp_percent must not exceed 100".to_owned(),
+                ));
+            }
+            EffectDefinition::Revive {
+                hp_percent,
+                mp_percent,
+            }
+        }
         "apply_status" => {
             let status_id = required_string(file, &base, "status_id", raw.status_id)?;
             if !statuses.contains_key(&status_id) {
