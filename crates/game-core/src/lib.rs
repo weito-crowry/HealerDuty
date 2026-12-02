@@ -3,6 +3,7 @@
 mod ai;
 mod content;
 mod health;
+mod party;
 mod perception;
 mod position;
 mod simulation;
@@ -11,7 +12,7 @@ mod world;
 
 pub use ai::{
     AutonomousSessionError, NPC_DECISION_INTERVAL_TICKS, NpcAction, NpcAiState, NpcAssignment,
-    NpcMovementIntent, NpcMovementKind,
+    NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
     AreaTargetShape, AreaTargeting, ContentError, ContentPack, NpcRole, NpcRoleDefinition,
@@ -19,6 +20,7 @@ pub use content::{
     StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
+pub use party::{PartyHuntingMode, PartyOrder, PartyOrderError};
 pub use perception::{
     HealthCondition, HealthObservation, ManaObservation, PerceivedEntity, PerceivedEvent,
     PerceivedEventKind, PerceptionError, PerceptionView, SenseLevel,
@@ -33,6 +35,7 @@ pub use simulation::{
     StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
 };
 pub use space::{
-    LineOfSight, LineOfSightResults, SpaceQuery, SpatialQueryError, SpatialQueryResult,
+    LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
+    SpaceQuery, SpatialQueryError, SpatialQueryResult,
 };
 pub use world::{EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState};

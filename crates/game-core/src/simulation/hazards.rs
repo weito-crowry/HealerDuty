@@ -78,7 +78,7 @@ impl Simulation {
         let center = self.world.entity(caster)?.position();
         let target_position = self.world.entity(target)?.position();
         let direction = planar_direction(center, target_position)
-            .or_else(|| planar_direction(center, self.world.entity(caster)?.position()))
+            .or_else(|| self.facings.get(&caster).copied())
             .unwrap_or(WorldPosition::try_new(0.0, 0.0, -1.0).expect("finite forward direction"));
         let visual = TelegraphVisual {
             id: TelegraphId {
@@ -103,9 +103,7 @@ impl Simulation {
         area: AreaCastSnapshot,
         content: &crate::ContentPack,
         line_of_sight: &LineOfSightResults,
-        events: &mut Vec<SimulationEvent>,
-        internal_effects: &mut Vec<InternalEffectEvent>,
-    ) -> Result<(), CombatRejectionReason> {
+    ) -> Result<(Vec<SimulationEvent>, Vec<InternalEffectEvent>), CombatRejectionReason> {
         let caster_entity = self
             .world
             .entity(caster)
@@ -115,6 +113,8 @@ impl Simulation {
             .skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
         debug_assert!(self.tick >= area.impact_tick);
+        let mut events = Vec::new();
+        let mut internal_effects = Vec::new();
         if !self
             .world
             .mana_mut(caster)
@@ -158,8 +158,8 @@ impl Simulation {
                             target,
                             amount,
                             content,
-                            events,
-                            internal_effects,
+                            &mut events,
+                            &mut internal_effects,
                         );
                     }
                 }
@@ -178,7 +178,7 @@ impl Simulation {
             self.tick.saturating_add(u64::from(skill.cooldown_ticks())),
         );
         state.recovery_until_tick = self.tick.saturating_add(u64::from(skill.recovery_ticks()));
-        Ok(())
+        Ok((events, internal_effects))
     }
 }
 

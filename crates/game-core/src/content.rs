@@ -35,7 +35,9 @@ pub struct NpcRoleDefinition {
     defense_status: Option<String>,
     mana_restore_skill: Option<String>,
     area_skill: Option<String>,
+    minimum_range_m: u16,
     preferred_range_m: u16,
+    maximum_range_m: u16,
 }
 
 impl NpcRoleDefinition {
@@ -62,6 +64,12 @@ impl NpcRoleDefinition {
     }
     pub const fn preferred_range_m(&self) -> u16 {
         self.preferred_range_m
+    }
+    pub const fn minimum_range_m(&self) -> u16 {
+        self.minimum_range_m
+    }
+    pub const fn maximum_range_m(&self) -> u16 {
+        self.maximum_range_m
     }
 }
 
@@ -309,7 +317,11 @@ struct RawNpcRole {
     mana_restore_skill: Option<String>,
     #[serde(default)]
     area_skill: Option<String>,
+    #[serde(default)]
+    minimum_range_m: Option<NonZeroU16>,
     preferred_range_m: NonZeroU16,
+    #[serde(default)]
+    maximum_range_m: Option<NonZeroU16>,
 }
 
 #[derive(Deserialize)]
@@ -652,13 +664,21 @@ impl ContentPack {
                 .get(&raw_role.attack_skill)
                 .expect("attack skill was validated");
             let preferred_range_m = raw_role.preferred_range_m.get();
-            if preferred_range_m > 12 || preferred_range_m > attack.range_m() {
+            let minimum_range_m = raw_role.minimum_range_m.map_or(1, NonZeroU16::get);
+            let maximum_range_m = raw_role
+                .maximum_range_m
+                .map_or(preferred_range_m, NonZeroU16::get);
+            if minimum_range_m > preferred_range_m
+                || preferred_range_m > maximum_range_m
+                || maximum_range_m > 12
+                || maximum_range_m > attack.range_m()
+            {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.preferred_range_m"),
                     format!(
-                        "preferred distance {preferred_range_m}m must be at most 12m and no greater than attack skill range {}m",
-                        attack.range_m()
+                        "range band {minimum_range_m}..={preferred_range_m}..={maximum_range_m}m must be ordered, at most 12m, and within attack skill range {}m",
+                        attack.range_m(),
                     ),
                 ));
             }
@@ -740,7 +760,9 @@ impl ContentPack {
                 defense_status: raw_role.defense_status,
                 mana_restore_skill: raw_role.mana_restore_skill,
                 area_skill: raw_role.area_skill,
+                minimum_range_m,
                 preferred_range_m,
+                maximum_range_m,
             };
             if npc_roles.insert(definition.role, definition).is_some() {
                 return Err(ContentError::semantic(

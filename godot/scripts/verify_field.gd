@@ -76,6 +76,16 @@ func _verify_main_scene() -> void:
 		_fail("main scene must bind all four Rust EntityIds")
 		_finish(1)
 		return
+	for method in ["party_state", "set_party_order", "set_party_hunting_mode", "npc_spatial_queries", "telegraph_visuals", "advance_combat_tick_with_space"]:
+		if not core.has_method(method):
+			_fail("Phase 4C/D bridge method is missing: %s" % method)
+			_finish(1)
+			return
+	for node_path in ["HUD/Panel/Rows/OrderButtons/FollowOrderButton", "HUD/Panel/Rows/OrderButtons/WaitOrderButton", "HUD/Panel/Rows/OrderButtons/GatherOrderButton", "HUD/Panel/Rows/OrderButtons/RestOrderButton", "HUD/Panel/Rows/OrderButtons/CampModeButton", "HUD/Panel/Rows/OrderButtons/MobileModeButton"]:
+		if main.get_node_or_null(node_path) == null:
+			_fail("Phase 4D HUD order control is missing: %s" % node_path)
+			_finish(1)
+			return
 	if core.call("demo_entities").size() != 5 or core.call("current_tick") < 1:
 		_fail("demo should include a core training enemy and advance at logical combat ticks")
 		_finish(1)
@@ -213,7 +223,12 @@ func _verify_main_scene() -> void:
 			_fail("tank body crossed through the ruin wall instead of following its nav path")
 			_finish(1)
 			return
-	var follow_target: Vector3 = main.call("_follow_target_position", "tank")
+	var follow_destinations := _npc_action_destinations(core)
+	if not follow_destinations.has("tank"):
+		_fail("core Follow order should expose a Tank formation destination")
+		_finish(1)
+		return
+	var follow_target: Vector3 = follow_destinations["tank"]
 	if tank.global_position.distance_to(follow_target) > 1.8:
 		var collisions: Array[String] = []
 		for collision_index in range(tank.get_slide_collision_count()):
@@ -224,9 +239,9 @@ func _verify_main_scene() -> void:
 		return
 	var target_updates: Dictionary = main.get("target_update_counts")
 	var follower_targets: Array[Vector3] = [
-		main.call("_follow_target_position", "tank"),
-		main.call("_follow_target_position", "melee_dps"),
-		main.call("_follow_target_position", "magic_dps"),
+		follow_destinations["tank"],
+		follow_destinations["melee"],
+		follow_destinations["mage"],
 	]
 	var follower_bodies: Array[CharacterBody3D] = [tank, melee, mage]
 	for index in range(follower_bodies.size()):
@@ -391,7 +406,7 @@ func _verify_main_scene() -> void:
 	for _hit in range(12):
 		main.get_node("HUD/Panel/Rows/Buttons/DamageButton").pressed.emit()
 	var ko_los: PackedInt64Array = main.call("_collect_combat_los")
-	if core.call("advance_combat_tick", ko_los) < 0:
+	if main.call("_advance_core_combat_tick") < 0:
 		_fail("training damage should KO the tank in the real scene")
 		_finish(1)
 		return
@@ -417,12 +432,12 @@ func _verify_main_scene() -> void:
 	revive_key.keycode = KEY_U
 	revive_key.pressed = true
 	main.call("_unhandled_input", revive_key)
-	if core.call("advance_combat_tick", main.call("_collect_combat_los")) < 0:
+	if main.call("_advance_core_combat_tick") < 0:
 		_fail("U should queue Resurrection for the selected KO target")
 		_finish(1)
 		return
 	for _tick in range(60):
-		if core.call("advance_combat_tick", main.call("_collect_combat_los")) < 0:
+		if main.call("_advance_core_combat_tick") < 0:
 			_fail("the real scene should complete the Resurrection cast")
 			_finish(1)
 			return
@@ -436,8 +451,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.get_node("HUD/Panel/Rows/UtilityButtons/RetreatButton").pressed.emit()
-	var finish_los: PackedInt64Array = main.call("_collect_combat_los")
-	if core.call("advance_combat_tick", finish_los) < 0:
+	if main.call("_advance_core_combat_tick") < 0:
 		_fail("the real HUD retreat should end the training session on the next tick")
 		_finish(1)
 		return
@@ -459,8 +473,8 @@ func _verify_main_scene() -> void:
 		_fail("training reset should clear the prior report and session")
 		_finish(1)
 		return
-	if not core.call("npc_actions").is_empty() or not _positions_match_core(main, core):
-		_fail("training reset should clear AI/path state and synchronize all five bodies")
+	if core.call("npc_actions").size() != 4 or core.call("party_state").get("order") != "follow" or not _positions_match_core(main, core):
+		_fail("training reset should restore the Follow roster and synchronize all five bodies")
 		_finish(1)
 		return
 	if not _demo_spawn_positions_match(main):
@@ -485,13 +499,48 @@ func _verify_main_scene() -> void:
 	var melee_id: int = int(main.get("entity_ids_by_role")["melee_dps"])
 	var mage_id: int = int(main.get("entity_ids_by_role")["magic_dps"])
 	var enemy_id: int = int(main.get("entity_ids_by_role")["training_enemy"])
+	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	if core.call("party_state").get("order") != "wait":
+		_fail("precombat Wait should stop the Follow roster before placing the AoE fixture")
+		_finish(1)
+		return
+	await _wait_physics_frames(2)
+	player.global_position = Vector3(-7.0, player.global_position.y, 5.0)
+	tank.global_position = Vector3(-8.0, tank.global_position.y, 5.0)
+	melee.global_position = Vector3(-7.0, melee.global_position.y, 4.0)
+	mage.global_position = Vector3(-8.0, mage.global_position.y, 4.0)
+	training_enemy.global_position = Vector3(-7.0, training_enemy.global_position.y, 11.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("clustered AoE fixture positions should synchronize into core")
+		_finish(1)
+		return
 	var tank_start: Vector3 = tank.global_position
 	var enemy_start: Vector3 = training_enemy.global_position
+	main.call("_choose_target", "training_enemy")
 	main.get_node("HUD/Panel/Rows/UtilityButtons/StartCombatButton").pressed.emit()
+	if main.call("_advance_core_combat_tick") < 0:
+		_fail("first clustered training tick should advance through the main scene core adapter")
+		_finish(1)
+		return
 	if not core.call("combat_session_summary").get("active", false):
 		_fail("real scene combat start should create the autonomous session")
 		_finish(1)
 		return
+	if core.call("party_state").get("order") != "attack" or int(core.call("party_state").get("target_id", -1)) != enemy_id:
+		_fail("F5 should begin an Attack order against the selected live enemy")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/RestOrderButton").pressed.emit()
+	if core.call("party_state").get("order") == "rest" or not str(main.get_node("HUD/Panel/Rows/Status").text).contains("休憩"):
+		_fail("Rest should be rejected with a visible reason during combat")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	if not core.call("combat_session_summary").get("active", false) or core.call("party_state").get("order") != "wait":
+		_fail("Wait during combat should be accepted without ending the session")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/FollowOrderButton").pressed.emit()
 	var npc_moved := false
 	var enemy_moved := false
 	var tank_attack_observed := false
@@ -500,28 +549,53 @@ func _verify_main_scene() -> void:
 	var enemy_attack_observed := false
 	var enemy_damaged := false
 	var tank_damaged := false
-	for _frame in range(300):
+	var enemy_sweep_started := false
+	var enemy_sweep_completed := false
+	var warning_mesh_seen := false
+	var npc_evasion_seen := false
+	var area_damage_observed := false
+	var prior_party_hp := {}
+	var initial_battle_view: Dictionary = core.call("perception_view")
+	for role in ["player", "tank", "melee_dps", "magic_dps"]:
+		prior_party_hp[role] = int(_role_observation(initial_battle_view, role).get("current_hp", -1))
+	for _frame in range(420):
 		await physics_frame
 		npc_moved = npc_moved or tank.global_position.distance_to(tank_start) > 0.75
 		enemy_moved = enemy_moved or training_enemy.global_position.distance_to(enemy_start) > 0.75
 		for event in core.call("combat_events"):
-			if not event is Dictionary or event.get("kind") != "cast_completed":
+			if not event is Dictionary:
 				continue
 			var actor_id := int(event.get("actor", -1))
 			var skill_id := str(event.get("skill_id", ""))
+			enemy_sweep_started = enemy_sweep_started or (event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep")
+			if event.get("kind") != "cast_completed":
+				continue
+			if actor_id == enemy_id and skill_id == "enemy_sweep":
+				enemy_sweep_completed = true
+				var impact_view: Dictionary = core.call("perception_view")
+				for role in ["player", "tank", "melee_dps", "magic_dps"]:
+					var impact_hp := int(_role_observation(impact_view, role).get("current_hp", -1))
+					if int(prior_party_hp.get(role, -1)) - impact_hp == 24:
+						area_damage_observed = true
 			tank_attack_observed = tank_attack_observed or (actor_id == tank_id and skill_id == "tank_strike")
 			melee_attack_observed = melee_attack_observed or (actor_id == melee_id and skill_id == "melee_strike")
 			mage_attack_observed = mage_attack_observed or (actor_id == mage_id and skill_id == "magic_bolt")
 			enemy_attack_observed = enemy_attack_observed or (actor_id == enemy_id and skill_id == "enemy_strike")
+		warning_mesh_seen = warning_mesh_seen or not main.get("telegraph_nodes").is_empty()
+		for action in core.call("npc_actions"):
+			if action is Dictionary and action.get("movement_kind") == "evade":
+				npc_evasion_seen = true
 		var battle_view: Dictionary = core.call("perception_view")
 		var current_tank := _role_observation(battle_view, "tank")
 		var current_enemy := _role_observation(battle_view, "training_enemy")
+		for role in ["player", "tank", "melee_dps", "magic_dps"]:
+			prior_party_hp[role] = int(_role_observation(battle_view, role).get("current_hp", -1))
 		tank_damaged = current_tank.get("health_mode") == "exact" and int(current_tank.get("current_hp", 180)) < 180
 		enemy_damaged = current_enemy.get("health_mode") == "exact" and int(current_enemy.get("current_hp", 750)) < 750
-		if npc_moved and enemy_moved and tank_attack_observed and melee_attack_observed and mage_attack_observed and enemy_attack_observed and tank_damaged and enemy_damaged:
+		if npc_moved and enemy_moved and tank_attack_observed and melee_attack_observed and mage_attack_observed and enemy_attack_observed and tank_damaged and enemy_damaged and enemy_sweep_started and enemy_sweep_completed and warning_mesh_seen and npc_evasion_seen and area_damage_observed:
 			break
-	if not npc_moved or not enemy_moved or not tank_attack_observed or not melee_attack_observed or not mage_attack_observed or not enemy_attack_observed or not tank_damaged or not enemy_damaged:
-		_fail("main scene AI should move all combatants and use their normal skills (tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s)" % [str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged)])
+	if not npc_moved or not enemy_moved or not tank_attack_observed or not melee_attack_observed or not mage_attack_observed or not enemy_attack_observed or not tank_damaged or not enemy_damaged or not enemy_sweep_started or not enemy_sweep_completed or not warning_mesh_seen or not npc_evasion_seen or not area_damage_observed:
+		_fail("main scene AI should use core position/area logic and normal skills (tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
 		_finish(1)
 		return
 	if not _positions_match_core(main, core):
@@ -596,8 +670,8 @@ func _verify_main_scene() -> void:
 
 	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
 	await _wait_physics_frames(4)
-	if core.call("combat_report").size() != 0 or not core.call("npc_actions").is_empty() or not _positions_match_core(main, core):
-		_fail("reset should clear the battle report, AI actions and synchronized positions")
+	if core.call("combat_report").size() != 0 or core.call("npc_actions").size() != 4 or core.call("party_state").get("order") != "follow" or not _positions_match_core(main, core):
+		_fail("reset should clear battle data and restore the Follow roster and synchronized positions")
 		_finish(1)
 		return
 	if not _demo_spawn_positions_match(main):
@@ -617,8 +691,48 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
+	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	if core.call("party_state").get("order") != "wait":
+		_fail("Wait HUD button should update the core party order")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/GatherOrderButton").pressed.emit()
+	var gather_action := _npc_action_for_actor(core, tank_id)
+	if core.call("party_state").get("order") != "gather" or gather_action.get("movement_kind") != "reposition":
+		_fail("Gather HUD button should request a core formation destination")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/CampModeButton").pressed.emit()
+	if core.call("party_state").get("hunting_mode") != "camp":
+		_fail("Camp HUD button should set the core hunting mode")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/MobileModeButton").pressed.emit()
+	if core.call("party_state").get("hunting_mode") != "move_with_player":
+		_fail("Mobile HUD button should set the core hunting mode")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/OrderButtons/FollowOrderButton").pressed.emit()
+	var hp_before_rest := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
+	if not core.call("queue_practice_damage") or main.call("_advance_core_combat_tick") < 0:
+		_fail("main scene should route the training hit through the core before Rest")
+		_finish(1)
+		return
+	var hp_after_damage := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
+	main.get_node("HUD/Panel/Rows/OrderButtons/RestOrderButton").pressed.emit()
+	for _tick in range(20):
+		if main.call("_advance_core_combat_tick") < 0:
+			_fail("Rest should advance through the main scene core tick adapter")
+			_finish(1)
+			return
+	var hp_after_rest := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
+	if hp_after_damage >= hp_before_rest or hp_after_rest <= hp_after_damage:
+		_fail("Rest should regenerate an injured party member over core ticks")
+		_finish(1)
+		return
+	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
 
-	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz autonomous-nav+attack+damage+heal+retreat+reset+rebattle KO-stop+revive+report=true collision=true nav=detour+follow+unreachable los=blocked+clear camera=orthographic button_input=true core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
+	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)
 
 
@@ -665,6 +779,41 @@ func _npc_action_for_actor(core: Object, actor_id: int) -> Dictionary:
 		if action is Dictionary and int(action.get("actor_id", -1)) == actor_id:
 			return action
 	return {}
+
+
+func _npc_action_destinations(core: Object) -> Dictionary:
+	var destinations := {}
+	for action in core.call("npc_actions"):
+		if action is Dictionary and action.get("destination") is Vector3:
+			destinations[str(action.get("role", ""))] = action["destination"]
+	return destinations
+
+
+func _spatial_candidate_summary(main: Node) -> String:
+	var spatial: Dictionary = main.call("_collect_npc_spatial_results")
+	var ids: PackedInt64Array = spatial.get("ids", PackedInt64Array())
+	var values: PackedFloat64Array = spatial.get("values", PackedFloat64Array())
+	var role_ranges := {"tank": Vector2(1.0, 1.0), "melee_dps": Vector2(1.0, 1.0), "magic_dps": Vector2(6.0, 10.0), "training_enemy": Vector2(1.0, 1.0)}
+	var groups := {}
+	var nodes: Dictionary = main.get("party_nodes")
+	for index in range(0, ids.size(), 4):
+		var actor_role := str(main.call("_role_for_entity_id", int(ids[index])))
+		if not role_ranges.has(actor_role):
+			continue
+		var target_role := str(main.call("_role_for_entity_id", int(ids[index + 1])))
+		var target_body := nodes.get(target_role) as Node3D
+		if target_body == null:
+			continue
+		var candidate := Vector3(values[index], values[index + 1], values[index + 2])
+		var distance := candidate.distance_to(target_body.global_position)
+		var counts: Dictionary = groups.get(actor_role, {"reachable_clear": 0, "in_range": 0})
+		if int(ids[index + 2]) == 1 and int(ids[index + 3]) == 0:
+			counts["reachable_clear"] += 1
+			var band: Vector2 = role_ranges[actor_role]
+			if distance >= band.x and distance <= band.y:
+				counts["in_range"] += 1
+		groups[actor_role] = counts
+	return str(groups)
 
 
 func _demo_spawn_positions_match(main: Node) -> bool:

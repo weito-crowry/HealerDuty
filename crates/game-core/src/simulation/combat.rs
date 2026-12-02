@@ -200,15 +200,11 @@ impl Simulation {
                 continue;
             };
             let result = if let Some(area) = cast.area {
-                self.resolve_area_cast(
-                    actor,
-                    &cast.skill_id,
-                    area,
-                    content,
-                    line_of_sight,
-                    events,
-                    internal_effects,
-                )
+                self.resolve_area_cast(actor, &cast.skill_id, area, content, line_of_sight)
+                    .map(|(area_events, area_internal_effects)| {
+                        events.extend(area_events);
+                        internal_effects.extend(area_internal_effects);
+                    })
             } else {
                 self.resolve_skill(
                     actor,

@@ -13,10 +13,12 @@
 | Phase 3C/D | 状態効果、脅威表、投影境界、CLI/Godot訓練経路を実装・自動受入 |
 | Phase 3E/F | KO/revive、単一combat session/report、CLI/Godot操作を実装・自動受入済み |
 | Phase 4A/B | NPC自律戦闘とプレイヤーヒーラーの最小ループを実装・自動受入済み |
+| Phase 4C | Tank/Melee/Mageの位置取り、射線再取得、扇形予兆と回避を実装・自動受入済み |
+| Phase 4D | Follow/Wait/Gather/Attack/Retreat/Rest、Camp/MoveWithPlayerを実装・自動受入済み |
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
-Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/Fの合意範囲はcloseout済みです。Phase 4A/Bではcore内の決定的なNPC行動、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、プレイヤーの回復参加を実装・自動受入しました。数値は調整可能な仮値です。4C〜Fの位置取り/AoE、狩り行動、個性/熟練度、総合プレイテストは後続です。本格report UIはPhase 5に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
+Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4Dの合意範囲は自動受入済みです。Phase 4はcore内の決定的なNPC行動、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、位置取り/射線再取得、扇形危険回避、パーティー指示と休憩を含みます。数値は調整可能な仮値です。個性/熟練度は4E、総合プレイテストは4F、report UIはPhase 5、敵種/spawn/ボス/狩場はPhase 6に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[4C/D設計契約](docs/design/phase4cd-positioning-party-orders.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
 
 ## 設計の入口
 
@@ -86,11 +88,13 @@ Visual Studio 2022のx64 Native Tools PowerShellで、まずGDExtensionをビル
 - **F1〜F4 / E**: 自分、Tank、Melee、Mage、訓練用敵を対象に選択します。KO中の味方も蘇生対象として選択できます。
 - **1 / Q**: Basic Heal、**2**: Quick Heal、**3**: Greater Heal、**4**: Magic Bolt、**5**: Regen、**6**: Barrier、**7**: Blessing、**8**: Protection、**9**: Poison、**0**: Cleanse、**U**: Resurrectionを要求します。**M**はMeditation、**T**はTaunt、**R**はFadeです。対象と距離/LOS/MP/cast状態はcoreが判定します。
 - **Esc**: castを中断します。HUDに対象HP観測、自己MP、cast進行、GCD/recovery/CD、発動/拒否理由を表示します。
+- **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。
+- **C / P**: 狩り行動をCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）へ切り替えます。自動pullや敵spawnは行いません。
 - **訓練: 敵のdamage / 毒付与**: 通常skill要求とは別の訓練commandでTankへ敵のdamage/poisonを適用し、coreの通常damage・status・threat処理を進めます。HUDは自分の状態名・残りtick・盾残量と、敵の脅威選択先を表示します。他entityの状態は有無だけを示します。
-- **戦闘開始 / 撤退（F5 / F6）**: 訓練敵1体とのsessionを開始し、撤退は次のcore tickで終了します。Tank/Melee/Mage/敵の状態、対象、短い行動理由をHUDに表示します。進行中は経過tickだけを表示し、結果/actor別reportはsession終了後に表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
+- **戦闘開始 / 撤退（F5 / F6）**: 選択中の有効な敵（未選択時は訓練敵）へAttackを指示し、F6は次のcore tickでsessionを終了します。Wait/Gather/Follow中も戦闘と危険回避を続けます。Tank/Melee/Mage/敵の状態、対象、短い行動理由、現在orderと拒否理由をHUDに表示します。予兆は地面の赤い扇形で示し、damage量/残りtickは表示しません。進行中は経過tickだけを表示し、結果/actor別reportはsession終了後に表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
 - **練習リセット**: HP/MP、状態、脅威、cast、AI、reportに加えてparty/敵bodyの位置とpath状態を初期化し、再戦可能にします。
 - CLI `--combat-report`: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
-- CLI `--autonomous-combat`: 同一core AI/request/tickを使い、無支援の全滅、回復支援ありの勝利、healerへ移った敵視をTankが再確保するfixtureを比較します。CLI簡易移動は0.22m/tick、LOS clearです。
+- CLI `--autonomous-combat`: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixtureを実行します。CLI簡易移動は0.22m/tick、LOS clearです。
 - フィールドとcombatの受入確認: `& .\scripts\verify-field.ps1`（実main sceneをGodot headlessで固定physics frame実行）
 
-Phase 4A/Bの暫定値はTank 180 HP、Melee 110 HP、Mage 120 HP、訓練敵750 HP。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。値はCLI実戦比較で無支援Defeatとhealer支援Victoryになるよう調整したもので、最終バランスではありません。4C〜Fの高度な位置取り、AoE回避、狩り指示、性格/熟練度は含みません。Phase4A/BのGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。
+Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、訓練敵750 HP/100 MPです。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。訓練敵のenemy_sweepは前方扇形（range 5m、半角40度）、24 damage、20tick cast/予兆、10 MP、80tick cooldownです。Mageは6〜8〜10mの距離帯を使います。役割位置/AI許容距離0.55m、休憩回復は1秒あたり最大HPの3%・最大MPの5%です。値はfixtureでの実用性を確認するための暫定設定で、最終バランスではありません。NPCの完全回避、個性/熟練度、総合プレイテストは後続です。Phase 4C/DのGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。

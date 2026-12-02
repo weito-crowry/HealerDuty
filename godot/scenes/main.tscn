@@ -11,7 +11,7 @@ script = ExtResource("1_demo")
 offset_left = 24.0
 offset_top = 24.0
 offset_right = 724.0
-offset_bottom = 690.0
+offset_bottom = 728.0
 
 [node name="Rows" type="VBoxContainer" parent="HUD/Panel"]
 theme_override_constants/separation = 8
@@ -110,6 +110,27 @@ text = "戦闘開始"
 
 [node name="RetreatButton" type="Button" parent="HUD/Panel/Rows/UtilityButtons"]
 text = "撤退"
+
+[node name="OrderButtons" type="HBoxContainer" parent="HUD/Panel/Rows"]
+theme_override_constants/separation = 6
+
+[node name="FollowOrderButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "Follow J"
+
+[node name="WaitOrderButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "Wait K"
+
+[node name="GatherOrderButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "Gather G"
+
+[node name="RestOrderButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "Rest B"
+
+[node name="CampModeButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "定点 C"
+
+[node name="MobileModeButton" type="Button" parent="HUD/Panel/Rows/OrderButtons"]
+text = "移動 P"
 
 [node name="Status" type="Label" parent="HUD/Panel/Rows"]
 text = "HP/MP・戦闘規則はRust game-coreが管理します。"

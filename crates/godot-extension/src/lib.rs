@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use godot::prelude::*;
 use healer_duty_core::{
-    CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
-    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
-    NpcAssignment, NpcRole, PerceivedEvent, PerceivedEventKind, RejectedCombatRequest, SenseLevel,
-    Simulation, SimulationError, SpaceQuery, StatusClassification, TrainingCommand, WorldPosition,
+    AreaTargetShape, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
+    Health, HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
+    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, PartyHuntingMode, PartyOrder,
+    PerceivedEvent, PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation,
+    SimulationError, SpaceQuery, StatusClassification, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -83,7 +86,7 @@ impl HealerCore {
         }
         let enemy = match self.simulation.spawn_entity_with_state(
             Health::new(750, 750),
-            Mana::new(0, 0),
+            Mana::new(100, 100),
             Faction::Enemy,
             WorldPosition::ZERO,
         ) {
@@ -104,6 +107,9 @@ impl HealerCore {
         self.party = party;
         self.training_enemy = Some(enemy);
         self.content = Some(content);
+        if !self.configure_demo_npc_roster() {
+            return false;
+        }
         self.last_error = None;
         true
     }
@@ -269,6 +275,7 @@ impl HealerCore {
         self.combat_events.clear();
         self.combat_rejections.clear();
         self.last_error = None;
+        self.configure_demo_npc_roster();
     }
 
     #[func]
@@ -277,39 +284,77 @@ impl HealerCore {
             self.last_error = Some("training enemy is not initialized".to_owned());
             return false;
         };
-        let allies = self
-            .party
-            .iter()
-            .map(|member| member.id)
-            .collect::<Vec<_>>();
-        let Some(player) = self.player_id else {
-            self.last_error = Some("player actor is not initialized".to_owned());
+        self.attack_selected_or_training(godot_id(enemy.id))
+    }
+
+    #[func]
+    fn attack_selected_or_training(&mut self, selected_target_raw: i64) -> bool {
+        let Some(enemy) = self.training_enemy else {
+            self.last_error = Some("training enemy is not initialized".to_owned());
             return false;
         };
-        let assignments = [
-            NpcAssignment::new(self.role_id("tank").unwrap(), NpcRole::Tank, Some(player)),
-            NpcAssignment::new(
-                self.role_id("melee_dps").unwrap(),
-                NpcRole::Melee,
-                Some(player),
-            ),
-            NpcAssignment::new(
-                self.role_id("magic_dps").unwrap(),
-                NpcRole::Mage,
-                Some(player),
-            ),
-            NpcAssignment::new(enemy.id, NpcRole::Enemy, None),
-        ];
         let Some(content) = self.content.as_ref() else {
             self.last_error = Some("demo content is not initialized".to_owned());
             return false;
         };
-        match self.simulation.start_autonomous_combat_session(
-            content,
-            &allies,
-            &[enemy.id],
-            &assignments,
-        ) {
+        let selected = u64::try_from(selected_target_raw)
+            .ok()
+            .map(EntityId::from_raw)
+            .unwrap_or(enemy.id);
+        match self
+            .simulation
+            .set_party_order(content, PartyOrder::Attack(selected))
+        {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(_error) if selected != enemy.id => match self
+                .simulation
+                .set_party_order(content, PartyOrder::Attack(enemy.id))
+            {
+                Ok(()) => {
+                    self.last_error = None;
+                    true
+                }
+                Err(fallback_error) => {
+                    self.last_error = Some(fallback_error.to_string());
+                    false
+                }
+            },
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn set_party_order(&mut self, order_name: GString, target_raw: i64) -> bool {
+        let order_name = order_name.to_string();
+        let order = match order_name.as_str() {
+            "follow" => PartyOrder::Follow,
+            "wait" => PartyOrder::Wait,
+            "gather" => PartyOrder::Gather,
+            "retreat" => PartyOrder::Retreat,
+            "rest" => PartyOrder::Rest,
+            "attack" => match u64::try_from(target_raw) {
+                Ok(target) => PartyOrder::Attack(EntityId::from_raw(target)),
+                Err(_) => {
+                    self.last_error = Some("attack orderには有効なtarget IDが必要です".to_owned());
+                    return false;
+                }
+            },
+            _ => {
+                self.last_error = Some(format!("未対応のparty order: {order_name}"));
+                return false;
+            }
+        };
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("demo content is not initialized".to_owned());
+            return false;
+        };
+        match self.simulation.set_party_order(content, order) {
             Ok(()) => {
                 self.last_error = None;
                 true
@@ -319,6 +364,41 @@ impl HealerCore {
                 false
             }
         }
+    }
+
+    #[func]
+    fn set_party_hunting_mode(&mut self, mode_name: GString) -> bool {
+        let mode = match mode_name.to_string().as_str() {
+            "camp" => PartyHuntingMode::Camp,
+            "move_with_player" => PartyHuntingMode::MoveWithPlayer,
+            other => {
+                self.last_error = Some(format!("未対応の狩りモード: {other}"));
+                return false;
+            }
+        };
+        match self.simulation.set_party_hunting_mode(mode) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn party_state(&self) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let order = self.simulation.party_order();
+        dictionary.set("order", order.as_str());
+        dictionary.set("target_id", order.target().map(godot_id).unwrap_or(-1));
+        dictionary.set(
+            "hunting_mode",
+            self.simulation.party_hunting_mode().as_str(),
+        );
+        dictionary
     }
 
     #[func]
@@ -423,6 +503,20 @@ impl HealerCore {
 
     #[func]
     fn advance_combat_tick(&mut self, packed_los: PackedInt64Array) -> i64 {
+        self.advance_combat_tick_with_space(
+            packed_los,
+            PackedInt64Array::new(),
+            PackedFloat64Array::new(),
+        )
+    }
+
+    #[func]
+    fn advance_combat_tick_with_space(
+        &mut self,
+        packed_los: PackedInt64Array,
+        packed_spatial_ids: PackedInt64Array,
+        packed_spatial_values: PackedFloat64Array,
+    ) -> i64 {
         let mut line_of_sight = LineOfSightResults::new();
         if !packed_los.len().is_multiple_of(3) {
             self.last_error =
@@ -457,18 +551,97 @@ impl HealerCore {
                 result,
             );
         }
+        if !packed_spatial_ids.len().is_multiple_of(4)
+            || packed_spatial_values.len() != packed_spatial_ids.len()
+        {
+            self.last_error = Some(
+                "spatial input must contain aligned actor/target/reachable/LOS and x/y/z/path rows"
+                    .to_owned(),
+            );
+            return -2;
+        }
+        let mut grouped_spatial = BTreeMap::new();
+        for index in (0..packed_spatial_ids.len()).step_by(4) {
+            let (Some(actor), Some(target), Some(reachable), Some(los)) = (
+                packed_spatial_ids.get(index),
+                packed_spatial_ids.get(index + 1),
+                packed_spatial_ids.get(index + 2),
+                packed_spatial_ids.get(index + 3),
+            ) else {
+                self.last_error = Some("spatial input row is incomplete".to_owned());
+                return -2;
+            };
+            let (Ok(actor), Ok(target)) = (u64::try_from(actor), u64::try_from(target)) else {
+                self.last_error = Some("spatial entity IDs must be non-negative".to_owned());
+                return -2;
+            };
+            let reachable = match reachable {
+                0 => false,
+                1 => true,
+                _ => {
+                    self.last_error = Some("spatial reachable must be 0 or 1".to_owned());
+                    return -2;
+                }
+            };
+            let line_of_sight = match los {
+                0 => LineOfSight::Clear,
+                1 => LineOfSight::Blocked,
+                _ => {
+                    self.last_error =
+                        Some("spatial LOS must be 0 (clear) or 1 (blocked)".to_owned());
+                    return -2;
+                }
+            };
+            let Some(x) = packed_spatial_values.get(index) else {
+                self.last_error = Some("spatial position is incomplete".to_owned());
+                return -2;
+            };
+            let Some(y) = packed_spatial_values.get(index + 1) else {
+                self.last_error = Some("spatial position is incomplete".to_owned());
+                return -2;
+            };
+            let Some(z) = packed_spatial_values.get(index + 2) else {
+                self.last_error = Some("spatial position is incomplete".to_owned());
+                return -2;
+            };
+            let Some(path_distance) = packed_spatial_values.get(index + 3) else {
+                self.last_error = Some("spatial route length is incomplete".to_owned());
+                return -2;
+            };
+            let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+                Ok(position) => position,
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return -2;
+                }
+            };
+            grouped_spatial
+                .entry((EntityId::from_raw(actor), EntityId::from_raw(target)))
+                .or_insert_with(Vec::new)
+                .push(NpcSpatialCandidate::new(
+                    position,
+                    reachable,
+                    path_distance,
+                    line_of_sight,
+                ));
+        }
+        let mut spatial = NpcSpatialSnapshot::new();
+        for ((actor, target), candidates) in grouped_spatial {
+            spatial.set_candidates(actor, target, candidates);
+        }
         let (Some(content), Some(observer)) = (self.content.as_ref(), self.player_id) else {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
         };
         let result = match self
             .simulation
-            .advance_autonomous_combat_tick_with_training(
+            .advance_autonomous_combat_tick_with_training_and_spatial(
                 content,
                 &self.pending_requests,
                 &[],
                 &self.pending_training_commands,
                 &line_of_sight,
+                &spatial,
             ) {
             Ok(result) => result,
             Err(SimulationError::TickOverflow) => {
@@ -683,6 +856,54 @@ impl HealerCore {
     }
 
     #[func]
+    fn npc_spatial_queries(&self) -> VarArray {
+        let mut queries = VarArray::new();
+        let Some(content) = self.content.as_ref() else {
+            return queries;
+        };
+        for query in self.simulation.npc_spatial_queries(content) {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("actor_id", godot_id(query.actor()));
+            dictionary.set("target_id", godot_id(query.target()));
+            let mut candidates = PackedVector3Array::new();
+            for position in query.candidates() {
+                candidates.push(Vector3::new(position.x(), position.y(), position.z()));
+            }
+            dictionary.set("candidates", &candidates);
+            queries.push(&dictionary);
+        }
+        queries
+    }
+
+    #[func]
+    fn telegraph_visuals(&self) -> VarArray {
+        let mut warnings = VarArray::new();
+        for warning in self.simulation.telegraph_visuals() {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("caster_id", godot_id(warning.caster()));
+            let center = warning.center();
+            dictionary.set("center", Vector3::new(center.x(), center.y(), center.z()));
+            let direction = warning.direction();
+            dictionary.set(
+                "direction",
+                Vector3::new(direction.x(), direction.y(), direction.z()),
+            );
+            match warning.shape() {
+                AreaTargetShape::Cone {
+                    range_m,
+                    half_angle_degrees,
+                } => {
+                    dictionary.set("shape", "cone");
+                    dictionary.set("range_m", i64::from(range_m));
+                    dictionary.set("half_angle_degrees", i64::from(half_angle_degrees));
+                }
+            }
+            warnings.push(&dictionary);
+        }
+        warnings
+    }
+
+    #[func]
     fn combat_status(&self, actor_raw: i64) -> VarDictionary {
         let mut dictionary = VarDictionary::new();
         let Ok(actor) = u64::try_from(actor_raw) else {
@@ -752,6 +973,39 @@ impl HealerCore {
 }
 
 impl HealerCore {
+    fn configure_demo_npc_roster(&mut self) -> bool {
+        let Some(player) = self.player_id else {
+            self.last_error = Some("player actor is not initialized".to_owned());
+            return false;
+        };
+        let Some(enemy) = self.training_enemy else {
+            self.last_error = Some("training enemy is not initialized".to_owned());
+            return false;
+        };
+        let (Some(tank), Some(melee), Some(mage), Some(content)) = (
+            self.role_id("tank"),
+            self.role_id("melee_dps"),
+            self.role_id("magic_dps"),
+            self.content.as_ref(),
+        ) else {
+            self.last_error = Some("demo NPC role mapping is incomplete".to_owned());
+            return false;
+        };
+        let assignments = [
+            NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+            NpcAssignment::new(melee, NpcRole::Melee, Some(player)),
+            NpcAssignment::new(mage, NpcRole::Mage, Some(player)),
+            NpcAssignment::new(enemy.id, NpcRole::Enemy, None),
+        ];
+        match self.simulation.configure_npc_roster(content, &assignments) {
+            Ok(()) => true,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
     fn role_id(&self, role: &str) -> Option<EntityId> {
         self.party
             .iter()
@@ -855,6 +1109,15 @@ fn npc_action_dictionary(core: &HealerCore, action: &NpcAction) -> VarDictionary
         movement.target().map_or("", |target| core.role_for(target)),
     );
     dictionary.set("preferred_range_m", i64::from(movement.preferred_range_m()));
+    dictionary.set("minimum_range_m", i64::from(movement.minimum_range_m()));
+    dictionary.set("maximum_range_m", i64::from(movement.maximum_range_m()));
+    dictionary.set("avoidance", movement.avoidance().as_str());
+    if let Some(destination) = movement.destination() {
+        dictionary.set(
+            "destination",
+            Vector3::new(destination.x(), destination.y(), destination.z()),
+        );
+    }
     dictionary
 }
 

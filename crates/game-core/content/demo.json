@@ -58,7 +58,7 @@
   "npc_roles": [
     {"role": "tank", "attack_skill": "tank_strike", "taunt_skill": "taunt", "defense_skill": "tank_guard", "defense_status": "protection", "preferred_range_m": 1},
     {"role": "melee", "attack_skill": "melee_strike", "preferred_range_m": 1},
-    {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "preferred_range_m": 8},
+    {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "minimum_range_m": 6, "preferred_range_m": 8, "maximum_range_m": 10},
     {"role": "enemy", "attack_skill": "enemy_strike", "area_skill": "enemy_sweep", "preferred_range_m": 1}
   ]
 }

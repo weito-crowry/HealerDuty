@@ -70,7 +70,7 @@ fn fixture_with_mage_mana(mage_mp: u32) -> Fixture {
         Faction::Ally,
         Health::new(100, 100),
         Mana::new(100, 100),
-        WorldPosition::ZERO,
+        WorldPosition::try_new(0.0, 0.0, 5.0).unwrap(),
     );
     let tank = spawn(
         Faction::Ally,
@@ -82,13 +82,13 @@ fn fixture_with_mage_mana(mage_mp: u32) -> Fixture {
         Faction::Ally,
         Health::new(110, 110),
         Mana::new(0, 0),
-        WorldPosition::ZERO,
+        WorldPosition::try_new(1.0, 0.0, 1.0).unwrap(),
     );
     let mage = spawn(
         Faction::Ally,
         Health::new(120, 120),
         Mana::new(mage_mp, 100),
-        WorldPosition::ZERO,
+        WorldPosition::try_new(7.0, 0.0, 0.0).unwrap(),
     );
     let enemy = spawn(
         Faction::Enemy,
@@ -444,8 +444,8 @@ fn mage_moves_to_reacquire_a_blocked_line_of_sight() {
 
     let actions = fixture.simulation.npc_actions();
     let mage_action = action_for(&actions, fixture.mage);
-    assert_eq!(mage_action.state(), NpcAiState::Approach);
-    assert_eq!(mage_action.movement().kind(), NpcMovementKind::Approach);
+    assert_eq!(mage_action.state(), NpcAiState::Reposition);
+    assert_eq!(mage_action.movement().kind(), NpcMovementKind::Reposition);
     assert_eq!(mage_action.movement().target(), Some(fixture.enemy));
     assert!(!tick.combat_events().iter().any(|event| matches!(
         event,

@@ -12,15 +12,10 @@ const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
 const CAMERA_ZOOM_MAX := 36.0
 const COMBAT_FRAMES_PER_TICK := 3
-const FOLLOW_OFFSETS := {
-	"tank": Vector3(-2.0, 0.0, 0.0),
-	"melee_dps": Vector3(-1.0, 0.0, 2.0),
-	"magic_dps": Vector3(1.0, 0.0, 2.0),
-}
 const FOLLOW_STOP_DISTANCE := 0.9
 const FOLLOW_TARGET_UPDATE_DISTANCE := 0.8
 const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 12
-const PARTY_SEPARATION_DISTANCE := 1.1
+const PARTY_SEPARATION_DISTANCE := 1.4
 const PARTY_SEPARATION_WEIGHT := 3.0
 const SKILL_IDS := ["basic_heal", "quick_heal", "greater_heal", "magic_bolt"]
 const DEMO_SPAWN_POSITIONS := {
@@ -55,6 +50,12 @@ const DEMO_SPAWN_POSITIONS := {
 @onready var reset_button: Button = $HUD/Panel/Rows/UtilityButtons/ResetButton
 @onready var start_combat_button: Button = $HUD/Panel/Rows/UtilityButtons/StartCombatButton
 @onready var retreat_button: Button = $HUD/Panel/Rows/UtilityButtons/RetreatButton
+@onready var follow_order_button: Button = $HUD/Panel/Rows/OrderButtons/FollowOrderButton
+@onready var wait_order_button: Button = $HUD/Panel/Rows/OrderButtons/WaitOrderButton
+@onready var gather_order_button: Button = $HUD/Panel/Rows/OrderButtons/GatherOrderButton
+@onready var rest_order_button: Button = $HUD/Panel/Rows/OrderButtons/RestOrderButton
+@onready var camp_mode_button: Button = $HUD/Panel/Rows/OrderButtons/CampModeButton
+@onready var mobile_mode_button: Button = $HUD/Panel/Rows/OrderButtons/MobileModeButton
 @onready var resurrection_button: Button = $HUD/Panel/Rows/SkillButtons/ResurrectionButton
 @onready var status_label: Label = $HUD/Panel/Rows/Status
 @onready var combat_session_label: Label = $HUD/Panel/Rows/CombatSession
@@ -72,6 +73,7 @@ var last_follow_targets: Dictionary = {}
 var last_follow_target_frames: Dictionary = {}
 var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "training_enemy": 0}
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
+var telegraph_nodes: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
@@ -108,6 +110,12 @@ func _connect_hud() -> void:
 	reset_button.pressed.connect(_reset_training)
 	start_combat_button.pressed.connect(_start_combat_session)
 	retreat_button.pressed.connect(_retreat_combat_session)
+	follow_order_button.pressed.connect(_order_follow)
+	wait_order_button.pressed.connect(_order_wait)
+	gather_order_button.pressed.connect(_order_gather)
+	rest_order_button.pressed.connect(_order_rest)
+	camp_mode_button.pressed.connect(_set_camp_mode)
+	mobile_mode_button.pressed.connect(_set_mobile_mode)
 	resurrection_button.pressed.connect(_revive_selected)
 
 
@@ -138,12 +146,13 @@ func _physics_process(delta: float) -> void:
 	if combat_frame_accumulator < COMBAT_FRAMES_PER_TICK:
 		return
 	combat_frame_accumulator -= COMBAT_FRAMES_PER_TICK
-	var tick_result: int = core.call("advance_combat_tick", _collect_combat_los())
+	var tick_result: int = _advance_core_combat_tick()
 	if tick_result < 0:
 		status_label.text = "core combat tickに失敗しました: %s" % core.call("last_error")
 		return
 	_refresh_hud()
 	_refresh_combat_feedback()
+	_refresh_telegraphs()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -221,6 +230,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F6:
 				_retreat_combat_session()
 				get_viewport().set_input_as_handled()
+			KEY_J:
+				_order_follow()
+				get_viewport().set_input_as_handled()
+			KEY_K:
+				_order_wait()
+				get_viewport().set_input_as_handled()
+			KEY_G:
+				_order_gather()
+				get_viewport().set_input_as_handled()
+			KEY_B:
+				_order_rest()
+				get_viewport().set_input_as_handled()
+			KEY_C:
+				_set_camp_mode()
+				get_viewport().set_input_as_handled()
+			KEY_P:
+				_set_mobile_mode()
+				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
 				_cancel_cast()
 				get_viewport().set_input_as_handled()
@@ -259,18 +286,15 @@ func _move_player(delta: float) -> void:
 
 
 func _move_followers(delta: float) -> void:
-	var combat: Dictionary = core.call("combat_session_summary") if core != null else {}
-	var in_combat: bool = combat.get("active", false)
 	var actions_by_role: Dictionary = {}
-	if in_combat:
-		for action in core.call("npc_actions"):
-			if action is Dictionary:
-				var action_role := str(action.get("role", ""))
-				match action_role:
-					"melee": action_role = "melee_dps"
-					"mage": action_role = "magic_dps"
-					"enemy": action_role = "training_enemy"
-				actions_by_role[action_role] = action
+	for action in core.call("npc_actions"):
+		if action is Dictionary:
+			var action_role := str(action.get("role", ""))
+			match action_role:
+				"melee": action_role = "melee_dps"
+				"mage": action_role = "magic_dps"
+				"enemy": action_role = "training_enemy"
+			actions_by_role[action_role] = action
 	for role in ["tank", "melee_dps", "magic_dps", "training_enemy"]:
 		var body := party_nodes[role] as CharacterBody3D
 		if knocked_out_roles.get(role, false):
@@ -278,43 +302,17 @@ func _move_followers(delta: float) -> void:
 			_move_follower_body(body, Vector3.ZERO, delta)
 			continue
 		if role == "training_enemy":
-			if in_combat and actions_by_role.has(role):
+			if actions_by_role.has(role):
 				_move_npc_action(role, body, actions_by_role[role], delta)
 			else:
 				follower_status[role] = "idle"
 				_move_follower_body(body, Vector3.ZERO, delta)
 			continue
-		if in_combat and actions_by_role.has(role):
+		if actions_by_role.has(role):
 			_move_npc_action(role, body, actions_by_role[role], delta)
 			continue
-		var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
-		var target := _follow_target_position(role)
-		_update_follow_target(role, agent, target)
-		var next_path_position: Vector3 = agent.get_next_path_position()
-		var to_target := target - body.global_position
-		to_target.y = 0.0
-		if to_target.length() <= FOLLOW_STOP_DISTANCE:
-			follower_status[role] = "arrived"
-			_move_follower_body(body, Vector3.ZERO, delta)
-			continue
-		if not agent.is_target_reachable():
-			follower_status[role] = "unreachable"
-			_move_follower_body(body, Vector3.ZERO, delta)
-			continue
-		if agent.is_navigation_finished():
-			follower_status[role] = "arrived"
-			_move_follower_body(body, Vector3.ZERO, delta)
-			continue
-		var path_direction := next_path_position - body.global_position
-		path_direction.y = 0.0
-		if path_direction.length_squared() <= 0.0001:
-			follower_status[role] = "moving"
-			_move_follower_body(body, Vector3.ZERO, delta)
-			continue
-		var desired_direction := path_direction.normalized()
-		var steering_direction := desired_direction + _party_separation(body, desired_direction) * PARTY_SEPARATION_WEIGHT
-		follower_status[role] = "moving"
-		_move_follower_body(body, steering_direction.normalized(), delta)
+		follower_status[role] = "no_core_action"
+		_move_follower_body(body, Vector3.ZERO, delta)
 
 
 func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, delta: float) -> void:
@@ -322,6 +320,32 @@ func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, d
 	if movement_kind == "stop":
 		follower_status[role] = "stopped"
 		_move_follower_body(body, Vector3.ZERO, delta)
+		return
+	var destination_value: Variant = action.get("destination", null)
+	if destination_value is Vector3:
+		var destination: Vector3 = destination_value
+		destination.y = body.global_position.y
+		var to_destination := destination - body.global_position
+		to_destination.y = 0.0
+		if to_destination.length() <= 0.35:
+			follower_status[role] = "arrived"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			return
+		var destination_agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
+		destination_agent.target_desired_distance = 0.2
+		_update_follow_target(role, destination_agent, destination)
+		var destination_next := destination_agent.get_next_path_position()
+		var destination_direction := destination_next - body.global_position
+		destination_direction.y = 0.0
+		if not destination_agent.is_target_reachable() or destination_agent.is_navigation_finished() or destination_direction.length_squared() <= 0.0001:
+			follower_status[role] = "unreachable"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			return
+		var destination_steering := destination_direction.normalized()
+		if role != "training_enemy":
+			destination_steering += _party_separation(body, destination_steering) * PARTY_SEPARATION_WEIGHT
+		follower_status[role] = movement_kind
+		_move_follower_body(body, destination_steering.normalized(), delta)
 		return
 	var target_role: String = str(action.get("movement_target_role", ""))
 	if target_role.is_empty() or not party_nodes.has(target_role):
@@ -332,14 +356,11 @@ func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, d
 	var target_position := target_body.global_position
 	var preferred_range := float(action.get("preferred_range_m", 0.0))
 	if movement_kind == "follow":
-		if target_role == "player" and FOLLOW_OFFSETS.has(role):
-			target_position = player.to_global(FOLLOW_OFFSETS[role])
-		else:
-			preferred_range = maxf(preferred_range, FOLLOW_STOP_DISTANCE)
+		preferred_range = maxf(preferred_range, FOLLOW_STOP_DISTANCE)
 	var toward_target := target_position - body.global_position
 	toward_target.y = 0.0
 	var distance := toward_target.length()
-	var is_combat_approach := movement_kind == "approach"
+	var is_combat_approach := movement_kind in ["approach", "reposition", "evade"]
 	if is_combat_approach and distance <= preferred_range:
 		follower_status[role] = "arrived"
 		_move_follower_body(body, Vector3.ZERO, delta)
@@ -419,12 +440,6 @@ func _update_follow_target(role: String, agent: NavigationAgent3D, target: Vecto
 	follower_status[role] = "moving"
 
 
-func _follow_target_position(role: String) -> Vector3:
-	if player == null or not FOLLOW_OFFSETS.has(role):
-		return player.global_position if player != null else Vector3.ZERO
-	return player.to_global(FOLLOW_OFFSETS[role])
-
-
 func _create_demo_entities() -> void:
 	for role in PARTY_ROLES:
 		party_nodes[role] = FieldBuilder.create_party_member(self, role, DEMO_SPAWN_POSITIONS[role])
@@ -494,6 +509,118 @@ func _collect_combat_los() -> PackedInt64Array:
 			results.append(int(entity_ids_by_role[target_role]))
 			results.append(0 if hit.is_empty() else 1)
 	return results
+
+
+func _collect_npc_spatial_results() -> Dictionary:
+	var packed_ids := PackedInt64Array()
+	var packed_values := PackedFloat64Array()
+	if core == null or navigation_region == null:
+		return {"ids": packed_ids, "values": packed_values}
+	var navigation_map: RID = navigation_region.get_navigation_map()
+	var space := get_world_3d().direct_space_state
+	var queries: Array = core.call("npc_spatial_queries")
+	for query in queries:
+		if not query is Dictionary:
+			continue
+		var actor_id := int(query.get("actor_id", -1))
+		var target_id := int(query.get("target_id", -1))
+		var actor_role := _role_for_entity_id(actor_id)
+		var target_role := _role_for_entity_id(target_id)
+		if actor_role.is_empty() or target_role.is_empty():
+			continue
+		var actor := party_nodes[actor_role] as CharacterBody3D
+		var target := party_nodes[target_role] as CharacterBody3D
+		var candidate_positions: PackedVector3Array = query.get("candidates", PackedVector3Array())
+		for raw_candidate in candidate_positions:
+			var candidate := NavigationServer3D.map_get_closest_point(navigation_map, raw_candidate)
+			var reachable := candidate.distance_to(raw_candidate) <= 0.8
+			var route_length := 0.0
+			if reachable:
+				var path: PackedVector3Array = NavigationServer3D.map_get_path(navigation_map, actor.global_position, candidate, true)
+				if path.is_empty():
+					reachable = actor.global_position.distance_to(candidate) <= 0.45
+				else:
+					if path[path.size() - 1].distance_to(candidate) > 0.8:
+						reachable = false
+					for path_index in range(1, path.size()):
+						route_length += path[path_index - 1].distance_to(path[path_index])
+			var ray := PhysicsRayQueryParameters3D.create(
+				candidate + Vector3(0.0, 1.0, 0.0),
+				target.global_position + Vector3(0.0, 1.0, 0.0)
+			)
+			ray.collision_mask = 1
+			ray.exclude = [actor.get_rid(), target.get_rid()]
+			var hit := space.intersect_ray(ray)
+			packed_ids.append(actor_id)
+			packed_ids.append(target_id)
+			packed_ids.append(1 if reachable else 0)
+			packed_ids.append(0 if hit.is_empty() else 1)
+			packed_values.append(candidate.x)
+			packed_values.append(candidate.y)
+			packed_values.append(candidate.z)
+			packed_values.append(route_length)
+	return {"ids": packed_ids, "values": packed_values}
+
+
+func _refresh_telegraphs() -> void:
+	for node in telegraph_nodes:
+		if is_instance_valid(node):
+			node.queue_free()
+	telegraph_nodes.clear()
+	if core == null:
+		return
+	for warning in core.call("telegraph_visuals"):
+		if not warning is Dictionary or warning.get("shape", "") != "cone":
+			continue
+		var center: Vector3 = warning.get("center", Vector3.ZERO)
+		var direction: Vector3 = warning.get("direction", Vector3.FORWARD)
+		direction.y = 0.0
+		if direction.length_squared() <= 0.0001:
+			direction = Vector3.FORWARD
+		direction = direction.normalized()
+		var range_m := float(warning.get("range_m", 0.0))
+		var half_angle := float(warning.get("half_angle_degrees", 0.0))
+		if range_m <= 0.0 or half_angle <= 0.0:
+			continue
+		var mesh := ImmediateMesh.new()
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_color = Color(0.95, 0.08, 0.05, 0.3)
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
+		for index in 24:
+			var first_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index) / 24.0)
+			var second_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index + 1) / 24.0)
+			var first := direction.rotated(Vector3.UP, first_angle) * range_m
+			var second := direction.rotated(Vector3.UP, second_angle) * range_m
+			mesh.surface_add_vertex(Vector3.ZERO)
+			mesh.surface_add_vertex(first)
+			mesh.surface_add_vertex(second)
+		mesh.surface_end()
+		var visual := MeshInstance3D.new()
+		visual.mesh = mesh
+		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(visual)
+		visual.global_position = center + Vector3.UP * 0.06
+		telegraph_nodes.append(visual)
+
+
+func _advance_core_combat_tick() -> int:
+	var spatial: Dictionary = _collect_npc_spatial_results()
+	return int(core.call(
+		"advance_combat_tick_with_space",
+		_collect_combat_los(),
+		spatial.get("ids", PackedInt64Array()),
+		spatial.get("values", PackedFloat64Array())
+	))
+
+
+func _role_for_entity_id(entity_id: int) -> String:
+	for role in entity_ids_by_role:
+		if int(entity_ids_by_role[role]) == entity_id:
+			return str(role)
+	return ""
 
 
 func query_line_of_sight(source_role: String, target_role: String, max_distance_m: float) -> Dictionary:
@@ -624,6 +751,7 @@ func _reset_training() -> void:
 	combat_frame_accumulator = 0
 	if not _commit_demo_positions():
 		return
+	_refresh_telegraphs()
 	status_label.text = "位置、HP/MP、状態、脅威、AI/path、reportを練習初期状態へ戻しました。"
 	_refresh_hud()
 
@@ -631,7 +759,10 @@ func _reset_training() -> void:
 func _start_combat_session() -> void:
 	if core == null:
 		return
-	if core.call("start_combat_session"):
+	var selected_id := int(entity_ids_by_role.get("training_enemy", -1))
+	if selected_target_role == "training_enemy":
+		selected_id = int(entity_ids_by_role.get(selected_target_role, selected_id))
+	if core.call("attack_selected_or_training", selected_id):
 		status_label.text = "練習戦闘を開始しました。"
 	else:
 		status_label.text = "練習戦闘を開始できません: %s" % core.call("last_error")
@@ -643,6 +774,7 @@ func _retreat_combat_session() -> void:
 		return
 	if core.call("request_combat_retreat"):
 		status_label.text = "撤退を要求しました。次のcore tickで戦闘を終了します。"
+		_refresh_telegraphs()
 	else:
 		status_label.text = "撤退できません: %s" % core.call("last_error")
 	_refresh_combat_session()
@@ -684,11 +816,11 @@ func _refresh_hud() -> void:
 func _refresh_npc_ai() -> void:
 	if core == null:
 		return
+	var party: Dictionary = core.call("party_state")
+	var order_label := _party_order_text(str(party.get("order", "follow")))
+	var mode_label := "定点" if party.get("hunting_mode", "move_with_player") == "camp" else "移動"
 	var actions: Array = core.call("npc_actions")
-	if actions.is_empty():
-		npc_ai_label.text = "NPC: 戦闘開始待ち"
-		return
-	var lines := PackedStringArray()
+	var lines := PackedStringArray(["指示: %s / 狩り: %s" % [order_label, mode_label]])
 	for action in actions:
 		if not action is Dictionary:
 			continue
@@ -701,7 +833,7 @@ func _refresh_npc_ai() -> void:
 			target_text,
 			str(action.get("reason", "")),
 		])
-	npc_ai_label.text = "\n".join(lines) if not lines.is_empty() else "NPC: 戦闘開始待ち"
+	npc_ai_label.text = "\n".join(lines)
 
 
 func _npc_state_text(state: String) -> String:
@@ -709,10 +841,60 @@ func _npc_state_text(state: String) -> String:
 		"follow": return "追従"
 		"idle": return "待機"
 		"approach": return "接近"
+		"reposition": return "射線/位置調整"
+		"evade": return "危険回避"
 		"act": return "行動"
 		"wait": return "待機"
 		"knocked_out": return "戦闘不能"
 		_: return state
+
+
+func _party_order_text(order: String) -> String:
+	match order:
+		"follow": return "Follow"
+		"wait": return "Wait"
+		"gather": return "Gather"
+		"attack": return "Attack"
+		"retreat": return "Retreat"
+		"rest": return "Rest"
+		_: return order
+
+
+func _apply_party_order(order: String) -> void:
+	if core == null:
+		return
+	var target_id := int(entity_ids_by_role.get("training_enemy", -1))
+	if not core.call("set_party_order", order, target_id):
+		status_label.text = "指示を受け付けません: %s" % core.call("last_error")
+	else:
+		status_label.text = "party指示: %s" % _party_order_text(order)
+	_refresh_hud()
+
+
+func _order_follow() -> void: _apply_party_order("follow")
+func _order_wait() -> void: _apply_party_order("wait")
+func _order_gather() -> void: _apply_party_order("gather")
+func _order_rest() -> void: _apply_party_order("rest")
+
+
+func _set_camp_mode() -> void:
+	if core == null:
+		return
+	if core.call("set_party_hunting_mode", "camp"):
+		status_label.text = "定点狩り: 現在地をcamp anchorにしました。"
+	else:
+		status_label.text = "狩りモードを変更できません: %s" % core.call("last_error")
+	_refresh_hud()
+
+
+func _set_mobile_mode() -> void:
+	if core == null:
+		return
+	if core.call("set_party_hunting_mode", "move_with_player"):
+		status_label.text = "移動狩り: playerへの追従を設定しました。"
+	else:
+		status_label.text = "狩りモードを変更できません: %s" % core.call("last_error")
+	_refresh_hud()
 
 
 func _refresh_combat_session() -> void:

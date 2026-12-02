@@ -16,6 +16,135 @@ pub struct LineOfSightResults {
     pairs: BTreeMap<(EntityId, EntityId), LineOfSight>,
 }
 
+/// Generic candidate destinations requested from a navigation adapter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NpcSpatialQuery {
+    actor: EntityId,
+    target: EntityId,
+    candidates: Vec<WorldPosition>,
+}
+
+impl NpcSpatialQuery {
+    pub(crate) fn new(actor: EntityId, target: EntityId, candidates: Vec<WorldPosition>) -> Self {
+        Self {
+            actor,
+            target,
+            candidates,
+        }
+    }
+
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+
+    pub const fn target(&self) -> EntityId {
+        self.target
+    }
+
+    pub fn candidates(&self) -> &[WorldPosition] {
+        &self.candidates
+    }
+}
+
+/// Navigation and candidate-to-target LOS facts for one proposed destination.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NpcSpatialCandidate {
+    position: WorldPosition,
+    reachable: bool,
+    path_distance_m: f64,
+    line_of_sight: LineOfSight,
+}
+
+impl NpcSpatialCandidate {
+    pub const fn new(
+        position: WorldPosition,
+        reachable: bool,
+        path_distance_m: f64,
+        line_of_sight: LineOfSight,
+    ) -> Self {
+        Self {
+            position,
+            reachable,
+            path_distance_m,
+            line_of_sight,
+        }
+    }
+
+    pub const fn position(self) -> WorldPosition {
+        self.position
+    }
+
+    pub const fn reachable(self) -> bool {
+        self.reachable
+    }
+
+    pub const fn path_distance_m(self) -> f64 {
+        self.path_distance_m
+    }
+
+    pub const fn line_of_sight(self) -> LineOfSight {
+        self.line_of_sight
+    }
+}
+
+/// Per-tick spatial facts indexed by NPC and hostile target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NpcSpatialSnapshot {
+    candidates: BTreeMap<(EntityId, EntityId), Vec<NpcSpatialCandidate>>,
+}
+
+impl NpcSpatialSnapshot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_candidates(
+        &mut self,
+        actor: EntityId,
+        target: EntityId,
+        candidates: Vec<NpcSpatialCandidate>,
+    ) {
+        self.candidates.insert((actor, target), candidates);
+    }
+
+    pub fn candidates(&self, actor: EntityId, target: EntityId) -> &[NpcSpatialCandidate] {
+        self.candidates
+            .get(&(actor, target))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub fn contains(&self, actor: EntityId, target: EntityId) -> bool {
+        self.candidates.contains_key(&(actor, target))
+    }
+}
+
+pub(crate) fn sample_npc_destinations(
+    target_position: WorldPosition,
+    minimum_range_m: u16,
+    preferred_range_m: u16,
+    maximum_range_m: u16,
+) -> Vec<WorldPosition> {
+    let mut radii = vec![minimum_range_m, preferred_range_m, maximum_range_m];
+    radii.sort_unstable();
+    radii.dedup();
+    let mut candidates = Vec::with_capacity(radii.len() * 8);
+    for radius in radii {
+        for index in 0..8 {
+            let angle = f64::from(index) * std::f64::consts::TAU / 8.0;
+            candidates.push(
+                WorldPosition::try_new(
+                    target_position.x() + angle.sin() as f32 * f32::from(radius),
+                    target_position.y(),
+                    target_position.z() + angle.cos() as f32 * f32::from(radius),
+                )
+                .expect("bounded spatial samples remain finite"),
+            );
+        }
+    }
+    candidates
+}
+
 impl LineOfSightResults {
     pub fn new() -> Self {
         Self::default()
