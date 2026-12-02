@@ -1,10 +1,26 @@
 extends Node3D
 
 const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
-const MOVE_SPEED := 4.0
+const FieldBuilder = preload("res://scripts/field_builder.gd")
+const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
+const PLAYER_SPEED := 4.5
+const GRAVITY := 24.0
+const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
+const CAMERA_FOLLOW_RATE := 5.0
+const CAMERA_ZOOM_STEP := 2.0
+const CAMERA_ZOOM_MIN := 12.0
+const CAMERA_ZOOM_MAX := 36.0
+const FOLLOW_OFFSETS := {
+	"tank": Vector3(-2.0, 0.0, 0.0),
+	"melee_dps": Vector3(-1.0, 0.0, 2.0),
+	"magic_dps": Vector3(1.0, 0.0, 2.0),
+}
+const FOLLOW_STOP_DISTANCE := 0.9
+const FOLLOW_TARGET_UPDATE_DISTANCE := 0.8
+const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 12
+const PARTY_SEPARATION_DISTANCE := 1.1
+const PARTY_SEPARATION_WEIGHT := 3.0
 
-@onready var player: Node3D = $Player
-@onready var camera: Camera3D = $Camera3D
 @onready var ally_hp_label: Label = $HUD/Panel/Rows/AllyHP
 @onready var tick_label: Label = $HUD/Panel/Rows/Tick
 @onready var sense_button: Button = $HUD/Panel/Rows/Buttons/SenseButton
@@ -13,11 +29,22 @@ const MOVE_SPEED := 4.0
 @onready var status_label: Label = $HUD/Panel/Rows/Status
 
 var core: Object
+var player: CharacterBody3D
+var camera: Camera3D
+var navigation_region: NavigationRegion3D
+var party_nodes: Dictionary = {}
+var entity_ids_by_role: Dictionary = {}
+var last_follow_targets: Dictionary = {}
+var last_follow_target_frames: Dictionary = {}
+var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0}
+var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
 var pending_hud_refresh := false
 
 
 func _ready() -> void:
-	camera.look_at(Vector3.ZERO)
+	navigation_region = FieldBuilder.build(self)
+	_create_party()
+	camera = FieldBuilder.create_camera(self, player.global_position)
 	sense_button.pressed.connect(_advance_sense)
 	heal_button.pressed.connect(_heal_ally)
 	damage_button.pressed.connect(_damage_ally)
@@ -27,28 +54,29 @@ func _ready() -> void:
 		if not core.call("initialize_demo"):
 			status_label.text = "デモ初期化に失敗しました: %s" % core.call("last_error")
 			return
+		if not _sync_core_roster():
+			return
 		_refresh_hud()
 	else:
 		status_label.text = "Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。"
 
 
-func _physics_process(delta: float) -> void:
-	if core == null:
+func _process(delta: float) -> void:
+	if player == null or camera == null:
 		return
+	var target := player.global_position + Vector3(0.0, 0.75, 0.0)
+	var smoothing := 1.0 - exp(-CAMERA_FOLLOW_RATE * delta)
+	camera.global_position = camera.global_position.lerp(target + CAMERA_OFFSET, smoothing)
+	camera.look_at(target, Vector3.UP)
 
-	var movement := Vector3.ZERO
-	if Input.is_key_pressed(KEY_W):
-		movement.z -= 1.0
-	if Input.is_key_pressed(KEY_S):
-		movement.z += 1.0
-	if Input.is_key_pressed(KEY_A):
-		movement.x -= 1.0
-	if Input.is_key_pressed(KEY_D):
-		movement.x += 1.0
-	if movement.length_squared() > 1.0:
-		movement = movement.normalized()
-	player.position += movement * MOVE_SPEED * delta
 
+func _physics_process(delta: float) -> void:
+	if core == null or player == null:
+		return
+	_move_player(delta)
+	_move_followers(delta)
+	if not _commit_party_positions():
+		return
 	var tick_result: int = core.call("advance_fixed_tick")
 	if tick_result < 0:
 		status_label.text = "core tickに失敗しました: %s" % core.call("last_error")
@@ -61,12 +89,215 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo:
+	if event.is_action_pressed("zoom_in"):
+		_adjust_camera_zoom(-CAMERA_ZOOM_STEP)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("zoom_out"):
+		_adjust_camera_zoom(CAMERA_ZOOM_STEP)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F:
+			_advance_sense()
+		elif event.keycode == KEY_Q:
+			_heal_ally()
+
+
+func _movement_input_direction() -> Vector3:
+	if camera == null or get_viewport().gui_get_focus_owner() != null:
+		return Vector3.ZERO
+	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var forward := -camera.global_basis.z
+	forward.y = 0.0
+	var right := camera.global_basis.x
+	right.y = 0.0
+	if forward.length_squared() > 0.0:
+		forward = forward.normalized()
+	if right.length_squared() > 0.0:
+		right = right.normalized()
+	var direction := right * input_vector.x + forward * -input_vector.y
+	if direction.length_squared() > 1.0:
+		direction = direction.normalized()
+	return direction
+
+
+func _move_player(delta: float) -> void:
+	var movement := _movement_input_direction()
+	player.velocity.x = movement.x * PLAYER_SPEED
+	player.velocity.z = movement.z * PLAYER_SPEED
+	if player.is_on_floor():
+		if player.velocity.y < 0.0:
+			player.velocity.y = 0.0
+	else:
+		player.velocity.y -= GRAVITY * delta
+	player.move_and_slide()
+
+
+func _move_followers(delta: float) -> void:
+	for role in ["tank", "melee_dps", "magic_dps"]:
+		var body := party_nodes[role] as CharacterBody3D
+		var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
+		var target := _follow_target_position(role)
+		_update_follow_target(role, agent, target)
+
+		var next_path_position: Vector3 = agent.get_next_path_position()
+		var to_target := target - body.global_position
+		to_target.y = 0.0
+		if to_target.length() <= FOLLOW_STOP_DISTANCE:
+			follower_status[role] = "arrived"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			continue
+		if not agent.is_target_reachable():
+			follower_status[role] = "unreachable"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			continue
+		if agent.is_navigation_finished():
+			follower_status[role] = "arrived"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			continue
+
+		var path_direction := next_path_position - body.global_position
+		path_direction.y = 0.0
+		if path_direction.length_squared() <= 0.0001:
+			follower_status[role] = "moving"
+			_move_follower_body(body, Vector3.ZERO, delta)
+			continue
+		var desired_direction := path_direction.normalized()
+		var steering_direction := desired_direction + _party_separation(body, desired_direction) * PARTY_SEPARATION_WEIGHT
+		follower_status[role] = "moving"
+		_move_follower_body(body, steering_direction.normalized(), delta)
+
+
+func _party_separation(body: CharacterBody3D, desired_direction: Vector3) -> Vector3:
+	var separation := Vector3.ZERO
+	for other_role in PARTY_ROLES:
+		var other := party_nodes[other_role] as CharacterBody3D
+		if other == body:
+			continue
+		var away := body.global_position - other.global_position
+		away.y = 0.0
+		var distance := away.length()
+		if distance > 0.001 and distance < PARTY_SEPARATION_DISTANCE:
+			var lateral := away - desired_direction * away.dot(desired_direction)
+			if lateral.length_squared() <= 0.0001:
+				lateral = desired_direction.cross(Vector3.UP)
+				if body.get_instance_id() < other.get_instance_id():
+					lateral = -lateral
+			separation += lateral.normalized() * ((PARTY_SEPARATION_DISTANCE - distance) / PARTY_SEPARATION_DISTANCE)
+	return separation
+
+
+func _move_follower_body(body: CharacterBody3D, direction: Vector3, delta: float) -> void:
+	var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
+	body.velocity.x = direction.x * agent.max_speed
+	body.velocity.z = direction.z * agent.max_speed
+	if body.is_on_floor():
+		if body.velocity.y < 0.0:
+			body.velocity.y = 0.0
+	else:
+		body.velocity.y -= GRAVITY * delta
+	body.move_and_slide()
+
+
+func _update_follow_target(role: String, agent: NavigationAgent3D, target: Vector3) -> void:
+	var current_frame := Engine.get_physics_frames()
+	var should_update := not last_follow_targets.has(role)
+	if not should_update:
+		var previous_target: Vector3 = last_follow_targets[role]
+		var moved_distance := previous_target.distance_to(target)
+		var frames_since_update: int = current_frame - int(last_follow_target_frames[role])
+		should_update = moved_distance >= FOLLOW_TARGET_UPDATE_DISTANCE and frames_since_update >= FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES
+	if not should_update:
 		return
-	if event.keycode == KEY_F:
-		_advance_sense()
-	elif event.keycode == KEY_Q:
-		_heal_ally()
+
+	agent.target_position = target
+	last_follow_targets[role] = target
+	last_follow_target_frames[role] = current_frame
+	target_update_counts[role] = int(target_update_counts[role]) + 1
+	follower_status[role] = "moving"
+
+
+func _follow_target_position(role: String) -> Vector3:
+	if player == null or not FOLLOW_OFFSETS.has(role):
+		return player.global_position if player != null else Vector3.ZERO
+	var local_offset: Vector3 = FOLLOW_OFFSETS[role]
+	return player.to_global(local_offset)
+
+
+func _create_party() -> void:
+	var spawn_positions := {
+		"player": Vector3(-7.0, 0.0, 3.0),
+		"tank": Vector3(-9.0, 0.0, 3.0),
+		"melee_dps": Vector3(-8.0, 0.0, 5.0),
+		"magic_dps": Vector3(-6.0, 0.0, 5.0),
+	}
+	for role in PARTY_ROLES:
+		party_nodes[role] = FieldBuilder.create_party_member(self, role, spawn_positions[role])
+	player = party_nodes["player"] as CharacterBody3D
+
+
+func _sync_core_roster() -> bool:
+	var roster: Array = core.call("party_entities")
+	if roster.size() != PARTY_ROLES.size():
+		status_label.text = "core partyとGodot bodyの人数が一致しません。"
+		return false
+	entity_ids_by_role.clear()
+	for member in roster:
+		if not member is Dictionary:
+			status_label.text = "core party mappingが不正です。"
+			return false
+		var role: String = member.get("role", "")
+		if not party_nodes.has(role) or entity_ids_by_role.has(role):
+			status_label.text = "core party roleがGodot bodyへ対応しません: %s" % role
+			return false
+		entity_ids_by_role[role] = member.get("id", -1)
+	for role in PARTY_ROLES:
+		if not entity_ids_by_role.has(role):
+			status_label.text = "core party mappingにroleがありません: %s" % role
+			return false
+	return _commit_party_positions()
+
+
+func _commit_party_positions() -> bool:
+	var positions := PackedVector3Array()
+	for role in PARTY_ROLES:
+		var body := party_nodes[role] as CharacterBody3D
+		positions.append(body.global_position)
+	if core.call("commit_party_positions", positions):
+		return true
+	status_label.text = "位置同期に失敗しました: %s" % core.call("last_error")
+	return false
+
+
+func query_line_of_sight(source_role: String, target_role: String, max_distance_m: float) -> Dictionary:
+	if core == null or not party_nodes.has(source_role) or not party_nodes.has(target_role):
+		return {"error": "party role is unavailable"}
+	if not entity_ids_by_role.has(source_role) or not entity_ids_by_role.has(target_role):
+		return {"error": "party EntityId mapping is unavailable"}
+	if not _commit_party_positions():
+		return {"error": "party position commit failed: %s" % core.call("last_error")}
+
+	var source := party_nodes[source_role] as CharacterBody3D
+	var target := party_nodes[target_role] as CharacterBody3D
+	var ray_from := source.global_position + Vector3(0.0, 1.0, 0.0)
+	var ray_to := target.global_position + Vector3(0.0, 1.0, 0.0)
+	var ray := PhysicsRayQueryParameters3D.create(ray_from, ray_to)
+	ray.collision_mask = 1
+	ray.exclude = [source.get_rid(), target.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	var result: Dictionary = core.call(
+		"evaluate_target_space",
+		int(entity_ids_by_role[source_role]),
+		int(entity_ids_by_role[target_role]),
+		max_distance_m,
+		hit.is_empty()
+	)
+	return result
+
+
+func _adjust_camera_zoom(amount: float) -> void:
+	if camera == null:
+		return
+	camera.size = clampf(camera.size + amount, CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX)
 
 
 func _load_core() -> bool:
@@ -77,7 +308,6 @@ func _load_core() -> bool:
 		if result != GDExtensionManager.LOAD_STATUS_OK and result != GDExtensionManager.LOAD_STATUS_ALREADY_LOADED:
 			push_error("Could not load HealerDuty GDExtension. Status: %s" % result)
 			return false
-
 	core = ClassDB.instantiate(&"HealerCore")
 	if core == null:
 		push_error("HealerCore class was not registered by the Rust GDExtension.")
@@ -135,7 +365,7 @@ func _refresh_hud() -> void:
 	var view: Dictionary = core.call("perception_view")
 	var entities: Array = view.get("entities", [])
 	for value in entities:
-		if not value is Dictionary or value.get("role") != "ally":
+		if not value is Dictionary or value.get("role") != "tank":
 			continue
 		ally_hp_label.text = _health_text(value)
 		break
@@ -145,13 +375,13 @@ func _refresh_hud() -> void:
 func _health_text(entity: Dictionary) -> String:
 	match entity.get("health_mode", ""):
 		"qualitative":
-			return "味方HP: %s" % _condition_text(entity.get("condition", "unknown"))
+			return "Tank HP: %s" % _condition_text(entity.get("condition", "unknown"))
 		"percentage":
-			return "味方HP: 約%d%%" % entity.get("rounded_percent", 0)
+			return "Tank HP: 約%d%%" % entity.get("rounded_percent", 0)
 		"exact":
-			return "味方HP: %d / %d" % [entity.get("current_hp", 0), entity.get("maximum_hp", 0)]
+			return "Tank HP: %d / %d" % [entity.get("current_hp", 0), entity.get("maximum_hp", 0)]
 		_:
-			return "味方HP: 観測不能"
+			return "Tank HP: 観測不能"
 
 
 func _condition_text(condition: String) -> String:

@@ -1,7 +1,8 @@
 use godot::prelude::*;
 use healer_duty_core::{
-    Command, ContentPack, EntityId, Health, HealthCondition, HealthObservation, PerceivedEvent,
-    PerceivedEventKind, SenseLevel, Simulation, SimulationError,
+    Command, ContentPack, EntityId, Health, HealthCondition, HealthObservation, LineOfSight,
+    PerceivedEvent, PerceivedEventKind, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -15,17 +16,34 @@ struct HealerCore {
     simulation: Simulation,
     player_id: Option<EntityId>,
     ally_id: Option<EntityId>,
+    party: Vec<PartyEntity>,
     content: Option<ContentPack>,
     pending_commands: Vec<Command>,
     observed_events: Vec<PerceivedEvent>,
     last_error: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+struct PartyEntity {
+    role: &'static str,
+    id: EntityId,
+}
+
+struct GodotRayQuery {
+    line_of_sight_clear: bool,
+}
+
+impl SpaceQuery for GodotRayQuery {
+    fn line_of_sight(&self, _from: WorldPosition, _to: WorldPosition) -> bool {
+        self.line_of_sight_clear
+    }
+}
+
 #[godot_api]
 impl HealerCore {
     #[func]
     fn initialize_demo(&mut self) -> bool {
-        if self.player_id.is_some() && self.ally_id.is_some() {
+        if self.party.len() == 4 {
             return true;
         }
         let content = match ContentPack::embedded_demo() {
@@ -35,33 +53,141 @@ impl HealerCore {
                 return false;
             }
         };
-        let player_id = match self.simulation.spawn_entity(Health::new(100, 100)) {
-            Ok(id) => id,
-            Err(error) => {
-                self.last_error = Some(error.to_string());
-                return false;
+        let definitions = [
+            ("player", Health::new(100, 100)),
+            ("tank", Health::default()),
+            ("melee_dps", Health::default()),
+            ("magic_dps", Health::default()),
+        ];
+        let mut party = Vec::with_capacity(definitions.len());
+        for (role, health) in definitions {
+            match self.simulation.spawn_entity(health) {
+                Ok(id) => party.push(PartyEntity { role, id }),
+                Err(error) => {
+                    for member in &party {
+                        self.simulation.despawn_entity(member.id);
+                    }
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
             }
-        };
-        let ally_id = match self.simulation.spawn_entity(Health::default()) {
-            Ok(id) => id,
-            Err(error) => {
-                self.simulation.despawn_entity(player_id);
-                self.last_error = Some(error.to_string());
-                return false;
-            }
-        };
+        }
 
-        self.player_id = Some(player_id);
-        self.ally_id = Some(ally_id);
+        self.player_id = Some(party[0].id);
+        self.ally_id = Some(party[1].id);
+        self.party = party;
         self.content = Some(content);
         self.last_error = None;
         true
     }
 
     #[func]
+    fn party_entities(&self) -> VarArray {
+        let mut entities = VarArray::new();
+        for member in &self.party {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("role", member.role);
+            dictionary.set("id", godot_id(member.id));
+            entities.push(&dictionary);
+        }
+        entities
+    }
+
+    #[func]
+    fn commit_party_positions(&mut self, positions: PackedVector3Array) -> bool {
+        if positions.len() != self.party.len() {
+            self.last_error = Some(format!(
+                "expected {} party positions, received {}",
+                self.party.len(),
+                positions.len()
+            ));
+            return false;
+        }
+
+        let mut updates = Vec::with_capacity(self.party.len());
+        for (index, member) in self.party.iter().enumerate() {
+            let Some(position) = positions.get(index) else {
+                self.last_error = Some(format!("party position index {index} is missing"));
+                return false;
+            };
+            let position = match WorldPosition::try_new(position.x, position.y, position.z) {
+                Ok(position) => position,
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
+            };
+            updates.push((member.id, position));
+        }
+
+        match self.simulation.commit_space_positions(&updates) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn party_positions(&self) -> PackedVector3Array {
+        let mut positions = PackedVector3Array::new();
+        for member in &self.party {
+            let Some(entity) = self.simulation.world().entity(member.id) else {
+                return PackedVector3Array::new();
+            };
+            let position = entity.position();
+            positions.push(Vector3::new(position.x(), position.y(), position.z()));
+        }
+        positions
+    }
+
+    #[func]
+    fn evaluate_target_space(
+        &mut self,
+        source_raw: i64,
+        target_raw: i64,
+        max_distance_m: f64,
+        line_of_sight_clear: bool,
+    ) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let (Ok(source), Ok(target)) = (u64::try_from(source_raw), u64::try_from(target_raw))
+        else {
+            self.last_error = Some("entity ID must be non-negative".to_owned());
+            return dictionary;
+        };
+        let query = GodotRayQuery {
+            line_of_sight_clear,
+        };
+        match self.simulation.evaluate_target_space(
+            EntityId::from_raw(source),
+            EntityId::from_raw(target),
+            max_distance_m,
+            &query,
+        ) {
+            Ok(result) => {
+                dictionary.set("distance_m", result.distance_m());
+                dictionary.set("within_range", result.within_range());
+                dictionary.set("line_of_sight", line_of_sight_name(result.line_of_sight()));
+                dictionary.set(
+                    "line_of_sight_clear",
+                    result.line_of_sight() == LineOfSight::Clear,
+                );
+                dictionary.set("can_target", result.can_target());
+                self.last_error = None;
+            }
+            Err(error) => self.last_error = Some(error.to_string()),
+        }
+        dictionary
+    }
+
+    #[func]
     fn perception_view(&self) -> VarDictionary {
         let mut view_dictionary = VarDictionary::new();
-        let (Some(observer), Some(ally)) = (self.player_id, self.ally_id) else {
+        let Some(observer) = self.player_id else {
             return view_dictionary;
         };
         let Ok(view) = self.simulation.perception_view(observer) else {
@@ -74,13 +200,11 @@ impl HealerCore {
         for entity in view.entities() {
             let mut entity_dictionary = VarDictionary::new();
             entity_dictionary.set("id", godot_id(entity.id()));
-            let role = if entity.id() == observer {
-                "player"
-            } else if entity.id() == ally {
-                "ally"
-            } else {
-                "entity"
-            };
+            let role = self
+                .party
+                .iter()
+                .find(|member| member.id == entity.id())
+                .map_or("entity", |member| member.role);
             entity_dictionary.set("role", role);
             match entity.health() {
                 HealthObservation::Qualitative(condition) => {
@@ -227,5 +351,13 @@ const fn health_condition_name(condition: HealthCondition) -> &'static str {
         HealthCondition::Healthy => "healthy",
         HealthCondition::Wounded => "wounded",
         HealthCondition::Critical => "critical",
+    }
+}
+
+const fn line_of_sight_name(line_of_sight: LineOfSight) -> &'static str {
+    match line_of_sight {
+        LineOfSight::Clear => "clear",
+        LineOfSight::Blocked => "blocked",
+        LineOfSight::NotQueried => "not_queried",
     }
 }

@@ -195,7 +195,7 @@ Phase 1D JSON content、Phase 1E正式PerceptionView、Phase 1F正式CLI、敵AI
 ### Phase 1D — JSON content
 
 - `crates/game-core/content/demo.json` に `basic_heal -> heal_small (25)` と `practice_damage -> damage_small (15)` を定義する。CLIとGDExtensionは同一ファイルを `include_str!` で埋め込み、同じ `ContentPack` loaderを通す。
-- contentはスキルID、効果ID、Damage/Heal kind、正のu32 amountを持つ。loaderは小文字ASCII ID、重複skill/effect ID、未知effect、参照切れ、未知field、不正型、0/範囲外amount、必須fieldを拒否する。
+- contentはスキルID、効果ID、Damage/Heal kind、正のu32 amountを持つ。loaderは空または空白だけのID、重複skill/effect ID、未知effect、参照切れ、未知field、不正型、0/範囲外amount、必須fieldを拒否する。ID文字種を小文字ASCIIに限定しない（`validate_id`の実装に一致）。
 - `ContentError` はファイル名とJSON pathを持ち、Serdeの型・構文エラーはline/columnも示す。未知定義を既定値へ置き換えない。
 - JSON Schema基盤は今回作らない。runtime型/意味検証で現在必要な拒否条件と修正対象pathを示せる。複数editor/runtime間でschema共有する必要が出た時点で再評価する。
 - スキルからは既存 `Command::Damage` / `Command::Heal` への変換だけを行う。本格的なcast、cooldown、cost、対象検証はPhase 3。
@@ -236,3 +236,10 @@ Phase 1D JSON content、Phase 1E正式PerceptionView、Phase 1F正式CLI、敵AI
 | exported exe headless smoke（`--quit-after 2`） | PASS、exit 0 |
 | `git diff --check` | PASS、空白エラーなし |
 | GUI画面の目視確認 | NOT_RUN。自動/headless確認とは別。 |
+
+## Phase 1 全体 closeout（2026-12-02）
+
+- Phase 1A〜Fの契約範囲を実装・受入済みとしてcloseoutした。Phase 1D/E/FはChatGPTレビューで受入可能と確認し、Phase 0/1の過去の仕様・試験表・技術記録はそのまま保持する。
+- Phase 1統合前の`main`は`d1143cce77fb57d344d4811b966c4ef4a67ad339`。受入済み`codex/phase1def-content-perception-cli`の`b09873483c4eab052b5088efadf62f211c06a105`（ahead 1 / behind 0）をfast-forwardで`main`へ統合し、通常pushした。統合後の`main` SHAは`b09873483c4eab052b5088efadf62f211c06a105`。
+- このcloseoutはPhase 1のHP/content/perception/CLI契約までを対象とする。フィールド衝突や仲間追従はPhase 2の範囲として管理する。
+- GUI画面の目視確認は引き続き`NOT_RUN`。自動/headless受入と区別し、Phase 1 closeoutのブロッカーにはしない。

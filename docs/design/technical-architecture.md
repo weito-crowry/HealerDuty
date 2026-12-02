@@ -24,7 +24,7 @@ Rust core (crates/game-core)
 CLI (crates/healer-cli)
 ```
 
-Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `HealerCore` はcoreを呼び出して値をGodotに公開する。Phase 1以降もGodot側に戦闘HPや独立した戦闘状態を複製しない。
+Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `HealerCore` はcoreを呼び出して値をGodotに公開する。Phase 1以降もGodot側に戦闘HPや独立した戦闘状態を複製しない。Phase 2ではWorldPositionをcoreの正本として追加し、Godot bodyは物理実行中の位置だけを持つ。衝突解決後の位置batchをcoreへcommitした後にtickを進める。
 
 ### Phase 1D〜Fで確定した実装境界
 
@@ -36,9 +36,16 @@ Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `Heale
 
 workspaceは当面、既存のcore、CLI、GDExtensionの最小crate構成を維持する。機能ごとにcrateを増やすことや、汎用エンジン層を先回りして作ることは要求しない。
 
+### Phase 2で追加した空間境界
+
+- `WorldPosition`はGodot crate非依存で、単位m、Godotと同じX右/Y上/-Z前、足元原点、有限f32成分を扱う。coreのsnapshotとEntityIdに位置を保持し、距離と`SpaceQuery`結果はGodotを起動せず検証できる。
+- GDExtensionはrole順にEntityIdを公開し、座標batchをcoreへcommitする。GodotのCharacterBody3Dは物理collisionを解決し、runtime側は移動後位置をcoreへ送る。coreはsimulation/戦闘座標の正本であり、Godot側に別の戦闘用座標を保持しない。
+- Godot raycastは`PhysicsRayQueryParameters3D`で環境を調べ、clear/blockedをcore queryへ渡す。Godot physicsとCLI fixtureの完全一致は前提にしない。Godot実行で確認できない空間は単純なcore fixtureで境界を検証する。
+- HP、event、positionの公開経路を分ける。fieldと移動bodyは位置を視覚化するが、HP表示はPerceptionViewのみを使い、raw HP/eventを復活させない。
+
 ## ECSの採否
 
-`bevy_ecs` は候補の一つだが、Phase 0/1の必須依存ではない。entity数、並列更新、system構成などの要求が見えてから、既存のRust設計で足りるかを比較して採否を決める。
+`bevy_ecs` は候補の一つだが、Phase 0〜2の必須依存ではない。entity数、並列更新、system構成などの要求が見えてから、既存のRust設計で足りるかを比較して採否を決める。
 
 ## コア内の責務案
 
@@ -58,7 +65,7 @@ workspaceは当面、既存のcore、CLI、GDExtensionの最小crate構成を維
 
 同じ初期状態、乱数seed、command列を与えたとき、coreの状態遷移と出力が再現することを目指す。entityやcommandの処理順を明示する。保存形式や乱数実装の詳細は該当段階で決める。
 
-Godotの物理エンジンと、CLI/テスト用の簡易空間アダプターがすべての衝突・移動結果まで一致することは前提にしない。両者が共有する座標・命令境界と、各実行環境で確認する範囲を後続の移動設計で定める。
+Godotの物理エンジンと、CLI/テスト用の簡易空間アダプターがすべての衝突・移動結果まで一致することは前提にしない。両者が共有する座標・query境界と各実行環境で確認する範囲は[Phase 2ロードマップ](../roadmap/phase2-field-movement.md)に記録する。
 
 ## コンテンツとアセット
 

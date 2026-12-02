@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::Health;
+use crate::{Health, WorldPosition};
 
 /// An entity handle unique within one simulation run.
 ///
@@ -26,6 +26,7 @@ pub struct EntitySnapshot {
     id: EntityId,
     current_hp: u32,
     maximum_hp: u32,
+    position: WorldPosition,
 }
 
 impl EntitySnapshot {
@@ -39,6 +40,10 @@ impl EntitySnapshot {
 
     pub const fn maximum_hp(self) -> u32 {
         self.maximum_hp
+    }
+
+    pub const fn position(self) -> WorldPosition {
+        self.position
     }
 }
 
@@ -56,6 +61,7 @@ impl std::error::Error for EntityIdOverflow {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Entity {
     health: Health,
+    position: WorldPosition,
 }
 
 /// The canonical, engine-independent collection of live entities.
@@ -82,6 +88,7 @@ impl WorldState {
             id,
             current_hp: entity.health.current_hp(),
             maximum_hp: entity.health.maximum_hp(),
+            position: entity.position,
         })
     }
 
@@ -93,6 +100,7 @@ impl WorldState {
                 id,
                 current_hp: entity.health.current_hp(),
                 maximum_hp: entity.health.maximum_hp(),
+                position: entity.position,
             })
             .collect()
     }
@@ -105,7 +113,11 @@ impl WorldState {
         self.entities.is_empty()
     }
 
-    pub(crate) fn spawn(&mut self, health: Health) -> Result<EntityId, EntityIdOverflow> {
+    pub(crate) fn spawn(
+        &mut self,
+        health: Health,
+        position: WorldPosition,
+    ) -> Result<EntityId, EntityIdOverflow> {
         if self.ids_exhausted {
             return Err(EntityIdOverflow);
         }
@@ -116,7 +128,7 @@ impl WorldState {
         } else {
             self.ids_exhausted = true;
         }
-        self.entities.insert(id, Entity { health });
+        self.entities.insert(id, Entity { health, position });
         Ok(id)
     }
 
@@ -126,6 +138,13 @@ impl WorldState {
 
     pub(crate) fn health_mut(&mut self, id: EntityId) -> Option<&mut Health> {
         self.entities.get_mut(&id).map(|entity| &mut entity.health)
+    }
+
+    pub(crate) fn set_position(&mut self, id: EntityId, position: WorldPosition) {
+        self.entities
+            .get_mut(&id)
+            .expect("position updates are validated before application")
+            .position = position;
     }
 }
 
@@ -145,10 +164,13 @@ mod tests {
         world.next_entity_id = u64::MAX;
 
         assert_eq!(
-            world.spawn(Health::new(1, 1)).unwrap(),
+            world.spawn(Health::new(1, 1), WorldPosition::ZERO).unwrap(),
             EntityId::from_raw(u64::MAX)
         );
-        assert_eq!(world.spawn(Health::new(1, 1)), Err(EntityIdOverflow));
+        assert_eq!(
+            world.spawn(Health::new(1, 1), WorldPosition::ZERO),
+            Err(EntityIdOverflow)
+        );
         assert_eq!(world.len(), 1);
     }
 }

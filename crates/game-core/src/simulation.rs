@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use crate::space::evaluate_target_space;
 use crate::{
-    EntityId, EntityIdOverflow, EntitySnapshot, Health, PerceivedEntity, PerceivedEvent,
-    PerceivedEventKind, PerceptionError, PerceptionView, SenseLevel, WorldState,
+    EntityId, EntityIdOverflow, EntitySnapshot, Health, LineOfSight, PerceivedEntity,
+    PerceivedEvent, PerceivedEventKind, PerceptionError, PerceptionView, PositionCommitError,
+    SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult, WorldPosition, WorldState,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,9 +139,66 @@ impl Simulation {
     }
 
     pub fn spawn_entity(&mut self, health: Health) -> Result<EntityId, EntityIdOverflow> {
-        let id = self.world.spawn(health)?;
+        self.spawn_entity_at(health, WorldPosition::ZERO)
+    }
+
+    pub fn spawn_entity_at(
+        &mut self,
+        health: Health,
+        position: WorldPosition,
+    ) -> Result<EntityId, EntityIdOverflow> {
+        let id = self.world.spawn(health, position)?;
         self.sense_levels.insert(id, SenseLevel::Untrained);
         Ok(id)
+    }
+
+    /// Commits collision-resolved positions from an external space adapter.
+    /// The whole batch is validated before any entity position is changed.
+    pub fn commit_space_positions(
+        &mut self,
+        updates: &[(EntityId, WorldPosition)],
+    ) -> Result<(), PositionCommitError> {
+        let mut ordered = BTreeMap::new();
+        for &(id, position) in updates {
+            if self.world.entity(id).is_none() {
+                return Err(PositionCommitError::UnknownEntity(id));
+            }
+            if ordered.insert(id, position).is_some() {
+                return Err(PositionCommitError::DuplicateEntity(id));
+            }
+        }
+
+        for (id, position) in ordered {
+            self.world.set_position(id, position);
+        }
+        Ok(())
+    }
+
+    pub fn evaluate_target_space<Q: SpaceQuery>(
+        &self,
+        source: EntityId,
+        target: EntityId,
+        max_distance_m: f64,
+        query: &Q,
+    ) -> Result<SpatialQueryResult, SpatialQueryError> {
+        if !max_distance_m.is_finite() || max_distance_m < 0.0 {
+            return Err(SpatialQueryError::InvalidRange);
+        }
+        let source_position = self
+            .world
+            .entity(source)
+            .ok_or(SpatialQueryError::UnknownEntity(source))?
+            .position();
+        let target_position = self
+            .world
+            .entity(target)
+            .ok_or(SpatialQueryError::UnknownEntity(target))?
+            .position();
+        let result = evaluate_target_space(source_position, target_position, max_distance_m, query);
+        if result.line_of_sight() == LineOfSight::NotQueried {
+            debug_assert!(!result.within_range());
+        }
+        Ok(result)
     }
 
     pub fn despawn_entity(&mut self, id: EntityId) -> bool {
