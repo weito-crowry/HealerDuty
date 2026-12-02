@@ -42,7 +42,8 @@ func _verify_main_scene() -> void:
 	var tank := main.get_node_or_null("Tank") as CharacterBody3D
 	var melee := main.get_node_or_null("MeleeDPS") as CharacterBody3D
 	var mage := main.get_node_or_null("MagicDPS") as CharacterBody3D
-	if tank == null or melee == null or mage == null:
+	var training_enemy := main.get_node_or_null("TrainingEnemy") as CharacterBody3D
+	if tank == null or melee == null or mage == null or training_enemy == null:
 		_fail("main scene must instantiate the full four-role party")
 		_finish(1)
 		return
@@ -65,14 +66,18 @@ func _verify_main_scene() -> void:
 			return
 
 	var title := main.get_node_or_null("HUD/Panel/Rows/Title") as Label
-	if title == null or not title.text.contains("Phase 2"):
-		_fail("HUD title must identify Phase 2")
+	if title == null or not title.text.contains("Phase 3"):
+		_fail("HUD title must identify Phase 3")
 		_finish(1)
 		return
 
 	var core: Object = main.get("core")
 	if core == null or core.call("party_entities").size() != 4:
 		_fail("main scene must bind all four Rust EntityIds")
+		_finish(1)
+		return
+	if core.call("demo_entities").size() != 5 or core.call("current_tick") < 1:
+		_fail("demo should include a core training enemy and advance at logical combat ticks")
 		_finish(1)
 		return
 	if not _positions_match_core(main, core):
@@ -110,18 +115,6 @@ func _verify_main_scene() -> void:
 	var camera_offset_after: Vector3 = camera.global_position - player.global_position
 	if camera_offset_before.distance_to(camera_offset_after) < 0.1:
 		_fail("camera should smoothly follow the moving player")
-		_finish(1)
-		return
-
-	var sense_button := main.get_node("HUD/Panel/Rows/Buttons/SenseButton") as Button
-	sense_button.grab_focus()
-	var focus_start: Vector3 = player.global_position
-	Input.action_press("move_forward")
-	await _wait_physics_frames(10)
-	Input.action_release("move_forward")
-	sense_button.release_focus()
-	if player.global_position.distance_to(focus_start) > 0.15:
-		_fail("focused HUD controls must suppress movement actions")
 		_finish(1)
 		return
 
@@ -180,6 +173,11 @@ func _verify_main_scene() -> void:
 	var blocked_query: Dictionary = main.call("query_line_of_sight", "player", "tank", 14.0)
 	if blocked_query.get("can_target", true) or blocked_query.get("line_of_sight") != "blocked":
 		_fail("ruin wall must block the Godot physics ray and core target query")
+		_finish(1)
+		return
+	var combat_los: PackedInt64Array = main.call("_collect_combat_los")
+	if combat_los.size() != 60:
+		_fail("each logical tick must provide 20 directed LOS pairs for the five demo entities")
 		_finish(1)
 		return
 
@@ -293,7 +291,98 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	print("FIELD_VERIFY_OK scene=main party=4 collision=true nav=detour+follow+unreachable los=blocked+clear camera=orthographic input_map=true core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
+	var sense_button := main.get_node("HUD/Panel/Rows/Buttons/SenseButton") as Button
+	sense_button.pressed.emit()
+	if sense_button.focus_mode != Control.FOCUS_NONE or main.get_viewport().gui_get_focus_owner() != null:
+		_fail("HUD buttons must release focus so keyboard movement remains available")
+		_finish(1)
+		return
+	var focus_start: Vector3 = player.global_position
+	Input.action_press("move_forward")
+	await _wait_physics_frames(10)
+	Input.action_release("move_forward")
+	if player.global_position.distance_to(focus_start) < 0.3:
+		_fail("WASD should move after using a HUD button")
+		_finish(1)
+		return
+
+	main.call("_choose_target", "training_enemy")
+	if main.get("selected_target_role") != "training_enemy":
+		_fail("enemy target selection should update the active target")
+		_finish(1)
+		return
+	player.global_position = Vector3(-12.0, 0.0, -12.0)
+	tank.global_position = Vector3(-10.0, 0.0, -12.0)
+	training_enemy.global_position = Vector3(-8.0, 0.0, -12.0)
+	await _wait_physics_frames(3)
+	main.call("_choose_target", "training_enemy")
+	main.call("_submit_skill", "magic_bolt")
+	var player_id: int = int(main.get("entity_ids_by_role")["player"])
+	var cast_started := false
+	for _frame in range(6):
+		await physics_frame
+		if not core.call("combat_status", player_id).get("cast", {}).is_empty():
+			cast_started = true
+			break
+	if not cast_started:
+		_fail("real scene LOS should allow a combat cast at the nearby training enemy")
+		_finish(1)
+		return
+	var player_mp_before: int = int(core.call("combat_status", player_id).get("current_mp", -1))
+	for _frame in range(66):
+		await physics_frame
+	if not core.call("combat_status", player_id).get("cast", {}).is_empty():
+		_fail("20Hz cast should complete after its configured duration")
+		_finish(1)
+		return
+	if int(core.call("combat_status", player_id).get("current_mp", -1)) != player_mp_before - 5:
+		_fail("completed real scene cast should consume configured MP")
+		_finish(1)
+		return
+	var training_view := _role_observation(core.call("perception_view"), "training_enemy")
+	if training_view.has("current_hp") or training_view.get("health_mode") == "exact":
+		_fail("training enemy exact HP should remain hidden before Precise")
+		_finish(1)
+		return
+	for _frame in range(18):
+		await physics_frame
+		if int(core.call("combat_status", player_id).get("recovery_remaining_ticks", 0)) == 0:
+			break
+
+	main.call("_choose_target", "tank")
+	main.call("_submit_skill", "basic_heal")
+	var heal_cast_started := false
+	for _frame in range(6):
+		await physics_frame
+		if not core.call("combat_status", player_id).get("cast", {}).is_empty():
+			heal_cast_started = true
+			break
+	if not heal_cast_started:
+		_fail("basic heal should begin through the same skill request path")
+		_finish(1)
+		return
+	var mana_before_move: int = int(core.call("combat_status", player_id).get("current_mp", -1))
+	player.global_position.x += 0.2
+	var movement_cancelled := false
+	for _frame in range(6):
+		await physics_frame
+		var move_events: Array = core.call("combat_events")
+		for event in move_events:
+			if event is Dictionary and event.get("kind") == "cast_cancelled" and event.get("reason") == "movement":
+				movement_cancelled = true
+		if movement_cancelled:
+			break
+	var move_cancel_status: Dictionary = core.call("combat_status", player_id)
+	if not move_cancel_status.get("cast", {}).is_empty() or int(move_cancel_status.get("current_mp", -1)) != mana_before_move:
+		_fail("player movement should cancel cast without spending MP")
+		_finish(1)
+		return
+	if not movement_cancelled:
+		_fail("player movement interruption reason should be visible")
+		_finish(1)
+		return
+
+	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz cast+MP+movement-cancel=true collision=true nav=detour+follow+unreachable los=blocked+clear camera=orthographic button_input=true core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)
 
 

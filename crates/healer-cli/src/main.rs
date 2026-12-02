@@ -1,19 +1,32 @@
 use std::{fmt::Write as _, process};
 
 use healer_duty_core::{
-    ContentPack, Health, HealthCondition, HealthObservation, PerceivedEvent, PerceivedEventKind,
-    PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult,
+    CombatEvent, CombatRequest, ContentPack, Faction, Health, HealthCondition, HealthObservation,
+    LineOfSightResults, Mana, PerceivedEvent, PerceivedEventKind, PerceptionView, SenseLevel,
+    Simulation, SimulationEvent, TickResult, WorldPosition,
 };
 
 fn main() {
-    let internal = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => false,
-        [flag] if flag == "--internal" => true,
+    let mode = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => "observer",
+        [flag] if flag == "--internal" => "internal",
+        [flag] if flag == "--combat" => "combat",
         _ => {
-            eprintln!("使い方: healer-duty-cli [--internal]");
+            eprintln!("使い方: healer-duty-cli [--internal|--combat]");
             process::exit(2);
         }
     };
+
+    if mode == "combat" {
+        match run_combat_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 3 combat scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
 
     let scenario = match run_fixed_scenario() {
         Ok(scenario) => scenario,
@@ -23,7 +36,7 @@ fn main() {
         }
     };
     print!("{}", format_observation(&scenario));
-    if internal {
+    if mode == "internal" {
         print!("{}", format_internal_diagnostic(&scenario));
     }
 }
@@ -52,7 +65,12 @@ fn run_fixed_scenario() -> Result<Scenario, String> {
         .spawn_entity(Health::new(40, 80))
         .map_err(|error| error.to_string())?;
     let enemy = simulation
-        .spawn_entity(Health::new(75, 100))
+        .spawn_entity_with_state(
+            Health::new(75, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
         .map_err(|error| error.to_string())?;
     simulation
         .set_sense_level(ally, SenseLevel::LifeSense)
@@ -62,14 +80,14 @@ fn run_fixed_scenario() -> Result<Scenario, String> {
     for index in 0..3 {
         let commands = [
             content
-                .command_for("basic_heal", ally)
+                .diagnostic_command_for("practice_heal", ally)
                 .map_err(|error| error.to_string())?,
             content
-                .command_for("practice_damage", enemy)
+                .diagnostic_command_for("practice_damage", enemy)
                 .map_err(|error| error.to_string())?,
         ];
         let result = simulation
-            .advance_fixed_tick(&commands)
+            .advance_diagnostic_tick(&commands)
             .map_err(|error| error.to_string())?;
         let player_view = simulation
             .perception_view(player)
@@ -103,6 +121,188 @@ fn run_fixed_scenario() -> Result<Scenario, String> {
     }
 
     Ok(Scenario { ticks })
+}
+
+fn run_combat_scenario() -> Result<String, String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    let ally = simulation
+        .spawn_entity_with_state(
+            Health::new(40, 100),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::try_new(3.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(6.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mut los = LineOfSightResults::new();
+    los.clear(player, ally);
+    los.clear(player, enemy);
+
+    let mut output = String::from("HealerDuty Phase 3 combat fixture (core 20Hz ticks)\n");
+    let first = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, ally, "basic_heal")],
+            &los,
+        )
+        .map_err(|error| error.to_string())?;
+    format_combat_tick(&mut output, &first);
+    for _ in 0..20 {
+        let result = simulation
+            .advance_combat_tick(&content, &[], &los)
+            .map_err(|error| error.to_string())?;
+        format_combat_tick(&mut output, &result);
+    }
+    for _ in 0..4 {
+        let result = simulation
+            .advance_combat_tick(&content, &[], &los)
+            .map_err(|error| error.to_string())?;
+        format_combat_tick(&mut output, &result);
+    }
+    let attack = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, enemy, "magic_bolt")],
+            &los,
+        )
+        .map_err(|error| error.to_string())?;
+    format_combat_tick(&mut output, &attack);
+    for _ in 0..20 {
+        let result = simulation
+            .advance_combat_tick(&content, &[], &los)
+            .map_err(|error| error.to_string())?;
+        format_combat_tick(&mut output, &result);
+    }
+    let status = simulation
+        .combat_status(player)
+        .ok_or("player combat status disappeared")?;
+    let target = simulation.world().entity(ally).ok_or("ally disappeared")?;
+    let foe = simulation
+        .world()
+        .entity(enemy)
+        .ok_or("enemy disappeared")?;
+    let _ = writeln!(
+        output,
+        "final tick={} player_mp={}/{} ally_hp={}/{} enemy_hp={}/{}",
+        simulation.tick(),
+        status.current_mp(),
+        status.maximum_mp(),
+        target.current_hp(),
+        target.maximum_hp(),
+        foe.current_hp(),
+        foe.maximum_hp()
+    );
+    Ok(output)
+}
+
+fn format_combat_tick(output: &mut String, result: &TickResult) {
+    for event in result.combat_events() {
+        match event {
+            CombatEvent::CastStarted {
+                actor,
+                target,
+                skill_id,
+                completes_at_tick,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} cast_started actor={} target={} skill={} completes_at={completes_at_tick}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    target.as_u64(),
+                    skill_id
+                );
+            }
+            CombatEvent::CastCompleted {
+                actor,
+                target,
+                skill_id,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} cast_completed actor={} target={} skill={}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    target.as_u64(),
+                    skill_id
+                );
+            }
+            CombatEvent::CastCancelled {
+                actor,
+                target,
+                skill_id,
+                reason,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} cast_cancelled actor={} target={} skill={} reason={reason}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    target.as_u64(),
+                    skill_id
+                );
+            }
+        }
+    }
+    for rejected in result.combat_rejections() {
+        let _ = writeln!(
+            output,
+            "tick={} rejected request={} actor={} target={:?} skill={:?} reason={}",
+            result.snapshot().tick(),
+            rejected.request_index(),
+            rejected.actor().as_u64(),
+            rejected.target().map(|target| target.as_u64()),
+            rejected.skill_id(),
+            rejected.reason()
+        );
+    }
+    for event in result.events() {
+        match event {
+            SimulationEvent::Damaged {
+                target,
+                requested,
+                effective,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} effect=damage target={} requested={requested} effective={effective}",
+                    result.snapshot().tick(),
+                    target.as_u64()
+                );
+            }
+            SimulationEvent::Healed {
+                target,
+                hp_before,
+                hp_after,
+                requested,
+                effective,
+                overheal,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} effect=heal target={} hp={hp_before}->{hp_after} requested={requested} effective={effective} overheal={overheal}",
+                    result.snapshot().tick(),
+                    target.as_u64()
+                );
+            }
+        }
+    }
 }
 
 fn format_observation(scenario: &Scenario) -> String {
@@ -187,18 +387,29 @@ fn format_internal_diagnostic(scenario: &Scenario) -> String {
         }
         for event in tick.result.events() {
             match event {
-                SimulationEvent::Damaged { target, amount } => {
+                SimulationEvent::Damaged {
+                    target,
+                    requested,
+                    effective,
+                } => {
                     let _ = writeln!(
                         output,
-                        "  internal_event=damage entity={} amount={amount}",
-                        target.as_u64()
+                        "  internal_event=damage entity={} requested={requested} effective={effective}",
+                        target.as_u64(),
                     );
                 }
-                SimulationEvent::Healed { target, amount } => {
+                SimulationEvent::Healed {
+                    target,
+                    hp_before,
+                    hp_after,
+                    requested,
+                    effective,
+                    overheal,
+                } => {
                     let _ = writeln!(
                         output,
-                        "  internal_event=heal entity={} amount={amount}",
-                        target.as_u64()
+                        "  internal_event=heal entity={} hp={hp_before}->{hp_after} requested={requested} effective={effective} overheal={overheal}",
+                        target.as_u64(),
                     );
                 }
             }
@@ -225,7 +436,7 @@ const fn health_condition_name(condition: HealthCondition) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_observation, run_fixed_scenario};
+    use super::{format_observation, run_combat_scenario, run_fixed_scenario};
     use healer_duty_core::{EntityId, HealthObservation, PerceivedEventKind, SenseLevel};
 
     #[test]
@@ -276,5 +487,19 @@ mod tests {
         let output = format_observation(&scenario);
         assert!(output.contains("amount=非公開"));
         assert!(output.contains("amount=15"));
+    }
+
+    #[test]
+    fn combat_scenario_uses_core_cast_and_effect_ticks() {
+        let first = run_combat_scenario().unwrap();
+        let second = run_combat_scenario().unwrap();
+        assert_eq!(first, second);
+        assert!(first.contains("cast_started actor=1 target=2 skill=basic_heal completes_at=21"));
+        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=basic_heal"));
+        assert!(
+            first.contains("effect=heal target=2 hp=40->65 requested=25 effective=25 overheal=0")
+        );
+        assert!(first.contains("effect=damage target=3 requested=20 effective=20"));
+        assert!(first.contains("final tick=46 player_mp=87/100 ally_hp=65/100 enemy_hp=80/100"));
     }
 }

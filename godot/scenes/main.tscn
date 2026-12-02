@@ -10,37 +10,85 @@ script = ExtResource("1_demo")
 [node name="Panel" type="PanelContainer" parent="HUD"]
 offset_left = 24.0
 offset_top = 24.0
-offset_right = 472.0
-offset_bottom = 298.0
+offset_right = 724.0
+offset_bottom = 448.0
 
 [node name="Rows" type="VBoxContainer" parent="HUD/Panel"]
 theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="HUD/Panel/Rows"]
-text = "HealerDuty（仮称） — Phase 2 フィールド移動"
+text = "HealerDuty（仮称） — Phase 3A/B 戦闘・スキル"
 theme_override_font_sizes/font_size = 20
 
 [node name="Instructions" type="Label" parent="HUD/Panel/Rows"]
-text = "WASD: 移動　wheel: ズーム　F: 感知　Q: 回復"
+text = "WASD: 移動　wheel: ズーム　F: 感知　F1-F4/E: 対象　1-4: skill　Q: 回復　Esc: cast中断"
+
+[node name="PlayerMP" type="Label" parent="HUD/Panel/Rows"]
+text = "自分 MP: 100 / 100"
 
 [node name="AllyHP" type="Label" parent="HUD/Panel/Rows"]
-text = "Tank HP: 健康"
+text = "対象 Tank HP: 健康"
+
+[node name="CastStatus" type="Label" parent="HUD/Panel/Rows"]
+text = "cast: なし"
+
+[node name="CooldownStatus" type="Label" parent="HUD/Panel/Rows"]
+text = "GCD: 0　recovery: 0"
 
 [node name="Tick" type="Label" parent="HUD/Panel/Rows"]
-text = "Rust fixed tick: 0"
+text = "Combat tick (20Hz): 0"
 
 [node name="Buttons" type="HBoxContainer" parent="HUD/Panel/Rows"]
 theme_override_constants/separation = 6
 
 [node name="SenseButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "感知段階 (F)"
+text = "感知 (F)"
 
 [node name="HealButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "Tankを回復 (Q)"
+text = "基本回復 (Q/1)"
 
 [node name="DamageButton" type="Button" parent="HUD/Panel/Rows/Buttons"]
-text = "検証用damage"
+text = "debug damage"
+
+[node name="TargetButtons" type="HBoxContainer" parent="HUD/Panel/Rows"]
+theme_override_constants/separation = 6
+
+[node name="SelfButton" type="Button" parent="HUD/Panel/Rows/TargetButtons"]
+text = "自分 F1"
+
+[node name="TankButton" type="Button" parent="HUD/Panel/Rows/TargetButtons"]
+text = "Tank F2"
+
+[node name="MeleeButton" type="Button" parent="HUD/Panel/Rows/TargetButtons"]
+text = "Melee F3"
+
+[node name="MageButton" type="Button" parent="HUD/Panel/Rows/TargetButtons"]
+text = "Mage F4"
+
+[node name="EnemyButton" type="Button" parent="HUD/Panel/Rows/TargetButtons"]
+text = "敵 E"
+
+[node name="SkillButtons" type="HBoxContainer" parent="HUD/Panel/Rows"]
+theme_override_constants/separation = 6
+
+[node name="QuickHealButton" type="Button" parent="HUD/Panel/Rows/SkillButtons"]
+text = "Quick 2"
+
+[node name="GreaterHealButton" type="Button" parent="HUD/Panel/Rows/SkillButtons"]
+text = "Greater 3"
+
+[node name="MagicBoltButton" type="Button" parent="HUD/Panel/Rows/SkillButtons"]
+text = "Magic Bolt 4"
+
+[node name="UtilityButtons" type="HBoxContainer" parent="HUD/Panel/Rows"]
+theme_override_constants/separation = 6
+
+[node name="CancelButton" type="Button" parent="HUD/Panel/Rows/UtilityButtons"]
+text = "cast中断 (Esc)"
+
+[node name="ResetButton" type="Button" parent="HUD/Panel/Rows/UtilityButtons"]
+text = "練習リセット"
 
 [node name="Status" type="Label" parent="HUD/Panel/Rows"]
-text = "HPはRust game-coreが管理し、操作は次のfixed tickで反映します。"
+text = "HP/MP・戦闘規則はRust game-coreが管理します。"
 autowrap_mode = 3

@@ -1,6 +1,6 @@
 use healer_duty_core::{
-    Command, Health, HealthCondition, HealthObservation, PerceivedEventKind, PerceptionError,
-    SenseLevel, Simulation, SimulationEvent,
+    DiagnosticCommand, Faction, Health, HealthCondition, HealthObservation, Mana,
+    PerceivedEventKind, PerceptionError, SenseLevel, Simulation, SimulationEvent,
 };
 
 fn create_world() -> (
@@ -111,7 +111,11 @@ fn unknown_observers_and_targets_are_returned_as_explicit_errors() {
             observer,
             &[SimulationEvent::Healed {
                 target: unknown,
-                amount: 5
+                hp_before: 1,
+                hp_after: 6,
+                requested: 5,
+                effective: 5,
+                overheal: 0,
             }]
         ),
         Err(PerceptionError::UnknownTarget(unknown))
@@ -177,10 +181,18 @@ fn despawn_removes_observer_state_and_deleted_entities_from_views() {
 fn projected_events_hide_other_entities_amounts_until_precision_is_unlocked() {
     let (mut simulation, observer, _, target) = create_world();
     let events = [
-        SimulationEvent::Damaged { target, amount: 12 },
+        SimulationEvent::Damaged {
+            target,
+            requested: 15,
+            effective: 12,
+        },
         SimulationEvent::Healed {
             target: observer,
-            amount: 7,
+            hp_before: 90,
+            hp_after: 97,
+            requested: 7,
+            effective: 7,
+            overheal: 0,
         },
     ];
 
@@ -232,9 +244,11 @@ fn content_commands_can_be_applied_without_unlocking_perception() {
     let observer = simulation.spawn_entity(Health::new(50, 100)).unwrap();
     let target = simulation.spawn_entity(Health::new(50, 100)).unwrap();
     let content = healer_duty_core::ContentPack::embedded_demo().unwrap();
-    let heal = content.command_for("basic_heal", target).unwrap();
-    assert_eq!(heal, Command::Heal { target, amount: 25 });
-    simulation.advance_fixed_tick(&[heal]).unwrap();
+    let heal = content
+        .diagnostic_command_for("practice_heal", target)
+        .unwrap();
+    assert_eq!(heal, DiagnosticCommand::Heal { target, amount: 25 });
+    simulation.advance_diagnostic_tick(&[heal]).unwrap();
     assert_eq!(
         simulation
             .perception_view(observer)
@@ -244,4 +258,32 @@ fn content_commands_can_be_applied_without_unlocking_perception() {
             .health(),
         HealthObservation::Qualitative(HealthCondition::Healthy)
     );
+}
+
+#[test]
+fn own_mp_is_exact_but_other_mp_is_not_projected_and_alive_is_visible() {
+    let mut simulation = Simulation::new();
+    let self_id = simulation
+        .spawn_entity_with_state(
+            Health::new(50, 100),
+            Mana::new(37, 100),
+            Faction::Ally,
+            healer_duty_core::WorldPosition::ZERO,
+        )
+        .unwrap();
+    let ally = simulation
+        .spawn_entity_with_state(
+            Health::new(0, 100),
+            Mana::new(4, 20),
+            Faction::Ally,
+            healer_duty_core::WorldPosition::ZERO,
+        )
+        .unwrap();
+    let view = simulation.perception_view(self_id).unwrap();
+    assert_eq!(
+        view.entity(self_id).unwrap().mana().unwrap().current_mp(),
+        37
+    );
+    assert_eq!(view.entity(ally).unwrap().mana(), None);
+    assert!(!view.entity(ally).unwrap().is_alive());
 }

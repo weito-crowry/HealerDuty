@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::{EntityId, WorldPosition};
 
 /// Result of the engine-owned line-of-sight query for a pair of positions.
@@ -6,6 +8,38 @@ pub enum LineOfSight {
     Clear,
     Blocked,
     NotQueried,
+}
+
+/// Pair-specific raycast results freshly collected for one combat tick.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LineOfSightResults {
+    pairs: BTreeMap<(EntityId, EntityId), LineOfSight>,
+}
+
+impl LineOfSightResults {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&mut self, source: EntityId, target: EntityId, result: LineOfSight) {
+        if result == LineOfSight::NotQueried {
+            self.pairs.remove(&(source, target));
+        } else {
+            self.pairs.insert((source, target), result);
+        }
+    }
+
+    pub fn clear(&mut self, source: EntityId, target: EntityId) {
+        self.set(source, target, LineOfSight::Clear);
+    }
+
+    pub fn block(&mut self, source: EntityId, target: EntityId) {
+        self.set(source, target, LineOfSight::Blocked);
+    }
+
+    pub fn get(&self, source: EntityId, target: EntityId) -> Option<LineOfSight> {
+        self.pairs.get(&(source, target)).copied()
+    }
 }
 
 /// Engine-independent boundary implemented by a physics or test adapter.

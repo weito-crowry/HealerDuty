@@ -1,22 +1,79 @@
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::{
+    collections::BTreeMap,
+    num::{NonZeroU16, NonZeroU32},
+};
 
 use serde::Deserialize;
 
-use crate::{Command, EntityId};
+use crate::{DiagnosticCommand, EntityId};
 
-/// Validated, small JSON content used by the core, CLI, and Godot demo.
+/// Validated skill and diagnostic definitions shared by the CLI and Godot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentPack {
     skills: BTreeMap<String, SkillDefinition>,
     effects: BTreeMap<String, EffectDefinition>,
+    diagnostics: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetRule {
+    SelfOnly,
+    Friendly,
+    Hostile,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct SkillDefinition {
+pub struct SkillDefinition {
     effect_id: String,
+    target: TargetRule,
+    range_m: u16,
+    requires_line_of_sight: bool,
+    mana_cost: u32,
+    cast_ticks: u32,
+    cooldown_ticks: u32,
+    gcd_ticks: u32,
+    recovery_ticks: u32,
+    interrupt_on_movement: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+impl SkillDefinition {
+    pub const fn target(&self) -> TargetRule {
+        self.target
+    }
+    pub const fn range_m(&self) -> u16 {
+        self.range_m
+    }
+    pub const fn requires_line_of_sight(&self) -> bool {
+        self.requires_line_of_sight
+    }
+    pub const fn mana_cost(&self) -> u32 {
+        self.mana_cost
+    }
+    pub const fn cast_ticks(&self) -> u32 {
+        self.cast_ticks
+    }
+    pub const fn cooldown_ticks(&self) -> u32 {
+        self.cooldown_ticks
+    }
+    pub const fn gcd_ticks(&self) -> u32 {
+        self.gcd_ticks
+    }
+    pub const fn recovery_ticks(&self) -> u32 {
+        self.recovery_ticks
+    }
+    pub const fn interrupt_on_movement(&self) -> bool {
+        self.interrupt_on_movement
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SkillEffect {
+    Damage { amount: u32 },
+    Heal { amount: u32 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EffectDefinition {
     Damage { amount: NonZeroU32 },
     Heal { amount: NonZeroU32 },
@@ -35,15 +92,12 @@ impl ContentError {
     pub fn file(&self) -> &str {
         &self.file
     }
-
     pub fn path(&self) -> &str {
         &self.path
     }
-
     pub const fn line(&self) -> Option<usize> {
         self.line
     }
-
     pub const fn column(&self) -> Option<usize> {
         self.column
     }
@@ -66,6 +120,8 @@ impl std::error::Error for ContentError {}
 struct RawContentPack {
     effects: Vec<RawEffect>,
     skills: Vec<RawSkill>,
+    #[serde(default)]
+    diagnostic_effects: Vec<RawDiagnosticEffect>,
 }
 
 #[derive(Deserialize)]
@@ -81,10 +137,26 @@ struct RawEffect {
 struct RawSkill {
     id: String,
     effect_id: String,
+    target: TargetRule,
+    range_m: NonZeroU16,
+    requires_line_of_sight: bool,
+    mana_cost: u32,
+    cast_ticks: u32,
+    cooldown_ticks: u32,
+    gcd_ticks: u32,
+    recovery_ticks: u32,
+    interrupt_on_movement: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDiagnosticEffect {
+    id: String,
+    effect_id: String,
 }
 
 impl ContentPack {
-    /// Loads JSON and validates the definition types, identifiers, and references.
+    /// Loads JSON and validates typed skill fields, identifiers and references.
     pub fn load_json(file: impl Into<String>, source: &str) -> Result<Self, ContentError> {
         let file = file.into();
         let mut deserializer = serde_json::Deserializer::from_str(source);
@@ -129,15 +201,19 @@ impl ContentPack {
                 ));
             }
             let id = raw_skill.id;
-            if skills
-                .insert(
-                    id.clone(),
-                    SkillDefinition {
-                        effect_id: raw_skill.effect_id,
-                    },
-                )
-                .is_some()
-            {
+            let definition = SkillDefinition {
+                effect_id: raw_skill.effect_id,
+                target: raw_skill.target,
+                range_m: raw_skill.range_m.get(),
+                requires_line_of_sight: raw_skill.requires_line_of_sight,
+                mana_cost: raw_skill.mana_cost,
+                cast_ticks: raw_skill.cast_ticks,
+                cooldown_ticks: raw_skill.cooldown_ticks,
+                gcd_ticks: raw_skill.gcd_ticks,
+                recovery_ticks: raw_skill.recovery_ticks,
+                interrupt_on_movement: raw_skill.interrupt_on_movement,
+            };
+            if skills.insert(id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(
                     &file,
                     format!("$.skills[{index}].id"),
@@ -146,10 +222,40 @@ impl ContentPack {
             }
         }
 
-        Ok(Self { skills, effects })
+        let mut diagnostics = BTreeMap::new();
+        for (index, diagnostic) in raw.diagnostic_effects.into_iter().enumerate() {
+            validate_id(
+                &file,
+                &format!("$.diagnostic_effects[{index}].id"),
+                &diagnostic.id,
+            )?;
+            if !effects.contains_key(&diagnostic.effect_id) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("$.diagnostic_effects[{index}].effect_id"),
+                    format!("unknown effect ID '{}'", diagnostic.effect_id),
+                ));
+            }
+            if diagnostics
+                .insert(diagnostic.id.clone(), diagnostic.effect_id)
+                .is_some()
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("$.diagnostic_effects[{index}].id"),
+                    format!("duplicate diagnostic ID '{}'", diagnostic.id),
+                ));
+            }
+        }
+
+        Ok(Self {
+            skills,
+            effects,
+            diagnostics,
+        })
     }
 
-    /// Parses the same tracked JSON content embedded in both executable adapters.
+    /// Parses the tracked JSON content embedded by both executable adapters.
     pub fn embedded_demo() -> Result<Self, ContentError> {
         Self::load_json(
             "crates/game-core/content/demo.json",
@@ -157,33 +263,45 @@ impl ContentPack {
         )
     }
 
-    /// Converts a skill's one supported effect into an existing core command.
-    pub fn command_for(&self, skill_id: &str, target: EntityId) -> Result<Command, ContentError> {
-        let Some(skill) = self.skills.get(skill_id) else {
-            return Err(ContentError::semantic(
-                "content",
-                format!("$.skills['{skill_id}']"),
-                format!("unknown skill ID '{skill_id}'"),
-            ));
-        };
-        let Some(effect) = self.effects.get(&skill.effect_id) else {
-            return Err(ContentError::semantic(
-                "content",
-                format!("$.skills['{skill_id}'].effect_id"),
-                format!("unknown effect ID '{}'", skill.effect_id),
-            ));
-        };
+    pub fn skill(&self, skill_id: &str) -> Option<&SkillDefinition> {
+        self.skills.get(skill_id)
+    }
 
-        Ok(match effect {
-            EffectDefinition::Damage { amount } => Command::Damage {
-                target,
+    pub(crate) fn effect_for_skill(&self, skill_id: &str) -> Option<SkillEffect> {
+        let skill = self.skills.get(skill_id)?;
+        self.effect(&skill.effect_id)
+    }
+
+    fn effect(&self, effect_id: &str) -> Option<SkillEffect> {
+        self.effects.get(effect_id).map(|effect| match effect {
+            EffectDefinition::Damage { amount } => SkillEffect::Damage {
                 amount: amount.get(),
             },
-            EffectDefinition::Heal { amount } => Command::Heal {
-                target,
+            EffectDefinition::Heal { amount } => SkillEffect::Heal {
                 amount: amount.get(),
             },
         })
+    }
+
+    /// Converts a diagnostic-only definition into a raw diagnostic command.
+    pub fn diagnostic_command_for(
+        &self,
+        diagnostic_id: &str,
+        target: EntityId,
+    ) -> Result<DiagnosticCommand, ContentError> {
+        let Some(effect_id) = self.diagnostics.get(diagnostic_id) else {
+            return Err(ContentError::semantic(
+                "content",
+                format!("$.diagnostic_effects['{diagnostic_id}']"),
+                format!("unknown diagnostic effect '{diagnostic_id}'"),
+            ));
+        };
+        Ok(
+            match self.effect(effect_id).expect("validated effect reference") {
+                SkillEffect::Damage { amount } => DiagnosticCommand::Damage { target, amount },
+                SkillEffect::Heal { amount } => DiagnosticCommand::Heal { target, amount },
+            },
+        )
     }
 }
 
@@ -223,8 +341,8 @@ fn from_path_error(
             path.push('.');
         }
         path.push_str(field);
-    } else if message.contains("unknown variant") && !path.ends_with(".kind") {
-        path.push_str(".kind");
+    } else if message.contains("unknown variant") && !path.ends_with(".target") {
+        path.push_str(".target");
     }
     ContentError {
         file: file.to_owned(),

@@ -1,4 +1,4 @@
-use crate::{EntityId, EntitySnapshot, WorldState};
+use crate::{EntityId, EntitySnapshot, Faction, Mana, WorldState};
 
 /// Provisional awareness level retained independently for each live observer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,10 +33,29 @@ pub enum HealthObservation {
     Exact { current_hp: u32, maximum_hp: u32 },
 }
 
+/// Exact MP exposed only to its owner during the initial combat phase.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ManaObservation {
+    current_mp: u32,
+    maximum_mp: u32,
+}
+
+impl ManaObservation {
+    pub const fn current_mp(self) -> u32 {
+        self.current_mp
+    }
+    pub const fn maximum_mp(self) -> u32 {
+        self.maximum_mp
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PerceivedEntity {
     id: EntityId,
     health: HealthObservation,
+    faction: Faction,
+    alive: bool,
+    mana: Option<ManaObservation>,
 }
 
 impl PerceivedEntity {
@@ -48,6 +67,18 @@ impl PerceivedEntity {
         self.health
     }
 
+    pub const fn faction(self) -> Faction {
+        self.faction
+    }
+
+    pub const fn is_alive(self) -> bool {
+        self.alive
+    }
+
+    pub const fn mana(self) -> Option<ManaObservation> {
+        self.mana
+    }
+
     pub(crate) fn from_snapshot(
         observer: EntityId,
         sense_level: SenseLevel,
@@ -56,6 +87,15 @@ impl PerceivedEntity {
         Self {
             id: entity.id(),
             health: observe_health(observer, sense_level, entity),
+            faction: entity.faction(),
+            alive: entity.is_alive(),
+            mana: (entity.id() == observer).then(|| {
+                let mana: Mana = entity.mana();
+                ManaObservation {
+                    current_mp: mana.current_mp(),
+                    maximum_mp: mana.maximum_mp(),
+                }
+            }),
         }
     }
 }
@@ -114,7 +154,9 @@ pub enum PerceivedEventKind {
 pub struct PerceivedEvent {
     pub(crate) target: EntityId,
     pub(crate) kind: PerceivedEventKind,
-    pub(crate) amount: Option<u32>,
+    pub(crate) requested: Option<u32>,
+    pub(crate) effective: Option<u32>,
+    pub(crate) overheal: Option<u32>,
 }
 
 impl PerceivedEvent {
@@ -128,7 +170,19 @@ impl PerceivedEvent {
 
     /// The applied HP amount when allowed by this observer's information level.
     pub const fn amount(self) -> Option<u32> {
-        self.amount
+        self.effective
+    }
+
+    pub const fn requested_amount(self) -> Option<u32> {
+        self.requested
+    }
+
+    pub const fn effective_amount(self) -> Option<u32> {
+        self.effective
+    }
+
+    pub const fn overheal(self) -> Option<u32> {
+        self.overheal
     }
 }
 

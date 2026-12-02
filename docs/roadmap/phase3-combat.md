@@ -1,0 +1,104 @@
+# Phase 3 — 戦闘・スキル実行
+
+## 目的と段階
+
+Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを正本とする固定tickの戦闘・スキル実行を追加する。数値は遊びを確認するための仮値で、調整可能とする。設計済みの段階を飛ばさず、3A/Bを今回の実装対象とし、後続機能は下表の範囲に留める。
+
+| 段階 | 内容 | 状態 |
+| --- | --- | --- |
+| 3A | HP/MP、陣営、生存、効果量と観測投影 | 今回実装 |
+| 3B | 型付きskill content、共通要求、cast/CD/GCD/recovery、移動中断、Godot/CLI接続 | 今回実装 |
+| 3C | 状態異常、buff、DoT/HoT、shield | 将来段階 |
+| 3D | threatとengagement | 将来段階 |
+| 3E | KO/reviveのゲーム仕様、combat report | 将来段階 |
+| 3F | 統合・操作/情報境界の仕上げ | 将来段階 |
+
+## 3A — 戦闘状態と観測
+
+- HP/MPの正本は`healer-duty-core`の`WorldState`。MPは0〜最大値、HPも既存の上限を保つ。
+- 陣営は最小の`Ally`/`Enemy`。同陣営はfriendly、異陣営はhostileとして判定する。
+- HPが0のentityは行動できない。戦闘用通常healはHP 0から蘇生しない。蘇生の完全仕様は3Eで決める。
+- Phase 1のraw damage/healは、明示的な診断API・CLI `--internal`経路に残し、ゲームskill requestとは別の型で扱う。
+- 内部heal記録は対象のHP前後、要求量、実回復量、overhealを保持する。観測eventはPhase 1Eの規則で投影し、観測者本人またはPreciseのみ数値を受け取る。
+- 自分のMPは正確に観測できる。他entityのMPは今回の`PerceptionView`に含めない。死亡/生存は視覚的に区別できる最小情報として公開し、HP数値はPhase 1Eの規則を維持する。
+- MP自然回復、level、stat式、状態異常、buff、threat、敵AIは今回実装しない。練習リセットは明示的なdebug操作として使える。
+
+## 3B — contentと固定tick
+
+### tickと仮content値
+
+- combat tickは20Hz、1tick=50ms。Godot Standardのphysicsは60Hzを維持し、3 physics frameごとに1 combat tickを進める。ゲーム描画frame rateとは独立する。CLIはlogical tickを直接駆動する。
+- 全entityの衝突解決後positionを各physics frameでcoreへcommitする契約を保つ。combat tickでは、その同期済み座標から関連actor/target pairのLOSを取り直してcoreへ渡す。
+- 初期範囲は12m（3D Euclidean）、skillはLOSを要する。将来8〜12mの範囲で調整する。
+- `basic_heal`: heal 25 / MP 8 / cast 20 ticks (1.0s) / cooldown 20 ticks (1.0s)。
+- `quick_heal`: heal 15 / MP 12 / instant / cooldown 40 ticks (2.0s)。
+- `greater_heal`: heal 60 / MP 22 / cast 50 ticks (2.5s) / cooldown 60 ticks (3.0s)。
+- `magic_bolt`: damage 20 / MP 5 / cast 20 ticks (1.0s) / cooldown 20 ticks (1.0s)。
+- 共通GCDは20 ticks (1.0s)、短いrecoveryは5 ticks (0.25s)。skill定義に値を持ち、将来調整できる。
+
+### 要求の順序と状態遷移
+
+1. tick番号を1増やす。
+2. 詠唱中actorについて、actor/targetの失効と移動中断を確認する。移動中断対象はcast開始位置から0.1m以上離れた場合に中断する。判定は最後にcommitされた物理位置を使い、0.1m未満の揺れは許容する。
+3. 期限到来castを、到来tickの新規要求より先に解決する。完了時に生存、対象陣営、3D射程、当該tickのLOS、MPを再検証する。
+4. 新規要求をslice順に評価する。1actorは同時に1castまで。tick内で先に受け付けた要求がGCDを開始するため、同actorの後続要求はGCDで拒否する。拒否された要求の後も残りを処理する。
+5. 即時skillは受付tick内に解決する。詠唱skillは`completion_tick = start_tick + cast_ticks`とし、期限tickに解決する。
+6. 受付時と詠唱完了時は同じ対象関係/距離/LOS検証を使う。LOSを要するskillはそのtickに取得したpair結果を必須とし、未取得とblockedを別理由で拒否する。selfまたはLOS不要skillはLOS fixture不要。
+7. GCDはcast開始時に開始し、失敗/中断後も残る。MP消費、効果、cooldown、recoveryは効果が成功した時点で適用する。cast失敗/中断でMP/cooldownは消費しない。
+8. cancel request、死亡、対象失効、完了時の遮蔽/射程外/MP不足はcastを終了し、理由を記録する。完了tickと同じtickに来たcancelは、完了が先なので間に合わない。
+
+受付拒否には要求index、actor/target、skill、理由を記録する。無効要求は効果を持たず、後続要求を止めない。entity削除時はactorのcast/cooldown状態を消し、削除targetを参照するcastを掃除する。
+
+### GodotとCLI
+
+- Godotは4人partyとPhase 2のfield/movement/follow/cameraを維持し、静止・AIなしのtraining enemy 1体を加える。combat規則はGodotへ複製しない。
+- F1〜F4でparty対象（F1は自分）、Eでtraining enemyを選び、1〜4でskillを実行する。Qはbasic heal alias、Fは既存sense操作。画面ボタンも同じcore requestを送る。
+- HUDは自分MP、cast進行、対象の観測HP、生存状態、skill cooldown/GCD、発動/拒否理由を最低限示す。他entityのMPと正確HPは感知境界を越えて表示しない。
+- HUD buttonは操作後のWASD移動をfocusで抑止し続けない。ボタン入力の消費は保ち、実main sceneで操作後移動を確認する。
+- playerが閾値以上移動すればcast中断。NPC followの移動は許可する。検証damageは明示debug API、通常skill経路から分離する。
+- Godot adapterはphysics frameで同期されたpositionから対象pairのraycastをcombat tickごとに採り、`clear`/`blocked`/`missing`をcoreへ渡す。古い値の再利用や無条件clearをしない。CLI fixtureはpairごとに結果を明示する。
+- 既存CLI観測scenarioは診断経路として維持し、新しいcombat scenarioは同じcore skill要求/効果経路を駆動する。
+
+## 3C〜3Fの範囲
+
+- 3Cでstatus/buff/DoT/HoT/shieldの型、時間、重複規則を設計する。3A/Bに未使用の拡張基盤は先行追加しない。
+- 3Dでthreat/engagementと敵行動との関係を定義する。
+- 3EでKO/revive、報告対象、戦闘終了条件を決める。
+- 3Fで各段階を統合し、操作と観測情報境界を確認する。
+
+## 3A/B 受入条件
+
+- Core: HP/MP上下限、陣営、生存制約、0HP通常heal禁止、要求/実適用/overheal、自己MPだけの公開、決定性。
+- Combat: skill contentのschema/ID/reference/range検証、同tick順、actor単位のcast/GCD/recovery/CD、即時/詠唱期限、手動/移動/失効中断、解決時再検証、射程/LOS/陣営拒否。
+- Adapter/CLI: Phase 1の観測シナリオと診断出力を維持し、combat CLIとGodot bridgeが同じcore経路を使う。
+- Godot実scene: party 4体、training enemy、selection、skill request、MP/cast/CD、対象切替、WASD移動キャンセル、range/LOS、ボタン操作後移動、Phase 2 field regression。
+- 完了時にfmt/check/clippy/workspace tests/CLI/Godot build/verify/field/combat/main scene/Windows export+smokeと`git diff --check`を記録する。GUI目視が未実施なら`NOT_RUN`として残し、自動受入のブロッカーにしない。
+
+## 3A/B 完了記録
+
+### 実装closeout（2026-12-02）
+
+- 3A/Bの合意済み範囲を実装し、3C〜3Fは将来段階として残した。Phase 2 closeoutの内容と証跡は変更していない。
+- Coreは`WorldState`のHP/MP、Ally/Enemy陣営、生存判定、通常healの0HP蘇生禁止、要求/実適用/overheal記録を保持する。観測Viewでは自己MPのみ正確に公開し、他者MPを含めない。HP数値とeventはPhase 1Eの投影規則を維持する。
+- `demo.json`の仮値は全skill射程12m、GCD20 tick、recovery5 tick。basic healは25/MP8/cast20/CD20、quick healは15/MP12/instant/CD40、greater healは60/MP22/cast50/CD60、magic boltは20/MP5/cast20/CD20。1 tick=50ms、combatは20Hz。Godot physics 60Hzとは3 frameごとに接続し、衝突解決後のpositionを毎physics frame同期する。
+- 同tickは既存castの中断確認、期限castの完了、診断効果、新規要求の順。新規要求はslice順、GCDはcast受付時、成功時だけMP/効果/CD/recoveryを適用する。開始/完了時とも現在の生存・対象関係・3D距離・そのtickのLOS・MPを評価し、LOSのmissing/blockedを区別する。
+- Godot main sceneはparty 4人と静止訓練敵1体を表示する。対象はF1〜F4/E、skillは1〜4、Qはbasic heal alias、Fは感知、Escはcast中断。debug damageと練習リセットはゲームskill requestと別の診断操作。HUD操作後のWASD移動もmain scene headlessで確認した。
+- GUIの手動目視は`NOT_RUN`。headlessのbridge/field/main scene、CLI、Windows export/smokeを受入根拠とする。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0、0.91秒 |
+| `cargo check --workspace` | PASS、exit 0、1.22秒 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS、警告なし、exit 0、0.77秒 |
+| `cargo test --workspace` | PASS、合計54件（core 51・CLI 3・GDExtension 0）、失敗なし、1.66秒（増分build） |
+| CLI default / `--internal` / `--combat` | PASS、exit 0、2.26秒 / 0.26秒 / 0.27秒。Phase 1 observer出力とraw diagnostic経路を維持し、combat fixtureでtick 21 heal、tick 46 damageを確認 |
+| `scripts/build-godot.ps1` | PASS、release GDExtensionを配置、exit 0、7.61秒 |
+| `scripts/verify-godot.ps1` | PASS、party 4人+enemy、20Hz、self MP/他MP隠蔽、projection、cast+MPをbridge経由で確認、exit 0、0.89秒 |
+| `scripts/verify-field.ps1` | PASS、実main sceneでcast+MP、移動cancel、LOS blocked/clear、field collision/nav/follow、button後移動、core位置同期を確認、exit 0、13.60秒 |
+| main scene headless（8 frames） | PASS、exit 0、0.60秒 |
+| `scripts/export-windows.ps1` | PASS、`HealerDuty.exe` 109,127,680 bytes、exit 0、13.87秒 |
+| exported EXE headless smoke（8 frames） | PASS、exit 0、1.77秒 |
+| Windows GUI目視 | NOT_RUN。自動/headless受入のブロッカーではない |
+| `git diff --check` | PASS、exit 0、0.12秒 |
+
+起動はx64 Native Tools PowerShellで`.\scripts\build-godot.ps1`を実行し、`& .\tools\godot\Godot_v4.7.2-stable_win64.exe --path .\godot`を起動する。Rust/CLIのみなら`cargo run -p healer-duty-cli -- --combat`で固定tick fixtureを確認できる。

@@ -1,7 +1,8 @@
 use godot::prelude::*;
 use healer_duty_core::{
-    Command, ContentPack, EntityId, Health, HealthCondition, HealthObservation, LineOfSight,
-    PerceivedEvent, PerceivedEventKind, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    CombatEvent, CombatRequest, ContentPack, DiagnosticCommand, EntityId, Faction, Health,
+    HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, PerceivedEvent,
+    PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
     WorldPosition,
 };
 
@@ -15,11 +16,14 @@ unsafe impl ExtensionLibrary for HealerDutyExtension {}
 struct HealerCore {
     simulation: Simulation,
     player_id: Option<EntityId>,
-    ally_id: Option<EntityId>,
     party: Vec<PartyEntity>,
+    training_enemy: Option<PartyEntity>,
     content: Option<ContentPack>,
-    pending_commands: Vec<Command>,
+    pending_requests: Vec<CombatRequest>,
+    pending_diagnostics: Vec<DiagnosticCommand>,
     observed_events: Vec<PerceivedEvent>,
+    combat_events: Vec<CombatEvent>,
+    combat_rejections: Vec<RejectedCombatRequest>,
     last_error: Option<String>,
 }
 
@@ -43,7 +47,7 @@ impl SpaceQuery for GodotRayQuery {
 impl HealerCore {
     #[func]
     fn initialize_demo(&mut self) -> bool {
-        if self.party.len() == 4 {
+        if self.party.len() == 4 && self.training_enemy.is_some() {
             return true;
         }
         let content = match ContentPack::embedded_demo() {
@@ -54,14 +58,19 @@ impl HealerCore {
             }
         };
         let definitions = [
-            ("player", Health::new(100, 100)),
-            ("tank", Health::default()),
-            ("melee_dps", Health::default()),
-            ("magic_dps", Health::default()),
+            ("player", Health::new(100, 100), Mana::new(100, 100)),
+            ("tank", Health::default(), Mana::new(100, 100)),
+            ("melee_dps", Health::default(), Mana::new(100, 100)),
+            ("magic_dps", Health::default(), Mana::new(100, 100)),
         ];
         let mut party = Vec::with_capacity(definitions.len());
-        for (role, health) in definitions {
-            match self.simulation.spawn_entity(health) {
+        for (role, health, mana) in definitions {
+            match self.simulation.spawn_entity_with_state(
+                health,
+                mana,
+                Faction::Ally,
+                WorldPosition::ZERO,
+            ) {
                 Ok(id) => party.push(PartyEntity { role, id }),
                 Err(error) => {
                     for member in &party {
@@ -72,10 +81,28 @@ impl HealerCore {
                 }
             }
         }
+        let enemy = match self.simulation.spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        ) {
+            Ok(id) => PartyEntity {
+                role: "training_enemy",
+                id,
+            },
+            Err(error) => {
+                for member in &party {
+                    self.simulation.despawn_entity(member.id);
+                }
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
 
-        self.player_id = Some(party[0].id);
-        self.ally_id = Some(party[1].id);
+        self.player_id = party.first().map(|member| member.id);
         self.party = party;
+        self.training_enemy = Some(enemy);
         self.content = Some(content);
         self.last_error = None;
         true
@@ -83,66 +110,44 @@ impl HealerCore {
 
     #[func]
     fn party_entities(&self) -> VarArray {
-        let mut entities = VarArray::new();
-        for member in &self.party {
-            let mut dictionary = VarDictionary::new();
-            dictionary.set("role", member.role);
-            dictionary.set("id", godot_id(member.id));
-            entities.push(&dictionary);
+        self.entities_array(&self.party)
+    }
+
+    #[func]
+    fn demo_entities(&self) -> VarArray {
+        let mut entities = self.party.clone();
+        if let Some(enemy) = self.training_enemy {
+            entities.push(enemy);
         }
-        entities
+        self.entities_array(&entities)
     }
 
     #[func]
     fn commit_party_positions(&mut self, positions: PackedVector3Array) -> bool {
-        if positions.len() != self.party.len() {
-            self.last_error = Some(format!(
-                "expected {} party positions, received {}",
-                self.party.len(),
-                positions.len()
-            ));
-            return false;
-        }
+        self.commit_positions(&self.party.clone(), positions)
+    }
 
-        let mut updates = Vec::with_capacity(self.party.len());
-        for (index, member) in self.party.iter().enumerate() {
-            let Some(position) = positions.get(index) else {
-                self.last_error = Some(format!("party position index {index} is missing"));
-                return false;
-            };
-            let position = match WorldPosition::try_new(position.x, position.y, position.z) {
-                Ok(position) => position,
-                Err(error) => {
-                    self.last_error = Some(error.to_string());
-                    return false;
-                }
-            };
-            updates.push((member.id, position));
+    #[func]
+    fn commit_demo_positions(&mut self, positions: PackedVector3Array) -> bool {
+        let mut entities = self.party.clone();
+        if let Some(enemy) = self.training_enemy {
+            entities.push(enemy);
         }
-
-        match self.simulation.commit_space_positions(&updates) {
-            Ok(()) => {
-                self.last_error = None;
-                true
-            }
-            Err(error) => {
-                self.last_error = Some(error.to_string());
-                false
-            }
-        }
+        self.commit_positions(&entities, positions)
     }
 
     #[func]
     fn party_positions(&self) -> PackedVector3Array {
-        let mut positions = PackedVector3Array::new();
-        for member in &self.party {
-            let Some(entity) = self.simulation.world().entity(member.id) else {
-                return PackedVector3Array::new();
-            };
-            let position = entity.position();
-            positions.push(Vector3::new(position.x(), position.y(), position.z()));
+        self.positions(&self.party)
+    }
+
+    #[func]
+    fn demo_positions(&self) -> PackedVector3Array {
+        let mut entities = self.party.clone();
+        if let Some(enemy) = self.training_enemy {
+            entities.push(enemy);
         }
-        positions
+        self.positions(&entities)
     }
 
     #[func]
@@ -185,6 +190,128 @@ impl HealerCore {
     }
 
     #[func]
+    fn queue_skill(&mut self, actor_raw: i64, target_raw: i64, skill_id: GString) -> bool {
+        let (Ok(actor), Ok(target)) = (u64::try_from(actor_raw), u64::try_from(target_raw)) else {
+            self.last_error = Some("actor and target IDs must be non-negative".to_owned());
+            return false;
+        };
+        self.pending_requests.push(CombatRequest::use_skill(
+            EntityId::from_raw(actor),
+            EntityId::from_raw(target),
+            skill_id.to_string(),
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_cancel_cast(&mut self, actor_raw: i64) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        self.pending_requests
+            .push(CombatRequest::cancel_cast(EntityId::from_raw(actor)));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_practice_damage(&mut self) -> bool {
+        let Some(target) = self
+            .party
+            .iter()
+            .find(|member| member.role == "tank")
+            .map(|member| member.id)
+        else {
+            self.last_error = Some("training tank is not initialized".to_owned());
+            return false;
+        };
+        self.pending_diagnostics
+            .push(DiagnosticCommand::Damage { target, amount: 15 });
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn reset_training(&mut self) {
+        self.simulation.reset_training_state();
+        self.pending_requests.clear();
+        self.pending_diagnostics.clear();
+        self.observed_events.clear();
+        self.combat_events.clear();
+        self.combat_rejections.clear();
+        self.last_error = None;
+    }
+
+    #[func]
+    fn advance_combat_tick(&mut self, packed_los: PackedInt64Array) -> i64 {
+        let mut line_of_sight = LineOfSightResults::new();
+        if !packed_los.len().is_multiple_of(3) {
+            self.last_error =
+                Some("LOS input must contain source/target/result triples".to_owned());
+            return -2;
+        }
+        for index in (0..packed_los.len()).step_by(3) {
+            let (Some(source), Some(target), Some(result)) = (
+                packed_los.get(index),
+                packed_los.get(index + 1),
+                packed_los.get(index + 2),
+            ) else {
+                self.last_error = Some("LOS input triple is incomplete".to_owned());
+                return -2;
+            };
+            let (Ok(source), Ok(target)) = (u64::try_from(source), u64::try_from(target)) else {
+                self.last_error = Some("LOS entity IDs must be non-negative".to_owned());
+                return -2;
+            };
+            let result = match result {
+                0 => LineOfSight::Clear,
+                1 => LineOfSight::Blocked,
+                _ => {
+                    self.last_error =
+                        Some("LOS result must be 0 (clear) or 1 (blocked)".to_owned());
+                    return -2;
+                }
+            };
+            line_of_sight.set(
+                EntityId::from_raw(source),
+                EntityId::from_raw(target),
+                result,
+            );
+        }
+        let (Some(content), Some(observer)) = (self.content.as_ref(), self.player_id) else {
+            self.last_error = Some("demo core is not initialized".to_owned());
+            return -2;
+        };
+        let result = match self.simulation.advance_combat_tick_with_diagnostics(
+            content,
+            &self.pending_requests,
+            &self.pending_diagnostics,
+            &line_of_sight,
+        ) {
+            Ok(result) => result,
+            Err(SimulationError::TickOverflow) => {
+                self.last_error = Some(SimulationError::TickOverflow.to_string());
+                return -1;
+            }
+        };
+        self.pending_requests.clear();
+        self.pending_diagnostics.clear();
+        self.combat_events = result.combat_events().to_vec();
+        self.combat_rejections = result.combat_rejections().to_vec();
+        self.observed_events = match self.simulation.project_events(observer, result.events()) {
+            Ok(events) => events,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return -2;
+            }
+        };
+        self.last_error = None;
+        i64::try_from(result.snapshot().tick()).unwrap_or(i64::MAX)
+    }
+
+    #[func]
     fn perception_view(&self) -> VarDictionary {
         let mut view_dictionary = VarDictionary::new();
         let Some(observer) = self.player_id else {
@@ -193,38 +320,38 @@ impl HealerCore {
         let Ok(view) = self.simulation.perception_view(observer) else {
             return view_dictionary;
         };
-
         view_dictionary.set("observer", godot_id(observer));
         view_dictionary.set("sense_level", sense_level_name(view.sense_level()));
         let mut entities = VarArray::new();
         for entity in view.entities() {
-            let mut entity_dictionary = VarDictionary::new();
-            entity_dictionary.set("id", godot_id(entity.id()));
-            let role = self
-                .party
-                .iter()
-                .find(|member| member.id == entity.id())
-                .map_or("entity", |member| member.role);
-            entity_dictionary.set("role", role);
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("id", godot_id(entity.id()));
+            dictionary.set("role", self.role_for(entity.id()));
+            dictionary.set("alive", entity.is_alive());
+            dictionary.set("faction", faction_name(entity.faction()));
             match entity.health() {
                 HealthObservation::Qualitative(condition) => {
-                    entity_dictionary.set("health_mode", "qualitative");
-                    entity_dictionary.set("condition", health_condition_name(condition));
+                    dictionary.set("health_mode", "qualitative");
+                    dictionary.set("condition", health_condition_name(condition));
                 }
                 HealthObservation::Percentage { rounded_percent } => {
-                    entity_dictionary.set("health_mode", "percentage");
-                    entity_dictionary.set("rounded_percent", i64::from(rounded_percent));
+                    dictionary.set("health_mode", "percentage");
+                    dictionary.set("rounded_percent", i64::from(rounded_percent));
                 }
                 HealthObservation::Exact {
                     current_hp,
                     maximum_hp,
                 } => {
-                    entity_dictionary.set("health_mode", "exact");
-                    entity_dictionary.set("current_hp", i64::from(current_hp));
-                    entity_dictionary.set("maximum_hp", i64::from(maximum_hp));
+                    dictionary.set("health_mode", "exact");
+                    dictionary.set("current_hp", i64::from(current_hp));
+                    dictionary.set("maximum_hp", i64::from(maximum_hp));
                 }
             }
-            entities.push(&entity_dictionary);
+            if let Some(mana) = entity.mana() {
+                dictionary.set("current_mp", i64::from(mana.current_mp()));
+                dictionary.set("maximum_mp", i64::from(mana.maximum_mp()));
+            }
+            entities.push(&dictionary);
         }
         view_dictionary.set("entities", &entities);
         view_dictionary
@@ -236,17 +363,137 @@ impl HealerCore {
         for event in &self.observed_events {
             let mut dictionary = VarDictionary::new();
             dictionary.set("target", godot_id(event.target()));
-            let name = match event.kind() {
-                PerceivedEventKind::Damaged => "damage",
-                PerceivedEventKind::Healed => "heal",
-            };
-            dictionary.set("kind", name);
-            if let Some(amount) = event.amount() {
-                dictionary.set("amount", i64::from(amount));
+            dictionary.set(
+                "kind",
+                match event.kind() {
+                    PerceivedEventKind::Damaged => "damage",
+                    PerceivedEventKind::Healed => "heal",
+                },
+            );
+            if let Some(requested) = event.requested_amount() {
+                dictionary.set("requested", i64::from(requested));
+            }
+            if let Some(effective) = event.effective_amount() {
+                dictionary.set("effective", i64::from(effective));
+            }
+            if let Some(overheal) = event.overheal() {
+                dictionary.set("overheal", i64::from(overheal));
             }
             events.push(&dictionary);
         }
         events
+    }
+
+    #[func]
+    fn combat_events(&self) -> VarArray {
+        let mut events = VarArray::new();
+        for event in &self.combat_events {
+            let mut dictionary = VarDictionary::new();
+            match event {
+                CombatEvent::CastStarted {
+                    actor,
+                    target,
+                    skill_id,
+                    completes_at_tick,
+                } => {
+                    dictionary.set("kind", "cast_started");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("target", godot_id(*target));
+                    dictionary.set("skill_id", skill_id.as_str());
+                    dictionary.set(
+                        "completes_at_tick",
+                        i64::try_from(*completes_at_tick).unwrap_or(i64::MAX),
+                    );
+                }
+                CombatEvent::CastCompleted {
+                    actor,
+                    target,
+                    skill_id,
+                } => {
+                    dictionary.set("kind", "cast_completed");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("target", godot_id(*target));
+                    dictionary.set("skill_id", skill_id.as_str());
+                }
+                CombatEvent::CastCancelled {
+                    actor,
+                    target,
+                    skill_id,
+                    reason,
+                } => {
+                    dictionary.set("kind", "cast_cancelled");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("target", godot_id(*target));
+                    dictionary.set("skill_id", skill_id.as_str());
+                    dictionary.set("reason", reason.to_string());
+                }
+            }
+            events.push(&dictionary);
+        }
+        events
+    }
+
+    #[func]
+    fn combat_rejections(&self) -> VarArray {
+        let mut rejections = VarArray::new();
+        for rejected in &self.combat_rejections {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set(
+                "request_index",
+                i64::try_from(rejected.request_index()).unwrap_or(i64::MAX),
+            );
+            dictionary.set("actor", godot_id(rejected.actor()));
+            if let Some(target) = rejected.target() {
+                dictionary.set("target", godot_id(target));
+            }
+            if let Some(skill_id) = rejected.skill_id() {
+                dictionary.set("skill_id", skill_id);
+            }
+            dictionary.set("reason", rejected.reason().to_string());
+            rejections.push(&dictionary);
+        }
+        rejections
+    }
+
+    #[func]
+    fn combat_status(&self, actor_raw: i64) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            return dictionary;
+        };
+        let Some(status) = self.simulation.combat_status(EntityId::from_raw(actor)) else {
+            return dictionary;
+        };
+        dictionary.set("current_mp", i64::from(status.current_mp()));
+        dictionary.set("maximum_mp", i64::from(status.maximum_mp()));
+        dictionary.set(
+            "gcd_remaining_ticks",
+            i64::from(status.global_cooldown_remaining_ticks()),
+        );
+        dictionary.set(
+            "recovery_remaining_ticks",
+            i64::from(status.recovery_remaining_ticks()),
+        );
+        if let Some(cast) = status.cast() {
+            let mut cast_dictionary = VarDictionary::new();
+            cast_dictionary.set("skill_id", cast.skill_id());
+            cast_dictionary.set("target", godot_id(cast.target()));
+            cast_dictionary.set(
+                "started_at_tick",
+                i64::try_from(cast.started_at_tick()).unwrap_or(i64::MAX),
+            );
+            cast_dictionary.set(
+                "completes_at_tick",
+                i64::try_from(cast.completes_at_tick()).unwrap_or(i64::MAX),
+            );
+            dictionary.set("cast", &cast_dictionary);
+        }
+        let mut cooldowns = VarDictionary::new();
+        for (skill_id, ticks) in status.cooldowns() {
+            cooldowns.set(skill_id.as_str(), i64::from(*ticks));
+        }
+        dictionary.set("cooldowns", &cooldowns);
+        dictionary
     }
 
     #[func]
@@ -271,66 +518,76 @@ impl HealerCore {
             .as_deref()
             .map_or_else(GString::new, GString::from)
     }
-
-    #[func]
-    fn queue_damage(&mut self) -> bool {
-        self.queue_skill("practice_damage")
-    }
-
-    #[func]
-    fn queue_heal(&mut self) -> bool {
-        self.queue_skill("basic_heal")
-    }
-
-    #[func]
-    fn advance_fixed_tick(&mut self) -> i64 {
-        match self.simulation.advance_fixed_tick(&self.pending_commands) {
-            Ok(result) => {
-                self.pending_commands.clear();
-                let Some(observer) = self.player_id else {
-                    self.observed_events.clear();
-                    self.last_error = Some("player observer is not initialized".to_owned());
-                    return -2;
-                };
-                self.observed_events =
-                    match self.simulation.project_events(observer, result.events()) {
-                        Ok(events) => events,
-                        Err(error) => {
-                            self.observed_events.clear();
-                            self.last_error = Some(error.to_string());
-                            return -2;
-                        }
-                    };
-                self.last_error = None;
-                i64::try_from(result.snapshot().tick()).unwrap_or(i64::MAX)
-            }
-            Err(SimulationError::TickOverflow) => {
-                self.last_error = Some(SimulationError::TickOverflow.to_string());
-                -1
-            }
-        }
-    }
 }
 
 impl HealerCore {
-    fn queue_skill(&mut self, skill_id: &str) -> bool {
-        let (Some(target), Some(content)) = (self.ally_id, self.content.as_ref()) else {
-            return false;
-        };
-        if self.simulation.world().entity(target).is_none() {
-            self.last_error = Some(format!("target entity {} is not live", target.as_u64()));
+    fn entities_array(&self, members: &[PartyEntity]) -> VarArray {
+        let mut entities = VarArray::new();
+        for member in members {
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("role", member.role);
+            dictionary.set("id", godot_id(member.id));
+            entities.push(&dictionary);
+        }
+        entities
+    }
+
+    fn positions(&self, members: &[PartyEntity]) -> PackedVector3Array {
+        let mut positions = PackedVector3Array::new();
+        for member in members {
+            let Some(entity) = self.simulation.world().entity(member.id) else {
+                return PackedVector3Array::new();
+            };
+            let position = entity.position();
+            positions.push(Vector3::new(position.x(), position.y(), position.z()));
+        }
+        positions
+    }
+
+    fn commit_positions(&mut self, members: &[PartyEntity], positions: PackedVector3Array) -> bool {
+        if positions.len() != members.len() {
+            self.last_error = Some(format!(
+                "expected {} entity positions, received {}",
+                members.len(),
+                positions.len()
+            ));
             return false;
         }
-        let command = match content.command_for(skill_id, target) {
-            Ok(command) => command,
+        let mut updates = Vec::with_capacity(members.len());
+        for (index, member) in members.iter().enumerate() {
+            let Some(position) = positions.get(index) else {
+                self.last_error = Some(format!("entity position index {index} is missing"));
+                return false;
+            };
+            let position = match WorldPosition::try_new(position.x, position.y, position.z) {
+                Ok(position) => position,
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
+            };
+            updates.push((member.id, position));
+        }
+        match self.simulation.commit_space_positions(&updates) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
             Err(error) => {
                 self.last_error = Some(error.to_string());
-                return false;
+                false
             }
-        };
-        self.pending_commands.push(command);
-        self.last_error = None;
-        true
+        }
+    }
+
+    fn role_for(&self, id: EntityId) -> &'static str {
+        if let Some(member) = self.party.iter().find(|member| member.id == id) {
+            member.role
+        } else if self.training_enemy.is_some_and(|member| member.id == id) {
+            "training_enemy"
+        } else {
+            "entity"
+        }
     }
 }
 
@@ -351,6 +608,13 @@ const fn health_condition_name(condition: HealthCondition) -> &'static str {
         HealthCondition::Healthy => "healthy",
         HealthCondition::Wounded => "wounded",
         HealthCondition::Critical => "critical",
+    }
+}
+
+const fn faction_name(faction: Faction) -> &'static str {
+    match faction {
+        Faction::Ally => "ally",
+        Faction::Enemy => "enemy",
     }
 }
 

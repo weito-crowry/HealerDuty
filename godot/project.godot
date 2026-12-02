@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 
-config/name="HealerDuty (仮称) - Phase 2 フィールド移動"
+config/name="HealerDuty (仮称) - Phase 3A/B 戦闘・スキル"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
@@ -13,6 +13,9 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
+
+[physics]
+common/physics_ticks_per_second=60
 
 [input]
 

@@ -82,6 +82,12 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 			mesh.height = 1.42
 			body_mesh.mesh = mesh
 			material.albedo_color = Color(0.62, 0.4, 0.9)
+		"training_enemy":
+			var mesh := CapsuleMesh.new()
+			mesh.radius = 0.46
+			mesh.height = 1.5
+			body_mesh.mesh = mesh
+			material.albedo_color = Color(0.78, 0.16, 0.12)
 		_:
 			var mesh := BoxMesh.new()
 			mesh.size = Vector3(0.65, 1.4, 0.65)
@@ -107,7 +113,7 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	role_label.outline_size = 5
 	role_label.modulate = Color(0.96, 0.98, 1.0)
 	actor.add_child(role_label)
-	if role != "player":
+	if role != "player" and role != "training_enemy":
 		var navigation_agent := NavigationAgent3D.new()
 		navigation_agent.name = "NavigationAgent3D"
 		navigation_agent.radius = 0.52
@@ -268,6 +274,7 @@ static func _role_text(role: String) -> String:
 		"tank": return "TANK"
 		"melee_dps": return "MELEE"
 		"magic_dps": return "MAGE"
+		"training_enemy": return "TRAINING ENEMY"
 		_: return role.to_upper()
 
 
@@ -277,4 +284,5 @@ static func _role_node_name(role: String) -> String:
 		"tank": return "Tank"
 		"melee_dps": return "MeleeDPS"
 		"magic_dps": return "MagicDPS"
+		"training_enemy": return "TrainingEnemy"
 		_: return role

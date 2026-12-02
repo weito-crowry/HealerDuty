@@ -1,34 +1,32 @@
-use healer_duty_core::{Command, EntityId, Health, RejectionReason, Simulation, SimulationEvent};
+use healer_duty_core::{
+    DiagnosticCommand, EntityId, Health, RejectionReason, Simulation, SimulationEvent,
+};
 
 #[test]
-fn fixed_tick_applies_commands_in_input_order_and_reports_changes_and_rejections() {
+fn diagnostic_tick_keeps_order_and_records_requested_and_effective_amounts() {
     let mut simulation = Simulation::new();
-    let first = simulation
-        .spawn_entity(Health::new(10, 100))
-        .expect("first entity should be created");
-    let second = simulation
-        .spawn_entity(Health::new(20, 30))
-        .expect("second entity should be created");
+    let first = simulation.spawn_entity(Health::new(10, 100)).unwrap();
+    let second = simulation.spawn_entity(Health::new(20, 30)).unwrap();
 
     let result = simulation
-        .advance_fixed_tick(&[
-            Command::Damage {
+        .advance_diagnostic_tick(&[
+            DiagnosticCommand::Damage {
                 target: first,
                 amount: u32::MAX,
             },
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: second,
                 amount: 20,
             },
-            Command::Damage {
+            DiagnosticCommand::Damage {
                 target: EntityId::from_raw(99),
                 amount: 5,
             },
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: first,
                 amount: 0,
             },
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: second,
                 amount: 10,
             },
@@ -43,11 +41,16 @@ fn fixed_tick_applies_commands_in_input_order_and_reports_changes_and_rejections
         &[
             SimulationEvent::Damaged {
                 target: first,
-                amount: 10,
+                requested: u32::MAX,
+                effective: 10
             },
             SimulationEvent::Healed {
                 target: second,
-                amount: 10,
+                hp_before: 20,
+                hp_after: 30,
+                requested: 20,
+                effective: 10,
+                overheal: 10,
             },
         ]
     );
@@ -62,18 +65,18 @@ fn fixed_tick_applies_commands_in_input_order_and_reports_changes_and_rejections
 }
 
 #[test]
-fn same_target_commands_follow_the_supplied_order() {
-    fn final_hp(commands: [Command; 2]) -> u32 {
+fn diagnostic_commands_preserve_input_order_and_ordinary_heal_does_not_revive() {
+    fn final_hp(commands: [DiagnosticCommand; 2]) -> u32 {
         let mut simulation = Simulation::new();
-        let target = simulation
-            .spawn_entity(Health::new(10, 100))
-            .expect("target should be created");
+        let target = simulation.spawn_entity(Health::new(10, 100)).unwrap();
         let commands = commands.map(|command| match command {
-            Command::Damage { amount, .. } => Command::Damage { target, amount },
-            Command::Heal { amount, .. } => Command::Heal { target, amount },
+            DiagnosticCommand::Damage { amount, .. } => {
+                DiagnosticCommand::Damage { target, amount }
+            }
+            DiagnosticCommand::Heal { amount, .. } => DiagnosticCommand::Heal { target, amount },
         });
         simulation
-            .advance_fixed_tick(&commands)
+            .advance_diagnostic_tick(&commands)
             .unwrap()
             .snapshot()
             .entities()[0]
@@ -82,26 +85,26 @@ fn same_target_commands_follow_the_supplied_order() {
 
     assert_eq!(
         final_hp([
-            Command::Damage {
+            DiagnosticCommand::Damage {
                 target: EntityId::from_raw(0),
-                amount: 20,
+                amount: 20
             },
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: EntityId::from_raw(0),
-                amount: 15,
+                amount: 15
             },
         ]),
-        15
+        0
     );
     assert_eq!(
         final_hp([
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: EntityId::from_raw(0),
-                amount: 15,
+                amount: 15
             },
-            Command::Damage {
+            DiagnosticCommand::Damage {
                 target: EntityId::from_raw(0),
-                amount: 20,
+                amount: 20
             },
         ]),
         5
@@ -111,21 +114,17 @@ fn same_target_commands_follow_the_supplied_order() {
 #[test]
 fn commands_for_deleted_entities_are_rejected_without_blocking_later_commands() {
     let mut simulation = Simulation::new();
-    let removed = simulation
-        .spawn_entity(Health::new(40, 100))
-        .expect("removed entity should be created");
-    let active = simulation
-        .spawn_entity(Health::new(20, 100))
-        .expect("active entity should be created");
+    let removed = simulation.spawn_entity(Health::new(40, 100)).unwrap();
+    let active = simulation.spawn_entity(Health::new(20, 100)).unwrap();
     assert!(simulation.despawn_entity(removed));
 
     let result = simulation
-        .advance_fixed_tick(&[
-            Command::Damage {
+        .advance_diagnostic_tick(&[
+            DiagnosticCommand::Damage {
                 target: removed,
                 amount: 10,
             },
-            Command::Heal {
+            DiagnosticCommand::Heal {
                 target: active,
                 amount: 5,
             },
@@ -146,31 +145,30 @@ fn commands_for_deleted_entities_are_rejected_without_blocking_later_commands() 
         result.events(),
         &[SimulationEvent::Healed {
             target: active,
-            amount: 5,
+            hp_before: 20,
+            hp_after: 25,
+            requested: 5,
+            effective: 5,
+            overheal: 0,
         }]
     );
 }
 
 #[test]
-fn empty_tick_advances_and_repeated_command_sequences_are_deterministic() {
+fn empty_tick_and_repeated_diagnostic_sequences_are_deterministic() {
     fn run() -> Vec<healer_duty_core::TickResult> {
         let mut simulation = Simulation::new();
-        let first = simulation
-            .spawn_entity(Health::new(70, 100))
-            .expect("first entity should be created");
-        let second = simulation
-            .spawn_entity(Health::new(40, 60))
-            .expect("second entity should be created");
-
+        let first = simulation.spawn_entity(Health::new(70, 100)).unwrap();
+        let second = simulation.spawn_entity(Health::new(40, 60)).unwrap();
         vec![
-            simulation.advance_fixed_tick(&[]).unwrap(),
+            simulation.advance_diagnostic_tick(&[]).unwrap(),
             simulation
-                .advance_fixed_tick(&[
-                    Command::Damage {
+                .advance_diagnostic_tick(&[
+                    DiagnosticCommand::Damage {
                         target: first,
                         amount: 15,
                     },
-                    Command::Heal {
+                    DiagnosticCommand::Heal {
                         target: second,
                         amount: 10,
                     },
@@ -181,7 +179,6 @@ fn empty_tick_advances_and_repeated_command_sequences_are_deterministic() {
 
     let first = run();
     let second = run();
-
     assert_eq!(first, second);
     assert_eq!(first[0].snapshot().tick(), 1);
     assert!(first[0].events().is_empty());

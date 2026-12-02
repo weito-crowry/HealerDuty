@@ -1,10 +1,19 @@
 {
   "effects": [
     {"id": "heal_small", "kind": "heal", "amount": 25},
-    {"id": "damage_small", "kind": "damage", "amount": 15}
+    {"id": "heal_quick", "kind": "heal", "amount": 15},
+    {"id": "heal_greater", "kind": "heal", "amount": 60},
+    {"id": "damage_magic", "kind": "damage", "amount": 20},
+    {"id": "damage_practice", "kind": "damage", "amount": 15}
   ],
   "skills": [
-    {"id": "basic_heal", "effect_id": "heal_small"},
-    {"id": "practice_damage", "effect_id": "damage_small"}
+    {"id": "basic_heal", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "quick_heal", "effect_id": "heal_quick", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "greater_heal", "effect_id": "heal_greater", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 22, "cast_ticks": 50, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "magic_bolt", "effect_id": "damage_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true}
+  ],
+  "diagnostic_effects": [
+    {"id": "practice_heal", "effect_id": "heal_small"},
+    {"id": "practice_damage", "effect_id": "damage_practice"}
   ]
 }

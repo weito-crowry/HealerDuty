@@ -8,16 +8,20 @@ mod simulation;
 mod space;
 mod world;
 
-pub use content::{ContentError, ContentPack};
-pub use health::Health;
+pub use content::{ContentError, ContentPack, SkillDefinition, SkillEffect, TargetRule};
+pub use health::{HealingOutcome, Health, Mana};
 pub use perception::{
-    HealthCondition, HealthObservation, PerceivedEntity, PerceivedEvent, PerceivedEventKind,
-    PerceptionError, PerceptionView, SenseLevel,
+    HealthCondition, HealthObservation, ManaObservation, PerceivedEntity, PerceivedEvent,
+    PerceivedEventKind, PerceptionError, PerceptionView, SenseLevel,
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use simulation::{
-    Command, RejectedCommand, RejectionReason, Simulation, SimulationError, SimulationEvent,
-    SimulationSnapshot, TickResult,
+    CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ, COMBAT_TICK_MILLISECONDS, CastCancelReason,
+    CastProgress, CombatEvent, CombatRejectionReason, CombatRequest, CombatStatus,
+    DiagnosticCommand, RejectedCombatRequest, RejectedCommand, RejectionReason, Simulation,
+    SimulationError, SimulationEvent, SimulationSnapshot, TickResult,
 };
-pub use space::{LineOfSight, SpaceQuery, SpatialQueryError, SpatialQueryResult};
-pub use world::{EntityId, EntityIdOverflow, EntitySnapshot, WorldState};
+pub use space::{
+    LineOfSight, LineOfSightResults, SpaceQuery, SpatialQueryError, SpatialQueryResult,
+};
+pub use world::{EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState};

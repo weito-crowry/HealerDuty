@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{Health, WorldPosition};
+use crate::{Health, Mana, WorldPosition};
 
 /// An entity handle unique within one simulation run.
 ///
@@ -26,6 +26,8 @@ pub struct EntitySnapshot {
     id: EntityId,
     current_hp: u32,
     maximum_hp: u32,
+    mana: Mana,
+    faction: Faction,
     position: WorldPosition,
 }
 
@@ -42,8 +44,40 @@ impl EntitySnapshot {
         self.maximum_hp
     }
 
+    pub const fn mana(self) -> Mana {
+        self.mana
+    }
+
+    pub const fn faction(self) -> Faction {
+        self.faction
+    }
+
+    pub const fn is_alive(self) -> bool {
+        self.current_hp > 0
+    }
+
     pub const fn position(self) -> WorldPosition {
         self.position
+    }
+}
+
+/// The two combat sides used by the initial skill rules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Faction {
+    Ally,
+    Enemy,
+}
+
+impl Faction {
+    pub const fn is_friendly_to(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Ally, Self::Ally) | (Self::Enemy, Self::Enemy)
+        )
+    }
+
+    pub const fn is_hostile_to(self, other: Self) -> bool {
+        !self.is_friendly_to(other)
     }
 }
 
@@ -61,6 +95,8 @@ impl std::error::Error for EntityIdOverflow {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Entity {
     health: Health,
+    mana: Mana,
+    faction: Faction,
     position: WorldPosition,
 }
 
@@ -88,6 +124,8 @@ impl WorldState {
             id,
             current_hp: entity.health.current_hp(),
             maximum_hp: entity.health.maximum_hp(),
+            mana: entity.mana,
+            faction: entity.faction,
             position: entity.position,
         })
     }
@@ -100,6 +138,8 @@ impl WorldState {
                 id,
                 current_hp: entity.health.current_hp(),
                 maximum_hp: entity.health.maximum_hp(),
+                mana: entity.mana,
+                faction: entity.faction,
                 position: entity.position,
             })
             .collect()
@@ -116,6 +156,8 @@ impl WorldState {
     pub(crate) fn spawn(
         &mut self,
         health: Health,
+        mana: Mana,
+        faction: Faction,
         position: WorldPosition,
     ) -> Result<EntityId, EntityIdOverflow> {
         if self.ids_exhausted {
@@ -128,7 +170,15 @@ impl WorldState {
         } else {
             self.ids_exhausted = true;
         }
-        self.entities.insert(id, Entity { health, position });
+        self.entities.insert(
+            id,
+            Entity {
+                health,
+                mana,
+                faction,
+                position,
+            },
+        );
         Ok(id)
     }
 
@@ -138,6 +188,10 @@ impl WorldState {
 
     pub(crate) fn health_mut(&mut self, id: EntityId) -> Option<&mut Health> {
         self.entities.get_mut(&id).map(|entity| &mut entity.health)
+    }
+
+    pub(crate) fn mana_mut(&mut self, id: EntityId) -> Option<&mut Mana> {
+        self.entities.get_mut(&id).map(|entity| &mut entity.mana)
     }
 
     pub(crate) fn set_position(&mut self, id: EntityId, position: WorldPosition) {
@@ -164,11 +218,23 @@ mod tests {
         world.next_entity_id = u64::MAX;
 
         assert_eq!(
-            world.spawn(Health::new(1, 1), WorldPosition::ZERO).unwrap(),
+            world
+                .spawn(
+                    Health::new(1, 1),
+                    Mana::default(),
+                    Faction::Ally,
+                    WorldPosition::ZERO
+                )
+                .unwrap(),
             EntityId::from_raw(u64::MAX)
         );
         assert_eq!(
-            world.spawn(Health::new(1, 1), WorldPosition::ZERO),
+            world.spawn(
+                Health::new(1, 1),
+                Mana::default(),
+                Faction::Ally,
+                WorldPosition::ZERO
+            ),
             Err(EntityIdOverflow)
         );
         assert_eq!(world.len(), 1);
