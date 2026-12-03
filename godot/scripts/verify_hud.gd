@@ -11,6 +11,14 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/HotbarPanel/Content/SkillSlots",
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
+	"HUD/Layout/HotbarPanel/Content/PerceptionSummary",
+	"HUD/Layout/CommandPanel/Content/CombatLogToggle",
+	"HUD/Layout/CombatLogPanel/Content/LogScroll/Rows",
+	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow/Tier",
+	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow/Tier",
+	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow/Tier",
+	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/ThreatAxisRow/Tier",
+	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow/Tier",
 ]
 const EXPECTED_SKILLS := [
 	"basic_heal", "quick_heal", "greater_heal", "magic_bolt",
@@ -400,12 +408,255 @@ func _verify_main_scene() -> void:
 		_fail("practice controls should open only on an explicit toggle")
 		_finish(1)
 		return
-	var sense_button := hud.get_node("Layout/PracticePanel/Content/SenseButton") as Button
+	var axis_rows := {
+		"hp": "HpAxisRow",
+		"mana": "ManaAxisRow",
+		"statuses": "StatusesAxisRow",
+		"threat": "ThreatAxisRow",
+		"telegraph": "TelegraphAxisRow",
+	}
+	for axis in axis_rows:
+		var row_path := "Layout/PracticePanel/Content/Items/PerceptionAxes/%s" % axis_rows[axis]
+		var axis_row := hud.get_node(row_path)
+		var tier_select := axis_row.get_node("Tier") as OptionButton
+		if tier_select.item_count != 3:
+			_fail("each perception axis should have its own three-tier selector: %s" % axis)
+			_finish(1)
+			return
+		if axis == "hp":
+			tier_select.select(1)
+			tier_select.item_selected.emit(1)
+			if str(core.call("perception_tiers").get("hp", "")) != "life_sense":
+				_fail("HP tier selector should update only the legacy health sense")
+				_finish(1)
+				return
+			(axis_row.get_node("Reset") as Button).pressed.emit()
+			continue
+		tier_select.select(1)
+		tier_select.item_selected.emit(1)
+		var tier_snapshot: Dictionary = core.call("perception_tiers")
+		if str(tier_snapshot.get(axis, "")) != "basic" or str(tier_snapshot.get("hp", "")) != "untrained":
+			_fail("setting %s should not raise another perception axis" % axis)
+			_finish(1)
+			return
+		(axis_row.get_node("Advance") as Button).pressed.emit()
+		tier_snapshot = core.call("perception_tiers")
+		if str(tier_snapshot.get(axis, "")) != "precise":
+			_fail("the %s axis should advance independently" % axis)
+			_finish(1)
+			return
+		if axis == "mana":
+			hud.append_combat_feedback({"kind": "damage", "target_role": "tank"})
+		(axis_row.get_node("Reset") as Button).pressed.emit()
+		tier_snapshot = core.call("perception_tiers")
+		if str(tier_snapshot.get(axis, "")) != "none":
+			_fail("the %s axis should reset without changing other tiers" % axis)
+			_finish(1)
+			return
+		if axis == "mana" and not hud.combat_log_messages().is_empty():
+			_fail("lowering a perception tier should clear historical combat log entries")
+			_finish(1)
+			return
+	var perception_summary := hud.get_node("Layout/HotbarPanel/Content/PerceptionSummary") as Label
+	if not perception_summary.text.contains("HP:未習得") or not perception_summary.text.contains("MP:未習得"):
+		_fail("the hotbar should summarize current perception tiers")
+		_finish(1)
+		return
+	var sense_button := hud.get_node("Layout/PracticePanel/Content/Items/SenseButton") as Button
 	sense_button.pressed.emit()
 	if sense_button.focus_mode != Control.FOCUS_NONE or get_root().gui_get_focus_owner() != null:
 		_fail("HUD buttons should not retain keyboard focus")
 		_finish(1)
 		return
+	var log_toggle := hud.get_node("Layout/CommandPanel/Content/CombatLogToggle") as Button
+	log_toggle.pressed.emit()
+	if not hud.call("combat_log_is_open") or hud.call("is_practice_open"):
+		_fail("the combat log should open on demand and replace the practice panel")
+		_finish(1)
+		return
+	log_toggle.pressed.emit()
+	hud.clear_combat_log()
+	hud.append_combat_feedback({"kind": "request_rejected", "rejection_reason": "cooldown"})
+	hud.append_combat_feedback({"kind": "request_rejected", "rejection_reason": "cooldown"})
+	if hud.combat_log_messages().size() != 1 or not str(hud.combat_log_messages()[0]).contains("×2"):
+		_fail("repeated identical player rejections should coalesce in the combat log")
+		_finish(1)
+		return
+	hud.clear_combat_log()
+	var hidden_damage: String = str(hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank"}))
+	if _contains_digits(hidden_damage) or not hidden_damage.contains("被弾"):
+		_fail("hidden damage amounts should remain qualitative in combat feedback")
+		_finish(1)
+		return
+	var zero_damage: String = str(hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 0}))
+	if not zero_damage.contains("0"):
+		_fail("an authorized numeric zero should remain distinct from a hidden amount")
+		_finish(1)
+		return
+	var basic_status_event: String = str(hud.append_combat_feedback({"kind": "status_applied", "target_role": "tank", "status_name": "毒"}))
+	var precise_status_event: String = str(hud.append_combat_feedback({"kind": "status_applied", "target_role": "tank", "status_name": "毒", "remaining_ticks": 0, "stacks": 0, "remaining_shield": 0}))
+	if _contains_digits(basic_status_event) or not precise_status_event.contains("残り0 tick") or not precise_status_event.contains("stack 0") or not precise_status_event.contains("盾残量0"):
+		_fail("combat status feedback should show precise details only when the projected event contains them")
+		_finish(1)
+		return
+	hud.clear_combat_log()
+	for amount in range(170):
+		hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": amount})
+	if hud.combat_log_messages().size() != 150 or str(hud.combat_log_messages()[0]) != "訓練敵がTankに 20ダメージ":
+		_fail("combat history should keep only the newest 150 projected events")
+		_finish(1)
+		return
+	log_toggle.pressed.emit()
+	await process_frame
+	var log_scroll := hud.get_node("Layout/CombatLogPanel/Content/LogScroll") as ScrollContainer
+	if not hud.call("combat_log_is_open") or log_scroll.get_v_scroll_bar().max_value <= 0.0:
+		_fail("combat history should remain scrollable when it reaches the retention limit")
+		_finish(1)
+		return
+	log_toggle.pressed.emit()
+	var before_empty_consume: int = hud.combat_log_messages().size()
+	main.call("_consume_combat_feedback")
+	main.call("_consume_combat_feedback")
+	if hud.combat_log_messages().size() != before_empty_consume:
+		_fail("combat feedback consumption should not replay a previously consumed tick")
+		_finish(1)
+		return
+	hud.clear_combat_log()
+
+	var synthetic_view: Dictionary = core.call("perception_view").duplicate(true)
+	synthetic_view["perception_tiers"] = {"hp": "untrained", "mana": "basic", "statuses": "basic", "threat": "basic", "telegraph": "none"}
+	var synthetic_entities: Array = synthetic_view.get("entities", [])
+	for entity in synthetic_entities:
+		if not entity is Dictionary:
+			continue
+		if int(entity.get("id", -1)) == tank_id:
+			entity.erase("current_mp")
+			entity.erase("maximum_mp")
+			entity["mana_percentage"] = 0
+			entity["status_present"] = true
+			entity["statuses"] = [
+				{"id": "poison", "display_name": "毒", "classification": "harmful"},
+				{"id": "poison", "display_name": "毒", "classification": "harmful", "source": "hidden"},
+			]
+		if int(entity.get("id", -1)) == enemy_id:
+			entity["threat_target_role"] = "magic_dps"
+			entity["threat_ranks"] = [
+				{"rank": 1, "target_id": player_id, "target_role": "player"},
+				{"rank": 2, "target_id": tank_id, "target_role": "tank"},
+			]
+	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
+	var synthetic_tank_row := hud.call("party_row_for", tank_id) as Control
+	var synthetic_tank_mana := synthetic_tank_row.get_node("Content/ManaRow") as Control
+	var synthetic_target_mana := hud.get_node("Layout/TargetPanel/Content/TargetManaRow") as Control
+	if not synthetic_tank_mana.visible or float(synthetic_tank_row.get_node("Content/ManaRow/ManaBar").value) != 0.0 or str(synthetic_tank_row.get_node("Content/ManaRow/ManaText").text) != "魔力感知" or not synthetic_target_mana.visible:
+		_fail("basic mana perception should show a rounded bar, including a meaningful zero, without numbers")
+		_finish(1)
+		return
+	var tank_status_label := synthetic_tank_row.get_node("Content/IdentityRow/Status") as Label
+	var target_status_label := hud.get_node("Layout/TargetPanel/Content/TargetStatus") as Label
+	if tank_status_label.text != "毒" or target_status_label.text != "毒" or tank_status_label.tooltip_text.contains("hidden") or tank_status_label.tooltip_text.contains("残り"):
+		_fail("basic status perception should deduplicate IDs and omit source and duration details")
+		_finish(1)
+		return
+	hud.apply_view(synthetic_view, enemy_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
+	var threat_text := str(hud.get_node("Layout/TargetPanel/Content/ThreatTarget").text)
+	if not threat_text.contains("敵の注目: Mage") or not threat_text.contains("1:自分 > 2:Tank") or threat_text.contains("(100)"):
+		_fail("basic threat perception should separate attention target from qualitative rank order")
+		_finish(1)
+		return
+	var tank_threat_label := synthetic_tank_row.get_node("Content/HealthRow/ThreatRank") as Label
+	if tank_threat_label.text != "敵意2" or tank_threat_label.tooltip_text.contains("threat"):
+		_fail("party rows should show basic threat rank without the hidden value")
+		_finish(1)
+		return
+	synthetic_view["perception_tiers"]["mana"] = "precise"
+	synthetic_view["perception_tiers"]["statuses"] = "precise"
+	synthetic_view["perception_tiers"]["threat"] = "precise"
+	for entity in synthetic_entities:
+		if not entity is Dictionary:
+			continue
+		if int(entity.get("id", -1)) == tank_id:
+			entity.erase("mana_percentage")
+			entity["current_mp"] = 0
+			entity["maximum_mp"] = 80
+			entity["statuses"] = [{"id": "poison", "display_name": "毒", "classification": "harmful", "remaining_ticks": 0, "stacks": 0, "remaining_shield": 0}]
+		if int(entity.get("id", -1)) == enemy_id:
+			entity["threat_ranks"] = [
+				{"rank": 1, "target_id": player_id, "target_role": "player", "threat": 0},
+				{"rank": 2, "target_id": tank_id, "target_role": "tank", "threat": 80},
+			]
+	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
+	if not str(synthetic_tank_row.get_node("Content/ManaRow/ManaText").text).contains("0 / 80") or not target_status_label.tooltip_text.contains("残り0 tick") or not target_status_label.tooltip_text.contains("stack 0") or not target_status_label.tooltip_text.contains("盾残量0"):
+		_fail("precise mana and status tooltips should display authorized numeric zero values")
+		_finish(1)
+		return
+	hud.apply_view(synthetic_view, enemy_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
+	threat_text = str(hud.get_node("Layout/TargetPanel/Content/ThreatTarget").text)
+	if not threat_text.contains("敵の注目: Mage") or not threat_text.contains("1:自分(0) > 2:Tank(80)"):
+		_fail("precise threat values should coexist with the separately projected attention target")
+		_finish(1)
+		return
+	synthetic_view["perception_tiers"] = {"hp": "untrained", "mana": "none", "statuses": "none", "threat": "none", "telegraph": "none"}
+	for entity in synthetic_entities:
+		if not entity is Dictionary:
+			continue
+		if int(entity.get("id", -1)) == tank_id:
+			entity.erase("mana_percentage")
+			entity.erase("current_mp")
+			entity.erase("maximum_mp")
+			entity.erase("statuses")
+			entity["status_present"] = false
+		if int(entity.get("id", -1)) == enemy_id:
+			entity.erase("threat_ranks")
+			entity.erase("threat_target_role")
+	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
+	if synthetic_tank_mana.visible or synthetic_tank_mana.get_node("ManaBar").value != 0.0 or synthetic_target_mana.visible or target_status_label.text != "状態なし" or tank_status_label.tooltip_text.contains("毒") or not tank_threat_label.text.is_empty():
+		_fail("target changes and lost perception tiers should clear prior mana, status, and threat values")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	hud.clear_combat_log()
+	main.call("_clear_floating_numbers")
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank"})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank", "amount": 0, "sequence": 1})
+	var floating_numbers: Array = main.get("floating_number_nodes")
+	if floating_numbers.size() != 1 or str((floating_numbers[0] as Label3D).text) != "−0":
+		_fail("floating damage numbers should appear only for authorized numeric amounts, including zero")
+		_finish(1)
+		return
+	for number_index in range(8):
+		main.call("_show_combat_event_visual", {"kind": "heal", "target_role": "tank", "amount": number_index, "sequence": number_index})
+	if floating_numbers.size() != 6:
+		_fail("floating combat numbers should be capped to prevent clutter")
+		_finish(1)
+		return
+	var test_warning := {"id": 9001, "shape": "cone", "center": Vector3.ZERO, "direction": Vector3.FORWARD, "range_m": 4.0, "half_angle_degrees": 28.0, "caster_role": "training_enemy"}
+	main.call("_apply_telegraph_specs", [test_warning])
+	var telegraph_map: Dictionary = main.get("telegraph_nodes")
+	var first_telegraph := telegraph_map[9001] as MeshInstance3D
+	var first_telegraph_instance := first_telegraph.get_instance_id()
+	main.call("_apply_telegraph_specs", [test_warning.duplicate(true)])
+	telegraph_map = main.get("telegraph_nodes")
+	if int((telegraph_map[9001] as MeshInstance3D).get_instance_id()) != first_telegraph_instance or telegraph_map.size() != 1:
+		_fail("a stable telegraph ID should reuse its MeshInstance3D across refreshes")
+		_finish(1)
+		return
+	var detailed_warning := test_warning.duplicate(true)
+	detailed_warning["remaining_ticks"] = 9
+	detailed_warning["base_damage"] = 80
+	detailed_warning["skill_name"] = "扇形攻撃"
+	hud.apply_telegraphs([detailed_warning])
+	if not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.contains("基礎ダメージ80") or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.contains("対象の軽減等を適用する前"):
+		_fail("precise telegraph guidance should label its damage as a base estimate")
+		_finish(1)
+		return
+	main.call("_apply_telegraph_specs", [])
+	telegraph_map = main.get("telegraph_nodes")
+	if not telegraph_map.is_empty() or not str(hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").text).is_empty():
+		_fail("telegraph cancellation should remove its visual and clear the summary")
+		_finish(1)
+		return
+	print("HUD_VERIFY_PHASE5CD_OK axes=independent basic=rounded+qualitative precise=numeric-zero status-dedupe=true threat=rank+attention separate log-cap=150 downgrade-clear=true number-cap=6 telegraph-reuse=true")
 	practice_toggle.pressed.emit()
 
 	for _hit in range(12):
@@ -429,6 +680,9 @@ func _verify_main_scene() -> void:
 
 	var window := get_root() as Window
 	var original_size := window.size
+	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
+		main.call("_set_perception_axis", axis, "precise")
+	main.call("_refresh_hud")
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = requested_size
 		await process_frame
@@ -438,14 +692,33 @@ func _verify_main_scene() -> void:
 		var command_rect := (hud.get_node("Layout/CommandPanel") as Control).get_global_rect()
 		var target_rect := (hud.get_node("Layout/TargetPanel") as Control).get_global_rect()
 		var hotbar_rect := (hud.get_node("Layout/HotbarPanel") as Control).get_global_rect()
-		if not _inside_viewport(party_rect, width, height) or not _inside_viewport(command_rect, width, height) or not _inside_viewport(target_rect, width, height) or not _inside_viewport(hotbar_rect, width, height):
-			_fail("HUD panels should stay inside %dx%d viewport bounds" % [requested_size.x, requested_size.y])
+		var report_rect := (hud.get_node("Layout/ReportPanel") as Control).get_global_rect()
+		if not _inside_viewport(party_rect, width, height) or not _inside_viewport(command_rect, width, height) or not _inside_viewport(target_rect, width, height) or not _inside_viewport(report_rect, width, height) or not _inside_viewport(hotbar_rect, width, height):
+			_fail("HUD panels should stay inside %dx%d viewport bounds: party=%s command=%s target=%s report=%s hotbar=%s" % [requested_size.x, requested_size.y, str(party_rect), str(command_rect), str(target_rect), str(report_rect), str(hotbar_rect)])
 			_finish(1)
 			return
 		if party_rect.intersects(hotbar_rect):
 			_fail("party list and hotbar should not overlap at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
+		if report_rect.intersects(hotbar_rect):
+			_fail("report panel should preserve the hotbar clear area at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		practice_toggle.pressed.emit()
+		var practice_rect := (hud.get_node("Layout/PracticePanel") as Control).get_global_rect()
+		if not _inside_viewport(practice_rect, width, height) or practice_rect.intersects(hotbar_rect):
+			_fail("scrollable practice controls should fit above the hotbar at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		practice_toggle.pressed.emit()
+		log_toggle.pressed.emit()
+		var combat_log_rect := (hud.get_node("Layout/CombatLogPanel") as Control).get_global_rect()
+		if not _inside_viewport(combat_log_rect, width, height) or combat_log_rect.intersects(hotbar_rect):
+			_fail("combat log should fit above the hotbar at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		log_toggle.pressed.emit()
 		for slot in slot_buttons:
 			if not hotbar_rect.encloses(slot.get_global_rect()):
 				_fail("hotbar slot %s should stay inside its panel at %dx%d" % [slot.get("slot_key"), requested_size.x, requested_size.y])
@@ -460,6 +733,10 @@ func _verify_main_scene() -> void:
 	window.size = original_size
 
 	main.call("_reset_training")
+	if not hud.combat_log_messages().is_empty() or (main.get("floating_number_nodes") as Array).size() != 0 or not (main.get("telegraph_nodes") as Dictionary).is_empty():
+		_fail("training reset should clear gameplay feedback history and transient visuals")
+		_finish(1)
+		return
 	print("HUD_VERIFY_LAYOUT_OK viewports=1024x640,1280x720,1920x1080 central_field=true")
 	print("HUD_VERIFY_OK scene=main hud=party,target,commands,hotbar privacy=true targeting=true responsive=true")
 	_finish(0)

@@ -17,10 +17,11 @@
 | Phase 4D | Follow/Wait/Gather/Attack/Retreat/Rest、Camp/MoveWithPlayerを実装・自動受入済み |
 | Phase 4E/F | actor別NPC個性profileとPhase 4全体の統合自動受入を実装・自動受入済み |
 | Phase 5A/B | ゲームHUD、対象選択、content参照hotbarを実装・自動受入済み |
+| Phase 5C/D | 独立感知tier、許可済み戦闘feedback、予兆再利用を実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
-Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F、Phase 5A/Bの合意範囲は自動受入済みです。Phase 4はcore内の決定的なNPC行動と7軸の個性、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、位置取り/射線再取得、扇形危険回避、パーティー指示と休憩を含みます。Phase 5A/Bでは基本HUD、対象選択、hotbarと現行reportの簡潔な参照を追加しました。本格report・party操作UIはPhase 5E、独立感知拡張は5C、戦闘logは5Dです。数値や一部UI文言は調整可能な仮値です。敵種/spawn/ボス/狩場はPhase 6、成長/装備はPhase 7、持続的なNPC社会はPhase 9に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[4C/D設計契約](docs/design/phase4cd-positioning-party-orders.md)、[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)、[Phase 5ロードマップ](docs/roadmap/phase5-combat-ui.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
+Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F、Phase 5A/B、Phase 5C/Dの合意範囲は自動受入済みです。Phase 4はcore内の決定的なNPC行動と7軸の個性、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、位置取り/射線再取得、扇形危険回避、パーティー指示と休憩を含みます。Phase 5A/Bでは基本HUD、対象選択、hotbarと現行reportの簡潔な参照を追加しました。5CではHPと独立したMP/状態/敵意/予兆tierを持ち、5Dでは投影済み戦闘ログ、短時間演出、ID別に再利用する予兆表示を追加しました。本格report・party操作UIはPhase 5E、統合GUIは5Fです。数値や一部UI文言は調整可能な仮値です。敵種/spawn/ボス/狩場はPhase 6、成長/装備はPhase 7、持続的なNPC社会はPhase 9に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[4C/D設計契約](docs/design/phase4cd-positioning-party-orders.md)、[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)、[Phase 5ロードマップ](docs/roadmap/phase5-combat-ui.md)、[5C/D実装契約](docs/design/phase5cd-perception-combat-feedback.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
 
 ## 設計の入口
 
@@ -89,12 +90,12 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **画面サイズ**: 1280x720を基準にし、1024x640〜1920x1080でHUD配置を検証しています。左上にparty list、上中央に選択対象、右上に戦闘/party操作、下中央に自己HP/MP・詠唱・hotbarを表示し、中央のフィールドを空けています。
 - **WASD / マウスホイール**: カメラ向きに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。
 - **party listクリック / フィールド左クリック / F1〜F4 / E**: party listから味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。選択中のactorにはフィールド上のringを表示し、KO中の味方も選べます。
-- **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは表示せず、他者statusは有無だけを示します。
+- **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは未習得時に隠し、Basicで割合bar、Preciseでcurrent/maxを表示します。他者statusは未習得時に有無、Basicで状態名/分類、Preciseで許可された残りtick/stack/盾量を表示します。敵意は現在の注目対象と感知tierに応じた順位/数値を分けて表示します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。
 - **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。Escで自己詠唱を中断します。
-- **F**: 既存の感知段階を切り替えます。画面右上の「練習・開発」から感知ボタン、訓練damage/poison、リセット、tickと詳細AI診断を開けます。通常HUDにはAI内部理由やraw tickを常時表示しません。
+- **F**: 既存のHP感知段階を切り替えます。画面右上の「練習・開発」からHP/MP/状態/敵意/予兆を個別に選択・advance・初期化でき、感知tierの組み合わせを試せます。同panelから訓練damage/poison、リセット、tickと詳細AI診断も開けます。現在の各tierはhotbar上に簡潔に表示し、通常HUDにはAI内部理由やraw tickを常時表示しません。
 - **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。C / PはCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）を切り替えます。
 - **F5 / F6**: 戦闘開始 / 撤退。選択中の訓練敵へAttackを指示し、選択中の敵がいない場合は訓練敵を使います。Wait/Gather/Follow中も戦闘と危険回避を続けます。予兆は地面の形状で表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
-- **戦闘結果**: 戦闘終了後に右上の「戦闘結果」から現行reportを参照できます。
+- **戦闘ログ/結果**: 右上の「戦闘ログ」で投影済みfeedbackを開閉し、scrollして確認できます。表示履歴は最大150件です。戦闘終了後は「戦闘結果」から現行reportを参照できます。
 - **練習リセット**: HP/MP、状態、脅威、cast、AI、reportに加えてparty/敵bodyの位置とpath状態を初期化し、再戦可能にします。
 - **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。

@@ -337,7 +337,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	var sense_button := main.get_node("HUD/Layout/PracticePanel/Content/SenseButton") as Button
+	var sense_button := main.get_node("HUD/Layout/PracticePanel/Content/Items/SenseButton") as Button
 	sense_button.pressed.emit()
 	if sense_button.focus_mode != Control.FOCUS_NONE or main.get_viewport().gui_get_focus_owner() != null:
 		_fail("HUD buttons must release focus so keyboard movement remains available")
@@ -435,7 +435,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	for _hit in range(12):
-		main.get_node("HUD/Layout/PracticePanel/Content/PracticeDamageButton").pressed.emit()
+		main.get_node("HUD/Layout/PracticePanel/Content/Items/PracticeDamageButton").pressed.emit()
 	var ko_los: PackedInt64Array = main.call("_collect_combat_los")
 	if main.call("_advance_core_combat_tick") < 0:
 		_fail("training damage should KO the tank in the real scene")
@@ -498,7 +498,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
 	await _wait_physics_frames(4)
 	if core.call("combat_report").size() != 0 or core.call("combat_session_summary").get("active", false):
 		_fail("training reset should clear the prior report and session")
@@ -738,7 +738,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
 	await _wait_physics_frames(4)
 	if core.call("combat_report").size() != 0 or core.call("npc_actions").size() != 4 or core.call("party_state").get("order") != "follow" or not _positions_match_core(main, core):
 		_fail("reset should clear battle data and restore the Follow roster and synchronized positions")
@@ -760,7 +760,7 @@ func _verify_main_scene() -> void:
 		_fail("second battle should stop cleanly after retreat")
 		_finish(1)
 		return
-	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
 	main.get_node("HUD/Layout/CommandPanel/Content/Orders/WaitButton").pressed.emit()
 	if core.call("party_state").get("order") != "wait":
 		_fail("Wait HUD button should update the core party order")
@@ -783,6 +783,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.get_node("HUD/Layout/CommandPanel/Content/Orders/FollowButton").pressed.emit()
+	main.call("_set_perception_axis", "hp", "precise")
 	var hp_before_rest := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
 	if not core.call("queue_practice_damage") or main.call("_advance_core_combat_tick") < 0:
 		_fail("main scene should route the training hit through the core before Rest")
@@ -800,7 +801,7 @@ func _verify_main_scene() -> void:
 		_fail("Rest should regenerate an injured party member over core ticks")
 		_finish(1)
 		return
-	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
 
 	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning profile-reaction=delayed-and-compared AoE=evader-avoids/exposed-hit orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)

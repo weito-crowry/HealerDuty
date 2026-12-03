@@ -36,6 +36,7 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "状態なし"
 mouse_filter = 2
+clip_text = true
 
 [node name="HealthRow" type="HBoxContainer" parent="Content"]
 layout_mode = 2
@@ -43,17 +44,25 @@ mouse_filter = 2
 theme_override_constants/separation = 6
 
 [node name="HealthBar" type="ProgressBar" parent="Content/HealthRow"]
-custom_minimum_size = Vector2(100, 10)
+custom_minimum_size = Vector2(90, 10)
 layout_mode = 2
 size_flags_horizontal = 3
 show_percentage = false
 mouse_filter = 2
 
 [node name="HealthText" type="Label" parent="Content/HealthRow"]
-custom_minimum_size = Vector2(84, 0)
+custom_minimum_size = Vector2(62, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "健康"
+horizontal_alignment = 2
+mouse_filter = 2
+
+[node name="ThreatRank" type="Label" parent="Content/HealthRow"]
+custom_minimum_size = Vector2(42, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = ""
 horizontal_alignment = 2
 mouse_filter = 2
 

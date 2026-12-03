@@ -74,15 +74,15 @@
 
 **Files:** `godot/scenes/ui/hud.tscn`, `godot/scripts/ui/game_hud.gd`, `godot/scripts/game_demo.gd`, `godot/scripts/verify_hud.gd`, related actor scene/script files only if required.
 
-- [ ] Add failing headless checks for tier settings, target/status clearing, bounded log, no duplicate tick event, numeric display permissions, telegraph ID reuse/removal, effects and 3 viewport layouts.
-- [ ] Run HUD verifier and confirm failures.
-- [ ] Implement compact folded practice selectors/log and brief visual feedback from projected data only.
-- [ ] Run field/HUD/main-scene verifiers.
+- [x] Add failing headless checks for tier settings, target/status clearing, bounded log, no duplicate tick event, numeric display permissions, telegraph ID reuse/removal, effects and 3 viewport layouts.
+- [x] Run HUD verifier and confirm missing UI components fail before implementation.
+- [x] Implement compact folded practice selectors/log and brief visual feedback from projected data only.
+- [x] Run field/HUD/main-scene verifiers; HUD verifies dense Precise-tier layout at all 3 viewports.
 
 ### Task 6: Docs, full requested acceptance, commit and push
 
 **Files:** `README.md`, `AGENTS.md`, `docs/roadmap/phase5-combat-ui.md`, `docs/design/phase5cd-perception-combat-feedback.md`.
 
-- [ ] Record provisional tier/display rules, operations, completed checks, historical evidence retention, and NOT_RUN GUI/OS mouse status.
-- [ ] Run fmt, workspace check/clippy/tests, CLI six modes, release extension, extension/field/HUD/main-scene verifiers, Windows export/smoke, and `git diff --check` once at final HEAD.
+- [x] Record provisional tier/display rules, operations, completed checks, historical evidence retention, and NOT_RUN GUI/OS mouse status.
+- [x] Run fmt, workspace check/clippy/tests, CLI six modes, release extension, extension/field/HUD/main-scene verifiers, Windows export/smoke, and `git diff --check` once at final HEAD.
 - [ ] Commit and ordinarily push `codex/phase5cd-perception-combat-feedback`; do not merge to main or create a PR.

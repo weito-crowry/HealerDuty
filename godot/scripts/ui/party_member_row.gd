@@ -12,6 +12,7 @@ var entity_id := -1
 @onready var mana_bar: ProgressBar = $Content/ManaRow/ManaBar
 @onready var mana_text: Label = $Content/ManaRow/ManaText
 @onready var status_label: Label = $Content/IdentityRow/Status
+@onready var threat_rank_label: Label = $Content/HealthRow/ThreatRank
 
 
 func _ready() -> void:
@@ -29,9 +30,10 @@ func apply_entity(entity: Dictionary, selected: bool) -> void:
 	var alive := bool(entity.get("alive", true))
 	life_state_label.text = "生存" if alive else "KO"
 	life_state_label.add_theme_color_override("font_color", Color("#a8e8c2") if alive else Color("#ffb5a8"))
-	status_label.text = "状態あり" if entity.get("status_present", false) else "状態なし"
+	_apply_status(entity)
 	_apply_health(entity)
 	_apply_mana(entity)
+	_apply_threat_rank(entity)
 	_apply_selection_style(selected)
 
 
@@ -55,16 +57,71 @@ func _apply_health(entity: Dictionary) -> void:
 
 
 func _apply_mana(entity: Dictionary) -> void:
+	if entity.has("mana_percentage"):
+		mana_row.show()
+		mana_bar.value = int(entity["mana_percentage"])
+		mana_text.text = "魔力感知"
+		mana_text.tooltip_text = "魔力は丸めた割合barだけで表示しています。"
+		return
 	var has_observed_mana := entity.has("current_mp") and entity.has("maximum_mp")
 	mana_row.visible = has_observed_mana
 	if not has_observed_mana:
 		mana_bar.value = 0.0
 		mana_text.text = ""
+		mana_text.tooltip_text = ""
 		return
 	var current_mp := int(entity["current_mp"])
 	var maximum_mp := int(entity["maximum_mp"])
 	mana_bar.value = 100.0 * float(current_mp) / float(maximum_mp) if maximum_mp > 0 else 0.0
 	mana_text.text = "%d / %d MP" % [current_mp, maximum_mp]
+	mana_text.tooltip_text = "許可された精密魔力情報"
+
+
+func _apply_status(entity: Dictionary) -> void:
+	var statuses: Array = entity.get("statuses", [])
+	if statuses.is_empty():
+		status_label.text = "状態あり" if entity.get("status_present", false) else "状態なし"
+		status_label.tooltip_text = "状態の種類は未習得です。" if entity.get("status_present", false) else "状態なし"
+		return
+	var unique: Dictionary = {}
+	for status in statuses:
+		if not status is Dictionary:
+			continue
+		var id := str(status.get("id", status.get("display_name", "status")))
+		if not unique.has(id):
+			unique[id] = status
+	var names := PackedStringArray()
+	var details := PackedStringArray()
+	for id in unique:
+		var status: Dictionary = unique[id]
+		var name := str(status.get("display_name", id))
+		names.append(name)
+		var detail := "%s (%s)" % [name, str(id)]
+		if status.has("classification"):
+			detail += " / " + ("有益" if status["classification"] == "beneficial" else "有害")
+		if status.has("description"):
+			detail += "\n" + str(status["description"])
+		if status.has("remaining_ticks"):
+			detail += "\n残り%d tick" % int(status["remaining_ticks"])
+		if status.has("stacks"):
+			detail += " / stack %d" % int(status["stacks"])
+		if status.has("remaining_shield"):
+			detail += " / 盾残量%d" % int(status["remaining_shield"])
+		details.append(detail)
+	status_label.text = "・".join(names)
+	status_label.tooltip_text = "\n".join(details)
+
+
+func _apply_threat_rank(entity: Dictionary) -> void:
+	var rank: Dictionary = entity.get("threat_rank", {})
+	if rank.is_empty():
+		threat_rank_label.text = ""
+		threat_rank_label.tooltip_text = ""
+		return
+	threat_rank_label.text = "敵意%d" % int(rank.get("rank", 0))
+	threat_rank_label.tooltip_text = "敵意順位 %d" % int(rank.get("rank", 0))
+	if rank.has("threat"):
+		threat_rank_label.tooltip_text += " / threat %d" % int(rank["threat"])
 
 
 func _apply_selection_style(selected: bool) -> void:

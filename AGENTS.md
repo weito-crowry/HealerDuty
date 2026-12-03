@@ -56,6 +56,14 @@
 - 詳細AI診断、tick、訓練damage/poison/resetは閉じた練習・開発panelに置く。通常のevent/rejection投影へNPC内部理由や完了tickを含めず、テスト診断はdiagnostic_* APIとして区別する。現行reportへのアクセスは結果panelに保つ。
 - scripts/verify-hud.ps1は実main sceneの有限frame検証を行う。viewport layout、EntityId選択/地形遮蔽、3段階HP表示、MP/status/event境界、14 hotbar skill、cast/CD、report/reset等の受入状況とGUI目視の実施有無はPhase 5 roadmapへ記録する。
 
+## Phase 5C/D実装範囲
+
+- Phase 5C/Dはdocs/design/phase5cd-perception-combat-feedback.mdとdocs/roadmap/phase5-combat-ui.mdに従い、現在の初期4PT/訓練敵sceneへ実装する。5E/5F、Phase 6 world roster、Phase 7永続化等は対象外。
+- HPは既存SenseLevelを維持する。MP/状態/敵意/予兆はobserverごとに独立したNone/Basic/Precise tierを使い、練習panelに各軸の個別設定・advance/resetを置く。Fは従来のHP advance。selfの詳細と5A/Bの入力・hotbar・report参照を維持する。
+- party rowと選択対象は投影済みMP bar/値、status名と許可tooltip、敵意順位/現在注目対象を表示する。hidden fieldをUI側に渡してから隠さず、許可消失・対象変更時はbar/tooltipをclearする。
+- `game_demo.gd`の通常戦闘表示は`consume_combat_feedback`の単一bridge消費だけを使う。`combat_events`、`combat_rejections`、diagnostic APIから通常ログを作らない。日本語ログは投影済みfieldのみを最大150件保持し、同一player拒否の連続表示をまとめる。許可されたamountだけfloating numberにする（同時6件まで）。
+- 予兆MeshInstance3Dはopaque IDで保持・更新し、毎回破棄/再生成しない。終了、取消、KO、練習reset、scene終了で除去する。3 viewportのfield/hotbar配置を維持し、GUI目視/OS mouse eventの実施有無はroadmapへ別記する。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

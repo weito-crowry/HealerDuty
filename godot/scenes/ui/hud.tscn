@@ -46,7 +46,7 @@ anchor_right = 0.5
 offset_left = -180.0
 offset_top = 16.0
 offset_right = 180.0
-offset_bottom = 150.0
+offset_bottom = 178.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/TargetPanel"]
 layout_mode = 2
@@ -105,6 +105,27 @@ text = ""
 horizontal_alignment = 2
 mouse_filter = 2
 
+[node name="TargetManaRow" type="HBoxContainer" parent="Layout/TargetPanel/Content"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="TargetManaBar" type="ProgressBar" parent="Layout/TargetPanel/Content/TargetManaRow"]
+custom_minimum_size = Vector2(170, 12)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+mouse_filter = 2
+
+[node name="TargetManaText" type="Label" parent="Layout/TargetPanel/Content/TargetManaRow"]
+custom_minimum_size = Vector2(112, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+horizontal_alignment = 2
+mouse_filter = 2
+
 [node name="TargetStatus" type="Label" parent="Layout/TargetPanel/Content"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
@@ -115,6 +136,13 @@ mouse_filter = 2
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "敵の注目: なし"
+mouse_filter = 2
+
+[node name="TelegraphSummary" type="Label" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = ""
+autowrap_mode = 3
 mouse_filter = 2
 
 [node name="CommandPanel" type="PanelContainer" parent="Layout"]
@@ -225,6 +253,12 @@ layout_mode = 2
 focus_mode = 0
 text = "戦闘結果"
 
+[node name="CombatLogToggle" type="Button" parent="Layout/CommandPanel/Content"]
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+focus_mode = 0
+text = "戦闘ログ"
+
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(980, 0)
 anchors_preset = 0
@@ -233,7 +267,7 @@ anchor_right = 0.5
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = -490.0
-offset_top = -234.0
+offset_top = -254.0
 offset_right = 490.0
 offset_bottom = -12.0
 
@@ -317,6 +351,12 @@ theme_override_font_sizes/font_size = 11
 text = ""
 mouse_filter = 2
 
+[node name="PerceptionSummary" type="Label" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "感知: HP -- / MP -- / 状態 -- / 敵意 -- / 予兆 --"
+mouse_filter = 2
+
 [node name="SkillSlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
 layout_mode = 2
 mouse_filter = 2
@@ -339,54 +379,214 @@ custom_minimum_size = Vector2(286, 0)
 anchors_preset = 0
 anchor_left = 1.0
 anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = -302.0
 offset_top = 284.0
 offset_right = -16.0
-offset_bottom = 484.0
+offset_bottom = -262.0
 visible = false
 
-[node name="Content" type="VBoxContainer" parent="Layout/PracticePanel"]
+[node name="Content" type="ScrollContainer" parent="Layout/PracticePanel"]
 layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 5
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
 
-[node name="PracticeTitle" type="Label" parent="Layout/PracticePanel/Content"]
+[node name="Items" type="VBoxContainer" parent="Layout/PracticePanel/Content"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="PracticeTitle" type="Label" parent="Layout/PracticePanel/Content/Items"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "練習・開発"
 mouse_filter = 2
 
-[node name="SenseButton" type="Button" parent="Layout/PracticePanel/Content"]
+[node name="SenseButton" type="Button" parent="Layout/PracticePanel/Content/Items"]
 custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 focus_mode = 0
 text = "感知 F"
 
-[node name="PracticeDamageButton" type="Button" parent="Layout/PracticePanel/Content"]
+[node name="PerceptionAxes" type="VBoxContainer" parent="Layout/PracticePanel/Content/Items"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="HpAxisRow" type="HBoxContainer" parent="Layout/PracticePanel/Content/Items/PerceptionAxes"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Title" type="Label" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow"]
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "生命"
+
+[node name="Tier" type="OptionButton" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow"]
+custom_minimum_size = Vector2(106, 27)
+layout_mode = 2
+focus_mode = 0
+size_flags_horizontal = 3
+
+[node name="Advance" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+tooltip_text = "生命感知を次段階へ"
+
+[node name="Reset" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "初"
+tooltip_text = "生命感知だけ初期化"
+
+[node name="ManaAxisRow" type="HBoxContainer" parent="Layout/PracticePanel/Content/Items/PerceptionAxes"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Title" type="Label" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow"]
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "魔力"
+
+[node name="Tier" type="OptionButton" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow"]
+custom_minimum_size = Vector2(106, 27)
+layout_mode = 2
+focus_mode = 0
+size_flags_horizontal = 3
+
+[node name="Advance" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+tooltip_text = "魔力感知を次段階へ"
+
+[node name="Reset" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "初"
+tooltip_text = "魔力感知だけ初期化"
+
+[node name="StatusesAxisRow" type="HBoxContainer" parent="Layout/PracticePanel/Content/Items/PerceptionAxes"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Title" type="Label" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow"]
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "状態"
+
+[node name="Tier" type="OptionButton" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow"]
+custom_minimum_size = Vector2(106, 27)
+layout_mode = 2
+focus_mode = 0
+size_flags_horizontal = 3
+
+[node name="Advance" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+tooltip_text = "状態感知を次段階へ"
+
+[node name="Reset" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "初"
+tooltip_text = "状態感知だけ初期化"
+
+[node name="ThreatAxisRow" type="HBoxContainer" parent="Layout/PracticePanel/Content/Items/PerceptionAxes"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Title" type="Label" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ThreatAxisRow"]
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "敵意"
+
+[node name="Tier" type="OptionButton" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ThreatAxisRow"]
+custom_minimum_size = Vector2(106, 27)
+layout_mode = 2
+focus_mode = 0
+size_flags_horizontal = 3
+
+[node name="Advance" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ThreatAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+tooltip_text = "敵意感知を次段階へ"
+
+[node name="Reset" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/ThreatAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "初"
+tooltip_text = "敵意感知だけ初期化"
+
+[node name="TelegraphAxisRow" type="HBoxContainer" parent="Layout/PracticePanel/Content/Items/PerceptionAxes"]
+layout_mode = 2
+theme_override_constants/separation = 3
+
+[node name="Title" type="Label" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow"]
+custom_minimum_size = Vector2(58, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "予兆"
+
+[node name="Tier" type="OptionButton" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow"]
+custom_minimum_size = Vector2(106, 27)
+layout_mode = 2
+focus_mode = 0
+size_flags_horizontal = 3
+
+[node name="Advance" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "+"
+tooltip_text = "予兆感知を次段階へ"
+
+[node name="Reset" type="Button" parent="Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow"]
+custom_minimum_size = Vector2(36, 27)
+layout_mode = 2
+focus_mode = 0
+text = "初"
+tooltip_text = "予兆感知だけ初期化"
+
+[node name="PracticeDamageButton" type="Button" parent="Layout/PracticePanel/Content/Items"]
 custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 focus_mode = 0
 text = "訓練: 敵damage"
 
-[node name="PracticePoisonButton" type="Button" parent="Layout/PracticePanel/Content"]
+[node name="PracticePoisonButton" type="Button" parent="Layout/PracticePanel/Content/Items"]
 custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 focus_mode = 0
 text = "訓練: 毒付与"
 
-[node name="ResetButton" type="Button" parent="Layout/PracticePanel/Content"]
+[node name="ResetButton" type="Button" parent="Layout/PracticePanel/Content/Items"]
 custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 focus_mode = 0
 text = "練習リセット"
 
-[node name="TickLabel" type="Label" parent="Layout/PracticePanel/Content"]
+[node name="TickLabel" type="Label" parent="Layout/PracticePanel/Content/Items"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "開発tick: --"
 mouse_filter = 2
 
-[node name="AIDiagnostics" type="Label" parent="Layout/PracticePanel/Content"]
+[node name="AIDiagnostics" type="Label" parent="Layout/PracticePanel/Content/Items"]
 custom_minimum_size = Vector2(260, 72)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
@@ -399,10 +599,11 @@ custom_minimum_size = Vector2(286, 0)
 anchors_preset = 0
 anchor_left = 1.0
 anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = -302.0
 offset_top = 284.0
 offset_right = -16.0
-offset_bottom = 484.0
+offset_bottom = -262.0
 visible = false
 
 [node name="Content" type="VBoxContainer" parent="Layout/ReportPanel"]
@@ -416,7 +617,13 @@ theme_override_font_sizes/font_size = 15
 text = "戦闘結果"
 mouse_filter = 2
 
-[node name="ReportText" type="Label" parent="Layout/ReportPanel/Content"]
+[node name="ReportScroll" type="ScrollContainer" parent="Layout/ReportPanel/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="ReportText" type="Label" parent="Layout/ReportPanel/Content/ReportScroll"]
 custom_minimum_size = Vector2(260, 126)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
@@ -426,6 +633,44 @@ mouse_filter = 2
 
 [node name="CloseReportButton" type="Button" parent="Layout/ReportPanel/Content"]
 custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "閉じる"
+
+[node name="CombatLogPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(286, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -302.0
+offset_top = 284.0
+offset_right = -16.0
+offset_bottom = -262.0
+visible = false
+
+[node name="Content" type="VBoxContainer" parent="Layout/CombatLogPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Layout/CombatLogPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "戦闘ログ"
+
+[node name="LogScroll" type="ScrollContainer" parent="Layout/CombatLogPanel/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="Rows" type="VBoxContainer" parent="Layout/CombatLogPanel/Content/LogScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="CloseButton" type="Button" parent="Layout/CombatLogPanel/Content"]
+custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
 focus_mode = 0
 text = "閉じる"

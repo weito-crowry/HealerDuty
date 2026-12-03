@@ -8,8 +8,8 @@ Phase 5はcoreの戦闘状態・観測境界を変えずに、Godot画面の戦�
 | --- | --- | --- |
 | 5A | ゲームHUD、party list、対象選択 | 実装・自動受入済み。GUI目視はNOT_RUN |
 | 5B | content参照hotbar、cast/CD表示 | 実装・自動受入済み。GUI目視はNOT_RUN |
-| 5C | HP tierと独立した感知能力・観測拡張 | 将来設計 |
-| 5D | 戦闘演出、combat log | 将来設計 |
+| 5C | HP tierと独立した感知能力・観測拡張 | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
+| 5D | 戦闘演出、combat log | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5E | 戦闘後report、party操作UI | 将来設計。5A/Bでは現行reportへの簡潔なアクセスを保つ |
 | 5F | 統合操作性検証 | 将来設計 |
 
@@ -25,7 +25,15 @@ skill slotは1〜0の10枠とU/M/T/R、Q alias。playerの既存14 demo skillを
 
 画面は1280x720を基準とし、1024x640、1920x1080もlayout検証する。通常状態では詳細AI、raw tick、訓練damage/poison/resetを出さず、練習・開発panelへ折り畳む。戦闘終了reportは簡潔な結果表示で引き続き参照できる。
 
-## 受入記録 — 2026-12-03
+## 5C/D確定範囲と操作
+
+詳細契約は[Phase 5C/D設計](../design/phase5cd-perception-combat-feedback.md)。HPは既存SenseLevel、MP/状態/敵意/予兆はobserverごとの独立tierを使う。selfはexact/detailを保ち、他者MP/状態/敵意/予兆は各軸の権限に従ってPerceptionViewとcombat feedbackを投影する。通常HUDへhidden値を渡して後から隠さない。
+
+練習・開発panelにはHP、MP、状態、敵意、予兆の個別tier選択・次段階・個別初期化を置く。Fは従来のHP advanceを維持する。hotbarに現在tierを簡潔に表示する。party row/選択対象ではMP Basicを丸め割合bar、Preciseをcurrent/maxで表示し、状態Basicは許可名/ID/分類を同ID一行にまとめ、Preciseは許可された残りtick/stack/盾残量をtooltipへ出す。敵意表示は現在の注意対象とthreat順位を分け、Basicは順位、Preciseは順位と値を表示する。
+
+通常gameplay UIはGDExtensionの投影済み`consume_combat_feedback`を一回だけ消費する。日本語ログは折り畳み/scroll可能で150件を暫定上限とし、連続する同一player拒否をまとめる。数値のないeventは定性表示、`amount` fieldがある場合だけ数値を表示し、値0を非公開と区別する。actor色の短時間演出と同時6件までのfloating numberは結果表現のみ。予兆はopaque TelegraphIdのMeshInstance3Dを再利用し、消失時に除去する。ログ/tier練習panelはhotbarより上の右dockで開閉する。
+
+## 5A/B受入記録 — 2026-12-03
 
 - Rust fmt、workspace check、workspace clippyはpass。workspace testは166件pass、0 fail（約15秒）。
 - CLI default、internal、combat、combat internal、combat report、autonomous combatの6 modeはすべてexit 0（合計約54秒）。
@@ -34,10 +42,18 @@ skill slotは1〜0の10枠とU/M/T/R、Q alias。playerの既存14 demo skillを
 - Windows exportはHealerDuty.exeを作成し、書き出しexeのheadless起動smokeもpass。
 - Windows GUIの目視と人手操作はNOT_RUN。Computer Use経路は必要Node.js 22.22以上に対し、環境のNode.jsが22.14で初期化できなかった。headless結果は実画面の視認性を保証しない。
 
+## 5C/D受入記録 — 2026-12-03
+
+- 実装は独立したHP/MP/状態/敵意/予兆tier、observer別projection、tier snapshotを使う一回限りのcombat feedback、実main sceneの個別tier操作、許可済み情報のHUD/log/簡易演出、ID別予兆Mesh再利用を含む。tier低下と練習resetは通常event履歴をclearする。phase5C/D設計契約と本記録に暫定値を保持する。
+- `verify-hud.ps1`はBasic/PreciseのMP/status/threat/telegraph表示、数値0とhiddenの区別、status同ID集約、attentionとrankの分離、tier低下時のlog clear、150件保持/scroll、拒否連続まとめ、数値表示権限、number cap 6、予兆ID再利用/除去、結果panelを含むdock bounds、1024x640/1280x720/1920x1080を確認する。
+- 最終`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`はPASS。最終`cargo test --workspace`は177件PASS、0 fail（0.59秒、増分build）。最初の依存再buildを含む実行は146.57秒。
+- CLI default、`--internal`、`--combat`、`--combat --internal`、`--combat-report`、`--autonomous-combat`の6 modeは全てexit 0（最終実行合計約3.4秒）。autonomous結果は従来のDefeat/Victory/撤退/敵意移動/扇形回避/party order fixtureを維持した。
+- `scripts/build-godot.ps1` release build/copyは最終実行PASS（VS開発shell起動を含み7.5秒）。report panelをscroll可能なright dockへ整理した後、`verify-godot.ps1`、`verify-field.ps1`、`verify-hud.ps1`、Godot main scene finite-frame起動を再実行し全てexit 0（合計26.3秒）。HUD受入は結果panel boundsも含め3 viewportを確認する。Rest fixtureはresetがtierを初期化する契約に従い、本番handlerでHP Preciseを設定してから回復量を確認する。
+- 最新scene/scriptsで`scripts/export-windows.ps1`を再実行し、HealerDuty.exe 109,127,680 bytesを作成。exported EXEのheadless smokeはexit 0（export/smoke合計19.9秒）。`git diff --check`もPASS。
+- Windows GUI目視とOS mouse eventはNOT_RUN。Node.js環境は変更していない。headless結果は実画面の視認性を保証しない。
+
 ## 後続段階
 
-- 5CはHP tierと独立した感知能力/観測境界を設計する。
-- 5Dは戦闘演出とcombat logを扱う。
 - 5Eはreportとparty操作UIを拡張する。
 - 5Fは統合操作性を検証する。
 - Phase 4の未参加敵assignment課題はPhase 6の複数敵移行へ維持する。Phase 5でworld rosterを追加しない。

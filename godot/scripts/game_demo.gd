@@ -40,7 +40,10 @@ var last_follow_targets: Dictionary = {}
 var last_follow_target_frames: Dictionary = {}
 var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "training_enemy": 0}
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
-var telegraph_nodes: Array[MeshInstance3D] = []
+var telegraph_nodes: Dictionary = {}
+var telegraph_specifications: Dictionary = {}
+var floating_number_nodes: Array[Label3D] = []
+var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
 
 
@@ -61,6 +64,7 @@ func _ready() -> void:
 			hud.set_feedback("スキル表示を読み込めませんでした。")
 		selected_entity_id = int(entity_ids_by_role.get("tank", -1))
 		_refresh_hud()
+		_refresh_telegraphs()
 	else:
 		hud.set_feedback("Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。")
 
@@ -69,6 +73,9 @@ func _connect_hud() -> void:
 	hud.entity_selected.connect(_select_entity)
 	hud.skill_requested.connect(_submit_skill)
 	hud.sense_requested.connect(_advance_sense)
+	hud.perception_axis_set.connect(_set_perception_axis)
+	hud.perception_axis_advance.connect(_advance_perception_axis)
+	hud.perception_axis_reset.connect(_reset_perception_axis)
 	hud.practice_damage_requested.connect(_damage_ally)
 	hud.practice_poison_requested.connect(_poison_ally)
 	hud.training_reset_requested.connect(_reset_training)
@@ -76,6 +83,11 @@ func _connect_hud() -> void:
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
+
+
+func _exit_tree() -> void:
+	_clear_telegraphs()
+	_clear_floating_numbers()
 
 
 func _disable_hud_focus(node: Node) -> void:
@@ -110,7 +122,6 @@ func _physics_process(delta: float) -> void:
 		hud.set_feedback("core combat tickに失敗しました: %s" % core.call("last_error"))
 		return
 	_refresh_hud()
-	_refresh_combat_feedback()
 	_refresh_telegraphs()
 
 
@@ -566,14 +577,19 @@ func _collect_npc_spatial_results() -> Dictionary:
 
 
 func _refresh_telegraphs() -> void:
-	for node in telegraph_nodes:
-		if is_instance_valid(node):
-			node.queue_free()
-	telegraph_nodes.clear()
 	if core == null:
+		_apply_telegraph_specs([])
 		return
-	for warning in core.call("telegraph_visuals"):
+	_apply_telegraph_specs(core.call("perceived_telegraphs"))
+
+
+func _apply_telegraph_specs(warnings: Array) -> void:
+	var active_ids: Dictionary = {}
+	for warning in warnings:
 		if not warning is Dictionary or warning.get("shape", "") != "cone":
+			continue
+		var visual_id := int(warning.get("id", -1))
+		if visual_id < 0:
 			continue
 		var center: Vector3 = warning.get("center", Vector3.ZERO)
 		var direction: Vector3 = warning.get("direction", Vector3.FORWARD)
@@ -585,38 +601,83 @@ func _refresh_telegraphs() -> void:
 		var half_angle := float(warning.get("half_angle_degrees", 0.0))
 		if range_m <= 0.0 or half_angle <= 0.0:
 			continue
-		var mesh := ImmediateMesh.new()
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.albedo_color = Color(0.95, 0.08, 0.05, 0.3)
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
-		for index in 24:
-			var first_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index) / 24.0)
-			var second_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index + 1) / 24.0)
-			var first := direction.rotated(Vector3.UP, first_angle) * range_m
-			var second := direction.rotated(Vector3.UP, second_angle) * range_m
-			mesh.surface_add_vertex(Vector3.ZERO)
-			mesh.surface_add_vertex(first)
-			mesh.surface_add_vertex(second)
-		mesh.surface_end()
-		var visual := MeshInstance3D.new()
-		visual.mesh = mesh
-		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(visual)
+		active_ids[visual_id] = true
+		var visual := telegraph_nodes.get(visual_id) as MeshInstance3D
+		if visual == null or not is_instance_valid(visual):
+			visual = _create_telegraph_visual(visual_id, range_m, half_angle)
+			telegraph_nodes[visual_id] = visual
+		else:
+			var old_shape: Vector2 = visual.get_meta("shape_signature", Vector2(-1.0, -1.0))
+			if old_shape != Vector2(range_m, half_angle):
+				_build_telegraph_mesh(visual.mesh as ImmediateMesh, range_m, half_angle)
+				visual.set_meta("shape_signature", Vector2(range_m, half_angle))
 		visual.global_position = center + Vector3.UP * 0.06
-		telegraph_nodes.append(visual)
+		visual.look_at(visual.global_position + direction, Vector3.UP)
+		visual.set_meta("remaining_ticks", int(warning.get("remaining_ticks", -1)))
+		telegraph_specifications[visual_id] = warning.duplicate(true)
+	for visual_id in telegraph_nodes.keys():
+		if not active_ids.has(visual_id):
+			var old_visual := telegraph_nodes[visual_id] as MeshInstance3D
+			if is_instance_valid(old_visual):
+				old_visual.queue_free()
+			telegraph_nodes.erase(visual_id)
+			telegraph_specifications.erase(visual_id)
+	hud.apply_telegraphs(warnings)
+
+
+func _create_telegraph_visual(visual_id: int, range_m: float, half_angle: float) -> MeshInstance3D:
+	var visual := MeshInstance3D.new()
+	visual.name = "Telegraph_%d" % visual_id
+	var mesh := ImmediateMesh.new()
+	visual.mesh = mesh
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visual.set_meta("shape_signature", Vector2(range_m, half_angle))
+	_build_telegraph_mesh(mesh, range_m, half_angle)
+	add_child(visual)
+	return visual
+
+
+func _build_telegraph_mesh(mesh: ImmediateMesh, range_m: float, half_angle: float) -> void:
+	mesh.clear_surfaces()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(0.95, 0.08, 0.05, 0.3)
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
+	for index in 24:
+		var first_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index) / 24.0)
+		var second_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index + 1) / 24.0)
+		var forward := Vector3(0.0, 0.0, -1.0)
+		var first := forward.rotated(Vector3.UP, first_angle) * range_m
+		var second := forward.rotated(Vector3.UP, second_angle) * range_m
+		mesh.surface_add_vertex(Vector3.ZERO)
+		mesh.surface_add_vertex(first)
+		mesh.surface_add_vertex(second)
+	mesh.surface_end()
+
+
+func _clear_telegraphs() -> void:
+	for visual in telegraph_nodes.values():
+		if is_instance_valid(visual):
+			(visual as MeshInstance3D).queue_free()
+	telegraph_nodes.clear()
+	telegraph_specifications.clear()
+	if hud != null:
+		hud.apply_telegraphs([])
 
 
 func _advance_core_combat_tick() -> int:
 	var spatial: Dictionary = _collect_npc_spatial_results()
-	return int(core.call(
+	var result := int(core.call(
 		"advance_combat_tick_with_space",
 		_collect_combat_los(),
 		spatial.get("ids", PackedInt64Array()),
 		spatial.get("values", PackedFloat64Array())
 	))
+	if result >= 0:
+		_consume_combat_feedback()
+	return result
 
 
 func _role_for_entity_id(entity_id: int) -> String:
@@ -674,6 +735,57 @@ func _advance_sense() -> void:
 		return
 	hud.set_feedback("感知を%sへ切り替えました。" % _sense_stage_text(stage))
 	_refresh_hud()
+
+
+func _set_perception_axis(axis: String, tier: String) -> void:
+	if core == null:
+		return
+	if not core.call("set_perception_axis", axis, tier):
+		hud.set_feedback("%s感知を変更できませんでした。" % _perception_axis_text(axis))
+		return
+	hud.set_feedback("%s感知を%sにしました。" % [_perception_axis_text(axis), _perception_tier_text(axis, tier)])
+	_refresh_hud()
+
+
+func _advance_perception_axis(axis: String) -> void:
+	if core == null:
+		return
+	var tier := str(core.call("advance_perception_axis", axis))
+	if tier.is_empty():
+		hud.set_feedback("%s感知を進められませんでした。" % _perception_axis_text(axis))
+		return
+	hud.set_feedback("%s感知を%sにしました。" % [_perception_axis_text(axis), _perception_tier_text(axis, tier)])
+	_refresh_hud()
+
+
+func _reset_perception_axis(axis: String) -> void:
+	if core == null:
+		return
+	if not core.call("reset_perception_axis", axis):
+		hud.set_feedback("%s感知を初期化できませんでした。" % _perception_axis_text(axis))
+		return
+	hud.set_feedback("%s感知だけを初期化しました。" % _perception_axis_text(axis))
+	_refresh_hud()
+
+
+func _perception_axis_text(axis: String) -> String:
+	match axis:
+		"hp": return "生命"
+		"mana": return "魔力"
+		"statuses": return "状態"
+		"threat": return "敵意"
+		"telegraph": return "予兆"
+		_: return axis
+
+
+func _perception_tier_text(axis: String, tier: String) -> String:
+	if tier in ["none", "untrained"]:
+		return "未習得"
+	if tier == "life_sense":
+		return "生命"
+	if tier == "basic":
+		return "基本"
+	return "精密"
 
 
 func _sense_stage_text(stage: String) -> String:
@@ -770,6 +882,10 @@ func _reset_training() -> void:
 	if core == null:
 		return
 	core.call("reset_training")
+	hud.clear_combat_log()
+	_clear_floating_numbers()
+	_clear_telegraphs()
+	last_perception_tiers = core.call("perception_tiers")
 	for role in DEMO_ROLES:
 		var body := party_nodes[role] as CharacterBody3D
 		body.global_position = DEMO_SPAWN_POSITIONS[role]
@@ -819,6 +935,10 @@ func _refresh_hud() -> void:
 	if core == null:
 		return
 	var view: Dictionary = core.call("perception_view")
+	var current_tiers: Dictionary = view.get("perception_tiers", {})
+	if not last_perception_tiers.is_empty() and _perception_tiers_were_lowered(last_perception_tiers, current_tiers):
+		hud.clear_combat_log()
+	last_perception_tiers = current_tiers.duplicate(true)
 	var entities: Array = view.get("entities", [])
 	knocked_out_roles.clear()
 	var entity_ids: Dictionary = {}
@@ -844,6 +964,22 @@ func _refresh_hud() -> void:
 	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
 	_refresh_npc_ai()
+
+
+func _perception_tiers_were_lowered(previous: Dictionary, current: Dictionary) -> bool:
+	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
+		var old_tier := str(previous.get(axis, "untrained" if axis == "hp" else "none"))
+		var new_tier := str(current.get(axis, "untrained" if axis == "hp" else "none"))
+		if _perception_tier_rank(axis, new_tier) < _perception_tier_rank(axis, old_tier):
+			return true
+	return false
+
+
+func _perception_tier_rank(axis: String, tier: String) -> int:
+	match tier:
+		"life_sense", "basic": return 1
+		"precise": return 2
+		_: return 0
 
 
 func _refresh_npc_ai() -> void:
@@ -917,7 +1053,16 @@ func _update_knockout_visual(role: String, knocked_out: bool) -> void:
 		var material := body_mesh.material_override as StandardMaterial3D
 		if not body_mesh.has_meta("alive_color"):
 			body_mesh.set_meta("alive_color", material.albedo_color)
-		material.albedo_color = Color(0.34, 0.36, 0.38) if knocked_out else body_mesh.get_meta("alive_color")
+		var flash_active := body_mesh.has_meta("feedback_flash_until") and int(body_mesh.get_meta("feedback_flash_until")) > Time.get_ticks_msec()
+		if knocked_out:
+			material.albedo_color = Color(0.34, 0.36, 0.38)
+		elif flash_active:
+			material.albedo_color = body_mesh.get_meta("feedback_flash_color", body_mesh.get_meta("alive_color"))
+		else:
+			material.albedo_color = body_mesh.get_meta("alive_color")
+			if body_mesh.has_meta("feedback_flash_until"):
+				body_mesh.remove_meta("feedback_flash_until")
+				body_mesh.remove_meta("feedback_flash_color")
 		body_mesh.rotation.z = PI / 2.0 if knocked_out else 0.0
 		body_mesh.position.y = 0.46 if knocked_out else 0.84
 	var role_label := body.get_node_or_null("RoleLabel") as Label3D
@@ -930,40 +1075,96 @@ func _update_knockout_visual(role: String, knocked_out: bool) -> void:
 			detail.visible = not knocked_out
 
 
-func _refresh_combat_feedback() -> void:
-	var player_id := int(entity_ids_by_role.get("player", -1))
-	var rejected: Array = core.call("combat_rejections")
-	if not rejected.is_empty():
-		var last_rejection: Dictionary = rejected[-1]
-		if int(last_rejection.get("actor", -1)) == player_id:
-			hud.set_feedback(_player_rejection_text(str(last_rejection.get("reason", ""))))
+func _consume_combat_feedback() -> void:
+	if core == null:
 		return
-	var events: Array = core.call("combat_events")
+	var events: Array = core.call("consume_combat_feedback")
 	for event in events:
-		if not event is Dictionary or int(event.get("actor", -1)) != player_id:
+		if not event is Dictionary:
 			continue
-		var skill_id := str(event.get("skill_id", ""))
-		match str(event.get("kind", "")):
-			"cast_started":
-				hud.set_feedback("%sの詠唱を開始しました。" % _skill_display_name(skill_id))
-			"cast_completed":
-				hud.set_feedback("%sを発動しました。" % _skill_display_name(skill_id))
-			"cast_cancelled":
-				hud.set_feedback("%sの詠唱が中断されました。" % _skill_display_name(skill_id))
+		var message := str(hud.append_combat_feedback(event))
+		_show_combat_event_visual(event)
+		var kind := str(event.get("kind", ""))
+		if kind == "request_rejected" or (str(event.get("source_role", "")) == "player" and kind in ["cast_started", "cast_completed", "cast_cancelled"]):
+			hud.set_feedback(message)
 
 
-func _player_rejection_text(reason: String) -> String:
-	match reason:
-		"insufficient_mana": return "MPが足りません。"
-		"target_out_of_range": return "対象が射程外です。"
-		"line_of_sight_blocked": return "対象への視線が通っていません。"
-		"global_cooldown": return "共通クールダウン中です。"
-		"recovery": return "行動の回復中です。"
-		"cooldown": return "スキルのクールダウン中です。"
-		"already_casting": return "詠唱中です。"
-		"target_knocked_out": return "対象は戦闘不能です。"
-		"target_requires_alive": return "生存対象を選択してください。"
-		_: return "スキルを使用できません。"
+func _show_combat_event_visual(event: Dictionary) -> void:
+	var kind := str(event.get("kind", ""))
+	var role := str(event.get("target_role", ""))
+	if role.is_empty() and event.has("target_id"):
+		role = _role_for_entity_id(int(event["target_id"]))
+	var tint := Color(1.0, 0.3, 0.22, 1.0)
+	match kind:
+		"heal", "revived": tint = Color(0.25, 1.0, 0.52, 1.0)
+		"shield_absorbed": tint = Color(0.3, 0.86, 1.0, 1.0)
+		"status_applied", "status_removed", "cleansed": tint = Color(0.76, 0.55, 1.0, 1.0)
+		"knocked_out": tint = Color(1.0, 0.45, 0.25, 1.0)
+		"damage": tint = Color(1.0, 0.32, 0.22, 1.0)
+		_: return
+	if not role.is_empty():
+		_flash_actor(role, tint)
+	if event.has("amount") and kind in ["damage", "heal", "shield_absorbed"]:
+		var number := str(int(event["amount"]))
+		if kind == "damage":
+			number = "−" + number
+		elif kind == "heal":
+			number = "+" + number
+		else:
+			number = "盾 " + number
+		_spawn_floating_number(role, number, tint, int(event.get("sequence", 0)))
+
+
+func _flash_actor(role: String, tint: Color) -> void:
+	if not party_nodes.has(role):
+		return
+	var body := party_nodes[role] as CharacterBody3D
+	var mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
+	if mesh == null or not mesh.material_override is StandardMaterial3D:
+		return
+	if not mesh.has_meta("alive_color"):
+		mesh.set_meta("alive_color", (mesh.material_override as StandardMaterial3D).albedo_color)
+	if not mesh.has_meta("feedback_material_local"):
+		mesh.material_override = (mesh.material_override as StandardMaterial3D).duplicate()
+		mesh.set_meta("feedback_material_local", true)
+	mesh.set_meta("feedback_flash_color", tint)
+	mesh.set_meta("feedback_flash_until", Time.get_ticks_msec() + 360)
+
+
+func _spawn_floating_number(role: String, text: String, color: Color, sequence: int) -> void:
+	if not party_nodes.has(role):
+		return
+	for index in range(floating_number_nodes.size() - 1, -1, -1):
+		if not is_instance_valid(floating_number_nodes[index]):
+			floating_number_nodes.remove_at(index)
+	if floating_number_nodes.size() >= 6:
+		var oldest: Label3D = floating_number_nodes.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+	var body := party_nodes[role] as CharacterBody3D
+	var label := Label3D.new()
+	label.name = "CombatNumber"
+	label.text = text
+	label.font_size = 34
+	label.outline_size = 7
+	label.modulate = color
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	label.position = Vector3(float((sequence % 3) - 1) * 0.22, 2.55, 0.0)
+	body.add_child(label)
+	floating_number_nodes.append(label)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(label, "position:y", label.position.y + 0.7, 0.85).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate", Color(color.r, color.g, color.b, 0.0), 0.85)
+	tween.chain().tween_callback(label.queue_free)
+
+
+func _clear_floating_numbers() -> void:
+	for label in floating_number_nodes:
+		if is_instance_valid(label):
+			label.queue_free()
+	floating_number_nodes.clear()
 
 
 func _role_text(role: String) -> String:
@@ -974,15 +1175,3 @@ func _role_text(role: String) -> String:
 		"mage", "magic_dps": return "Mage"
 		"enemy", "training_enemy": return "訓練敵"
 		_: return role
-
-
-func _skill_display_name(skill_id: String) -> String:
-	return str(hud.skill_presentation(skill_id).get("display_name", skill_id))
-
-
-func _condition_text(condition: String) -> String:
-	match condition:
-		"healthy": return "健康"
-		"wounded": return "負傷"
-		"critical": return "危険"
-		_: return "不明"
