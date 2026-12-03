@@ -91,11 +91,20 @@ impl NpcSpatialCandidate {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NpcSpatialSnapshot {
     candidates: BTreeMap<(EntityId, EntityId), Vec<NpcSpatialCandidate>>,
+    allow_generated_candidate_fallback: bool,
 }
 
 impl NpcSpatialSnapshot {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enables synthetic clear-LOS candidates for an explicitly simplified adapter.
+    pub fn with_generated_candidate_fallback() -> Self {
+        Self {
+            allow_generated_candidate_fallback: true,
+            ..Self::default()
+        }
     }
 
     pub fn set_candidates(
@@ -116,6 +125,10 @@ impl NpcSpatialSnapshot {
 
     pub fn contains(&self, actor: EntityId, target: EntityId) -> bool {
         self.candidates.contains_key(&(actor, target))
+    }
+
+    pub const fn allows_generated_candidate_fallback(&self) -> bool {
+        self.allow_generated_candidate_fallback
     }
 }
 

@@ -8,6 +8,8 @@ use healer_duty_core::{
     WorldPosition,
 };
 
+mod phase4ef;
+
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mode = match args.as_slice() {
@@ -508,6 +510,7 @@ fn run_autonomous_combat_scenario() -> Result<String, String> {
     }
     let (camp_anchor_held, mobile_followed, wait_stopped, hp_restored, mp_restored, retreat_closed) =
         run_party_order_fixture()?;
+    let profile_comparison = phase4ef::run_profile_comparisons()?;
     if !camp_anchor_held
         || !mobile_followed
         || !wait_stopped
@@ -554,6 +557,7 @@ fn run_autonomous_combat_scenario() -> Result<String, String> {
         output,
         "party_orders camp_anchor_held={camp_anchor_held} mobile_followed={mobile_followed} wait_stopped={wait_stopped} rest_hp={hp_restored} rest_mp={mp_restored} retreat_closed={retreat_closed}"
     );
+    let _ = writeln!(output, "{profile_comparison}");
     output.push_str(
         "movement=0.22m/tick; LOS=clear fixture; area warnings=shape-only; Godot physics equivalence=not claimed\n",
     );

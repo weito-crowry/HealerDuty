@@ -12,6 +12,7 @@ mod threat;
 
 use combat::EffectAttribution;
 pub use hazards::{TelegraphId, TelegraphVisual};
+pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use report::CombatSessionState;
 pub use report::{
     ActorCombatReport, CombatOutcome, CombatReport, CombatSessionError, CombatSessionSummary,
@@ -900,7 +901,8 @@ impl Simulation {
         training_commands: &[TrainingCommand],
         line_of_sight: &LineOfSightResults,
     ) -> Result<TickResult, SimulationError> {
-        let spatial = NpcSpatialSnapshot::new();
+        // This convenience path is the intentionally simplified CLI/test adapter.
+        let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
         self.advance_autonomous_combat_tick_with_training_and_spatial(
             content,
             player_requests,

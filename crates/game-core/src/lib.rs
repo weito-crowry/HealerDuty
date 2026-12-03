@@ -15,9 +15,9 @@ pub use ai::{
     NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    AreaTargetShape, AreaTargeting, ContentError, ContentPack, NpcRole, NpcRoleDefinition,
-    SkillDefinition, SkillEffect, StatusClassification, StatusDefinition, StatusModifier,
-    StatusStacking, TargetRule, ThreatMode,
+    AreaTargetShape, AreaTargeting, ContentError, ContentPack, NpcPersonalityProfile, NpcRole,
+    NpcRoleDefinition, SkillDefinition, SkillEffect, StatusClassification, StatusDefinition,
+    StatusModifier, StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{PartyHuntingMode, PartyOrder, PartyOrderError};

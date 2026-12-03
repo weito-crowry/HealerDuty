@@ -15,6 +15,7 @@ pub struct ContentPack {
     statuses: BTreeMap<String, StatusDefinition>,
     diagnostics: BTreeMap<String, String>,
     npc_roles: BTreeMap<NpcRole, NpcRoleDefinition>,
+    npc_personality_profiles: BTreeMap<String, NpcPersonalityProfile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
@@ -35,9 +36,71 @@ pub struct NpcRoleDefinition {
     defense_status: Option<String>,
     mana_restore_skill: Option<String>,
     area_skill: Option<String>,
+    fade_skill: Option<String>,
+    personality_profile_id: String,
     minimum_range_m: u16,
     preferred_range_m: u16,
     maximum_range_m: u16,
+}
+
+/// Deterministic actor-level decision preferences, independent from combat role.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NpcPersonalityProfile {
+    id: String,
+    mastery: u8,
+    reaction_speed: u8,
+    aggression: u8,
+    caution: u8,
+    coordination: u8,
+    resource_management: u8,
+    threat_management: u8,
+}
+
+impl NpcPersonalityProfile {
+    fn compatibility_default() -> Self {
+        Self {
+            id: "default".to_owned(),
+            mastery: 50,
+            reaction_speed: 100,
+            aggression: 50,
+            caution: 50,
+            coordination: 50,
+            resource_management: 50,
+            threat_management: 50,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub const fn mastery(&self) -> u8 {
+        self.mastery
+    }
+
+    pub const fn reaction_speed(&self) -> u8 {
+        self.reaction_speed
+    }
+
+    pub const fn aggression(&self) -> u8 {
+        self.aggression
+    }
+
+    pub const fn caution(&self) -> u8 {
+        self.caution
+    }
+
+    pub const fn coordination(&self) -> u8 {
+        self.coordination
+    }
+
+    pub const fn resource_management(&self) -> u8 {
+        self.resource_management
+    }
+
+    pub const fn threat_management(&self) -> u8 {
+        self.threat_management
+    }
 }
 
 impl NpcRoleDefinition {
@@ -61,6 +124,12 @@ impl NpcRoleDefinition {
     }
     pub fn area_skill(&self) -> Option<&str> {
         self.area_skill.as_deref()
+    }
+    pub fn fade_skill(&self) -> Option<&str> {
+        self.fade_skill.as_deref()
+    }
+    pub fn personality_profile_id(&self) -> &str {
+        &self.personality_profile_id
     }
     pub const fn preferred_range_m(&self) -> u16 {
         self.preferred_range_m
@@ -300,6 +369,21 @@ struct RawContentPack {
     diagnostic_effects: Vec<RawDiagnosticEffect>,
     #[serde(default)]
     npc_roles: Vec<RawNpcRole>,
+    #[serde(default)]
+    npc_personality_profiles: Vec<RawNpcPersonalityProfile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNpcPersonalityProfile {
+    id: String,
+    mastery: u16,
+    reaction_speed: u16,
+    aggression: u16,
+    caution: u16,
+    coordination: u16,
+    resource_management: u16,
+    threat_management: u16,
 }
 
 #[derive(Deserialize)]
@@ -317,6 +401,10 @@ struct RawNpcRole {
     mana_restore_skill: Option<String>,
     #[serde(default)]
     area_skill: Option<String>,
+    #[serde(default)]
+    fade_skill: Option<String>,
+    #[serde(default)]
+    personality_profile_id: Option<String>,
     #[serde(default)]
     minimum_range_m: Option<NonZeroU16>,
     preferred_range_m: NonZeroU16,
@@ -421,6 +509,52 @@ impl ContentPack {
         deserializer
             .end()
             .map_err(|error| from_json_error(&file, "$", error))?;
+
+        let mut npc_personality_profiles = BTreeMap::new();
+        for (index, raw_profile) in raw.npc_personality_profiles.into_iter().enumerate() {
+            let path = format!("$.npc_personality_profiles[{index}]");
+            validate_id(&file, &format!("{path}.id"), &raw_profile.id)?;
+            for (field, value) in [
+                ("mastery", raw_profile.mastery),
+                ("reaction_speed", raw_profile.reaction_speed),
+                ("aggression", raw_profile.aggression),
+                ("caution", raw_profile.caution),
+                ("coordination", raw_profile.coordination),
+                ("resource_management", raw_profile.resource_management),
+                ("threat_management", raw_profile.threat_management),
+            ] {
+                if value > 100 {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.{field}"),
+                        "profile values must be between 0 and 100".to_owned(),
+                    ));
+                }
+            }
+            let profile = NpcPersonalityProfile {
+                id: raw_profile.id.clone(),
+                mastery: raw_profile.mastery as u8,
+                reaction_speed: raw_profile.reaction_speed as u8,
+                aggression: raw_profile.aggression as u8,
+                caution: raw_profile.caution as u8,
+                coordination: raw_profile.coordination as u8,
+                resource_management: raw_profile.resource_management as u8,
+                threat_management: raw_profile.threat_management as u8,
+            };
+            if npc_personality_profiles
+                .insert(profile.id.clone(), profile)
+                .is_some()
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.id"),
+                    format!("duplicate NPC personality profile ID '{}'", raw_profile.id),
+                ));
+            }
+        }
+        npc_personality_profiles
+            .entry("default".to_owned())
+            .or_insert_with(NpcPersonalityProfile::compatibility_default);
 
         let mut statuses = BTreeMap::new();
         for (index, raw_status) in raw.statuses.into_iter().enumerate() {
@@ -752,6 +886,31 @@ impl ContentPack {
                     ));
                 }
             }
+            if let Some(skill_id) = &raw_role.fade_skill {
+                skill_reference(
+                    "fade_skill",
+                    skill_id,
+                    Some(TargetRule::SelfOnly),
+                    |effect| {
+                        matches!(
+                            effect,
+                            EffectDefinition::ModifyThreat {
+                                mode: ThreatMode::Fade { .. }
+                            }
+                        )
+                    },
+                )?;
+            }
+            let personality_profile_id = raw_role
+                .personality_profile_id
+                .unwrap_or_else(|| "default".to_owned());
+            if !npc_personality_profiles.contains_key(&personality_profile_id) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.personality_profile_id"),
+                    format!("unknown NPC personality profile ID '{personality_profile_id}'"),
+                ));
+            }
             let definition = NpcRoleDefinition {
                 role: raw_role.role,
                 attack_skill: raw_role.attack_skill,
@@ -760,6 +919,8 @@ impl ContentPack {
                 defense_status: raw_role.defense_status,
                 mana_restore_skill: raw_role.mana_restore_skill,
                 area_skill: raw_role.area_skill,
+                fade_skill: raw_role.fade_skill,
+                personality_profile_id,
                 minimum_range_m,
                 preferred_range_m,
                 maximum_range_m,
@@ -779,6 +940,7 @@ impl ContentPack {
             statuses,
             diagnostics,
             npc_roles,
+            npc_personality_profiles,
         })
     }
 
@@ -800,6 +962,10 @@ impl ContentPack {
 
     pub fn npc_role(&self, role: NpcRole) -> Option<&NpcRoleDefinition> {
         self.npc_roles.get(&role)
+    }
+
+    pub fn npc_personality_profile(&self, profile_id: &str) -> Option<&NpcPersonalityProfile> {
+        self.npc_personality_profiles.get(profile_id)
     }
 
     pub(crate) fn effects_for_skill(&self, skill_id: &str) -> Option<Vec<EffectDefinition>> {

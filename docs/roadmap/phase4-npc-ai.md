@@ -10,8 +10,8 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 | 4B | tank/melee/mage/enemyの自律行動とプレイヤーヒーラー参加ループ | 実装・自動受入済み |
 | 4C | 戦闘位置取り、AoE危険回避 | 実装・自動受入済み |
 | 4D | 指示、狩り行動 | 実装・自動受入済み |
-| 4E | 個性、熟練度 | 将来 |
-| 4F | 総合プレイテスト | 将来 |
+| 4E | 個性、熟練度 | 実装・自動受入済み |
+| 4F | Phase 4統合自動受入 | 実装・自動受入済み |
 
 ## 4A/B確定範囲
 
@@ -31,9 +31,9 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 - CLI `--autonomous-combat`は0.22m/tick移動、常時clear LOSの簡易adapterで同一core AIを実行する。Godot physicsとの完全一致、障害物の経路/射線一致は主張しない。
 - Phase 3E/F session境界の拡張: 旧`finish_tick`はreport凍結のみだったため、4A/Bではoutcome確定後に該当session rosterのthreat/targetをclearし、castを`session_ended`理由でcancel、味方をfollow・敵をidleへ戻す。撤退要求の次tickでは既にqueueされた通常player skillも実行せず、診断commandの既存outcome優先契約は維持する。全世界状態や戦闘外status/HoTはresetしない。
 
-## 今回の対象外
+## 4A/B closeout時点の対象外
 
-4E以降の性格/熟練度、4Fの総合プレイテスト、複数敵の探索/respawn、スキル習得ツリー、ECS、外部LLMは追加しない。4C/Dは既存の4人partyと訓練敵1体を使う。
+4A/B closeout時点では4E以降の性格/熟練度と4Fの総合受入は対象外だった。後続の4C/D・4E/F closeoutを経て、Phase 4全段階の自動受入を完了した。複数敵の探索/respawn、スキル習得ツリー、ECS、外部LLMは引き続き対象外。4C/D・4E/Fは既存の4人partyと訓練敵1体を使う。
 
 ## 4C/D今回の確定契約（2026-12-03）
 
@@ -45,7 +45,7 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 - 予兆表示は地面の色付き扇形とし、正確なdamage量・発動までの残tickはAI専用のcore判断以外へ投影しない。回避は攻撃より優先し、安全な候補へ移動した後に攻撃へ戻る。playerは自動回避しない。
 - Party orderはFollow/Wait/Gather/Attack(target)/Retreat/Rest。既存NPC assignmentをroster正本として再利用し、第二のrosterを持たない。Waitは指定時の位置、Gatherはplayer近辺、Followはrole formation位置、Attackは指定中の有効敵へ集中する。Camp huntingはanchor付近で待ち/戦闘後に戻り、MoveWithPlayerは追従から明示Attackへ移る。自動pull、spawn/respawn、複数群探索は行わない。
 - 戦闘中のFollow/Wait/Gatherも通常交戦と危険回避を継続し、戦闘放棄にはRetreatを使う。Restは戦闘外のみ、固定tickで最大HPの3%/秒・最大MPの5%/秒を回復し、KOは蘇生しない。order変更でRestを停止する。order拒否理由はcore APIと簡易HUDへ表示する。
-- UIは既存F1〜F6/WASD/skill操作を維持し、orderボタンと狩りモード表示を追加する。F5は選択中敵（未選択時は訓練敵）へのAttack開始/切替、F6はRetreatを維持する。本格report/UIはPhase 5、個性/熟練度は4E、総合受入は4F、敵種/spawn/ボス/狩場はPhase 6へ残す。
+- UIは既存F1〜F6/WASD/skill操作を維持し、orderボタンと狩りモード表示を追加する。F5は選択中敵（未選択時は訓練敵）へのAttack開始/切替、F6はRetreatを維持する。4C/D設計時点では本格report/UIをPhase 5、個性/熟練度を4E、総合受入を4F、敵種/spawn/ボス/狩場をPhase 6へ残した。4E/Fの受入結果は後段のcloseoutに記録する。
 - この段階は4人PTと訓練敵1体、CLI fixture、Godot実main sceneを受入対象とする。Godot物理とCLI簡易空間の完全一致、全NPCの完全回避、GUI目視は受入条件にしない。暫定値と未実施確認はcloseoutへ記録する。
 
 ## 受入とcloseout
@@ -88,4 +88,27 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 | `git diff --check` | PASS、1.7秒 |
 | GUI目視 | `NOT_RUN`。自動/headless受入のブロッカーではない |
 
-4Eの個性/熟練度、4Fの総合プレイテスト、本格UI/report（Phase 5）、複数敵・敵種・spawn/respawn・ボス・狩場（Phase 6）、完全自動pull/狩りcycleは未実装。数値はPhase 4の暫定値であり、後続の実測に応じて調整する。
+## 4E/F実装結果とPhase 4 closeout（2026-12-03、Windows native）
+
+- roleと分離した7軸profileをcontent JSONに追加し、`NpcAssignment`でactor別に参照できるようにした。JSONの未知ID・重複・0〜100範囲・role参照を検証する。actor overrideの未知IDはroster設定とcombat session開始の双方で拒否する。profile省略時はmastery 50 / reaction 100 / 他軸50の明示defaultへ解決する。
+- `demo.json`はTank=`steadfast_veteran`（90/90/55/70/90/75/90）、Melee=`aggressive_striker`（70/80/95/25/65/40/45）、Mage=`disciplined_mage`（80/85/35/85/88/90/95）、enemy=`default`を割り当てる。数値順はmastery/reaction_speed/aggression/caution/coordination/resource_management/threat_management。比較profile値と採用理由は[4E/F設計契約](../design/phase4ef-npc-personality-integration.md)に記録した。
+- 7軸は候補選択と判断周期、最初に観測したtelegraph IDのreaction delay、攻撃/接近/防御utility、Tank防御HP閾値と危険形状の安全余裕、tank focusと明示Attack順守、Mage MP温存閾値、公開threat targetを用いたtaunt/Fadeに反映する。通常HUDはprofile数値/utilityを表示しない。
+- 予兆ごとの初回観測tick/遅延/回避状態をactor別に保持し、予兆消滅・KO・session/resetで整理する。danger判定はhostile factionとcaster→actor LOS、対象位置を使い、味方予兆に反応しない。candidate safetyとAoE発動/AIは同一core形状判定を共有する。Godot候補未取得は明示的な空queryとして渡し、候補未提供と空候補を区別する。休憩は生存actorだけを回復し、KO中のHP/MPと端数を破棄する。
+- Phase6で複数敵へ移行するとき、session開始で`npc_actors`を再構成するため未参加敵assignmentが失われ得る。今回world rosterは増設せず、複数敵の世界roster課題として残す。
+
+| 確認 | 結果 |
+| --- | --- |
+| `phase4ef`専用integration tests | PASS、10 tests: 7軸の判断差、反応tickと再現性、敵対faction/LOS、候補未提供と空query、actor profile参照、KO rest処理 |
+| mastery unit test / content tests | PASS、熟練度による位置候補差と判断周期、content 30 testsでprofile JSON/重複/範囲/role参照/既定値を確認 |
+| `cargo fmt --all -- --check` / `cargo check --workspace` / `cargo clippy --workspace --all-targets -- -D warnings` | PASS、1.13秒 / 1.67秒 / 2.76秒 |
+| `cargo test --workspace` | PASS、163 tests（CLI 5、core 158、GDExtension 0、doc tests 0）、失敗なし、3.56秒 |
+| CLI既存5 mode + `--autonomous-combat` / `cargo tree -p healer-duty-cli` | PASS、すべてexit 0。CLI依存treeはcore/serde系のみ、ECSなし |
+| CLI `--autonomous-combat` | 無支援Defeat 537tick/26.9秒（Tank KO、敵HP198残）、healer支援Victory 461tick/23.1秒（有効回復109、Tank KOなし）、healerへのthreat移動後Tank再確保445tick→Retreat report。Protection/Barrier/Regen、扇形警告、NPC回避/player被弾、party order/restも確認 |
+| CLI profile比較 | mastery novice=front/veteran=back、fast reaction=tick4/HP110・slow reaction=回避なし/HP86（同条件再実行一致）、aggressive Tank=strike/neutral=guard、caution高=guard、resource saver=meditation、低coordination=近い敵/明示Attack=focus、threat aware=taunt+fade |
+| `scripts/build-godot.ps1` / `scripts/verify-godot.ps1` | PASS、release GDExtension配置23.48秒 / Godot 4.7.2 bridge検査約3.5秒 |
+| `scripts/verify-field.ps1` | PASS、約18秒。有限physics frame内の実main sceneでprofile割当、役割別反応遅延、evasion NPCのAoE回避と露出actor被弾、nav移動/LOS、order、KO/revive、Retreat/report/reset/rebattle、Restを確認。party separation 0.77m |
+| main scene headless / Windows export / exported smoke | PASS、8 frames約1.6秒 / Windows Desktop export約23秒・109,127,680 bytes / exported exe headless smoke exit 0・約6.5秒 |
+| `git diff --check` | PASS、exit 0 |
+| Windows GUI目視 | `NOT_RUN`。main sceneの自動/headless受入とは区別 |
+
+既存操作は変更なし。F5でAttack開始、F6で撤退、J/K/G/BでFollow/Wait/Gather/Rest、C/PでCamp/MoveWithPlayer。全profile式、暫定値、比較理由、結果は[4E/F設計契約](../design/phase4ef-npc-personality-integration.md)を参照する。Phase 5本格UI/report、Phase 6敵種/spawn/複数群/ボス/world roster、Phase 7成長/装備/永続ID、Phase 9の持続的NPC社会は後続課題。数値は引き続きPhase 4の暫定値とする。

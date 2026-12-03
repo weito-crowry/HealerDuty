@@ -531,6 +531,16 @@ func _collect_npc_spatial_results() -> Dictionary:
 		var actor := party_nodes[actor_role] as CharacterBody3D
 		var target := party_nodes[target_role] as CharacterBody3D
 		var candidate_positions: PackedVector3Array = query.get("candidates", PackedVector3Array())
+		if candidate_positions.is_empty():
+			packed_ids.append(actor_id)
+			packed_ids.append(target_id)
+			packed_ids.append(-1)
+			packed_ids.append(-1)
+			packed_values.append(0.0)
+			packed_values.append(0.0)
+			packed_values.append(0.0)
+			packed_values.append(0.0)
+			continue
 		for raw_candidate in candidate_positions:
 			var candidate := NavigationServer3D.map_get_closest_point(navigation_map, raw_candidate)
 			var reachable := candidate.distance_to(raw_candidate) <= 0.8

@@ -1,10 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    AreaTargetShape, CombatRequest, CombatSessionError, CombatStatus, ContentPack, EntityId,
-    Faction, HealthObservation, LineOfSight, LineOfSightResults, NpcRole, NpcRoleDefinition,
-    NpcSpatialCandidate, NpcSpatialSnapshot, PerceptionView, TelegraphVisual, WorldPosition,
+    CombatRequest, CombatSessionError, CombatStatus, ContentPack, EntityId, Faction,
+    HealthObservation, LineOfSight, LineOfSightResults, NpcPersonalityProfile, NpcRole,
+    NpcRoleDefinition, NpcSpatialCandidate, NpcSpatialSnapshot, PerceptionView, TelegraphVisual,
+    WorldPosition,
 };
+
+use crate::party::PartyOrder;
+use crate::simulation::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 
 const POSITION_RANGE_TOLERANCE_M: f64 = 0.55;
 
@@ -18,6 +22,7 @@ pub enum AutonomousSessionError {
     NpcNotInSession(EntityId),
     RoleFactionMismatch(EntityId),
     InvalidFollowTarget(EntityId),
+    UnknownPersonalityProfile(EntityId),
 }
 
 impl std::fmt::Display for AutonomousSessionError {
@@ -45,6 +50,11 @@ impl std::fmt::Display for AutonomousSessionError {
             Self::InvalidFollowTarget(actor) => write!(
                 formatter,
                 "NPC {} has an invalid follow target",
+                actor.as_u64()
+            ),
+            Self::UnknownPersonalityProfile(actor) => write!(
+                formatter,
+                "NPC {} references an unknown personality profile",
                 actor.as_u64()
             ),
         }
@@ -116,11 +126,12 @@ impl NpcAvoidanceKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NpcAssignment {
     actor: EntityId,
     role: NpcRole,
     follow_target: Option<EntityId>,
+    personality_profile_id: Option<String>,
 }
 
 impl NpcAssignment {
@@ -129,19 +140,29 @@ impl NpcAssignment {
             actor,
             role,
             follow_target,
+            personality_profile_id: None,
         }
     }
 
-    pub const fn actor(self) -> EntityId {
+    pub fn with_personality_profile_id(mut self, profile_id: impl Into<String>) -> Self {
+        self.personality_profile_id = Some(profile_id.into());
+        self
+    }
+
+    pub const fn actor(&self) -> EntityId {
         self.actor
     }
 
-    pub const fn role(self) -> NpcRole {
+    pub const fn role(&self) -> NpcRole {
         self.role
     }
 
-    pub const fn follow_target(self) -> Option<EntityId> {
+    pub const fn follow_target(&self) -> Option<EntityId> {
         self.follow_target
+    }
+
+    pub fn personality_profile_id(&self) -> Option<&str> {
+        self.personality_profile_id.as_deref()
     }
 }
 
@@ -248,6 +269,7 @@ pub(crate) struct NpcDecisionInput<'a> {
     pub facings: &'a BTreeMap<EntityId, WorldPosition>,
     pub spatial: &'a NpcSpatialSnapshot,
     pub telegraphs: &'a [TelegraphVisual],
+    pub ready_telegraphs: &'a BTreeSet<crate::TelegraphId>,
     pub target_candidates: &'a [EntityId],
     pub follow_target: Option<EntityId>,
     pub tank_target: Option<EntityId>,
@@ -256,16 +278,28 @@ pub(crate) struct NpcDecisionInput<'a> {
     pub taunt_required: bool,
     pub defense_status_active: bool,
     pub line_of_sight: &'a LineOfSightResults,
+    pub personality: &'a NpcPersonalityProfile,
+    pub party_order: PartyOrder,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct NpcRuntime {
     pub assignment: NpcAssignment,
+    pub personality: NpcPersonalityProfile,
+    pub telegraph_awareness: BTreeMap<crate::TelegraphId, TelegraphAwareness>,
     pub next_decision_tick: u64,
     pub focus_target: Option<EntityId>,
     pub opening_taunt_pending: bool,
     pub preferred_range_m: u16,
     pub action: NpcAction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TelegraphAwareness {
+    pub first_observed_tick: u64,
+    pub reaction_delay_ticks: u64,
+    pub evade_requested: bool,
+    pub escaped: bool,
 }
 
 pub(crate) fn decide_npc_action(
@@ -274,13 +308,13 @@ pub(crate) fn decide_npc_action(
 ) -> NpcAction {
     let assignment = NpcAssignment::new(input.actor, input.role, input.follow_target);
     let Some(self_view) = input.perception.entity(input.actor) else {
-        return empty_action(assignment, NpcAiState::Idle, "自己の観測が取得できない");
+        return empty_action(&assignment, NpcAiState::Idle, "自己の観測が取得できない");
     };
     if !self_view.is_alive() {
-        return empty_action(assignment, NpcAiState::KnockedOut, "戦闘不能");
+        return empty_action(&assignment, NpcAiState::KnockedOut, "戦闘不能");
     }
     if !input.active_session {
-        return follow_or_idle(input, assignment, "戦闘開始待ち");
+        return follow_or_idle(input, &assignment, "戦闘開始待ち");
     }
 
     let target = match input.role {
@@ -288,23 +322,20 @@ pub(crate) fn decide_npc_action(
             .tank_target
             .filter(|target| valid_hostile_target(&input, self_view.faction(), *target))
             .or_else(|| nearest_hostile_target(&input, self_view.faction())),
-        NpcRole::Melee | NpcRole::Mage => input
-            .tank_target
-            .filter(|target| valid_hostile_target(&input, self_view.faction(), *target))
-            .or_else(|| nearest_hostile_target(&input, self_view.faction())),
+        NpcRole::Melee | NpcRole::Mage => coordinated_hostile_target(&input, self_view.faction()),
         NpcRole::Enemy => input
             .enemy_threat_target
             .filter(|target| valid_hostile_target(&input, self_view.faction(), *target)),
     };
     let Some(target) = target else {
-        return follow_or_idle(input, assignment, "tankの攻撃対象を待機");
+        return follow_or_idle(input, &assignment, "tankの攻撃対象を待機");
     };
     let (Some(actor_position), Some(target_position)) = (
         input.positions.get(&input.actor),
         input.positions.get(&target),
     ) else {
         return action(
-            assignment,
+            &assignment,
             NpcAiState::Wait,
             Some(target),
             None,
@@ -319,13 +350,15 @@ pub(crate) fn decide_npc_action(
         .telegraphs
         .iter()
         .copied()
-        .filter(|telegraph| telegraph.caster() != input.actor)
+        .filter(|telegraph| {
+            input.ready_telegraphs.contains(&telegraph.id())
+                && telegraph_can_hit_actor(&input, self_view.faction(), *telegraph)
+        })
         .find(|telegraph| point_inside_telegraph(*actor_position, *telegraph));
     if let Some(telegraph) = active_danger {
-        let destination = select_evasion_destination(&input, *actor_position, telegraph);
-        let mut evasion = if let Some(destination) = destination {
-            action_with_destination(
-                assignment,
+        let mut evasion = match select_evasion_destination(&input, *actor_position, telegraph) {
+            SpatialDestination::Selected(destination) => action_with_destination(
+                &assignment,
                 NpcAiState::Evade,
                 Some(target),
                 NpcMovementKind::Evade,
@@ -335,10 +368,9 @@ pub(crate) fn decide_npc_action(
                 0,
                 0,
                 "予兆範囲を離れるため回避",
-            )
-        } else {
-            action(
-                assignment,
+            ),
+            SpatialDestination::NoUsableCandidate => action(
+                &assignment,
                 NpcAiState::Wait,
                 Some(target),
                 None,
@@ -346,7 +378,17 @@ pub(crate) fn decide_npc_action(
                 None,
                 0,
                 "危険範囲外の到達可能候補がなく待機",
-            )
+            ),
+            SpatialDestination::QueryUnavailable => action(
+                &assignment,
+                NpcAiState::Wait,
+                Some(target),
+                None,
+                NpcMovementKind::Stop,
+                None,
+                0,
+                "危険回避候補が未提供のため待機",
+            ),
         };
         evasion.movement.avoidance = NpcAvoidanceKind::Telegraph;
         if input.combat_status.cast().is_some() {
@@ -357,7 +399,7 @@ pub(crate) fn decide_npc_action(
 
     if input.combat_status.cast().is_some() {
         return action(
-            assignment,
+            &assignment,
             NpcAiState::Wait,
             Some(target),
             None,
@@ -414,20 +456,45 @@ pub(crate) fn decide_npc_action(
     };
     let mut candidates = Vec::new();
 
+    if input.role != NpcRole::Tank
+        && input.role != NpcRole::Enemy
+        && enemy_is_focusing_actor
+        && input.personality.threat_management() >= 70
+        && can_use_skill
+        && let Some(skill_id) = profile.fade_skill()
+        && skill_ready(&input, skill_id)
+    {
+        candidates.push(ScoredAction {
+            utility: 65 + i32::from(input.personality.threat_management()) / 2,
+            tie_break: 0,
+            action: action(
+                &assignment,
+                NpcAiState::Act,
+                Some(target),
+                Some(CombatRequest::use_skill(input.actor, input.actor, skill_id)),
+                NpcMovementKind::Stop,
+                None,
+                0,
+                "敵の注意を受けたためfadeを使用",
+            ),
+        });
+    }
+
     if input.role == NpcRole::Tank
         && can_use_skill
         && self_hp.is_some_and(|(current, maximum)| {
-            u64::from(current) * 10_000 <= u64::from(maximum) * 6_500
+            u64::from(current) * 10_000
+                <= u64::from(maximum) * tank_defense_threshold_basis_points(input.personality)
         })
         && !input.defense_status_active
         && let Some(skill_id) = profile.defense_skill()
         && skill_ready(&input, skill_id)
     {
         candidates.push(ScoredAction {
-            utility: 100,
+            utility: 100 - (i32::from(input.personality.aggression()) - 50) / 2,
             tie_break: 0,
             action: action(
-                assignment,
+                &assignment,
                 NpcAiState::Act,
                 Some(target),
                 Some(CombatRequest::use_skill(input.actor, input.actor, skill_id)),
@@ -441,15 +508,16 @@ pub(crate) fn decide_npc_action(
 
     if input.role == NpcRole::Mage
         && can_use_skill
-        && input.combat_status.current_mp() < attack.mana_cost()
+        && input.combat_status.current_mp()
+            < mana_conservation_threshold(input.personality, attack.mana_cost())
         && let Some(skill_id) = profile.mana_restore_skill()
         && skill_ready(&input, skill_id)
     {
         candidates.push(ScoredAction {
-            utility: 85,
+            utility: 85 + (i32::from(input.personality.resource_management()) - 50) / 5,
             tie_break: 1,
             action: action(
-                assignment,
+                &assignment,
                 NpcAiState::Act,
                 Some(target),
                 Some(CombatRequest::use_skill(input.actor, input.actor, skill_id)),
@@ -473,10 +541,10 @@ pub(crate) fn decide_npc_action(
         && area_skill_expected_hits(&input, skill_id, target) >= 2
     {
         candidates.push(ScoredAction {
-            utility: 76,
+            utility: 76 + (i32::from(input.personality.aggression()) - 50) / 5,
             tie_break: 2,
             action: action(
-                assignment,
+                &assignment,
                 NpcAiState::Act,
                 Some(target),
                 Some(CombatRequest::use_skill(input.actor, target, skill_id)),
@@ -497,10 +565,10 @@ pub(crate) fn decide_npc_action(
             && skill_ready(&input, skill_id)
         {
             candidates.push(ScoredAction {
-                utility: 90,
+                utility: taunt_utility(input.personality),
                 tie_break: 2,
                 action: action(
-                    assignment,
+                    &assignment,
                     NpcAiState::Act,
                     Some(target),
                     Some(CombatRequest::use_skill(input.actor, target, skill_id)),
@@ -517,10 +585,10 @@ pub(crate) fn decide_npc_action(
         }
         if skill_ready(&input, profile.attack_skill()) {
             candidates.push(ScoredAction {
-                utility: 70,
+                utility: attack_utility(input.personality),
                 tie_break: 3,
                 action: action(
-                    assignment,
+                    &assignment,
                     NpcAiState::Act,
                     Some(target),
                     Some(CombatRequest::use_skill(
@@ -542,7 +610,7 @@ pub(crate) fn decide_npc_action(
     }
 
     if needs_reposition {
-        if let Some(destination) = select_spatial_destination(
+        let destination = select_spatial_destination(
             &input,
             input.role,
             *actor_position,
@@ -553,7 +621,8 @@ pub(crate) fn decide_npc_action(
             maximum_range,
             attack.requires_line_of_sight(),
             target_facing,
-        ) {
+        );
+        if let SpatialDestination::Selected(destination) = destination {
             let movement_kind = if los_blocked || in_range_band {
                 NpcMovementKind::Reposition
             } else {
@@ -565,10 +634,10 @@ pub(crate) fn decide_npc_action(
                 NpcAiState::Approach
             };
             candidates.push(ScoredAction {
-                utility: 50,
+                utility: approach_utility(input.personality),
                 tie_break: 4,
                 action: action_with_destination(
-                    assignment,
+                    &assignment,
                     movement_state,
                     Some(target),
                     movement_kind,
@@ -587,18 +656,32 @@ pub(crate) fn decide_npc_action(
                 ),
             });
         } else {
+            let reason = match destination {
+                SpatialDestination::NoUsableCandidate
+                    if input.telegraphs.iter().any(|telegraph| {
+                        telegraph_is_hostile(&input, self_view.faction(), *telegraph)
+                    }) =>
+                {
+                    "安全な到達可能位置候補がないため待機"
+                }
+                SpatialDestination::NoUsableCandidate => {
+                    "到達可能で条件を満たす位置候補がないため待機"
+                }
+                SpatialDestination::QueryUnavailable => "位置候補が未提供のため待機",
+                SpatialDestination::Selected(_) => unreachable!(),
+            };
             candidates.push(ScoredAction {
                 utility: 30,
                 tie_break: 5,
                 action: action(
-                    assignment,
+                    &assignment,
                     NpcAiState::Wait,
                     Some(target),
                     None,
                     NpcMovementKind::Stop,
                     None,
                     0,
-                    "到達可能で条件を満たす位置候補がないため待機",
+                    reason,
                 ),
             });
         }
@@ -606,7 +689,7 @@ pub(crate) fn decide_npc_action(
 
     if candidates.is_empty() {
         return action(
-            assignment,
+            &assignment,
             NpcAiState::Wait,
             Some(target),
             None,
@@ -634,6 +717,13 @@ struct ScoredAction {
     action: NpcAction,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SpatialDestination {
+    Selected(WorldPosition),
+    NoUsableCandidate,
+    QueryUnavailable,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn select_spatial_destination(
     input: &NpcDecisionInput<'_>,
@@ -646,11 +736,11 @@ fn select_spatial_destination(
     maximum_range_m: u16,
     requires_line_of_sight: bool,
     target_facing: Option<WorldPosition>,
-) -> Option<WorldPosition> {
+) -> SpatialDestination {
     let generated;
     let candidates = if input.spatial.contains(input.actor, target) {
         input.spatial.candidates(input.actor, target)
-    } else {
+    } else if input.spatial.allows_generated_candidate_fallback() {
         generated = generated_candidates(
             actor_position,
             target_position,
@@ -659,8 +749,10 @@ fn select_spatial_destination(
             maximum_range_m,
         );
         &generated
+    } else {
+        return SpatialDestination::QueryUnavailable;
     };
-    candidates
+    let selected = candidates
         .iter()
         .copied()
         .filter(|candidate| {
@@ -668,6 +760,11 @@ fn select_spatial_destination(
                 && candidate.path_distance_m().is_finite()
                 && candidate.path_distance_m() >= 0.0
                 && (!requires_line_of_sight || candidate.line_of_sight() == LineOfSight::Clear)
+                && !candidate_is_in_telegraph_safety_margin(
+                    input,
+                    actor_faction(input),
+                    candidate.position(),
+                )
                 && {
                     let distance = candidate.position().distance_to(target_position);
                     distance + POSITION_RANGE_TOLERANCE_M >= f64::from(minimum_range_m)
@@ -681,6 +778,7 @@ fn select_spatial_destination(
                 target_position,
                 preferred_range_m,
                 target_facing,
+                input.personality.mastery(),
             )
             .total_cmp(&candidate_score(
                 *right,
@@ -688,70 +786,121 @@ fn select_spatial_destination(
                 target_position,
                 preferred_range_m,
                 target_facing,
+                input.personality.mastery(),
             ))
         })
-        .map(NpcSpatialCandidate::position)
+        .map(NpcSpatialCandidate::position);
+    selected.map_or(
+        SpatialDestination::NoUsableCandidate,
+        SpatialDestination::Selected,
+    )
 }
 
 fn select_evasion_destination(
     input: &NpcDecisionInput<'_>,
     actor_position: WorldPosition,
     active_danger: TelegraphVisual,
-) -> Option<WorldPosition> {
+) -> SpatialDestination {
     let generated;
     let candidates = if input.spatial.contains(input.actor, active_danger.caster()) {
         input
             .spatial
             .candidates(input.actor, active_danger.caster())
-    } else {
+    } else if input.spatial.allows_generated_candidate_fallback() {
         generated = generated_candidates(actor_position, actor_position, 1, 2, 3);
         &generated
+    } else {
+        return SpatialDestination::QueryUnavailable;
     };
-    candidates
+    let self_faction = actor_faction(input);
+    let selected = candidates
         .iter()
         .copied()
         .filter(|candidate| {
             candidate.reachable()
                 && candidate.path_distance_m().is_finite()
                 && candidate.path_distance_m() >= 0.0
-                && !input.telegraphs.iter().copied().any(|telegraph| {
-                    telegraph.caster() != input.actor
-                        && point_inside_telegraph(candidate.position(), telegraph)
-                })
+                && !candidate_is_in_telegraph_safety_margin(
+                    input,
+                    self_faction,
+                    candidate.position(),
+                )
         })
         .min_by(|left, right| {
-            left.path_distance_m()
-                .total_cmp(&right.path_distance_m())
+            evasion_candidate_score(input, self_faction, *left)
+                .total_cmp(&evasion_candidate_score(input, self_faction, *right))
                 .then_with(|| {
                     point_inside_telegraph(left.position(), active_danger)
                         .cmp(&point_inside_telegraph(right.position(), active_danger))
                 })
         })
-        .map(NpcSpatialCandidate::position)
+        .map(NpcSpatialCandidate::position);
+    selected.map_or(
+        SpatialDestination::NoUsableCandidate,
+        SpatialDestination::Selected,
+    )
 }
 
 pub(crate) fn point_inside_telegraph(point: WorldPosition, telegraph: TelegraphVisual) -> bool {
-    match telegraph.shape() {
-        AreaTargetShape::Cone {
-            range_m,
-            half_angle_degrees,
-        } => {
-            let origin = telegraph.center();
-            let dx = point.x() - origin.x();
-            let dz = point.z() - origin.z();
-            let distance = dx.hypot(dz);
-            if distance > f32::from(range_m) {
-                return false;
-            }
-            if distance <= 0.0001 {
-                return true;
-            }
-            let direction = telegraph.direction();
-            let dot = (dx * direction.x() + dz * direction.z()) / distance;
-            let minimum_dot = f32::from(half_angle_degrees).to_radians().cos();
-            dot + 0.0001 >= minimum_dot
-        }
-    }
+    telegraph_contains(telegraph, point)
+}
+
+fn actor_faction(input: &NpcDecisionInput<'_>) -> Faction {
+    input
+        .perception
+        .entity(input.actor)
+        .expect("NPC decision always includes its own public faction")
+        .faction()
+}
+
+fn telegraph_is_hostile(
+    input: &NpcDecisionInput<'_>,
+    actor_faction: Faction,
+    telegraph: TelegraphVisual,
+) -> bool {
+    input
+        .perception
+        .entity(telegraph.caster())
+        .is_some_and(|caster| actor_faction.is_hostile_to(caster.faction()))
+}
+
+fn telegraph_can_hit_actor(
+    input: &NpcDecisionInput<'_>,
+    actor_faction: Faction,
+    telegraph: TelegraphVisual,
+) -> bool {
+    telegraph_is_hostile(input, actor_faction, telegraph)
+        && input.line_of_sight.get(telegraph.caster(), input.actor) == Some(LineOfSight::Clear)
+}
+
+fn candidate_is_in_telegraph_safety_margin(
+    input: &NpcDecisionInput<'_>,
+    actor_faction: Faction,
+    candidate: WorldPosition,
+) -> bool {
+    let margin_m = f64::from(input.personality.caution()) / 100.0;
+    input.telegraphs.iter().copied().any(|telegraph| {
+        telegraph_is_hostile(input, actor_faction, telegraph)
+            && (point_inside_telegraph(candidate, telegraph)
+                || distance_to_telegraph_boundary(telegraph, candidate) <= margin_m)
+    })
+}
+
+fn evasion_candidate_score(
+    input: &NpcDecisionInput<'_>,
+    actor_faction: Faction,
+    candidate: NpcSpatialCandidate,
+) -> f64 {
+    let safety_margin = f64::from(input.personality.caution()) / 100.0;
+    let clearance = input
+        .telegraphs
+        .iter()
+        .copied()
+        .filter(|telegraph| telegraph_is_hostile(input, actor_faction, *telegraph))
+        .map(|telegraph| distance_to_telegraph_boundary(telegraph, candidate.position()))
+        .fold(f64::INFINITY, f64::min)
+        .min(2.0);
+    candidate.path_distance_m() - clearance * safety_margin * 0.25
 }
 
 fn generated_candidates(
@@ -791,6 +940,7 @@ fn candidate_score(
     target_position: WorldPosition,
     preferred_range_m: u16,
     target_facing: Option<WorldPosition>,
+    mastery: u8,
 ) -> f64 {
     let position = candidate.position();
     let distance = position.distance_to(target_position);
@@ -799,11 +949,11 @@ fn candidate_score(
     if let Some(facing_score) =
         target_facing.and_then(|facing| facing_dot(target_position, position, facing))
     {
-        score += match role {
+        score += (match role {
             NpcRole::Tank => (1.0 - facing_score) * 2.5,
             NpcRole::Melee => (facing_score + 0.15).max(0.0) * 2.5,
             NpcRole::Mage | NpcRole::Enemy => 0.0,
-        };
+        }) * (0.5 + f64::from(mastery) / 100.0);
     }
     score
 }
@@ -841,10 +991,9 @@ fn area_skill_expected_hits(
                 .entity(*candidate)
                 .is_some_and(|entity| entity.is_alive())
                 && input.line_of_sight.get(input.actor, *candidate) == Some(LineOfSight::Clear)
-                && input
-                    .positions
-                    .get(candidate)
-                    .is_some_and(|position| area_shape_covers(origin, direction, shape, *position))
+                && input.positions.get(candidate).is_some_and(|position| {
+                    area_shape_contains(origin, direction, shape, *position)
+                })
         })
         .count()
 }
@@ -857,32 +1006,6 @@ fn horizontal_direction(from: WorldPosition, to: WorldPosition) -> Option<WorldP
         WorldPosition::try_new(dx / length, 0.0, dz / length)
             .expect("normalized finite horizontal direction")
     })
-}
-
-fn area_shape_covers(
-    origin: WorldPosition,
-    direction: WorldPosition,
-    shape: AreaTargetShape,
-    target: WorldPosition,
-) -> bool {
-    match shape {
-        AreaTargetShape::Cone {
-            range_m,
-            half_angle_degrees,
-        } => {
-            let dx = target.x() - origin.x();
-            let dz = target.z() - origin.z();
-            let distance = dx.hypot(dz);
-            if distance > f32::from(range_m) {
-                return false;
-            }
-            if distance <= 0.0001 {
-                return true;
-            }
-            let dot = (dx * direction.x() + dz * direction.z()) / distance;
-            dot + 0.0001 >= f32::from(half_angle_degrees).to_radians().cos()
-        }
-    }
 }
 
 fn facing_dot(
@@ -929,9 +1052,73 @@ fn nearest_hostile_target(input: &NpcDecisionInput<'_>, self_faction: Faction) -
         })
 }
 
+fn coordinated_hostile_target(
+    input: &NpcDecisionInput<'_>,
+    self_faction: Faction,
+) -> Option<EntityId> {
+    if let PartyOrder::Attack(target) = input.party_order
+        && valid_hostile_target(input, self_faction, target)
+    {
+        return Some(target);
+    }
+    let preferred = input
+        .tank_target
+        .filter(|target| valid_hostile_target(input, self_faction, *target));
+    let nearest = nearest_hostile_target(input, self_faction);
+    let Some(preferred) = preferred else {
+        return nearest;
+    };
+    if input.personality.coordination() >= 50 {
+        return Some(preferred);
+    }
+    let Some(nearest) = nearest else {
+        return Some(preferred);
+    };
+    if nearest == preferred {
+        return Some(preferred);
+    }
+    let Some(actor_position) = input.positions.get(&input.actor) else {
+        return Some(preferred);
+    };
+    let preferred_distance = actor_position.distance_to(input.positions[&preferred]);
+    let nearest_distance = actor_position.distance_to(input.positions[&nearest]);
+    let coordination_gap_m = f64::from(50 - input.personality.coordination()) * 0.05;
+    if nearest_distance + coordination_gap_m < preferred_distance {
+        Some(nearest)
+    } else {
+        Some(preferred)
+    }
+}
+
+pub(crate) const fn personality_decision_interval_ticks(profile: &NpcPersonalityProfile) -> u64 {
+    let inverse_mastery = 100_u64 - profile.mastery() as u64;
+    2 + (inverse_mastery * 4 + 50) / 100
+}
+
+const fn tank_defense_threshold_basis_points(profile: &NpcPersonalityProfile) -> u64 {
+    5000 + profile.caution() as u64 * 30
+}
+
+const fn mana_conservation_threshold(profile: &NpcPersonalityProfile, skill_cost: u32) -> u32 {
+    let multiplier_percent = 50 + profile.resource_management() as u32;
+    (skill_cost * multiplier_percent).div_ceil(100)
+}
+
+const fn attack_utility(profile: &NpcPersonalityProfile) -> i32 {
+    70 + (profile.aggression() as i32 - 50) / 5
+}
+
+const fn approach_utility(profile: &NpcPersonalityProfile) -> i32 {
+    50 + (profile.aggression() as i32 - 50) / 10
+}
+
+const fn taunt_utility(profile: &NpcPersonalityProfile) -> i32 {
+    65 + profile.threat_management() as i32 / 2
+}
+
 fn follow_or_idle(
     input: NpcDecisionInput<'_>,
-    assignment: NpcAssignment,
+    assignment: &NpcAssignment,
     reason: &str,
 ) -> NpcAction {
     if input.role != NpcRole::Enemy
@@ -971,7 +1158,7 @@ fn skill_ready(input: &NpcDecisionInput<'_>, skill_id: &str) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action(
-    assignment: NpcAssignment,
+    assignment: &NpcAssignment,
     state: NpcAiState,
     target: Option<EntityId>,
     request: Option<CombatRequest>,
@@ -981,14 +1168,14 @@ pub(crate) fn action(
     reason: &str,
 ) -> NpcAction {
     let mut action = NpcAction {
-        actor: assignment.actor,
-        role: assignment.role,
+        actor: assignment.actor(),
+        role: assignment.role(),
         state,
         target,
         request,
         movement: NpcMovementIntent {
-            actor: assignment.actor,
-            role: assignment.role,
+            actor: assignment.actor(),
+            role: assignment.role(),
             kind: movement_kind,
             target: movement_target,
             preferred_range_m,
@@ -1007,7 +1194,7 @@ pub(crate) fn action(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action_with_destination(
-    assignment: NpcAssignment,
+    assignment: &NpcAssignment,
     state: NpcAiState,
     target: Option<EntityId>,
     movement_kind: NpcMovementKind,
@@ -1035,19 +1222,19 @@ pub(crate) fn action_with_destination(
 }
 
 pub(crate) fn empty_action(
-    assignment: NpcAssignment,
+    assignment: &NpcAssignment,
     state: NpcAiState,
     reason: &str,
 ) -> NpcAction {
     NpcAction {
-        actor: assignment.actor,
-        role: assignment.role,
+        actor: assignment.actor(),
+        role: assignment.role(),
         state,
         target: None,
         request: None,
         movement: NpcMovementIntent {
-            actor: assignment.actor,
-            role: assignment.role,
+            actor: assignment.actor(),
+            role: assignment.role(),
             kind: NpcMovementKind::Stop,
             target: None,
             preferred_range_m: 0,
@@ -1061,7 +1248,7 @@ pub(crate) fn empty_action(
 }
 
 pub(crate) fn idle_or_follow_action(
-    assignment: NpcAssignment,
+    assignment: &NpcAssignment,
     follow_target_alive: bool,
 ) -> NpcAction {
     if assignment.role() != NpcRole::Enemy
@@ -1127,6 +1314,7 @@ mod tests {
         let facings = BTreeMap::new();
         let spatial = NpcSpatialSnapshot::new();
         let telegraphs = Vec::new();
+        let ready_telegraphs = BTreeSet::new();
         let mut los = LineOfSightResults::new();
         los.clear(tank, enemy);
         let candidates = [enemy];
@@ -1141,6 +1329,7 @@ mod tests {
             facings: &facings,
             spatial: &spatial,
             telegraphs: &telegraphs,
+            ready_telegraphs: &ready_telegraphs,
             target_candidates: &candidates,
             follow_target: None,
             tank_target: None,
@@ -1149,6 +1338,8 @@ mod tests {
             taunt_required: true,
             defense_status_active: false,
             line_of_sight: &los,
+            personality: content.npc_personality_profile("default").unwrap(),
+            party_order: PartyOrder::Follow,
         };
 
         let action = decide_npc_action(input, content.npc_role(NpcRole::Tank).unwrap());
@@ -1159,5 +1350,99 @@ mod tests {
                 if *target == enemy && skill_id == "taunt"
         ));
         assert_eq!(action.state(), NpcAiState::Act);
+    }
+
+    #[test]
+    fn mastery_changes_position_candidate_choice_and_decision_cadence() {
+        let content = crate::ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new();
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(0, 0),
+                Faction::Ally,
+                WorldPosition::try_new(0.0, 0.0, 2.0).unwrap(),
+            )
+            .unwrap();
+        let enemy = simulation
+            .spawn_entity_with_state(
+                Health::new(750, 750),
+                Mana::new(0, 0),
+                Faction::Enemy,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        let perception = simulation.perception_view(actor).unwrap();
+        let status = simulation.combat_status(actor).unwrap();
+        let positions = simulation
+            .world()
+            .entities()
+            .into_iter()
+            .map(|entity| (entity.id(), entity.position()))
+            .collect();
+        let mut facings = BTreeMap::new();
+        facings.insert(enemy, WorldPosition::try_new(0.0, 0.0, 1.0).unwrap());
+        let mut spatial = NpcSpatialSnapshot::new();
+        let front = WorldPosition::try_new(0.0, 0.0, 1.0).unwrap();
+        let back = WorldPosition::try_new(0.0, 0.0, -1.0).unwrap();
+        spatial.set_candidates(
+            actor,
+            enemy,
+            vec![
+                NpcSpatialCandidate::new(front, true, 1.0, LineOfSight::Clear),
+                NpcSpatialCandidate::new(back, true, 7.5, LineOfSight::Clear),
+            ],
+        );
+        let telegraphs = Vec::new();
+        let ready_telegraphs = BTreeSet::new();
+        let candidates = [enemy];
+        let mut los = LineOfSightResults::new();
+        los.clear(actor, enemy);
+        let role = content.npc_role(NpcRole::Melee).unwrap();
+
+        let choose_position = |personality: &NpcPersonalityProfile| {
+            decide_npc_action(
+                NpcDecisionInput {
+                    actor,
+                    role: NpcRole::Melee,
+                    active_session: true,
+                    perception: &perception,
+                    combat_status: &status,
+                    content: &content,
+                    positions: &positions,
+                    facings: &facings,
+                    spatial: &spatial,
+                    telegraphs: &telegraphs,
+                    ready_telegraphs: &ready_telegraphs,
+                    target_candidates: &candidates,
+                    follow_target: None,
+                    tank_target: None,
+                    enemy_threat_target: None,
+                    opening_taunt_pending: false,
+                    taunt_required: false,
+                    defense_status_active: false,
+                    line_of_sight: &los,
+                    personality,
+                    party_order: PartyOrder::Follow,
+                },
+                role,
+            )
+        };
+        let novice = content.npc_personality_profile("careful_novice").unwrap();
+        let veteran = content.npc_personality_profile("focused_veteran").unwrap();
+        let novice_action = choose_position(novice);
+        let veteran_action = choose_position(veteran);
+        assert_eq!(
+            novice_action.movement().destination(),
+            Some(front),
+            "novice action: {novice_action:?}"
+        );
+        assert_eq!(
+            veteran_action.movement().destination(),
+            Some(back),
+            "veteran action: {veteran_action:?}"
+        );
+        assert_eq!(personality_decision_interval_ticks(novice), 5);
+        assert_eq!(personality_decision_interval_ticks(veteran), 2);
     }
 }

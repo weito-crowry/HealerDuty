@@ -55,10 +55,28 @@
     {"id": "practice_heal", "effect_id": "heal_small"},
     {"id": "practice_damage", "effect_id": "damage_practice"}
   ],
+  "npc_personality_profiles": [
+    {"id": "default", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "steadfast_veteran", "mastery": 90, "reaction_speed": 90, "aggression": 55, "caution": 70, "coordination": 90, "resource_management": 75, "threat_management": 90},
+    {"id": "aggressive_striker", "mastery": 70, "reaction_speed": 80, "aggression": 95, "caution": 25, "coordination": 65, "resource_management": 40, "threat_management": 45},
+    {"id": "disciplined_mage", "mastery": 80, "reaction_speed": 85, "aggression": 35, "caution": 85, "coordination": 88, "resource_management": 90, "threat_management": 95},
+    {"id": "careful_novice", "mastery": 20, "reaction_speed": 20, "aggression": 30, "caution": 90, "coordination": 70, "resource_management": 80, "threat_management": 65},
+    {"id": "fast_reactor", "mastery": 50, "reaction_speed": 90, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "slow_reactor", "mastery": 50, "reaction_speed": 0, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "focused_veteran", "mastery": 90, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "aggressive_mind", "mastery": 50, "reaction_speed": 100, "aggression": 95, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "aggressive_low_threat", "mastery": 50, "reaction_speed": 100, "aggression": 95, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 0},
+    {"id": "cautious_guard", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 90, "coordination": 50, "resource_management": 50, "threat_management": 50},
+    {"id": "cautious_low_threat", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 90, "coordination": 50, "resource_management": 50, "threat_management": 0},
+    {"id": "resource_saver", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 90, "threat_management": 50},
+    {"id": "lone_hunter", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 10, "resource_management": 50, "threat_management": 50},
+    {"id": "threat_aware", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 95},
+    {"id": "low_threat_manager", "mastery": 50, "reaction_speed": 100, "aggression": 50, "caution": 50, "coordination": 50, "resource_management": 50, "threat_management": 0}
+  ],
   "npc_roles": [
     {"role": "tank", "attack_skill": "tank_strike", "taunt_skill": "taunt", "defense_skill": "tank_guard", "defense_status": "protection", "preferred_range_m": 1},
-    {"role": "melee", "attack_skill": "melee_strike", "preferred_range_m": 1},
-    {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "minimum_range_m": 6, "preferred_range_m": 8, "maximum_range_m": 10},
+    {"role": "melee", "attack_skill": "melee_strike", "fade_skill": "fade", "preferred_range_m": 1},
+    {"role": "mage", "attack_skill": "magic_bolt", "mana_restore_skill": "meditation", "fade_skill": "fade", "minimum_range_m": 6, "preferred_range_m": 8, "maximum_range_m": 10},
     {"role": "enemy", "attack_skill": "enemy_strike", "area_skill": "enemy_sweep", "preferred_range_m": 1}
   ]
 }

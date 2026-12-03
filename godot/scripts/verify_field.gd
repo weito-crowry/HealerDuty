@@ -76,11 +76,42 @@ func _verify_main_scene() -> void:
 		_fail("main scene must bind all four Rust EntityIds")
 		_finish(1)
 		return
-	for method in ["party_state", "set_party_order", "set_party_hunting_mode", "npc_spatial_queries", "telegraph_visuals", "advance_combat_tick_with_space"]:
+	for method in ["party_state", "set_party_order", "set_party_hunting_mode", "npc_spatial_queries", "npc_personality_labels", "telegraph_visuals", "advance_combat_tick_with_space"]:
 		if not core.has_method(method):
 			_fail("Phase 4C/D bridge method is missing: %s" % method)
 			_finish(1)
 			return
+	var profile_labels: Dictionary = core.call("npc_personality_labels")
+	var expected_profiles := {
+		"tank": "steadfast_veteran",
+		"melee_dps": "aggressive_striker",
+		"magic_dps": "disciplined_mage",
+		"training_enemy": "default",
+	}
+	for role in expected_profiles:
+		if profile_labels.get(role) != expected_profiles[role]:
+			_fail("main scene should attach the configured actor-level personality profile for %s" % role)
+			_finish(1)
+			return
+	var entity_ids: Dictionary = main.get("entity_ids_by_role")
+	var empty_query_ids := PackedInt64Array([
+		int(entity_ids["tank"]),
+		int(entity_ids["training_enemy"]),
+		-1,
+		-1,
+	])
+	var empty_query_values := PackedFloat64Array([0.0, 0.0, 0.0, 0.0])
+	var tick_before_empty_query := int(core.call("current_tick"))
+	var empty_query_result := int(core.call(
+		"advance_combat_tick_with_space",
+		main.call("_collect_combat_los"),
+		empty_query_ids,
+		empty_query_values
+	))
+	if empty_query_result < 0 or int(core.call("current_tick")) != tick_before_empty_query + 1:
+		_fail("the Godot adapter should preserve an explicitly empty spatial query as a valid no-candidate result")
+		_finish(1)
+		return
 	for node_path in ["HUD/Panel/Rows/OrderButtons/FollowOrderButton", "HUD/Panel/Rows/OrderButtons/WaitOrderButton", "HUD/Panel/Rows/OrderButtons/GatherOrderButton", "HUD/Panel/Rows/OrderButtons/RestOrderButton", "HUD/Panel/Rows/OrderButtons/CampModeButton", "HUD/Panel/Rows/OrderButtons/MobileModeButton"]:
 		if main.get_node_or_null(node_path) == null:
 			_fail("Phase 4D HUD order control is missing: %s" % node_path)
@@ -551,15 +582,20 @@ func _verify_main_scene() -> void:
 	var tank_damaged := false
 	var enemy_sweep_started := false
 	var enemy_sweep_completed := false
+	var enemy_sweep_started_tick := -1
+	var enemy_sweep_completed_tick := -1
 	var warning_mesh_seen := false
 	var npc_evasion_seen := false
+	var npc_evasion_ticks := {}
 	var area_damage_observed := false
+	var area_damage_roles := {}
 	var prior_party_hp := {}
 	var initial_battle_view: Dictionary = core.call("perception_view")
 	for role in ["player", "tank", "melee_dps", "magic_dps"]:
 		prior_party_hp[role] = int(_role_observation(initial_battle_view, role).get("current_hp", -1))
 	for _frame in range(420):
 		await physics_frame
+		var current_combat_tick := int(core.call("current_tick"))
 		npc_moved = npc_moved or tank.global_position.distance_to(tank_start) > 0.75
 		enemy_moved = enemy_moved or training_enemy.global_position.distance_to(enemy_start) > 0.75
 		for event in core.call("combat_events"):
@@ -568,15 +604,19 @@ func _verify_main_scene() -> void:
 			var actor_id := int(event.get("actor", -1))
 			var skill_id := str(event.get("skill_id", ""))
 			enemy_sweep_started = enemy_sweep_started or (event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep")
+			if event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep" and enemy_sweep_started_tick < 0:
+				enemy_sweep_started_tick = current_combat_tick
 			if event.get("kind") != "cast_completed":
 				continue
 			if actor_id == enemy_id and skill_id == "enemy_sweep":
 				enemy_sweep_completed = true
+				enemy_sweep_completed_tick = current_combat_tick
 				var impact_view: Dictionary = core.call("perception_view")
 				for role in ["player", "tank", "melee_dps", "magic_dps"]:
 					var impact_hp := int(_role_observation(impact_view, role).get("current_hp", -1))
 					if int(prior_party_hp.get(role, -1)) - impact_hp == 24:
 						area_damage_observed = true
+						area_damage_roles[role] = true
 			tank_attack_observed = tank_attack_observed or (actor_id == tank_id and skill_id == "tank_strike")
 			melee_attack_observed = melee_attack_observed or (actor_id == melee_id and skill_id == "melee_strike")
 			mage_attack_observed = mage_attack_observed or (actor_id == mage_id and skill_id == "magic_bolt")
@@ -585,6 +625,9 @@ func _verify_main_scene() -> void:
 		for action in core.call("npc_actions"):
 			if action is Dictionary and action.get("movement_kind") == "evade":
 				npc_evasion_seen = true
+				var evader_id := int(action.get("actor_id", -1))
+				if not npc_evasion_ticks.has(evader_id):
+					npc_evasion_ticks[evader_id] = current_combat_tick
 		var battle_view: Dictionary = core.call("perception_view")
 		var current_tank := _role_observation(battle_view, "tank")
 		var current_enemy := _role_observation(battle_view, "training_enemy")
@@ -596,6 +639,33 @@ func _verify_main_scene() -> void:
 			break
 	if not npc_moved or not enemy_moved or not tank_attack_observed or not melee_attack_observed or not mage_attack_observed or not enemy_attack_observed or not tank_damaged or not enemy_damaged or not enemy_sweep_started or not enemy_sweep_completed or not warning_mesh_seen or not npc_evasion_seen or not area_damage_observed:
 		_fail("main scene AI should use core position/area logic and normal skills (tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
+		_finish(1)
+		return
+	if enemy_sweep_started_tick < 0 or enemy_sweep_completed_tick < 0:
+		_fail("the real scene should record the logical ticks for the shape warning and its impact")
+		_finish(1)
+		return
+	var minimum_profile_reaction_ticks := {"tank": 3, "melee_dps": 5, "magic_dps": 4}
+	var evader_roles := {}
+	var evaded_before_impact := false
+	for evader_id in npc_evasion_ticks:
+		var evader_role := str(main.call("_role_for_entity_id", int(evader_id)))
+		if not minimum_profile_reaction_ticks.has(evader_role):
+			continue
+		evader_roles[evader_role] = true
+		var reaction_delay := int(npc_evasion_ticks[evader_id]) - enemy_sweep_started_tick
+		if reaction_delay < int(minimum_profile_reaction_ticks[evader_role]):
+			_fail("%s should respect its configured reaction delay before evading (ticks=%d minimum=%d)" % [evader_role, reaction_delay, minimum_profile_reaction_ticks[evader_role]])
+			_finish(1)
+			return
+		if int(npc_evasion_ticks[evader_id]) < enemy_sweep_completed_tick and not area_damage_roles.has(evader_role):
+			evaded_before_impact = true
+	var non_evader_hit := false
+	for damaged_role in area_damage_roles:
+		if damaged_role == "player" or not evader_roles.has(damaged_role):
+			non_evader_hit = true
+	if not evaded_before_impact or not non_evader_hit:
+		_fail("profile reaction should produce both an evading NPC that avoids the AoE and an exposed target hit (evaded=%s hit_roles=%s reaction_ticks=%s)" % [str(evaded_before_impact), str(area_damage_roles), str(npc_evasion_ticks)])
 		_finish(1)
 		return
 	if not _positions_match_core(main, core):
@@ -732,7 +802,7 @@ func _verify_main_scene() -> void:
 		return
 	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
 
-	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
+	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning profile-reaction=delayed-and-compared AoE=evader-avoids/exposed-hit orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)
 
 

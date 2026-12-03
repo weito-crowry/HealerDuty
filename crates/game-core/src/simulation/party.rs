@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{
     NpcAiState, NpcAssignment, NpcMovementKind, NpcRuntime, action_with_destination, empty_action,
@@ -30,6 +30,18 @@ impl Simulation {
             if content.npc_role(assignment.role()).is_none() {
                 return Err(PartyOrderError::NoConfiguredRoster);
             }
+            let role_profile = content
+                .npc_role(assignment.role())
+                .expect("NPC role was just validated");
+            let personality_profile_id = assignment
+                .personality_profile_id()
+                .unwrap_or(role_profile.personality_profile_id());
+            if content
+                .npc_personality_profile(personality_profile_id)
+                .is_none()
+            {
+                return Err(PartyOrderError::UnknownPersonalityProfile(actor));
+            }
             let expected_faction = if assignment.role() == NpcRole::Enemy {
                 Faction::Enemy
             } else {
@@ -56,6 +68,9 @@ impl Simulation {
         for assignment in assignments {
             let role = assignment.role();
             let profile = content.npc_role(role).expect("roster role was validated");
+            let personality_profile_id = assignment
+                .personality_profile_id()
+                .unwrap_or(profile.personality_profile_id());
             let alive = self
                 .world
                 .entity(assignment.actor())
@@ -63,17 +78,22 @@ impl Simulation {
             self.npc_actors.insert(
                 assignment.actor(),
                 NpcRuntime {
-                    assignment: *assignment,
+                    assignment: assignment.clone(),
+                    personality: content
+                        .npc_personality_profile(personality_profile_id)
+                        .expect("personality profile was validated")
+                        .clone(),
+                    telegraph_awareness: BTreeMap::new(),
                     next_decision_tick: self.tick,
                     focus_target: None,
                     opening_taunt_pending: false,
                     preferred_range_m: profile.preferred_range_m(),
                     action: if !alive {
-                        empty_action(*assignment, NpcAiState::KnockedOut, "戦闘不能")
+                        empty_action(assignment, NpcAiState::KnockedOut, "戦闘不能")
                     } else if role == NpcRole::Enemy {
-                        empty_action(*assignment, NpcAiState::Idle, "戦闘外は待機")
+                        empty_action(assignment, NpcAiState::Idle, "戦闘外は待機")
                     } else {
-                        idle_or_follow_action(*assignment, alive)
+                        idle_or_follow_action(assignment, alive)
                     },
                 },
             );
@@ -150,10 +170,10 @@ impl Simulation {
         let mut allies = BTreeSet::new();
         let mut assignments = Vec::new();
         for runtime in self.npc_actors.values() {
-            let assignment = runtime.assignment;
+            let assignment = &runtime.assignment;
             if assignment.role() == NpcRole::Enemy {
                 if assignment.actor() == target {
-                    assignments.push(assignment);
+                    assignments.push(assignment.clone());
                 }
                 continue;
             }
@@ -166,7 +186,7 @@ impl Simulation {
             {
                 allies.insert(follow_target);
             }
-            assignments.push(assignment);
+            assignments.push(assignment.clone());
         }
         if assignments
             .iter()
@@ -236,6 +256,10 @@ impl Simulation {
             let Some(entity) = self.world.entity(actor) else {
                 continue;
             };
+            if !entity.is_alive() {
+                self.party_state.discard_rest_remainders(actor);
+                continue;
+            }
             let (hp_amount, mp_amount) =
                 self.party_state
                     .rest_tick(actor, entity.maximum_hp(), entity.mana().maximum_mp());
@@ -280,7 +304,7 @@ impl Simulation {
                 .is_some_and(|entity| entity.is_alive());
             if !alive {
                 runtime.action = empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::KnockedOut,
                     "戦闘不能のため行動停止",
                 );
@@ -288,16 +312,19 @@ impl Simulation {
                 continue;
             }
             if runtime.assignment.role() == NpcRole::Enemy {
-                runtime.action = empty_action(runtime.assignment, NpcAiState::Idle, "戦闘外は待機");
+                runtime.action =
+                    empty_action(&runtime.assignment, NpcAiState::Idle, "戦闘外は待機");
                 self.npc_actors.insert(actor, runtime);
                 continue;
             }
             runtime.action = match order {
-                PartyOrder::Wait => {
-                    empty_action(runtime.assignment, NpcAiState::Wait, "現在位置の近辺で待機")
-                }
+                PartyOrder::Wait => empty_action(
+                    &runtime.assignment,
+                    NpcAiState::Wait,
+                    "現在位置の近辺で待機",
+                ),
                 PartyOrder::Rest => empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::Wait,
                     "戦闘外で休憩しHP/MPを回復",
                 ),
@@ -306,7 +333,7 @@ impl Simulation {
                         let (offset_x, offset_z) = formation_offset(runtime.assignment.role());
                         let destination = offset_position(anchor, offset_x, offset_z);
                         action_with_destination(
-                            runtime.assignment,
+                            &runtime.assignment,
                             NpcAiState::Approach,
                             Some(player),
                             NpcMovementKind::Reposition,
@@ -318,7 +345,11 @@ impl Simulation {
                             "player近辺へ集合",
                         )
                     } else {
-                        empty_action(runtime.assignment, NpcAiState::Wait, "集合先のplayerを待機")
+                        empty_action(
+                            &runtime.assignment,
+                            NpcAiState::Wait,
+                            "集合先のplayerを待機",
+                        )
                     }
                 }
                 PartyOrder::Follow | PartyOrder::Retreat | PartyOrder::Attack(_) => {
@@ -327,7 +358,7 @@ impl Simulation {
                     {
                         let (offset_x, offset_z) = formation_offset(runtime.assignment.role());
                         action_with_destination(
-                            runtime.assignment,
+                            &runtime.assignment,
                             NpcAiState::Follow,
                             Some(player),
                             NpcMovementKind::Follow,
@@ -348,7 +379,7 @@ impl Simulation {
                         {
                             let (offset_x, offset_z) = formation_offset(runtime.assignment.role());
                             action_with_destination(
-                                runtime.assignment,
+                                &runtime.assignment,
                                 NpcAiState::Follow,
                                 Some(player),
                                 NpcMovementKind::Follow,
@@ -361,7 +392,7 @@ impl Simulation {
                             )
                         } else {
                             idle_or_follow_action(
-                                runtime.assignment,
+                                &runtime.assignment,
                                 runtime
                                     .assignment
                                     .follow_target()

@@ -55,6 +55,7 @@ pub enum PartyOrderError {
     InvalidTarget(EntityId),
     TargetNotInActiveCombat(EntityId),
     RestDuringCombat,
+    UnknownPersonalityProfile(EntityId),
     CombatStart(AutonomousSessionError),
 }
 
@@ -75,6 +76,11 @@ impl std::fmt::Display for PartyOrderError {
                 target.as_u64()
             ),
             Self::RestDuringCombat => formatter.write_str("戦闘中は休憩できません"),
+            Self::UnknownPersonalityProfile(actor) => write!(
+                formatter,
+                "NPC {} が不明な個性profileを参照しています",
+                actor.as_u64()
+            ),
             Self::CombatStart(error) => write!(formatter, "攻撃指示を開始できません: {error}"),
         }
     }
@@ -149,5 +155,10 @@ impl PartyState {
         self.hp_remainders.insert(actor, hp_numerator % 2000);
         self.mp_remainders.insert(actor, mp_numerator % 2000);
         (hp_amount, mp_amount)
+    }
+
+    pub fn discard_rest_remainders(&mut self, actor: EntityId) {
+        self.hp_remainders.remove(&actor);
+        self.mp_remainders.remove(&actor);
     }
 }

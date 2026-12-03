@@ -32,6 +32,85 @@ const VALID_CONTENT: &str = r#"
 }
 "#;
 
+const PERSONALITY_CONTENT: &str = r#"
+{
+  "effects": [{"id":"damage", "kind":"damage", "amount":1}],
+  "skills": [{"id":"attack", "effect_id":"damage", "target":"hostile", "range_m":2, "requires_line_of_sight":true, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":20, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":false}],
+  "npc_personality_profiles": [{"id":"default", "mastery":50, "reaction_speed":100, "aggression":50, "caution":50, "coordination":50, "resource_management":50, "threat_management":50}],
+  "npc_roles": [{"role":"tank", "attack_skill":"attack", "preferred_range_m":1}]
+}
+"#;
+
+#[test]
+fn typed_npc_personality_profile_content_is_accepted() {
+    let content = ContentPack::load_json("personality.json", PERSONALITY_CONTENT).unwrap();
+    let profile = content.npc_personality_profile("default").unwrap();
+    assert_eq!(profile.mastery(), 50);
+    assert_eq!(profile.reaction_speed(), 100);
+    assert_eq!(profile.aggression(), 50);
+    assert_eq!(profile.caution(), 50);
+    assert_eq!(profile.coordination(), 50);
+    assert_eq!(profile.resource_management(), 50);
+    assert_eq!(profile.threat_management(), 50);
+}
+
+#[test]
+fn legacy_content_resolves_an_explicit_compatibility_default_profile() {
+    let content = ContentPack::load_json("legacy.json", AREA_ROLE_CONTENT).unwrap();
+    let profile = content.npc_personality_profile("default").unwrap();
+    assert_eq!(profile.id(), "default");
+    assert_eq!(profile.mastery(), 50);
+    assert_eq!(profile.reaction_speed(), 100);
+    assert_eq!(profile.threat_management(), 50);
+}
+
+#[test]
+fn duplicate_npc_personality_profile_ids_are_rejected() {
+    let duplicate = r#"{"id":"default", "mastery":50, "reaction_speed":100, "aggression":50, "caution":50, "coordination":50, "resource_management":50, "threat_management":50}"#;
+    let input = PERSONALITY_CONTENT.replace(
+        "\"npc_personality_profiles\": [{",
+        &format!("\"npc_personality_profiles\": [{duplicate}, {{"),
+    );
+    let error = ContentPack::load_json("duplicate-profile.json", &input).unwrap_err();
+    assert!(error.to_string().contains("npc_personality_profiles[1].id"));
+    assert!(error.to_string().contains("duplicate"));
+}
+
+#[test]
+fn npc_personality_axes_are_bounded_to_zero_through_one_hundred() {
+    for axis in [
+        "mastery",
+        "reaction_speed",
+        "aggression",
+        "caution",
+        "coordination",
+        "resource_management",
+        "threat_management",
+    ] {
+        let old = if axis == "reaction_speed" { 100 } else { 50 };
+        let input =
+            PERSONALITY_CONTENT.replace(&format!("\"{axis}\":{old}"), &format!("\"{axis}\":101"));
+        let error = ContentPack::load_json("range-profile.json", &input).unwrap_err();
+        assert!(error.to_string().contains(axis), "{axis}: {error}");
+        assert!(error.to_string().contains("0 and 100"), "{axis}: {error}");
+    }
+}
+
+#[test]
+fn unknown_role_personality_profile_reference_is_rejected() {
+    let input = PERSONALITY_CONTENT.replace(
+        "\"preferred_range_m\":1}",
+        "\"preferred_range_m\":1, \"personality_profile_id\":\"missing\"}",
+    );
+    let error = ContentPack::load_json("unknown-profile.json", &input).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("npc_roles[0].personality_profile_id")
+    );
+    assert!(error.to_string().contains("missing"));
+}
+
 #[test]
 fn typed_content_exposes_skill_timing_and_keeps_diagnostics_separate() {
     let content = ContentPack::load_json("pack.json", VALID_CONTENT).unwrap();

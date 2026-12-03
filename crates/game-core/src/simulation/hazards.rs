@@ -6,7 +6,7 @@ use crate::{
 
 use super::{Simulation, combat::EffectAttribution};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TelegraphId {
     caster: EntityId,
     started_at_tick: u64,
@@ -191,12 +191,20 @@ fn planar_direction(source: WorldPosition, target: WorldPosition) -> Option<Worl
     })
 }
 
-fn inside_shape(visual: TelegraphVisual, target: WorldPosition) -> bool {
+pub(crate) fn telegraph_contains(visual: TelegraphVisual, target: WorldPosition) -> bool {
+    area_shape_contains(visual.center(), visual.direction(), visual.shape(), target)
+}
+
+pub(crate) fn area_shape_contains(
+    origin: WorldPosition,
+    direction: WorldPosition,
+    shape: AreaTargetShape,
+    target: WorldPosition,
+) -> bool {
     let AreaTargetShape::Cone {
         range_m,
         half_angle_degrees,
-    } = visual.shape();
-    let origin = visual.center();
+    } = shape;
     let dx = target.x() - origin.x();
     let dz = target.z() - origin.z();
     let distance = dx.hypot(dz);
@@ -206,8 +214,78 @@ fn inside_shape(visual: TelegraphVisual, target: WorldPosition) -> bool {
     if distance <= 0.0001 {
         return true;
     }
-    let direction = visual.direction();
     let dot = (dx * direction.x() + dz * direction.z()) / distance;
     let minimum_dot = f32::from(half_angle_degrees).to_radians().cos();
     dot + 0.0001 >= minimum_dot
+}
+
+pub(crate) fn distance_to_telegraph_boundary(visual: TelegraphVisual, point: WorldPosition) -> f64 {
+    let AreaTargetShape::Cone {
+        range_m,
+        half_angle_degrees,
+    } = visual.shape();
+    let origin = visual.center();
+    let dx = f64::from(point.x() - origin.x());
+    let dz = f64::from(point.z() - origin.z());
+    let radius = f64::from(range_m);
+    let half_angle = f64::from(half_angle_degrees).to_radians();
+    let direction = visual.direction();
+    let facing_angle = f64::from(direction.x()).atan2(f64::from(direction.z()));
+    let point_angle = dx.atan2(dz);
+    let angle_delta = normalize_angle(point_angle - facing_angle);
+    let distance = dx.hypot(dz);
+
+    let mut shortest = f64::INFINITY;
+    for edge_angle in [-half_angle, half_angle] {
+        let angle = facing_angle + edge_angle;
+        let end_x = angle.sin() * radius;
+        let end_z = angle.cos() * radius;
+        shortest = shortest.min(point_segment_distance(dx, dz, 0.0, 0.0, end_x, end_z));
+    }
+    if angle_delta.abs() <= half_angle {
+        shortest = shortest.min((distance - radius).abs());
+    } else {
+        for edge_angle in [-half_angle, half_angle] {
+            let angle = facing_angle + edge_angle;
+            let end_x = angle.sin() * radius;
+            let end_z = angle.cos() * radius;
+            shortest = shortest.min((dx - end_x).hypot(dz - end_z));
+        }
+    }
+    shortest
+}
+
+fn normalize_angle(mut angle: f64) -> f64 {
+    while angle > std::f64::consts::PI {
+        angle -= std::f64::consts::TAU;
+    }
+    while angle < -std::f64::consts::PI {
+        angle += std::f64::consts::TAU;
+    }
+    angle
+}
+
+fn point_segment_distance(
+    point_x: f64,
+    point_z: f64,
+    start_x: f64,
+    start_z: f64,
+    end_x: f64,
+    end_z: f64,
+) -> f64 {
+    let segment_x = end_x - start_x;
+    let segment_z = end_z - start_z;
+    let segment_length_squared = segment_x * segment_x + segment_z * segment_z;
+    let projection = if segment_length_squared <= f64::EPSILON {
+        0.0
+    } else {
+        ((point_x - start_x) * segment_x + (point_z - start_z) * segment_z) / segment_length_squared
+    }
+    .clamp(0.0, 1.0);
+    (point_x - (start_x + projection * segment_x))
+        .hypot(point_z - (start_z + projection * segment_z))
+}
+
+fn inside_shape(visual: TelegraphVisual, target: WorldPosition) -> bool {
+    telegraph_contains(visual, target)
 }

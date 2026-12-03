@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{
     AutonomousSessionError, NPC_DECISION_INTERVAL_TICKS, NpcAction, NpcAiState, NpcAssignment,
-    NpcDecisionInput, NpcMovementIntent, NpcMovementKind, NpcRuntime, action, decide_npc_action,
-    empty_action, idle_or_follow_action, point_inside_telegraph,
+    NpcDecisionInput, NpcMovementIntent, NpcMovementKind, NpcRuntime, TelegraphAwareness, action,
+    decide_npc_action, empty_action, idle_or_follow_action, personality_decision_interval_ticks,
+    point_inside_telegraph,
 };
 use crate::party::PartyOrder;
 use crate::{
@@ -33,8 +34,17 @@ impl Simulation {
             if !roster.contains(&actor) {
                 return Err(AutonomousSessionError::NpcNotInSession(actor));
             }
-            if content.npc_role(assignment.role()).is_none() {
+            let Some(role_profile) = content.npc_role(assignment.role()) else {
                 return Err(AutonomousSessionError::UnknownRole(assignment.role()));
+            };
+            let personality_profile_id = assignment
+                .personality_profile_id()
+                .unwrap_or(role_profile.personality_profile_id());
+            if content
+                .npc_personality_profile(personality_profile_id)
+                .is_none()
+            {
+                return Err(AutonomousSessionError::UnknownPersonalityProfile(actor));
             }
             let expected_faction = if assignment.role() == NpcRole::Enemy {
                 Faction::Enemy
@@ -73,15 +83,28 @@ impl Simulation {
                 .npc_role(role)
                 .expect("NPC role was validated")
                 .preferred_range_m();
+            let personality = content
+                .npc_personality_profile(
+                    assignment.personality_profile_id().unwrap_or(
+                        content
+                            .npc_role(role)
+                            .expect("role was validated")
+                            .personality_profile_id(),
+                    ),
+                )
+                .expect("personality profile was validated")
+                .clone();
             let action = if role == NpcRole::Enemy {
-                empty_action(*assignment, NpcAiState::Idle, "戦闘開始時の脅威対象を待機")
+                empty_action(assignment, NpcAiState::Idle, "戦闘開始時の脅威対象を待機")
             } else {
-                idle_or_follow_action(*assignment, true)
+                idle_or_follow_action(assignment, true)
             };
             self.npc_actors.insert(
                 assignment.actor(),
                 NpcRuntime {
-                    assignment: *assignment,
+                    assignment: assignment.clone(),
+                    personality,
+                    telegraph_awareness: BTreeMap::new(),
                     next_decision_tick: self.tick.saturating_add(1),
                     focus_target: None,
                     opening_taunt_pending: role == NpcRole::Tank,
@@ -116,6 +139,13 @@ impl Simulation {
             .values()
             .map(|runtime| runtime.action.clone())
             .collect()
+    }
+
+    /// Returns only an NPC's short content profile ID for presentation and acceptance checks.
+    pub fn npc_personality_profile_id(&self, actor: EntityId) -> Option<&str> {
+        self.npc_actors
+            .get(&actor)
+            .map(|runtime| runtime.personality.id())
     }
 
     pub fn npc_movement_intents(&self) -> Vec<NpcMovementIntent> {
@@ -217,8 +247,9 @@ impl Simulation {
                 continue;
             };
             if !entity.is_alive() {
+                runtime.telegraph_awareness.clear();
                 runtime.action = empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::KnockedOut,
                     "戦闘不能のため行動停止",
                 );
@@ -283,23 +314,85 @@ impl Simulation {
                                 .is_some_and(|target| target.is_alive())
                     })
             };
-            let endangered = telegraphs.iter().copied().any(|telegraph| {
-                telegraph.caster() != actor && point_inside_telegraph(entity.position(), telegraph)
+            let hostile_telegraphs = telegraphs
+                .iter()
+                .copied()
+                .filter(|telegraph| {
+                    self.world
+                        .entity(telegraph.caster())
+                        .is_some_and(|caster| entity.faction().is_hostile_to(caster.faction()))
+                        && line_of_sight.get(telegraph.caster(), actor)
+                            == Some(crate::LineOfSight::Clear)
+                })
+                .collect::<Vec<_>>();
+            let active_ids = hostile_telegraphs
+                .iter()
+                .map(|telegraph| telegraph.id())
+                .collect::<BTreeSet<_>>();
+            runtime
+                .telegraph_awareness
+                .retain(|telegraph_id, _| active_ids.contains(telegraph_id));
+            for telegraph in &hostile_telegraphs {
+                let reaction_delay_ticks =
+                    telegraph_reaction_delay_ticks(runtime.personality.reaction_speed());
+                let awareness = runtime.telegraph_awareness.entry(telegraph.id()).or_insert(
+                    TelegraphAwareness {
+                        first_observed_tick: self.tick,
+                        reaction_delay_ticks,
+                        evade_requested: false,
+                        escaped: false,
+                    },
+                );
+                if awareness.evade_requested
+                    && !point_inside_telegraph(entity.position(), *telegraph)
+                {
+                    awareness.escaped = true;
+                }
+            }
+            let ready_telegraphs = runtime
+                .telegraph_awareness
+                .iter()
+                .filter_map(|(&telegraph_id, awareness)| {
+                    (self.tick
+                        >= awareness
+                            .first_observed_tick
+                            .saturating_add(awareness.reaction_delay_ticks)
+                        || awareness.escaped)
+                        .then_some(telegraph_id)
+                })
+                .collect::<BTreeSet<_>>();
+            let endangered = hostile_telegraphs.iter().any(|telegraph| {
+                ready_telegraphs.contains(&telegraph.id())
+                    && point_inside_telegraph(entity.position(), *telegraph)
             });
+            let active_danger_id = hostile_telegraphs
+                .iter()
+                .find(|telegraph| {
+                    ready_telegraphs.contains(&telegraph.id())
+                        && point_inside_telegraph(entity.position(), **telegraph)
+                })
+                .map(|telegraph| telegraph.id());
             let urgent = target_lost || enemy_target_changed || endangered;
             if self.tick < runtime.next_decision_tick && !urgent {
+                self.npc_actors.insert(actor, runtime);
                 continue;
             }
             let Ok(perception) = self.perception_view(actor) else {
-                runtime.action =
-                    empty_action(runtime.assignment, NpcAiState::Wait, "自己の感知情報を待機");
+                runtime.action = empty_action(
+                    &runtime.assignment,
+                    NpcAiState::Wait,
+                    "自己の感知情報を待機",
+                );
                 runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
                 self.npc_actors.insert(actor, runtime);
                 continue;
             };
             let Some(combat_status) = self.combat_status(actor) else {
-                runtime.action =
-                    empty_action(runtime.assignment, NpcAiState::Wait, "自己の戦闘状態を待機");
+                runtime.action = empty_action(
+                    &runtime.assignment,
+                    NpcAiState::Wait,
+                    "自己の戦闘状態を待機",
+                );
                 self.npc_actors.insert(actor, runtime);
                 continue;
             };
@@ -335,6 +428,7 @@ impl Simulation {
                     facings: &facings,
                     spatial,
                     telegraphs: &telegraphs,
+                    ready_telegraphs: &ready_telegraphs,
                     target_candidates: candidates,
                     follow_target: runtime.assignment.follow_target(),
                     tank_target,
@@ -343,6 +437,8 @@ impl Simulation {
                     taunt_required,
                     defense_status_active,
                     line_of_sight,
+                    personality: &runtime.personality,
+                    party_order: self.party_state.order(),
                 },
                 profile,
             );
@@ -358,8 +454,16 @@ impl Simulation {
             if let Some(request) = decision.request() {
                 requests.push(request.clone());
             }
+            if decision.movement().kind() == NpcMovementKind::Evade
+                && let Some(telegraph_id) = active_danger_id
+                && let Some(awareness) = runtime.telegraph_awareness.get_mut(&telegraph_id)
+            {
+                awareness.evade_requested = true;
+            }
             runtime.action = decision;
-            runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
+            runtime.next_decision_tick = self
+                .tick
+                .saturating_add(personality_decision_interval_ticks(&runtime.personality));
             self.npc_actors.insert(actor, runtime);
         }
         requests
@@ -385,8 +489,9 @@ impl Simulation {
                 .entity(actor)
                 .is_none_or(|entity| !entity.is_alive())
             {
+                runtime.telegraph_awareness.clear();
                 runtime.action = empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::KnockedOut,
                     "戦闘不能のため行動停止",
                 );
@@ -407,7 +512,7 @@ impl Simulation {
                 if target != runtime.action.target() {
                     runtime.action = if let Some(target) = target {
                         action(
-                            runtime.assignment,
+                            &runtime.assignment,
                             NpcAiState::Approach,
                             Some(target),
                             None,
@@ -418,7 +523,7 @@ impl Simulation {
                         )
                     } else {
                         empty_action(
-                            runtime.assignment,
+                            &runtime.assignment,
                             NpcAiState::Idle,
                             "脅威対象がいないため停止",
                         )
@@ -434,7 +539,7 @@ impl Simulation {
             {
                 runtime.focus_target = None;
                 runtime.action = empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::Wait,
                     "対象のKO/消失を確認し停止",
                 );
@@ -450,13 +555,14 @@ impl Simulation {
         for runtime in self.npc_actors.values_mut() {
             runtime.focus_target = None;
             runtime.opening_taunt_pending = false;
+            runtime.telegraph_awareness.clear();
             let actor_alive = self
                 .world
                 .entity(runtime.assignment.actor())
                 .is_some_and(|entity| entity.is_alive());
             runtime.action = if !actor_alive {
                 empty_action(
-                    runtime.assignment,
+                    &runtime.assignment,
                     NpcAiState::KnockedOut,
                     "戦闘不能のため行動停止",
                 )
@@ -466,12 +572,16 @@ impl Simulation {
                     .follow_target()
                     .and_then(|target| self.world.entity(target))
                     .is_some_and(|target| target.is_alive());
-                idle_or_follow_action(runtime.assignment, target_alive)
+                idle_or_follow_action(&runtime.assignment, target_alive)
             };
             runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
         }
         self.restore_party_order_actions();
     }
+}
+
+fn telegraph_reaction_delay_ticks(reaction_speed: u8) -> u64 {
+    (u64::from(100 - reaction_speed) * 20).div_ceil(100)
 }
 
 const fn npc_role_order(role: NpcRole) -> u8 {

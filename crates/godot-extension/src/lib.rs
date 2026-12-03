@@ -575,6 +575,19 @@ impl HealerCore {
                 self.last_error = Some("spatial entity IDs must be non-negative".to_owned());
                 return -2;
             };
+            if reachable == -1 && los == -1 {
+                let values_are_zero = (index..index + 4)
+                    .all(|value_index| packed_spatial_values.get(value_index) == Some(0.0));
+                if !values_are_zero {
+                    self.last_error =
+                        Some("empty spatial query rows must have zero values".to_owned());
+                    return -2;
+                }
+                grouped_spatial
+                    .entry((EntityId::from_raw(actor), EntityId::from_raw(target)))
+                    .or_insert_with(Vec::new);
+                continue;
+            }
             let reachable = match reachable {
                 0 => false,
                 1 => true,
@@ -856,6 +869,24 @@ impl HealerCore {
     }
 
     #[func]
+    fn npc_personality_labels(&self) -> VarDictionary {
+        let mut labels = VarDictionary::new();
+        for (role, member) in [
+            ("tank", self.role_id("tank")),
+            ("melee_dps", self.role_id("melee_dps")),
+            ("magic_dps", self.role_id("magic_dps")),
+            ("training_enemy", self.training_enemy.map(|enemy| enemy.id)),
+        ] {
+            if let Some(profile_id) =
+                member.and_then(|actor| self.simulation.npc_personality_profile_id(actor))
+            {
+                labels.set(role, profile_id);
+            }
+        }
+        labels
+    }
+
+    #[func]
     fn npc_spatial_queries(&self) -> VarArray {
         let mut queries = VarArray::new();
         let Some(content) = self.content.as_ref() else {
@@ -992,9 +1023,12 @@ impl HealerCore {
             return false;
         };
         let assignments = [
-            NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
-            NpcAssignment::new(melee, NpcRole::Melee, Some(player)),
-            NpcAssignment::new(mage, NpcRole::Mage, Some(player)),
+            NpcAssignment::new(tank, NpcRole::Tank, Some(player))
+                .with_personality_profile_id("steadfast_veteran"),
+            NpcAssignment::new(melee, NpcRole::Melee, Some(player))
+                .with_personality_profile_id("aggressive_striker"),
+            NpcAssignment::new(mage, NpcRole::Mage, Some(player))
+                .with_personality_profile_id("disciplined_mage"),
             NpcAssignment::new(enemy.id, NpcRole::Enemy, None),
         ];
         match self.simulation.configure_npc_roster(content, &assignments) {

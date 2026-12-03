@@ -1304,7 +1304,8 @@ fn rest_regenerates_at_fixed_tick_rates_stops_on_order_change_and_does_not_reviv
     assert_eq!(simulation.world().entity(tank).unwrap().current_hp(), 0);
     assert_eq!(
         simulation.world().entity(tank).unwrap().mana().current_mp(),
-        5
+        0,
+        "Rest must not restore MP to a KO party member"
     );
 
     simulation
@@ -1322,5 +1323,11 @@ fn rest_regenerates_at_fixed_tick_rates_stops_on_order_change_and_does_not_reviv
             .mana()
             .current_mp(),
         5
+    );
+    assert_eq!(simulation.world().entity(tank).unwrap().current_hp(), 0);
+    assert_eq!(
+        simulation.world().entity(tank).unwrap().mana().current_mp(),
+        0,
+        "KO Rest must leave both HP and MP unchanged"
     );
 }
