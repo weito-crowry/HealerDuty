@@ -15,7 +15,8 @@ pub use ai::{
     NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    AreaTargetShape, AreaTargeting, ContentError, ContentPack, MonsterAggroPolicy, MonsterBehavior,
+    AreaTargetShape, AreaTargeting, BossEncounterDefinition, BossPhaseDefinition,
+    BossSummonDefinition, ContentError, ContentPack, MonsterAggroPolicy, MonsterBehavior,
     MonsterCombatLoadout, MonsterDefinition, MonsterSecondaryCondition, MonsterSecondarySkill,
     NpcPersonalityProfile, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint,
     SpawnRegion, StatusClassification, StatusDefinition, StatusModifier, StatusStacking,
@@ -30,7 +31,7 @@ pub use perception::{
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use simulation::{
-    ActorCombatReport, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
+    ActorCombatReport, BossEncounterError, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
     COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatFeedbackKind,
     CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError,
     CombatSessionSummary, CombatStatus, DiagnosticCommand, FieldActorIdentity, FieldActorKind,

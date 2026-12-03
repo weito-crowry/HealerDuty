@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
 
 mod ai;
+mod boss;
 mod combat;
 mod feedback;
 mod field;
@@ -12,6 +13,8 @@ mod report;
 mod status;
 mod threat;
 
+pub use boss::BossEncounterError;
+use boss::BossEncounterRuntime;
 use combat::EffectAttribution;
 pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
 pub use field::{FieldLifecycleEvent, FieldSpawnError};
@@ -335,6 +338,14 @@ pub enum CombatEvent {
         skill_id: String,
         reason: CastCancelReason,
     },
+    BossPhaseChanged {
+        actor: EntityId,
+        phase_name: String,
+    },
+    BossSummonSkipped {
+        actor: EntityId,
+        monster_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -640,6 +651,7 @@ pub struct Simulation {
     active_npc_session_actors: BTreeSet<EntityId>,
     party_roster: BTreeSet<EntityId>,
     field_spawns: BTreeMap<String, FieldSpawnRuntime>,
+    boss_encounters: BTreeMap<String, BossEncounterRuntime>,
     field_lifecycle_events: Vec<FieldLifecycleEvent>,
     facings: BTreeMap<EntityId, WorldPosition>,
     party_state: PartyState,
@@ -664,6 +676,7 @@ impl Simulation {
             active_npc_session_actors: BTreeSet::new(),
             party_roster: BTreeSet::new(),
             field_spawns: BTreeMap::new(),
+            boss_encounters: BTreeMap::new(),
             field_lifecycle_events: Vec::new(),
             facings: BTreeMap::new(),
             party_state: PartyState::default(),
@@ -1588,6 +1601,7 @@ impl Simulation {
         self.cancel_invalid_or_moved_casts(&mut combat_events);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
+        self.advance_boss_phases(content, &mut combat_events);
         if self
             .combat_session
             .finish_tick(&self.world, self.tick, &internal_effects)
@@ -1595,6 +1609,7 @@ impl Simulation {
             self.cleanup_finished_session(&mut combat_events);
         }
         self.advance_field_lifecycle(content);
+        self.advance_boss_retirement(content);
         self.refresh_npc_actor_states();
         if self.combat_session.rosters().is_none() {
             self.refresh_noncombat_party_actions();
@@ -1743,6 +1758,16 @@ impl Simulation {
     }
 
     fn cleanup_finished_session(&mut self, combat_events: &mut Vec<CombatEvent>) {
+        let finished_boss_encounter = self.combat_session.report().is_some_and(|report| {
+            report
+                .actor_reports()
+                .any(|actor| self.is_boss_actor(actor.actor()))
+        });
+        if finished_boss_encounter
+            && let Some(outcome) = self.combat_session.report().map(|report| report.outcome())
+        {
+            self.cleanup_boss_encounters_for_outcome(outcome);
+        }
         let ended_as_retreat = self
             .combat_session
             .report()

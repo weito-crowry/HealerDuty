@@ -7,6 +7,7 @@ signal practice_poison_requested
 signal training_reset_requested
 signal combat_start_requested
 signal combat_retreat_requested
+signal boss_rechallenge_requested
 signal party_order_requested(order: String)
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
@@ -56,6 +57,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var report_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ReportToggle
 @onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
 @onready var combat_log_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/CombatLogToggle
+@onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
 @onready var combat_log_rows: VBoxContainer = $Layout/CombatLogPanel/Content/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CombatLogPanel/Content/LogScroll
 @onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
@@ -125,6 +127,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
 	report_toggle.pressed.connect(_toggle_report)
+	boss_rechallenge_button.pressed.connect(func(): boss_rechallenge_requested.emit())
 	$Layout/PracticePanel/Content/Items/SenseButton.pressed.connect(func(): sense_requested.emit())
 	$Layout/PracticePanel/Content/Items/PracticeDamageButton.pressed.connect(func(): practice_damage_requested.emit())
 	$Layout/PracticePanel/Content/Items/PracticePoisonButton.pressed.connect(func(): practice_poison_requested.emit())
@@ -324,6 +327,10 @@ func set_feedback(message: String) -> void:
 	feedback_label.visible = not message.is_empty()
 
 
+func set_boss_rechallenge_available(available: bool) -> void:
+	boss_rechallenge_button.visible = available
+
+
 func append_combat_feedback(event: Dictionary) -> String:
 	var kind := str(event.get("kind", ""))
 	var message := _combat_feedback_text(event)
@@ -485,6 +492,7 @@ func _combat_feedback_text(event: Dictionary) -> String:
 		"request_rejected": return "スキル要求: " + _rejection_name(str(event.get("rejection_reason", "")))
 		"mana_spent": return "%sがMPを消費%s" % [source, amount_text]
 		"mana_restored": return "%sが%sのMPを回復%s" % [source, target, amount_text]
+		"boss_phase_changed": return "%sが%sへ移行" % [source, str(event.get("phase_name", "新たな段階"))]
 		_: return ""
 
 

@@ -293,58 +293,65 @@ pub(crate) fn area_shape_contains(
     shape: AreaTargetShape,
     target: WorldPosition,
 ) -> bool {
-    let AreaTargetShape::Cone {
-        range_m,
-        half_angle_degrees,
-    } = shape;
     let dx = target.x() - origin.x();
     let dz = target.z() - origin.z();
     let distance = dx.hypot(dz);
-    if distance > f32::from(range_m) {
-        return false;
+    match shape {
+        AreaTargetShape::Circle { radius_m } => distance <= f32::from(radius_m) + 0.0001,
+        AreaTargetShape::Cone {
+            range_m,
+            half_angle_degrees,
+        } => {
+            if distance > f32::from(range_m) {
+                return false;
+            }
+            if distance <= 0.0001 {
+                return true;
+            }
+            let dot = (dx * direction.x() + dz * direction.z()) / distance;
+            let minimum_dot = f32::from(half_angle_degrees).to_radians().cos();
+            dot + 0.0001 >= minimum_dot
+        }
     }
-    if distance <= 0.0001 {
-        return true;
-    }
-    let dot = (dx * direction.x() + dz * direction.z()) / distance;
-    let minimum_dot = f32::from(half_angle_degrees).to_radians().cos();
-    dot + 0.0001 >= minimum_dot
 }
 
 pub(crate) fn distance_to_telegraph_boundary(visual: TelegraphVisual, point: WorldPosition) -> f64 {
-    let AreaTargetShape::Cone {
-        range_m,
-        half_angle_degrees,
-    } = visual.shape();
     let origin = visual.center();
     let dx = f64::from(point.x() - origin.x());
     let dz = f64::from(point.z() - origin.z());
-    let radius = f64::from(range_m);
-    let half_angle = f64::from(half_angle_degrees).to_radians();
-    let direction = visual.direction();
-    let facing_angle = f64::from(direction.x()).atan2(f64::from(direction.z()));
-    let point_angle = dx.atan2(dz);
-    let angle_delta = normalize_angle(point_angle - facing_angle);
     let distance = dx.hypot(dz);
-
-    let mut shortest = f64::INFINITY;
-    for edge_angle in [-half_angle, half_angle] {
-        let angle = facing_angle + edge_angle;
-        let end_x = angle.sin() * radius;
-        let end_z = angle.cos() * radius;
-        shortest = shortest.min(point_segment_distance(dx, dz, 0.0, 0.0, end_x, end_z));
-    }
-    if angle_delta.abs() <= half_angle {
-        shortest = shortest.min((distance - radius).abs());
-    } else {
-        for edge_angle in [-half_angle, half_angle] {
-            let angle = facing_angle + edge_angle;
-            let end_x = angle.sin() * radius;
-            let end_z = angle.cos() * radius;
-            shortest = shortest.min((dx - end_x).hypot(dz - end_z));
+    match visual.shape() {
+        AreaTargetShape::Circle { radius_m } => (distance - f64::from(radius_m)).abs(),
+        AreaTargetShape::Cone {
+            range_m,
+            half_angle_degrees,
+        } => {
+            let radius = f64::from(range_m);
+            let half_angle = f64::from(half_angle_degrees).to_radians();
+            let direction = visual.direction();
+            let facing_angle = f64::from(direction.x()).atan2(f64::from(direction.z()));
+            let point_angle = dx.atan2(dz);
+            let angle_delta = normalize_angle(point_angle - facing_angle);
+            let mut shortest = f64::INFINITY;
+            for edge_angle in [-half_angle, half_angle] {
+                let angle = facing_angle + edge_angle;
+                let end_x = angle.sin() * radius;
+                let end_z = angle.cos() * radius;
+                shortest = shortest.min(point_segment_distance(dx, dz, 0.0, 0.0, end_x, end_z));
+            }
+            if angle_delta.abs() <= half_angle {
+                shortest = shortest.min((distance - radius).abs());
+            } else {
+                for edge_angle in [-half_angle, half_angle] {
+                    let angle = facing_angle + edge_angle;
+                    let end_x = angle.sin() * radius;
+                    let end_z = angle.cos() * radius;
+                    shortest = shortest.min((dx - end_x).hypot(dz - end_z));
+                }
+            }
+            shortest
         }
     }
-    shortest
 }
 
 fn normalize_angle(mut angle: f64) -> f64 {
@@ -380,4 +387,65 @@ fn point_segment_distance(
 
 fn inside_shape(visual: TelegraphVisual, target: WorldPosition) -> bool {
     telegraph_contains(visual, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn position(x: f32, y: f32, z: f32) -> WorldPosition {
+        WorldPosition::try_new(x, y, z).unwrap()
+    }
+
+    fn circle_visual() -> TelegraphVisual {
+        let caster = EntityId::from_raw(7);
+        TelegraphVisual {
+            id: TelegraphId {
+                caster,
+                started_at_tick: 1,
+            },
+            caster,
+            center: position(0.0, 0.0, 0.0),
+            direction: position(0.0, 0.0, -1.0),
+            shape: AreaTargetShape::Circle { radius_m: 5 },
+        }
+    }
+
+    #[test]
+    fn circle_contains_horizontal_boundary_and_ignores_height() {
+        let visual = circle_visual();
+        assert!(telegraph_contains(visual, position(3.0, 100.0, 4.0)));
+        assert!(!telegraph_contains(visual, position(3.01, 0.0, 4.0)));
+        assert!(area_shape_contains(
+            visual.center(),
+            visual.direction(),
+            visual.shape(),
+            visual.center(),
+        ));
+    }
+
+    #[test]
+    fn circle_boundary_distance_supports_inside_and_outside_safety_checks() {
+        let visual = circle_visual();
+        assert!(
+            (distance_to_telegraph_boundary(visual, position(0.0, 0.0, 2.0)) - 3.0).abs() < 0.0001
+        );
+        assert!(
+            (distance_to_telegraph_boundary(visual, position(0.0, 0.0, 7.0)) - 2.0).abs() < 0.0001
+        );
+    }
+
+    #[test]
+    fn cone_keeps_its_directional_edge_after_circle_support() {
+        let visual = TelegraphVisual {
+            shape: AreaTargetShape::Cone {
+                range_m: 5,
+                half_angle_degrees: 35,
+            },
+            ..circle_visual()
+        };
+        assert!(telegraph_contains(visual, position(0.0, 0.0, -5.0)));
+        assert!(!telegraph_contains(visual, position(3.0, 0.0, -4.0)));
+        assert!(distance_to_telegraph_boundary(visual, position(0.0, 0.0, -5.0)).abs() < 0.0001);
+    }
 }

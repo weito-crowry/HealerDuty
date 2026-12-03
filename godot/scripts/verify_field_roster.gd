@@ -34,7 +34,12 @@ func _verify_field_roster() -> void:
 	for _frame in range(240):
 		await physics_frame
 		var roles: Dictionary = main.get("actor_roles_by_id")
-		if roles.values().count("enemy") >= 8:
+		var nodes: Dictionary = main.get("actor_nodes_by_id")
+		var guardian_spawned := false
+		for actor_id in nodes:
+			var body := nodes[actor_id] as CharacterBody3D
+			guardian_spawned = guardian_spawned or (body != null and str(body.get_meta("appearance_key", "")) == "forest_guardian")
+		if roles.values().count("enemy") >= 8 and guardian_spawned:
 			break
 	if core == null or not bool(main.get("field_mode")):
 		_fail("normal main scene did not initialize field mode")
@@ -44,12 +49,23 @@ func _verify_field_roster() -> void:
 	var actor_nodes: Dictionary = main.get("actor_nodes_by_id")
 	var roles_by_id: Dictionary = main.get("actor_roles_by_id")
 	var enemy_ids: Array[int] = []
+	var guardian_ids: Array[int] = []
 	for raw_id in roles_by_id:
 		if str(roles_by_id[raw_id]) == "enemy":
-			enemy_ids.append(int(raw_id))
+			var actor_id := int(raw_id)
+			var body := actor_nodes.get(actor_id) as CharacterBody3D
+			if body != null and str(body.get_meta("appearance_key", "")) == "forest_guardian":
+				guardian_ids.append(actor_id)
+			else:
+				enemy_ids.append(actor_id)
 	enemy_ids.sort()
-	if enemy_ids.size() != 8:
-		_fail("expected eight field monsters on first spawn, got %d" % enemy_ids.size())
+	if enemy_ids.size() != 8 or guardian_ids.size() != 1:
+		_fail("expected eight ordinary field monsters and one separate guardian, got ordinary=%d guardian=%d" % [enemy_ids.size(), guardian_ids.size()])
+		_finish(1)
+		return
+	var guardian_body := actor_nodes[guardian_ids[0]] as CharacterBody3D
+	if str(core.call("field_actor_kind", guardian_ids[0])) != "monster" or guardian_body.get_node_or_null("NavigationAgent3D") == null:
+		_fail("separate guardian is missing its ordinary field actor registration or NavigationAgent")
 		_finish(1)
 		return
 	var appearance_keys: Dictionary = {}
@@ -98,7 +114,9 @@ func _verify_field_roster() -> void:
 	var player_id := int(party_ids["player"])
 	main.set("selected_entity_id", player_id)
 	main.call("_cycle_enemy_target")
-	if not enemy_ids.has(int(main.get("selected_entity_id"))):
+	var selectable_enemy_ids := enemy_ids.duplicate()
+	selectable_enemy_ids.append_array(guardian_ids)
+	if not selectable_enemy_ids.has(int(main.get("selected_entity_id"))):
 		_fail("E selection did not choose a registered enemy EntityId")
 		_finish(1)
 		return
@@ -508,10 +526,19 @@ func _verify_field_roster() -> void:
 			_finish(1)
 			return
 	var respawn_ids: Array[int] = []
-	for raw_id in main.get("actor_roles_by_id"):
-		if str(main.get("actor_roles_by_id")[raw_id]) == "enemy":
-			respawn_ids.append(int(raw_id))
-	if respawn_ids.size() != 8 or respawn_ids.max() <= maximum_id or actor_nodes.has(respawn_ids.max()) == false:
+	var guardian_present := false
+	var roles_now: Dictionary = main.get("actor_roles_by_id")
+	for raw_id in roles_now:
+		if str(roles_now[raw_id]) != "enemy":
+			continue
+		var actor_id := int(raw_id)
+		var body := actor_nodes.get(actor_id) as CharacterBody3D
+		if body != null and str(body.get_meta("appearance_key", "")) == "forest_guardian":
+			guardian_present = true
+		else:
+			respawn_ids.append(actor_id)
+	respawn_ids.sort()
+	if respawn_ids.size() != 8 or respawn_ids.back() <= maximum_id or not actor_nodes.has(respawn_ids.back()) or not guardian_present:
 		_fail("field respawn did not create a body with a new EntityId and preserve the region count")
 		_finish(1)
 		return

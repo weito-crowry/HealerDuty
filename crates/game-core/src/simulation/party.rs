@@ -241,10 +241,7 @@ impl Simulation {
             };
             allies.insert(assignment.actor());
             if let Some(follow_target) = assignment.follow_target()
-                && self
-                    .world
-                    .entity(follow_target)
-                    .is_some_and(|entity| entity.is_alive())
+                && self.world.entity(follow_target).is_some()
             {
                 allies.insert(follow_target);
             }

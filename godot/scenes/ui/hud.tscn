@@ -277,6 +277,14 @@ layout_mode = 2
 focus_mode = 0
 text = "ログ"
 
+[node name="BossRechallengeButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+visible = false
+custom_minimum_size = Vector2(90, 32)
+layout_mode = 2
+focus_mode = 0
+text = "守護者再戦"
+tooltip_text = "守護者を初期状態で再配置します。交戦開始には選択後F5を押してください。"
+
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(980, 0)
 anchors_preset = 0

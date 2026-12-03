@@ -318,6 +318,9 @@ impl Simulation {
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
     ) {
+        if self.active_session_contains_boss() {
+            return;
+        }
         let Some(mut allies) = self.living_party_actor_ids() else {
             return;
         };
@@ -347,6 +350,10 @@ impl Simulation {
         };
         let session_allies = session_allies.to_vec();
         let session_enemies = session_enemies.to_vec();
+        let proactively_detected = self
+            .detecting_field_monsters(content, line_of_sight, &session_allies)
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
         let session_monsters = session_enemies
             .iter()
             .filter_map(|actor| {
@@ -372,8 +379,7 @@ impl Simulation {
                 let should_join = match behavior.aggro_policy() {
                     MonsterAggroPolicy::Passive => false,
                     MonsterAggroPolicy::Proactive => {
-                        self.detecting_field_monsters(content, line_of_sight, &session_allies)
-                            .contains(&actor)
+                        proactively_detected.contains(&actor)
                             || (behavior.social_link_range_m() > 0
                                 && self.has_social_link(
                                     actor,
@@ -504,20 +510,14 @@ impl Simulation {
                 continue;
             };
             if runtime.assignment.role() == crate::NpcRole::Enemy
-                || !self
-                    .world
-                    .entity(*actor)
-                    .is_some_and(|entity| entity.is_alive())
+                || self.world.entity(*actor).is_none()
             {
                 continue;
             }
             assignments.push(runtime.assignment.clone());
             allies.insert(*actor, ());
             if let Some(player) = runtime.assignment.follow_target()
-                && self
-                    .world
-                    .entity(player)
-                    .is_some_and(|entity| entity.is_alive())
+                && self.world.entity(player).is_some()
             {
                 allies.insert(player, ());
             }

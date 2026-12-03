@@ -88,6 +88,7 @@ func _connect_hud() -> void:
 	hud.training_reset_requested.connect(_reset_training)
 	hud.combat_start_requested.connect(_start_combat_session)
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
+	hud.boss_rechallenge_requested.connect(_rechallenge_boss)
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
@@ -565,29 +566,51 @@ func _refresh_field_spawn_candidates() -> bool:
 	if not field_mode or core == null or navigation_region == null:
 		return true
 	var points: PackedVector3Array = core.call("field_spawn_points")
-	var candidate_indices := PackedInt64Array()
 	var navigation_map: RID = navigation_region.get_navigation_map()
 	if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
-		core.call("set_field_spawn_candidates", candidate_indices)
+		core.call("set_field_spawn_candidates", PackedInt64Array())
+		core.call("set_boss_spawn_candidates", "forest_guardian", PackedInt64Array())
+		core.call("set_boss_summon_candidates", "forest_guardian", PackedInt64Array())
 		return true
 	var space := get_world_3d().direct_space_state
+	var candidate_indices := _confirmed_spawn_indices(points, navigation_map, space, Vector3(0.78, 1.55, 0.78), 0.92)
+	if not core.call("set_field_spawn_candidates", candidate_indices):
+		hud.set_feedback("spawn候補を同期できませんでした: %s" % core.call("last_error"))
+		return false
+	var boss_points: PackedVector3Array = core.call("boss_spawn_points", "forest_guardian")
+	var boss_candidates := _confirmed_spawn_indices(boss_points, navigation_map, space, Vector3(1.8, 2.65, 1.8), 1.5)
+	if not core.call("set_boss_spawn_candidates", "forest_guardian", boss_candidates):
+		hud.set_feedback("守護者のspawn候補を同期できませんでした: %s" % core.call("last_error"))
+		return false
+	var summon_points: PackedVector3Array = core.call("boss_summon_spawn_points", "forest_guardian")
+	var summon_candidates := _confirmed_spawn_indices(summon_points, navigation_map, space, Vector3(0.86, 1.4, 0.86), 0.82)
+	if not core.call("set_boss_summon_candidates", "forest_guardian", summon_candidates):
+		hud.set_feedback("増援のspawn候補を同期できませんでした: %s" % core.call("last_error"))
+		return false
+	return true
+
+
+func _confirmed_spawn_indices(points: PackedVector3Array, navigation_map: RID, space: PhysicsDirectSpaceState3D, body_size: Vector3, center_y: float) -> PackedInt64Array:
+	var candidates := PackedInt64Array()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.78, 1.55, 0.78)
+	shape.size = body_size
 	for index in range(points.size()):
 		var point := points[index]
 		var nav_point := NavigationServer3D.map_get_closest_point(navigation_map, point)
 		if nav_point.distance_to(point) > 0.8:
 			continue
+		var path: PackedVector3Array = NavigationServer3D.map_get_path(navigation_map, player.global_position, nav_point, true)
+		if path.is_empty() and player.global_position.distance_to(nav_point) > 0.45:
+			continue
+		if not path.is_empty() and path[path.size() - 1].distance_to(nav_point) > 0.8:
+			continue
 		var query := PhysicsShapeQueryParameters3D.new()
 		query.shape = shape
-		query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * 0.92)
+		query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * center_y)
 		query.collision_mask = 1
 		if space.intersect_shape(query, 1).is_empty():
-			candidate_indices.append(index)
-	if not core.call("set_field_spawn_candidates", candidate_indices):
-		hud.set_feedback("spawn候補を同期できませんでした: %s" % core.call("last_error"))
-		return false
-	return true
+			candidates.append(index)
+	return candidates
 
 
 func _apply_field_lifecycle_events() -> void:
@@ -682,6 +705,12 @@ func _collect_combat_los(queries: Array = []) -> PackedInt64Array:
 					pairs["%d:%d" % [actor_id, target_id]] = [actor_id, target_id]
 		var player_id := int(entity_ids_by_role.get("player", -1))
 		if player_id >= 0:
+			for role in PARTY_ROLES:
+				if role == "player":
+					continue
+				var party_target_id := int(entity_ids_by_role.get(role, -1))
+				if party_target_id >= 0:
+					pairs["%d:%d" % [player_id, party_target_id]] = [player_id, party_target_id]
 			if selected_entity_id >= 0 and selected_entity_id != player_id:
 				pairs["%d:%d" % [player_id, selected_entity_id]] = [player_id, selected_entity_id]
 	for pair in pairs.values():
@@ -774,7 +803,10 @@ func _refresh_telegraphs() -> void:
 func _apply_telegraph_specs(warnings: Array) -> void:
 	var active_ids: Dictionary = {}
 	for warning in warnings:
-		if not warning is Dictionary or warning.get("shape", "") != "cone":
+		if not warning is Dictionary:
+			continue
+		var shape_name := str(warning.get("shape", ""))
+		if shape_name not in ["cone", "circle"]:
 			continue
 		var visual_id := int(warning.get("id", -1))
 		if visual_id < 0:
@@ -785,20 +817,21 @@ func _apply_telegraph_specs(warnings: Array) -> void:
 		if direction.length_squared() <= 0.0001:
 			direction = Vector3.FORWARD
 		direction = direction.normalized()
-		var range_m := float(warning.get("range_m", 0.0))
-		var half_angle := float(warning.get("half_angle_degrees", 0.0))
-		if range_m <= 0.0 or half_angle <= 0.0:
+		var range_m := float(warning.get("radius_m", 0.0) if shape_name == "circle" else warning.get("range_m", 0.0))
+		var half_angle := 180.0 if shape_name == "circle" else float(warning.get("half_angle_degrees", 0.0))
+		if range_m <= 0.0 or (shape_name == "cone" and half_angle <= 0.0):
 			continue
 		active_ids[visual_id] = true
 		var visual := telegraph_nodes.get(visual_id) as MeshInstance3D
 		if visual == null or not is_instance_valid(visual):
-			visual = _create_telegraph_visual(visual_id, range_m, half_angle)
+			visual = _create_telegraph_visual(visual_id, shape_name, range_m, half_angle)
 			telegraph_nodes[visual_id] = visual
 		else:
-			var old_shape: Vector2 = visual.get_meta("shape_signature", Vector2(-1.0, -1.0))
-			if old_shape != Vector2(range_m, half_angle):
-				_build_telegraph_mesh(visual.mesh as ImmediateMesh, range_m, half_angle)
-				visual.set_meta("shape_signature", Vector2(range_m, half_angle))
+			var signature := Vector3(range_m, half_angle, 1.0 if shape_name == "circle" else 0.0)
+			var old_shape: Vector3 = visual.get_meta("shape_signature", Vector3(-1.0, -1.0, -1.0))
+			if old_shape != signature:
+				_build_telegraph_mesh(visual.mesh as ImmediateMesh, shape_name, range_m, half_angle)
+				visual.set_meta("shape_signature", signature)
 		visual.global_position = center + Vector3.UP * 0.06
 		visual.look_at(visual.global_position + direction, Vector3.UP)
 		visual.set_meta("remaining_ticks", int(warning.get("remaining_ticks", -1)))
@@ -813,19 +846,19 @@ func _apply_telegraph_specs(warnings: Array) -> void:
 	hud.apply_telegraphs(warnings)
 
 
-func _create_telegraph_visual(visual_id: int, range_m: float, half_angle: float) -> MeshInstance3D:
+func _create_telegraph_visual(visual_id: int, shape_name: String, range_m: float, half_angle: float) -> MeshInstance3D:
 	var visual := MeshInstance3D.new()
 	visual.name = "Telegraph_%d" % visual_id
 	var mesh := ImmediateMesh.new()
 	visual.mesh = mesh
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	visual.set_meta("shape_signature", Vector2(range_m, half_angle))
-	_build_telegraph_mesh(mesh, range_m, half_angle)
+	visual.set_meta("shape_signature", Vector3(range_m, half_angle, 1.0 if shape_name == "circle" else 0.0))
+	_build_telegraph_mesh(mesh, shape_name, range_m, half_angle)
 	add_child(visual)
 	return visual
 
 
-func _build_telegraph_mesh(mesh: ImmediateMesh, range_m: float, half_angle: float) -> void:
+func _build_telegraph_mesh(mesh: ImmediateMesh, shape_name: String, range_m: float, half_angle: float) -> void:
 	mesh.clear_surfaces()
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -833,9 +866,10 @@ func _build_telegraph_mesh(mesh: ImmediateMesh, range_m: float, half_angle: floa
 	material.albedo_color = Color(0.95, 0.08, 0.05, 0.3)
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
-	for index in 24:
-		var first_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index) / 24.0)
-		var second_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index + 1) / 24.0)
+	var segment_count := 48 if shape_name == "circle" else 24
+	for index in segment_count:
+		var first_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index) / segment_count)
+		var second_angle := deg_to_rad(-half_angle + 2.0 * half_angle * float(index + 1) / segment_count)
 		var forward := Vector3(0.0, 0.0, -1.0)
 		var first := forward.rotated(Vector3.UP, first_angle) * range_m
 		var second := forward.rotated(Vector3.UP, second_angle) * range_m
@@ -858,6 +892,7 @@ func _clear_telegraphs() -> void:
 func _advance_core_combat_tick() -> int:
 	if not _refresh_field_spawn_candidates():
 		return -2
+	_apply_field_lifecycle_events()
 	var queries: Array = core.call("npc_spatial_queries")
 	var spatial: Dictionary = _collect_npc_spatial_results(queries)
 	var result := int(core.call(
@@ -1156,6 +1191,19 @@ func _start_combat_session() -> void:
 	_refresh_hud()
 
 
+func _rechallenge_boss() -> void:
+	if core == null:
+		return
+	var actor_id := int(core.call("rechallenge_boss", "forest_guardian"))
+	if actor_id < 0:
+		hud.set_feedback(_core_feedback("守護者を再配置できませんでした。"))
+		return
+	_apply_field_lifecycle_events()
+	selected_entity_id = actor_id
+	_refresh_hud()
+	hud.set_feedback("守護者を初期状態で再配置しました。F5で交戦を始めます。")
+
+
 func _retreat_combat_session() -> void:
 	if core == null:
 		return
@@ -1209,6 +1257,7 @@ func _refresh_hud() -> void:
 	var player_id := int(entity_ids_by_role.get("player", -1))
 	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
+	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
 	_refresh_npc_ai()
 
 
@@ -1355,7 +1404,7 @@ func _consume_combat_feedback() -> void:
 		var message := str(hud.append_combat_feedback(event))
 		_show_combat_event_visual(event)
 		var kind := str(event.get("kind", ""))
-		if kind == "request_rejected" or (str(event.get("source_role", "")) == "player" and kind in ["cast_started", "cast_completed", "cast_cancelled"]):
+		if kind in ["request_rejected", "boss_phase_changed"] or (str(event.get("source_role", "")) == "player" and kind in ["cast_started", "cast_completed", "cast_cancelled"]):
 			hud.set_feedback(message)
 
 

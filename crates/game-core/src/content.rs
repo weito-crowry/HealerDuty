@@ -18,6 +18,7 @@ pub struct ContentPack {
     npc_personality_profiles: BTreeMap<String, NpcPersonalityProfile>,
     monsters: BTreeMap<String, MonsterDefinition>,
     spawn_regions: BTreeMap<String, SpawnRegion>,
+    boss_encounters: BTreeMap<String, BossEncounterDefinition>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
@@ -227,6 +228,104 @@ pub struct SpawnRegion {
     spawn_points: Vec<SpawnPoint>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BossEncounterDefinition {
+    id: String,
+    monster_id: String,
+    spawn_point: SpawnPoint,
+    corpse_ticks: u32,
+    summon: Option<BossSummonDefinition>,
+    phases: Vec<BossPhaseDefinition>,
+}
+
+impl BossEncounterDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn monster_id(&self) -> &str {
+        &self.monster_id
+    }
+
+    pub fn spawn_point(&self) -> WorldPosition {
+        self.spawn_point.position()
+    }
+
+    pub const fn corpse_ticks(&self) -> u32 {
+        self.corpse_ticks
+    }
+
+    pub fn summon(&self) -> Option<&BossSummonDefinition> {
+        self.summon.as_ref()
+    }
+
+    pub fn phases(&self) -> &[BossPhaseDefinition] {
+        &self.phases
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BossSummonDefinition {
+    monster_id: String,
+    maximum_count: u8,
+    retry_interval_ticks: u32,
+    retry_window_ticks: u32,
+    spawn_points: Vec<SpawnPoint>,
+}
+
+impl BossSummonDefinition {
+    pub fn monster_id(&self) -> &str {
+        &self.monster_id
+    }
+
+    pub const fn maximum_count(&self) -> u8 {
+        self.maximum_count
+    }
+
+    pub const fn retry_interval_ticks(&self) -> u32 {
+        self.retry_interval_ticks
+    }
+
+    pub const fn retry_window_ticks(&self) -> u32 {
+        self.retry_window_ticks
+    }
+
+    pub fn spawn_points(&self) -> &[SpawnPoint] {
+        &self.spawn_points
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BossPhaseDefinition {
+    id: String,
+    display_name: String,
+    enter_at_hp_percent: Option<u8>,
+    summon_count: u8,
+    combat_loadout: MonsterCombatLoadout,
+}
+
+impl BossPhaseDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub const fn enter_at_hp_percent(&self) -> Option<u8> {
+        self.enter_at_hp_percent
+    }
+
+    pub const fn summon_count(&self) -> u8 {
+        self.summon_count
+    }
+
+    pub fn combat_loadout(&self) -> &MonsterCombatLoadout {
+        &self.combat_loadout
+    }
+}
+
 impl SpawnRegion {
     pub fn id(&self) -> &str {
         &self.id
@@ -397,6 +496,9 @@ pub enum AreaTargetShape {
     Cone {
         range_m: u16,
         half_angle_degrees: u16,
+    },
+    Circle {
+        radius_m: u16,
     },
 }
 
@@ -601,6 +703,8 @@ struct RawContentPack {
     monsters: Vec<RawMonsterDefinition>,
     #[serde(default)]
     spawn_regions: Vec<RawSpawnRegion>,
+    #[serde(default)]
+    boss_encounters: Vec<RawBossEncounter>,
 }
 
 #[derive(Deserialize)]
@@ -705,6 +809,40 @@ struct RawSpawnRegion {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawBossEncounter {
+    id: String,
+    monster_id: String,
+    spawn_point: RawSpawnPoint,
+    corpse_ticks: NonZeroU32,
+    #[serde(default)]
+    summon: Option<RawBossSummon>,
+    phases: Vec<RawBossPhase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBossSummon {
+    monster_id: String,
+    maximum_count: NonZeroU16,
+    retry_interval_ticks: NonZeroU32,
+    retry_window_ticks: NonZeroU32,
+    spawn_points: Vec<RawSpawnPoint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBossPhase {
+    id: String,
+    display_name: String,
+    #[serde(default)]
+    enter_at_hp_percent: Option<u8>,
+    #[serde(default)]
+    summon_count: u8,
+    combat_loadout: RawMonsterCombatLoadout,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawSpawnPoint {
     x: f64,
     y: f64,
@@ -765,8 +903,12 @@ struct RawSkill {
 #[serde(deny_unknown_fields)]
 struct RawAreaTargeting {
     kind: String,
-    range_m: NonZeroU16,
-    half_angle_degrees: u16,
+    #[serde(default)]
+    range_m: Option<NonZeroU16>,
+    #[serde(default)]
+    half_angle_degrees: Option<u16>,
+    #[serde(default)]
+    radius_m: Option<NonZeroU16>,
     telegraph_ticks: u32,
 }
 
@@ -950,20 +1092,68 @@ impl ContentPack {
 
             let area_targeting = if let Some(area) = raw_skill.area {
                 let area_path = format!("{path}.area");
-                if area.kind != "cone" {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("{area_path}.kind"),
-                        format!("unsupported area shape '{}'", area.kind),
-                    ));
-                }
-                if !(1..=90).contains(&area.half_angle_degrees) {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("{area_path}.half_angle_degrees"),
-                        "cone half angle must be between 1 and 90 degrees".to_owned(),
-                    ));
-                }
+                let shape = match area.kind.as_str() {
+                    "cone" => {
+                        let Some(range_m) = area.range_m else {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.range_m"),
+                                "cone requires range_m".to_owned(),
+                            ));
+                        };
+                        let Some(half_angle_degrees) = area.half_angle_degrees else {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.half_angle_degrees"),
+                                "cone requires half_angle_degrees".to_owned(),
+                            ));
+                        };
+                        if area.radius_m.is_some() {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.radius_m"),
+                                "cone does not accept radius_m".to_owned(),
+                            ));
+                        }
+                        if !(1..=90).contains(&half_angle_degrees) {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.half_angle_degrees"),
+                                "cone half angle must be between 1 and 90 degrees".to_owned(),
+                            ));
+                        }
+                        AreaTargetShape::Cone {
+                            range_m: range_m.get(),
+                            half_angle_degrees,
+                        }
+                    }
+                    "circle" => {
+                        let Some(radius_m) = area.radius_m else {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.radius_m"),
+                                "circle requires radius_m".to_owned(),
+                            ));
+                        };
+                        if area.range_m.is_some() || area.half_angle_degrees.is_some() {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{area_path}.kind"),
+                                "circle accepts radius_m and no cone dimensions".to_owned(),
+                            ));
+                        }
+                        AreaTargetShape::Circle {
+                            radius_m: radius_m.get(),
+                        }
+                    }
+                    _ => {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{area_path}.kind"),
+                            format!("unsupported area shape '{}'", area.kind),
+                        ));
+                    }
+                };
                 if raw_skill.target != TargetRule::Hostile {
                     return Err(ContentError::semantic(
                         &file,
@@ -991,10 +1181,7 @@ impl ContentPack {
                     ));
                 }
                 Some(AreaTargeting {
-                    shape: AreaTargetShape::Cone {
-                        range_m: area.range_m.get(),
-                        half_angle_degrees: area.half_angle_degrees,
-                    },
+                    shape,
                     telegraph_ticks: area.telegraph_ticks,
                 })
             } else {
@@ -1292,172 +1479,20 @@ impl ContentPack {
                     ),
                 ));
             }
-            let combat_loadout = if let Some(raw_loadout) = raw_monster.combat_loadout {
-                let loadout_path = format!("{path}.combat_loadout");
-                let Some(attack_skill) = skills.get(&raw_loadout.attack_skill_id) else {
-                    return Err(ContentError::semantic(
+            let combat_loadout = raw_monster
+                .combat_loadout
+                .map(|raw_loadout| {
+                    validate_monster_combat_loadout(
                         &file,
-                        format!("{loadout_path}.attack_skill_id"),
-                        format!("unknown skill ID '{}'", raw_loadout.attack_skill_id),
-                    ));
-                };
-                if attack_skill.target() != TargetRule::Hostile
-                    || !attack_skill.effect_ids().iter().any(|effect_id| {
-                        matches!(
-                            effects.get(effect_id),
-                            Some(EffectDefinition::Damage { .. })
-                        )
-                    })
-                {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("{loadout_path}.attack_skill_id"),
-                        "primary monster attack must be a hostile damage skill".to_owned(),
-                    ));
-                }
-                let minimum_range_m = raw_loadout.minimum_range_m;
-                let preferred_range_m = raw_loadout.preferred_range_m.get();
-                let maximum_range_m = raw_loadout.maximum_range_m.get();
-                if minimum_range_m > preferred_range_m
-                    || preferred_range_m > maximum_range_m
-                    || maximum_range_m > 32
-                    || maximum_range_m > attack_skill.range_m()
-                {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("{loadout_path}.preferred_range_m"),
-                        format!(
-                            "range band {minimum_range_m}..={preferred_range_m}..={maximum_range_m}m must be ordered, at most 32m, and within attack skill range {}m",
-                            attack_skill.range_m(),
-                        ),
-                    ));
-                }
-                let secondary_skill = if let Some(secondary) = raw_loadout.secondary_skill {
-                    let secondary_path = format!("{loadout_path}.secondary_skill");
-                    if secondary.skill_id == raw_loadout.attack_skill_id {
-                        return Err(ContentError::semantic(
-                            &file,
-                            format!("{secondary_path}.skill_id"),
-                            "secondary skill must differ from the primary attack".to_owned(),
-                        ));
-                    }
-                    let Some(skill) = skills.get(&secondary.skill_id) else {
-                        return Err(ContentError::semantic(
-                            &file,
-                            format!("{secondary_path}.skill_id"),
-                            format!("unknown skill ID '{}'", secondary.skill_id),
-                        ));
-                    };
-                    if skill.target() != TargetRule::Hostile
-                        || !skill.effect_ids().iter().any(|effect_id| {
-                            matches!(
-                                effects.get(effect_id),
-                                Some(
-                                    EffectDefinition::Damage { .. }
-                                        | EffectDefinition::ApplyStatus { .. }
-                                )
-                            )
-                        })
-                    {
-                        return Err(ContentError::semantic(
-                            &file,
-                            format!("{secondary_path}.skill_id"),
-                            "secondary monster skill must be a hostile damage or status skill"
-                                .to_owned(),
-                        ));
-                    }
-                    if !(1..=100).contains(&secondary.priority) {
-                        return Err(ContentError::semantic(
-                            &file,
-                            format!("{secondary_path}.priority"),
-                            "secondary skill priority must be between 1 and 100".to_owned(),
-                        ));
-                    }
-                    if skill.mana_cost() > raw_monster.max_mp {
-                        return Err(ContentError::semantic(
-                            &file,
-                            format!("{secondary_path}.skill_id"),
-                            format!(
-                                "secondary skill costs {} MP, above monster max_mp {}",
-                                skill.mana_cost(),
-                                raw_monster.max_mp
-                            ),
-                        ));
-                    }
-                    match &secondary.condition {
-                        MonsterSecondaryCondition::Always => {}
-                        MonsterSecondaryCondition::TargetMissingStatus { status_id } => {
-                            if !statuses.contains_key(status_id) {
-                                return Err(ContentError::semantic(
-                                    &file,
-                                    format!("{secondary_path}.condition.status_id"),
-                                    format!("unknown status ID '{status_id}'"),
-                                ));
-                            }
-                            if !skill.effect_ids().iter().any(|effect_id| {
-                                matches!(
-                                    effects.get(effect_id),
-                                    Some(EffectDefinition::ApplyStatus { status_id: applied })
-                                        if applied == status_id
-                                )
-                            }) {
-                                return Err(ContentError::semantic(
-                                    &file,
-                                    format!("{secondary_path}.condition.status_id"),
-                                    format!(
-                                        "skill '{}' does not apply status '{status_id}'",
-                                        secondary.skill_id
-                                    ),
-                                ));
-                            }
-                        }
-                        MonsterSecondaryCondition::SelfManaBelowAttackCost => {
-                            if attack_skill.mana_cost() == 0
-                                || skill.mana_cost() >= attack_skill.mana_cost()
-                            {
-                                return Err(ContentError::semantic(
-                                    &file,
-                                    format!("{secondary_path}.condition"),
-                                    "mana fallback requires a mana-costing primary and a cheaper secondary skill".to_owned(),
-                                ));
-                            }
-                        }
-                    }
-                    Some(MonsterSecondarySkill {
-                        skill_id: secondary.skill_id,
-                        priority: secondary.priority as u8,
-                        condition: secondary.condition,
-                    })
-                } else {
-                    None
-                };
-                let has_usable_mana_fallback = secondary_skill.as_ref().is_some_and(|secondary| {
-                    matches!(
-                        secondary.condition(),
-                        MonsterSecondaryCondition::SelfManaBelowAttackCost
+                        format!("{path}.combat_loadout"),
+                        raw_loadout,
+                        raw_monster.max_mp,
+                        &skills,
+                        &effects,
+                        &statuses,
                     )
-                });
-                if attack_skill.mana_cost() > raw_monster.max_mp && !has_usable_mana_fallback {
-                    return Err(ContentError::semantic(
-                        &file,
-                        format!("{loadout_path}.attack_skill_id"),
-                        format!(
-                            "primary attack costs {} MP above monster max_mp {} and has no usable mana fallback",
-                            attack_skill.mana_cost(),
-                            raw_monster.max_mp
-                        ),
-                    ));
-                }
-                Some(MonsterCombatLoadout {
-                    attack_skill_id: raw_loadout.attack_skill_id,
-                    secondary_skill,
-                    minimum_range_m,
-                    preferred_range_m,
-                    maximum_range_m,
                 })
-            } else {
-                None
-            };
+                .transpose()?;
             let behavior = if let Some(raw_behavior) = raw_monster.behavior {
                 let behavior_path = format!("{path}.behavior");
                 let sight_range_m = raw_behavior.sight_range_m.get();
@@ -1619,6 +1654,234 @@ impl ContentPack {
             }
         }
 
+        let mut boss_encounters = BTreeMap::new();
+        let mut boss_monster_ids = std::collections::BTreeSet::new();
+        for (index, raw_boss) in raw.boss_encounters.into_iter().enumerate() {
+            let path = format!("$.boss_encounters[{index}]");
+            validate_id(&file, &format!("{path}.id"), &raw_boss.id)?;
+            if boss_monster_ids.contains(&raw_boss.monster_id) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.monster_id"),
+                    format!(
+                        "monster '{}' is already assigned to a boss encounter",
+                        raw_boss.monster_id
+                    ),
+                ));
+            }
+            let Some(boss_monster) = monsters.get(&raw_boss.monster_id) else {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.monster_id"),
+                    format!("unknown monster ID '{}'", raw_boss.monster_id),
+                ));
+            };
+            if boss_monster
+                .behavior()
+                .is_some_and(|behavior| behavior.aggro_policy() != MonsterAggroPolicy::Passive)
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.monster_id"),
+                    "boss monster behavior must be passive; encounter start is explicit".to_owned(),
+                ));
+            }
+            if spawn_regions.values().any(|region| {
+                region
+                    .initial_monsters()
+                    .iter()
+                    .any(|id| id == &raw_boss.monster_id)
+                    || region
+                        .monster_cycle()
+                        .iter()
+                        .any(|id| id == &raw_boss.monster_id)
+            }) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.monster_id"),
+                    "boss monster must not be part of a normal spawn region".to_owned(),
+                ));
+            }
+            if raw_boss.phases.len() != 3 {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.phases"),
+                    "a Phase 6 boss encounter must define exactly three phases".to_owned(),
+                ));
+            }
+            let spawn_point =
+                parse_spawn_point(&file, format!("{path}.spawn_point"), raw_boss.spawn_point)?;
+            let summon = if let Some(raw_summon) = raw_boss.summon {
+                validate_id(
+                    &file,
+                    &format!("{path}.summon.monster_id"),
+                    &raw_summon.monster_id,
+                )?;
+                if !monsters.contains_key(&raw_summon.monster_id) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.summon.monster_id"),
+                        format!("unknown monster ID '{}'", raw_summon.monster_id),
+                    ));
+                }
+                let maximum_count = raw_summon.maximum_count.get();
+                let retry_interval_ticks = raw_summon.retry_interval_ticks.get();
+                let retry_window_ticks = raw_summon.retry_window_ticks.get();
+                if maximum_count > 3
+                    || retry_interval_ticks > retry_window_ticks
+                    || retry_window_ticks > 2_000
+                    || raw_summon.spawn_points.len() < usize::from(maximum_count)
+                    || raw_summon.spawn_points.len() > 16
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.summon"),
+                        "summon cap must be at most 3 with enough bounded spawn points and a finite retry window".to_owned(),
+                    ));
+                }
+                let mut summon_points = Vec::with_capacity(raw_summon.spawn_points.len());
+                let mut unique_points = std::collections::BTreeSet::new();
+                for (point_index, raw_point) in raw_summon.spawn_points.into_iter().enumerate() {
+                    let point = parse_spawn_point(
+                        &file,
+                        format!("{path}.summon.spawn_points[{point_index}]"),
+                        raw_point,
+                    )?;
+                    if !unique_points.insert((point.x_milli, point.y_milli, point.z_milli)) {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{path}.summon.spawn_points[{point_index}]"),
+                            "duplicate spawn point".to_owned(),
+                        ));
+                    }
+                    if point.position().distance_to(spawn_point.position()) < 2.0 {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{path}.summon.spawn_points[{point_index}]"),
+                            "summon spawn point must be at least 2m from the boss point".to_owned(),
+                        ));
+                    }
+                    summon_points.push(point);
+                }
+                Some(BossSummonDefinition {
+                    monster_id: raw_summon.monster_id,
+                    maximum_count: maximum_count as u8,
+                    retry_interval_ticks,
+                    retry_window_ticks,
+                    spawn_points: summon_points,
+                })
+            } else {
+                None
+            };
+            let mut phases = Vec::with_capacity(raw_boss.phases.len());
+            let mut phase_ids = std::collections::BTreeSet::new();
+            let mut previous_threshold = 101_u8;
+            let mut total_summons = 0_u16;
+            for (phase_index, raw_phase) in raw_boss.phases.into_iter().enumerate() {
+                let phase_path = format!("{path}.phases[{phase_index}]");
+                validate_id(&file, &format!("{phase_path}.id"), &raw_phase.id)?;
+                if !phase_ids.insert(raw_phase.id.clone()) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{phase_path}.id"),
+                        format!("duplicate phase ID '{}'", raw_phase.id),
+                    ));
+                }
+                if raw_phase.display_name.trim().is_empty() {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{phase_path}.display_name"),
+                        "phase display_name must not be empty".to_owned(),
+                    ));
+                }
+                if phase_index == 0 {
+                    if raw_phase.enter_at_hp_percent.is_some() {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{phase_path}.enter_at_hp_percent"),
+                            "the initial phase must not define an HP threshold".to_owned(),
+                        ));
+                    }
+                } else {
+                    let Some(threshold) = raw_phase.enter_at_hp_percent else {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{phase_path}.enter_at_hp_percent"),
+                            "later phases require an HP threshold".to_owned(),
+                        ));
+                    };
+                    if !(1..=99).contains(&threshold) || threshold >= previous_threshold {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{phase_path}.enter_at_hp_percent"),
+                            "phase HP thresholds must be 1..=99 and strictly descending".to_owned(),
+                        ));
+                    }
+                    previous_threshold = threshold;
+                }
+                if raw_phase.summon_count > 3 {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{phase_path}.summon_count"),
+                        "phase summon_count must not exceed 3".to_owned(),
+                    ));
+                }
+                total_summons = total_summons.saturating_add(u16::from(raw_phase.summon_count));
+                let combat_loadout = validate_monster_combat_loadout(
+                    &file,
+                    format!("{phase_path}.combat_loadout"),
+                    raw_phase.combat_loadout,
+                    boss_monster.max_mp(),
+                    &skills,
+                    &effects,
+                    &statuses,
+                )?;
+                phases.push(BossPhaseDefinition {
+                    id: raw_phase.id,
+                    display_name: raw_phase.display_name,
+                    enter_at_hp_percent: raw_phase.enter_at_hp_percent,
+                    summon_count: raw_phase.summon_count,
+                    combat_loadout,
+                });
+            }
+            match &summon {
+                Some(summon) if total_summons > u16::from(summon.maximum_count()) => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.summon.maximum_count"),
+                        "phase summon counts exceed the encounter summon cap".to_owned(),
+                    ));
+                }
+                None if total_summons != 0 => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.summon"),
+                        "phase requests summons but no summon definition is configured".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
+            let definition = BossEncounterDefinition {
+                id: raw_boss.id.clone(),
+                monster_id: raw_boss.monster_id.clone(),
+                spawn_point,
+                corpse_ticks: raw_boss.corpse_ticks.get(),
+                summon,
+                phases,
+            };
+            boss_monster_ids.insert(raw_boss.monster_id);
+            if boss_encounters
+                .insert(definition.id.clone(), definition)
+                .is_some()
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.id"),
+                    format!("duplicate boss encounter ID '{}'", raw_boss.id),
+                ));
+            }
+        }
+
         Ok(Self {
             skills,
             effects,
@@ -1628,6 +1891,7 @@ impl ContentPack {
             npc_personality_profiles,
             monsters,
             spawn_regions,
+            boss_encounters,
         })
     }
 
@@ -1673,6 +1937,16 @@ impl ContentPack {
 
     pub fn spawn_region(&self, region_id: &str) -> Option<&SpawnRegion> {
         self.spawn_regions.get(region_id)
+    }
+
+    pub fn boss_encounter(&self, encounter_id: &str) -> Option<&BossEncounterDefinition> {
+        self.boss_encounters.get(encounter_id)
+    }
+
+    pub fn boss_encounters(&self) -> impl Iterator<Item = (&str, &BossEncounterDefinition)> + '_ {
+        self.boss_encounters
+            .iter()
+            .map(|(id, definition)| (id.as_str(), definition))
     }
 
     pub(crate) fn effects_for_skill(&self, skill_id: &str) -> Option<Vec<EffectDefinition>> {
@@ -2139,6 +2413,192 @@ fn presentation_text(
         Some(value) => Ok(value.trim().to_owned()),
         None => Ok(fallback.unwrap_or_default()),
     }
+}
+
+fn parse_spawn_point(
+    file: &str,
+    path: String,
+    raw_point: RawSpawnPoint,
+) -> Result<SpawnPoint, ContentError> {
+    let coordinates = [raw_point.x, raw_point.y, raw_point.z];
+    if coordinates.iter().any(|value| !value.is_finite())
+        || coordinates.iter().any(|value| value.abs() > 31.0)
+    {
+        return Err(ContentError::semantic(
+            file,
+            path,
+            "spawn point must be finite and within the 64m forest field".to_owned(),
+        ));
+    }
+    Ok(SpawnPoint {
+        x_milli: (raw_point.x * 1000.0).round() as i32,
+        y_milli: (raw_point.y * 1000.0).round() as i32,
+        z_milli: (raw_point.z * 1000.0).round() as i32,
+    })
+}
+
+fn validate_monster_combat_loadout(
+    file: &str,
+    loadout_path: String,
+    raw_loadout: RawMonsterCombatLoadout,
+    max_mp: u32,
+    skills: &BTreeMap<String, SkillDefinition>,
+    effects: &BTreeMap<String, EffectDefinition>,
+    statuses: &BTreeMap<String, StatusDefinition>,
+) -> Result<MonsterCombatLoadout, ContentError> {
+    let Some(attack_skill) = skills.get(&raw_loadout.attack_skill_id) else {
+        return Err(ContentError::semantic(
+            file,
+            format!("{loadout_path}.attack_skill_id"),
+            format!("unknown skill ID '{}'", raw_loadout.attack_skill_id),
+        ));
+    };
+    if attack_skill.target() != TargetRule::Hostile
+        || !attack_skill.effect_ids().iter().any(|effect_id| {
+            matches!(
+                effects.get(effect_id),
+                Some(EffectDefinition::Damage { .. })
+            )
+        })
+    {
+        return Err(ContentError::semantic(
+            file,
+            format!("{loadout_path}.attack_skill_id"),
+            "primary monster attack must be a hostile damage skill".to_owned(),
+        ));
+    }
+    let minimum_range_m = raw_loadout.minimum_range_m;
+    let preferred_range_m = raw_loadout.preferred_range_m.get();
+    let maximum_range_m = raw_loadout.maximum_range_m.get();
+    if minimum_range_m > preferred_range_m
+        || preferred_range_m > maximum_range_m
+        || maximum_range_m > 32
+        || maximum_range_m > attack_skill.range_m()
+    {
+        return Err(ContentError::semantic(
+            file,
+            format!("{loadout_path}.preferred_range_m"),
+            format!(
+                "range band {minimum_range_m}..={preferred_range_m}..={maximum_range_m}m must be ordered, at most 32m, and within attack skill range {}m",
+                attack_skill.range_m(),
+            ),
+        ));
+    }
+    let secondary_skill = if let Some(secondary) = raw_loadout.secondary_skill {
+        let secondary_path = format!("{loadout_path}.secondary_skill");
+        if secondary.skill_id == raw_loadout.attack_skill_id {
+            return Err(ContentError::semantic(
+                file,
+                format!("{secondary_path}.skill_id"),
+                "secondary skill must differ from the primary attack".to_owned(),
+            ));
+        }
+        let Some(skill) = skills.get(&secondary.skill_id) else {
+            return Err(ContentError::semantic(
+                file,
+                format!("{secondary_path}.skill_id"),
+                format!("unknown skill ID '{}'", secondary.skill_id),
+            ));
+        };
+        if skill.target() != TargetRule::Hostile
+            || !skill.effect_ids().iter().any(|effect_id| {
+                matches!(
+                    effects.get(effect_id),
+                    Some(EffectDefinition::Damage { .. } | EffectDefinition::ApplyStatus { .. })
+                )
+            })
+        {
+            return Err(ContentError::semantic(
+                file,
+                format!("{secondary_path}.skill_id"),
+                "secondary monster skill must be a hostile damage or status skill".to_owned(),
+            ));
+        }
+        if !(1..=100).contains(&secondary.priority) {
+            return Err(ContentError::semantic(
+                file,
+                format!("{secondary_path}.priority"),
+                "secondary skill priority must be between 1 and 100".to_owned(),
+            ));
+        }
+        if skill.mana_cost() > max_mp {
+            return Err(ContentError::semantic(
+                file,
+                format!("{secondary_path}.skill_id"),
+                format!(
+                    "secondary skill costs {} MP, above monster max_mp {max_mp}",
+                    skill.mana_cost()
+                ),
+            ));
+        }
+        match &secondary.condition {
+            MonsterSecondaryCondition::Always => {}
+            MonsterSecondaryCondition::TargetMissingStatus { status_id } => {
+                if !statuses.contains_key(status_id) {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{secondary_path}.condition.status_id"),
+                        format!("unknown status ID '{status_id}'"),
+                    ));
+                }
+                if !skill.effect_ids().iter().any(|effect_id| {
+                    matches!(
+                        effects.get(effect_id),
+                        Some(EffectDefinition::ApplyStatus { status_id: applied })
+                            if applied == status_id
+                    )
+                }) {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{secondary_path}.condition.status_id"),
+                        format!(
+                            "skill '{}' does not apply status '{status_id}'",
+                            secondary.skill_id
+                        ),
+                    ));
+                }
+            }
+            MonsterSecondaryCondition::SelfManaBelowAttackCost => {
+                if attack_skill.mana_cost() == 0 || skill.mana_cost() >= attack_skill.mana_cost() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{secondary_path}.condition"),
+                        "mana fallback requires a mana-costing primary and a cheaper secondary skill".to_owned(),
+                    ));
+                }
+            }
+        }
+        Some(MonsterSecondarySkill {
+            skill_id: secondary.skill_id,
+            priority: secondary.priority as u8,
+            condition: secondary.condition,
+        })
+    } else {
+        None
+    };
+    let has_usable_mana_fallback = secondary_skill.as_ref().is_some_and(|secondary| {
+        matches!(
+            secondary.condition(),
+            MonsterSecondaryCondition::SelfManaBelowAttackCost
+        )
+    });
+    if attack_skill.mana_cost() > max_mp && !has_usable_mana_fallback {
+        return Err(ContentError::semantic(
+            file,
+            format!("{loadout_path}.attack_skill_id"),
+            format!(
+                "primary attack costs {} MP above monster max_mp {max_mp} and has no usable mana fallback",
+                attack_skill.mana_cost()
+            ),
+        ));
+    }
+    Ok(MonsterCombatLoadout {
+        attack_skill_id: raw_loadout.attack_skill_id,
+        secondary_skill,
+        minimum_range_m,
+        preferred_range_m,
+        maximum_range_m,
+    })
 }
 
 impl ContentError {

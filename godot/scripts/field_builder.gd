@@ -12,6 +12,7 @@ static func build(root: Node3D) -> NavigationRegion3D:
 	_add_paths(root)
 	_add_forest_obstacles(root)
 	_add_ruins(root)
+	_add_field_zones(root)
 	_add_boundary(root)
 
 	var navigation_mesh := NavigationMesh.new()
@@ -150,10 +151,15 @@ static func create_monster(
 	var collision := CollisionShape3D.new()
 	collision.name = "CollisionShape3D"
 	var body_shape := CapsuleShape3D.new()
-	body_shape.radius = 0.42
-	body_shape.height = 1.55
+	var body_radius := 0.42
+	var body_height := 1.55
+	if appearance_key == "forest_guardian":
+		body_radius = 0.86
+		body_height = 2.65
+	body_shape.radius = body_radius
+	body_shape.height = body_height
 	collision.shape = body_shape
-	collision.position.y = 0.78
+	collision.position.y = body_height * 0.5
 	actor.add_child(collision)
 
 	var mesh_instance := MeshInstance3D.new()
@@ -191,6 +197,13 @@ static func create_monster(
 			mesh_instance.mesh = mesh
 			material.albedo_color = Color(0.37, 0.52, 0.76)
 			mesh_instance.position.y = 0.72
+		"forest_guardian":
+			var mesh := BoxMesh.new()
+			mesh.size = Vector3(1.75, 2.5, 1.75)
+			mesh_instance.mesh = mesh
+			material.albedo_color = Color(0.22, 0.42, 0.31)
+			material.metallic = 0.18
+			mesh_instance.position.y = 1.25
 		_:
 			var mesh := BoxMesh.new()
 			mesh.size = Vector3(0.72, 1.3, 0.72)
@@ -204,7 +217,7 @@ static func create_monster(
 	var label := Label3D.new()
 	label.name = "RoleLabel"
 	label.text = "%s #%d" % [display_name, entity_id]
-	label.position.y = 1.75
+	label.position.y = 2.95 if appearance_key == "forest_guardian" else 1.75
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 25
 	label.outline_size = 5
@@ -213,8 +226,8 @@ static func create_monster(
 
 	var navigation_agent := NavigationAgent3D.new()
 	navigation_agent.name = "NavigationAgent3D"
-	navigation_agent.radius = 0.46
-	navigation_agent.height = 1.6
+	navigation_agent.radius = body_radius + 0.04
+	navigation_agent.height = body_height + 0.05
 	navigation_agent.max_speed = movement_speed
 	navigation_agent.path_desired_distance = 0.35
 	navigation_agent.path_max_distance = 4.0
@@ -305,6 +318,39 @@ static func _add_ruins(root: Node3D) -> void:
 	_add_box_body(root, "RuinWallEast", Vector3(5.5, 1.35, 3.6), Vector3(6.0, 2.7, 1.2), Color(0.55, 0.52, 0.45))
 	_add_box_body(root, "RuinPillarWest", Vector3(-1.0, 1.9, -7.0), Vector3(1.0, 3.8, 1.0), Color(0.58, 0.55, 0.47))
 	_add_box_body(root, "RuinPillarEast", Vector3(7.8, 1.9, -7.0), Vector3(1.0, 3.8, 1.0), Color(0.58, 0.55, 0.47))
+
+
+static func _add_field_zones(root: Node3D) -> void:
+	_add_zone_marker(root, "SafeCampMarker", "安全なキャンプ", Vector3(0.0, 0.025, 0.0), Vector2(14.0, 14.0), Color(0.18, 0.64, 0.34, 0.18))
+	_add_zone_marker(root, "GuardianAreaMarker", "守護者エリア", Vector3(0.0, 0.028, -24.0), Vector2(14.0, 14.0), Color(0.86, 0.32, 0.18, 0.18))
+
+
+static func _add_zone_marker(root: Node3D, marker_name: String, label_text: String, center: Vector3, dimensions: Vector2, color: Color) -> void:
+	var marker := Node3D.new()
+	marker.name = marker_name
+	marker.position = center
+	var surface := MeshInstance3D.new()
+	surface.name = "Surface"
+	var box := BoxMesh.new()
+	box.size = Vector3(dimensions.x, 0.035, dimensions.y)
+	surface.mesh = box
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	material.albedo_color = color
+	surface.material_override = material
+	marker.add_child(surface)
+	var label := Label3D.new()
+	label.name = "Label"
+	label.text = label_text
+	label.position.y = 0.24
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 32
+	label.outline_size = 6
+	label.modulate = Color(0.95, 0.97, 0.9)
+	marker.add_child(label)
+	root.add_child(marker)
 
 
 static func _add_boundary(root: Node3D) -> void:

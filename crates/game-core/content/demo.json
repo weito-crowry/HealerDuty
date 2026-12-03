@@ -14,6 +14,11 @@
     {"id": "damage_spider_bite", "kind": "damage", "amount": 8},
     {"id": "damage_caster_bolt", "kind": "damage", "amount": 14},
     {"id": "damage_caster_staff", "kind": "damage", "amount": 4},
+    {"id": "damage_guardian_strike", "kind": "damage", "amount": 18},
+    {"id": "damage_guardian_frenzy", "kind": "damage", "amount": 25},
+    {"id": "damage_guardian_crush", "kind": "damage", "amount": 32},
+    {"id": "damage_guardian_quake", "kind": "damage", "amount": 28},
+    {"id": "apply_guardian_venom", "kind": "apply_status", "status_id": "poison"},
     {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
     {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
     {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
@@ -60,6 +65,13 @@
     {"id": "spider_venom", "effect_id": "apply_poison", "target": "hostile", "range_m": 3, "requires_line_of_sight": true, "mana_cost": 2, "cast_ticks": 10, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
     {"id": "caster_bolt", "effect_id": "damage_caster_bolt", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 24, "gcd_ticks": 24, "recovery_ticks": 5, "interrupt_on_movement": true},
     {"id": "caster_staff", "effect_id": "damage_caster_staff", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 4, "interrupt_on_movement": false},
+    {"id": "guardian_strike", "effect_id": "damage_guardian_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "guardian_frenzy_strike", "effect_id": "damage_guardian_frenzy", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 16, "gcd_ticks": 16, "recovery_ticks": 4, "interrupt_on_movement": false},
+    {"id": "guardian_crush", "effect_id": "damage_guardian_crush", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 16, "cast_ticks": 40, "cooldown_ticks": 100, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
+      "area": {"kind": "cone", "range_m": 6, "half_angle_degrees": 50, "telegraph_ticks": 40}},
+    {"id": "guardian_quake", "effect_id": "damage_guardian_quake", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 16, "cast_ticks": 40, "cooldown_ticks": 100, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
+      "area": {"kind": "circle", "radius_m": 5, "telegraph_ticks": 40}},
+    {"id": "guardian_venom", "effect_id": "apply_guardian_venom", "target": "hostile", "range_m": 3, "requires_line_of_sight": true, "mana_cost": 4, "cast_ticks": 10, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
     {"id": "tank_guard", "effect_id": "apply_protection", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
   ],
   "diagnostic_effects": [
@@ -102,7 +114,10 @@
       "behavior": {"aggro_policy":"proactive", "sight_range_m":8, "social_link_range_m":0, "leash_range_m":14, "patrol_radius_m":2, "patrol_interval_ticks":40}},
     {"id": "forest_caster", "display_name": "森の術師", "max_hp": 100, "max_mp": 60, "role": "enemy", "personality_profile_id": "disciplined_mage", "appearance_key": "forest_caster", "movement_speed_milli_mps": 2800,
       "combat_loadout": {"attack_skill_id":"caster_bolt", "secondary_skill":{"skill_id":"caster_staff", "priority":80, "condition":{"kind":"self_mana_below_attack_cost"}}, "minimum_range_m":6, "preferred_range_m":8, "maximum_range_m":10},
-      "behavior": {"aggro_policy":"proactive", "sight_range_m":12, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":2, "patrol_interval_ticks":60}}
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":12, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":2, "patrol_interval_ticks":60}},
+    {"id": "forest_guardian", "display_name": "森の守護者", "max_hp": 600, "max_mp": 80, "role": "enemy", "personality_profile_id": "steadfast_veteran", "appearance_key": "forest_guardian", "movement_speed_milli_mps": 3000,
+      "combat_loadout": {"attack_skill_id":"guardian_strike", "secondary_skill":{"skill_id":"guardian_crush", "priority":60, "condition":{"kind":"always"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
+      "behavior": {"aggro_policy":"passive", "sight_range_m":1, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":0, "patrol_interval_ticks":60}}
   ],
   "spawn_regions": [
     {
@@ -119,6 +134,32 @@
         {"x": 20.0, "y": 0.0, "z": -20.0}, {"x": 26.0, "y": 0.0, "z": -20.0},
         {"x": -26.0, "y": 0.0, "z": 20.0}, {"x": -20.0, "y": 0.0, "z": 20.0},
         {"x": 20.0, "y": 0.0, "z": 20.0}, {"x": 26.0, "y": 0.0, "z": 20.0}
+      ]
+    }
+  ],
+  "boss_encounters": [
+    {
+      "id": "forest_guardian",
+      "monster_id": "forest_guardian",
+      "spawn_point": {"x": 0.0, "y": 0.0, "z": -24.0},
+      "corpse_ticks": 40,
+      "summon": {
+        "monster_id": "poison_spider",
+        "maximum_count": 2,
+        "retry_interval_ticks": 5,
+        "retry_window_ticks": 40,
+        "spawn_points": [
+          {"x": -4.0, "y": 0.0, "z": -24.0},
+          {"x": 4.0, "y": 0.0, "z": -24.0}
+        ]
+      },
+      "phases": [
+        {"id": "guard", "display_name": "守護", "enter_at_hp_percent": null,
+          "combat_loadout": {"attack_skill_id":"guardian_strike", "secondary_skill":{"skill_id":"guardian_crush", "priority":60, "condition":{"kind":"always"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2}},
+        {"id": "venom", "display_name": "毒気", "enter_at_hp_percent": 50, "summon_count": 2,
+          "combat_loadout": {"attack_skill_id":"guardian_strike", "secondary_skill":{"skill_id":"guardian_venom", "priority":80, "condition":{"kind":"target_missing_status", "status_id":"poison"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2}},
+        {"id": "enraged", "display_name": "激昂", "enter_at_hp_percent": 20,
+          "combat_loadout": {"attack_skill_id":"guardian_frenzy_strike", "secondary_skill":{"skill_id":"guardian_quake", "priority":90, "condition":{"kind":"always"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2}}
       ]
     }
   ]

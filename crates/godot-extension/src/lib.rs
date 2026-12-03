@@ -232,6 +232,10 @@ impl HealerCore {
             self.last_error = Some(error.to_string());
             return false;
         }
+        if let Err(error) = self.simulation.configure_boss_encounters(&content) {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
         self.player_id = Some(player);
         self.party = party;
         self.training_enemy = None;
@@ -341,6 +345,116 @@ impl HealerCore {
                 false
             }
         }
+    }
+
+    #[func]
+    fn boss_spawn_points(&self, encounter_id: GString) -> PackedVector3Array {
+        let Some(content) = self.content.as_ref() else {
+            return PackedVector3Array::new();
+        };
+        self.simulation
+            .boss_spawn_points(encounter_id.to_string().as_str(), content)
+            .map_or_else(PackedVector3Array::new, |points| {
+                points
+                    .into_iter()
+                    .map(|point| Vector3::new(point.x(), point.y(), point.z()))
+                    .collect()
+            })
+    }
+
+    #[func]
+    fn set_boss_spawn_candidates(
+        &mut self,
+        encounter_id: GString,
+        indices: PackedInt64Array,
+    ) -> bool {
+        let indices = indices
+            .as_slice()
+            .iter()
+            .filter_map(|index| usize::try_from(*index).ok())
+            .collect::<Vec<_>>();
+        let Some(content) = self.content.as_ref() else {
+            return false;
+        };
+        match self.simulation.set_boss_spawn_candidates(
+            content,
+            encounter_id.to_string().as_str(),
+            &indices,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn boss_summon_spawn_points(&self, encounter_id: GString) -> PackedVector3Array {
+        self.content
+            .as_ref()
+            .and_then(|content| {
+                self.simulation
+                    .boss_summon_spawn_points(encounter_id.to_string().as_str(), content)
+            })
+            .map_or_else(PackedVector3Array::new, |points| {
+                points
+                    .into_iter()
+                    .map(|point| Vector3::new(point.x(), point.y(), point.z()))
+                    .collect()
+            })
+    }
+
+    #[func]
+    fn set_boss_summon_candidates(
+        &mut self,
+        encounter_id: GString,
+        indices: PackedInt64Array,
+    ) -> bool {
+        let indices = indices
+            .as_slice()
+            .iter()
+            .filter_map(|index| usize::try_from(*index).ok())
+            .collect::<Vec<_>>();
+        let Some(content) = self.content.as_ref() else {
+            return false;
+        };
+        match self.simulation.set_boss_summon_candidates(
+            content,
+            encounter_id.to_string().as_str(),
+            &indices,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn rechallenge_boss(&mut self, encounter_id: GString) -> i64 {
+        let Some(content) = self.content.as_ref() else {
+            return -1;
+        };
+        match self
+            .simulation
+            .rechallenge_boss(content, encounter_id.to_string().as_str())
+        {
+            Ok(actor) => i64::try_from(actor.as_u64()).unwrap_or(-1),
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                -1
+            }
+        }
+    }
+
+    #[func]
+    fn can_rechallenge_boss(&self, encounter_id: GString) -> bool {
+        self.content.as_ref().is_some_and(|content| {
+            self.simulation
+                .can_rechallenge_boss(content, encounter_id.to_string().as_str())
+        })
     }
 
     #[func]
@@ -1497,6 +1611,15 @@ impl HealerCore {
                         dictionary.set("reason", reason.to_string());
                     }
                 }
+                CombatEvent::BossPhaseChanged { actor, phase_name } => {
+                    dictionary.set("kind", "boss_phase_changed");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("phase_name", phase_name.as_str());
+                }
+                CombatEvent::BossSummonSkipped { actor, .. } => {
+                    dictionary.set("kind", "boss_summon_skipped");
+                    dictionary.set("actor", godot_id(*actor));
+                }
             }
             events.push(&dictionary);
         }
@@ -1578,6 +1701,16 @@ impl HealerCore {
                     dictionary.set("target", godot_id(*target));
                     dictionary.set("skill_id", skill_id.as_str());
                     dictionary.set("reason", reason.to_string());
+                }
+                CombatEvent::BossPhaseChanged { actor, phase_name } => {
+                    dictionary.set("kind", "boss_phase_changed");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("phase_name", phase_name.as_str());
+                }
+                CombatEvent::BossSummonSkipped { actor, monster_id } => {
+                    dictionary.set("kind", "boss_summon_skipped");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("monster_id", monster_id.as_str());
                 }
             }
             events.push(&dictionary);
@@ -1676,6 +1809,10 @@ impl HealerCore {
                     dictionary.set("range_m", i64::from(range_m));
                     dictionary.set("half_angle_degrees", i64::from(half_angle_degrees));
                 }
+                AreaTargetShape::Circle { radius_m } => {
+                    dictionary.set("shape", "circle");
+                    dictionary.set("radius_m", i64::from(radius_m));
+                }
             }
             warnings.push(&dictionary);
         }
@@ -1724,6 +1861,10 @@ impl HealerCore {
                     dictionary.set("shape", "cone");
                     dictionary.set("range_m", i64::from(range_m));
                     dictionary.set("half_angle_degrees", i64::from(half_angle_degrees));
+                }
+                AreaTargetShape::Circle { radius_m } => {
+                    dictionary.set("shape", "circle");
+                    dictionary.set("radius_m", i64::from(radius_m));
                 }
             }
             if let Some(remaining_ticks) = warning.remaining_ticks() {
@@ -2109,6 +2250,9 @@ fn combat_feedback_dictionary(core: &HealerCore, event: &PerceivedCombatEvent) -
     }
     if let Some(reason) = event.rejection_reason() {
         dictionary.set("rejection_reason", reason.to_string());
+    }
+    if let Some(phase_name) = event.phase_name() {
+        dictionary.set("phase_name", phase_name);
     }
     dictionary
 }

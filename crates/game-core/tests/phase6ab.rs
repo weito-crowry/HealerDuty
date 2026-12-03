@@ -269,8 +269,16 @@ fn typed_monster_and_spawn_region_content_is_accepted() {
     assert_eq!(region.spawn_points()[0].position().x(), 20.0);
 
     let demo = ContentPack::embedded_demo().unwrap();
-    assert_eq!(demo.monsters().count(), 4);
+    assert_eq!(demo.monsters().count(), 5);
+    assert!(demo.monster("forest_guardian").is_some());
     let forest = demo.spawn_region("forest").unwrap();
+    assert_eq!(forest.monster_cycle().len(), 4);
+    assert!(
+        forest
+            .monster_cycle()
+            .iter()
+            .all(|monster_id| monster_id != "forest_guardian")
+    );
     assert_eq!(forest.initial_monsters().len(), 8);
     assert_eq!(forest.maximum_count(), 12);
     assert_eq!(forest.spawn_points().len(), 12);

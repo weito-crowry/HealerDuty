@@ -25,6 +25,7 @@ pub enum CombatFeedbackKind {
     RequestRejected,
     ManaSpent,
     ManaRestored,
+    BossPhaseChanged,
 }
 
 impl CombatFeedbackKind {
@@ -45,6 +46,7 @@ impl CombatFeedbackKind {
             Self::RequestRejected => "request_rejected",
             Self::ManaSpent => "mana_spent",
             Self::ManaRestored => "mana_restored",
+            Self::BossPhaseChanged => "boss_phase_changed",
         }
     }
 }
@@ -71,6 +73,7 @@ pub struct PerceivedCombatEvent {
     threat_current: Option<u64>,
     cancel_reason: Option<CastCancelReason>,
     rejection_reason: Option<CombatRejectionReason>,
+    phase_name: Option<String>,
 }
 
 impl PerceivedCombatEvent {
@@ -151,6 +154,10 @@ impl PerceivedCombatEvent {
     pub const fn rejection_reason(&self) -> Option<CombatRejectionReason> {
         self.rejection_reason
     }
+
+    pub fn phase_name(&self) -> Option<&str> {
+        self.phase_name.as_deref()
+    }
 }
 
 struct FeedbackDraft {
@@ -172,6 +179,7 @@ struct FeedbackDraft {
     threat_current: Option<u64>,
     cancel_reason: Option<CastCancelReason>,
     rejection_reason: Option<CombatRejectionReason>,
+    phase_name: Option<String>,
 }
 
 impl FeedbackDraft {
@@ -195,6 +203,7 @@ impl FeedbackDraft {
             threat_current: None,
             cancel_reason: None,
             rejection_reason: None,
+            phase_name: None,
         }
     }
 }
@@ -592,9 +601,18 @@ impl Simulation {
                     }
             push(&mut events, draft);
                 }
+                CombatEvent::BossPhaseChanged { actor, phase_name } => {
+                    if let Some(actor) = visible_id(*actor, &visible) {
+                        let mut draft = FeedbackDraft::new(CombatFeedbackKind::BossPhaseChanged);
+                        draft.source = Some(actor);
+                        draft.phase_name = Some(phase_name.clone());
+                        push(&mut events, draft);
+                    }
+                }
                 CombatEvent::KnockedOut { .. }
                 | CombatEvent::Revived { .. }
-                | CombatEvent::CastStarted { .. } => {}
+                | CombatEvent::CastStarted { .. }
+                | CombatEvent::BossSummonSkipped { .. } => {}
             }
         }
 
@@ -726,5 +744,6 @@ fn push(events: &mut Vec<PerceivedCombatEvent>, draft: FeedbackDraft) {
         threat_current: draft.threat_current,
         cancel_reason: draft.cancel_reason,
         rejection_reason: draft.rejection_reason,
+        phase_name: draft.phase_name,
     });
 }

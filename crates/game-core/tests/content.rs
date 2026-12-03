@@ -180,6 +180,55 @@ fn monster_loadout_rejects_duplicate_skills_unusable_mp_costs_and_excessive_spee
 }
 
 #[test]
+fn typed_boss_encounter_schema_is_accepted() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let boss = content.boss_encounter("forest_guardian").unwrap();
+    assert_eq!(boss.monster_id(), "forest_guardian");
+    assert_eq!(boss.spawn_point().z(), -24.0);
+    assert_eq!(boss.phases().len(), 3);
+    assert_eq!(boss.phases()[1].enter_at_hp_percent(), Some(50));
+    assert_eq!(boss.phases()[2].enter_at_hp_percent(), Some(20));
+    assert_eq!(boss.phases()[1].summon_count(), 2);
+    assert_eq!(boss.summon().unwrap().maximum_count(), 2);
+
+    let source = include_str!("../content/demo.json");
+    let mut threshold_order: serde_json::Value = serde_json::from_str(source).unwrap();
+    threshold_order["boss_encounters"][0]["phases"][2]["enter_at_hp_percent"] =
+        serde_json::json!(60);
+    let error =
+        ContentPack::load_json("boss-phase-order.json", &threshold_order.to_string()).unwrap_err();
+    assert!(error.to_string().contains("strictly descending"), "{error}");
+
+    let mut duplicate_skill: serde_json::Value = serde_json::from_str(source).unwrap();
+    duplicate_skill["boss_encounters"][0]["phases"][0]["combat_loadout"]["secondary_skill"]["skill_id"] =
+        serde_json::json!("guardian_strike");
+    let error = ContentPack::load_json("boss-duplicate-skill.json", &duplicate_skill.to_string())
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("secondary skill must differ"),
+        "{error}"
+    );
+
+    let mut over_budget: serde_json::Value = serde_json::from_str(source).unwrap();
+    over_budget["monsters"][4]["max_mp"] = serde_json::json!(3);
+    let error =
+        ContentPack::load_json("boss-over-budget.json", &over_budget.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("above monster max_mp"),
+        "{error}"
+    );
+
+    let mut over_summoned: serde_json::Value = serde_json::from_str(source).unwrap();
+    over_summoned["boss_encounters"][0]["summon"]["maximum_count"] = serde_json::json!(4);
+    let error =
+        ContentPack::load_json("boss-summon-cap.json", &over_summoned.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("summon cap must be at most 3"),
+        "{error}"
+    );
+}
+
+#[test]
 fn legacy_content_resolves_an_explicit_compatibility_default_profile() {
     let content = ContentPack::load_json("legacy.json", AREA_ROLE_CONTENT).unwrap();
     let profile = content.npc_personality_profile("default").unwrap();
@@ -441,6 +490,25 @@ fn area_telegraph_cone_skill_is_accepted_with_existing_cast_fields() {
 }
 
 #[test]
+fn area_telegraph_circle_shape_is_accepted() {
+    let source = AREA_CONTENT.replace(
+        "\"kind\":\"cone\", \"range_m\":5, \"half_angle_degrees\":35",
+        "\"kind\":\"circle\", \"radius_m\":5",
+    );
+    let result = ContentPack::load_json("circle-area.json", &source);
+    let content = result.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(
+        content
+            .skill("enemy_sweep")
+            .unwrap()
+            .area_targeting()
+            .unwrap()
+            .shape(),
+        AreaTargetShape::Circle { radius_m: 5 }
+    );
+}
+
+#[test]
 fn area_telegraph_rejects_a_zero_half_angle_at_its_field_path() {
     let source = AREA_CONTENT.replace("\"half_angle_degrees\":35", "\"half_angle_degrees\":0");
     let error = ContentPack::load_json("area.json", &source).unwrap_err();
@@ -488,8 +556,8 @@ fn area_telegraph_duration_matches_the_cast_completion_tick() {
 
 #[test]
 fn area_telegraph_rejects_unsupported_shape_and_angle() {
-    let circle = AREA_CONTENT.replace("\"kind\":\"cone\"", "\"kind\":\"circle\"");
-    let error = ContentPack::load_json("area.json", &circle).unwrap_err();
+    let unsupported = AREA_CONTENT.replace("\"kind\":\"cone\"", "\"kind\":\"rectangle\"");
+    let error = ContentPack::load_json("area.json", &unsupported).unwrap_err();
     assert!(error.to_string().contains("skills[0].area.kind"), "{error}");
 
     let wide = AREA_CONTENT.replace("\"half_angle_degrees\":35", "\"half_angle_degrees\":91");

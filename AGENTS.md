@@ -83,6 +83,15 @@
 - Phase 6C/D受入証跡は[Phase 6 roadmap](docs/roadmap/phase6-monsters-hunting.md)に記録する。現状はworkspace 200件、既存CLI 6 modeとfield/hunting scenario、Godot release/headless field+HUD/monster roster、Windows export/smokeが成功。GUI目視/OS mouseは`NOT_RUN`、6E boss/6F closeout/Phase 7/9は後続。
 - Windows GUI目視とOS mouse確認はheadless受入と区別し、未実施は`NOT_RUN`と記録する。6E boss、6F総合closeout、Phase 7成長/装備/報酬/save、Phase 9並行party/world simulationを先行追加しない。
 
+## Phase 6E/F実装範囲
+
+- Phase 6E/Fは[確定契約](docs/design/phase6ef-boss-field-integration.md)と[Phase 6 roadmap](docs/roadmap/phase6-monsters-hunting.md)に従う。bossは型付きcontentと独立した小さなboss runtimeを使い、既存monster AI/loadout、通常skill/area/status/threat、field lifecycle/session/reportへ接続する。通常field 8体/cap12/respawn cycleを維持し、bossと有限召喚は別枠。
+- forest_guardianは自然aggro/social link/自律狩りから除き、選択後のF5またはAttackで単独sessionを開始する。phaseは整数HP比で50%以下/20%以下、進行方向のみ、同tickは順番に各一度entry、KO tickではentry/召喚なし。Circleはcaster中心・cast snapshotで既存coneと共通impact経路を使う。
+- summonはcontentの候補点のうちGodot adapterがNav/衝突確認した点のみを使用する。最大2体、5 tick間隔でretryし40 tickで未成立分を終了する。非勝利report freeze後は召喚とphaseをcleanupし、勝利後は明示的再戦まで再spawnしない。再戦は既存死体退役後にHUD buttonから行う。
+- boss phase通知は公開名だけを表示する。threshold/exact HP/敵側内部phase情報を通常logや未習得感知へ流さない。AoE予兆は既存の感知tierに従い、shape-only表示を維持する。
+- Phase 6Fは`--boss-scenario`と実main scene有限frame検証で行う。実戦勝利fixtureはHP直書き/無条件killを使わず、通常CombatRequestで防護・回復・浄化・回避・MP管理を行う。CLI簡易space adapterの計測は軽量な実行時間だけを記録し、Godot query/tick profilingを実施したように扱わない。
+- Godot自動受入は`verify-boss.ps1`を含める。Windows GUI目視/OS mouseはheadless結果と分離し、未実施を`NOT_RUN`とする。Campの本格的な敵釣り戻し/leash、Phase 7成長/装備/報酬/save、Phase 9他party並行world simulationは対象外としてroadmapへ引き継ぐ。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

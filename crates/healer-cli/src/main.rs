@@ -8,6 +8,7 @@ use healer_duty_core::{
     WorldPosition,
 };
 
+mod boss;
 mod field;
 mod phase4ef;
 
@@ -21,10 +22,11 @@ fn main() {
         [flag] if flag == "--autonomous-combat" => "autonomous_combat",
         [flag] if flag == "--field-scenario" => "field_scenario",
         [flag] if flag == "--hunting-scenario" => "hunting_scenario",
+        [flag] if flag == "--boss-scenario" => "boss_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario]"
             );
             process::exit(2);
         }
@@ -65,6 +67,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 6C/D hunting scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "boss_scenario" {
+        match boss::run_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 6E/F boss scenario error: {error}");
                 process::exit(1);
             }
         }
@@ -1217,6 +1229,23 @@ fn format_combat_tick(output: &mut String, result: &TickResult) {
                     actor.as_u64(),
                     target.as_u64(),
                     skill_id
+                );
+            }
+            CombatEvent::BossPhaseChanged { actor, phase_name } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} boss_phase actor={} phase={}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    phase_name
+                );
+            }
+            CombatEvent::BossSummonSkipped { actor, .. } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} boss_summon_skipped actor={}",
+                    result.snapshot().tick(),
+                    actor.as_u64()
                 );
             }
         }

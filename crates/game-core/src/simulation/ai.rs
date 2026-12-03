@@ -67,7 +67,7 @@ impl Simulation {
                     || self
                         .world
                         .entity(follow_target)
-                        .is_none_or(|entity| !entity.is_alive()))
+                        .is_none_or(|entity| entity.faction() != Faction::Ally))
             {
                 return Err(AutonomousSessionError::InvalidFollowTarget(actor));
             }
@@ -677,7 +677,10 @@ impl Simulation {
                     registration.identity.kind() == crate::FieldActorKind::Monster
                 })
                 .and_then(|registration| content.monster(registration.identity.definition_id()))
-                .and_then(crate::MonsterDefinition::combat_loadout);
+                .and_then(|monster| {
+                    self.loadout_for_monster(content, actor)
+                        .or_else(|| monster.combat_loadout())
+                });
             let decision = decide_npc_action(
                 NpcDecisionInput {
                     actor,
