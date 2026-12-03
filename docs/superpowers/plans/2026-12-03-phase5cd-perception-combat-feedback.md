@@ -85,4 +85,4 @@
 
 - [x] Record provisional tier/display rules, operations, completed checks, historical evidence retention, and NOT_RUN GUI/OS mouse status.
 - [x] Run fmt, workspace check/clippy/tests, CLI six modes, release extension, extension/field/HUD/main-scene verifiers, Windows export/smoke, and `git diff --check` once at final HEAD.
-- [ ] Commit and ordinarily push `codex/phase5cd-perception-combat-feedback`; do not merge to main or create a PR.
+- [x] Commit and ordinarily push `codex/phase5cd-perception-combat-feedback`; do not merge to main or create a PR.
