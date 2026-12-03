@@ -1,6 +1,6 @@
 use healer_duty_core::{
     CombatRequest, ContentPack, EntityId, Faction, Health, InternalEffectEvent, LineOfSightResults,
-    Mana, Simulation, TrainingCommand, WorldPosition,
+    Mana, ObservationTier, PerceptionAxis, Simulation, TrainingCommand, WorldPosition,
 };
 
 const CONTENT_JSON: &str = r#"
@@ -163,6 +163,68 @@ fn target_switch_uses_integer_110_percent_boundary_and_ties_choose_low_entity_id
         )
         .unwrap();
     assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.tank));
+}
+
+#[test]
+fn threat_projection_keeps_current_target_distinct_from_basic_rank_and_hides_values() {
+    let mut f = fixture(100, 500);
+    tick!(
+        f,
+        &[
+            CombatRequest::use_skill(f.enemy_one, f.tank, "hit"),
+            CombatRequest::use_skill(f.tank, f.enemy_one, "hit"),
+        ]
+    );
+    tick!(f, &[CombatRequest::use_skill(f.healer, f.tank, "heal")]);
+    assert_eq!(f.simulation.threat_target(f.enemy_one), Some(f.tank));
+    let untrained = f.simulation.perception_view(f.healer).unwrap();
+    assert_eq!(
+        untrained.entity(f.enemy_one).unwrap().attention_target(),
+        Some(f.tank)
+    );
+    assert!(
+        untrained
+            .entity(f.enemy_one)
+            .unwrap()
+            .threat_ranks()
+            .is_empty()
+    );
+    f.simulation
+        .set_observation_tier(f.healer, PerceptionAxis::Threat, ObservationTier::Basic)
+        .unwrap();
+
+    let basic = f.simulation.perception_view(f.healer).unwrap();
+    let enemy = basic.entity(f.enemy_one).unwrap();
+    assert_eq!(enemy.attention_target(), Some(f.tank));
+    assert_eq!(enemy.threat_ranks()[0].target(), f.healer);
+    assert_eq!(enemy.threat_ranks()[0].threat(), None);
+    assert_eq!(enemy.threat_ranks()[1].target(), f.tank);
+
+    f.simulation
+        .set_observation_tier(f.healer, PerceptionAxis::Threat, ObservationTier::Precise)
+        .unwrap();
+    let precise = f.simulation.perception_view(f.healer).unwrap();
+    let enemy = precise.entity(f.enemy_one).unwrap();
+    assert_eq!(enemy.attention_target(), Some(f.tank));
+    assert_eq!(enemy.threat_ranks()[0].threat(), Some(109));
+    assert_eq!(enemy.threat_ranks()[1].threat(), Some(100));
+
+    f.simulation
+        .advance_diagnostic_tick(&[healer_duty_core::DiagnosticCommand::Damage {
+            target: f.healer,
+            amount: 1_000,
+        }])
+        .unwrap();
+    let after_ko = f.simulation.perception_view(f.healer).unwrap();
+    assert!(!after_ko.entity(f.healer).unwrap().is_alive());
+    assert!(
+        after_ko
+            .entity(f.enemy_one)
+            .unwrap()
+            .threat_ranks()
+            .iter()
+            .all(|rank| rank.target() != f.healer)
+    );
 }
 
 #[test]

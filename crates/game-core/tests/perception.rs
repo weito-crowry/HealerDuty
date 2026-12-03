@@ -1,7 +1,7 @@
 use healer_duty_core::{
     ContentPack, DiagnosticCommand, Faction, Health, HealthCondition, HealthObservation,
-    LineOfSightResults, Mana, PerceivedEventKind, PerceptionError, SenseLevel, Simulation,
-    SimulationEvent, StatusClassification, TrainingCommand,
+    LineOfSightResults, Mana, ObservationTier, PerceivedEventKind, PerceptionAxis, PerceptionError,
+    SenseLevel, Simulation, SimulationEvent, StatusClassification, TrainingCommand, WorldPosition,
 };
 
 fn create_world() -> (
@@ -237,6 +237,160 @@ fn precise_view_returns_current_and_maximum_hp() {
             maximum_hp: 3
         }
     );
+}
+
+#[test]
+fn mana_tier_is_independent_per_observer_and_distinguishes_zero_from_hidden() {
+    let mut simulation = Simulation::new();
+    let first = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let second = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let empty_mana = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(0, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let partial_mana = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(41, 80),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+
+    simulation
+        .set_observation_tier(first, PerceptionAxis::Mana, ObservationTier::Basic)
+        .unwrap();
+    simulation
+        .set_sense_level(first, SenseLevel::Precise)
+        .unwrap();
+
+    let first_view = simulation.perception_view(first).unwrap();
+    let second_view = simulation.perception_view(second).unwrap();
+    assert_eq!(
+        first_view.entity(empty_mana).unwrap().mana_percentage(),
+        Some(0)
+    );
+    assert_eq!(
+        first_view.entity(partial_mana).unwrap().mana_percentage(),
+        Some(51)
+    );
+    assert_eq!(first_view.entity(empty_mana).unwrap().mana(), None);
+    assert_eq!(
+        second_view.entity(empty_mana).unwrap().mana_percentage(),
+        None
+    );
+    assert_eq!(
+        second_view
+            .entity(second)
+            .unwrap()
+            .mana()
+            .unwrap()
+            .current_mp(),
+        100
+    );
+}
+
+#[test]
+fn observer_perception_reset_and_despawn_restore_only_that_observers_defaults() {
+    let (mut simulation, first, second, _) = create_world();
+    simulation
+        .set_sense_level(first, SenseLevel::Precise)
+        .unwrap();
+    for axis in [
+        PerceptionAxis::Mana,
+        PerceptionAxis::Statuses,
+        PerceptionAxis::Threat,
+        PerceptionAxis::Telegraph,
+    ] {
+        simulation
+            .set_observation_tier(first, axis, ObservationTier::Precise)
+            .unwrap();
+    }
+
+    simulation.reset_perception(first).unwrap();
+    assert_eq!(simulation.sense_level(first), Ok(SenseLevel::Untrained));
+    for axis in [
+        PerceptionAxis::Mana,
+        PerceptionAxis::Statuses,
+        PerceptionAxis::Threat,
+        PerceptionAxis::Telegraph,
+    ] {
+        assert_eq!(
+            simulation.observation_tier(first, axis),
+            Ok(ObservationTier::None)
+        );
+        assert_eq!(
+            simulation.observation_tier(second, axis),
+            Ok(ObservationTier::None)
+        );
+    }
+
+    simulation
+        .set_observation_tier(first, PerceptionAxis::Mana, ObservationTier::Basic)
+        .unwrap();
+    assert!(simulation.despawn_entity(first));
+    assert_eq!(
+        simulation.observation_tier(first, PerceptionAxis::Mana),
+        Err(PerceptionError::UnknownObserver(first))
+    );
+    assert_eq!(
+        simulation.observation_tier(second, PerceptionAxis::Mana),
+        Ok(ObservationTier::None)
+    );
+}
+
+#[test]
+fn every_non_hp_axis_advances_without_unlocking_another_axis() {
+    let mut simulation = Simulation::new();
+    let observer = simulation.spawn_entity(Health::new(100, 100)).unwrap();
+    let axes = [
+        PerceptionAxis::Mana,
+        PerceptionAxis::Statuses,
+        PerceptionAxis::Threat,
+        PerceptionAxis::Telegraph,
+    ];
+
+    for axis in axes {
+        assert_eq!(
+            simulation.advance_observation_tier(observer, axis),
+            Ok(ObservationTier::Basic)
+        );
+        for other in axes.into_iter().filter(|other| *other != axis) {
+            assert_eq!(
+                simulation.observation_tier(observer, other),
+                Ok(ObservationTier::None)
+            );
+        }
+        assert_eq!(
+            simulation.advance_observation_tier(observer, axis),
+            Ok(ObservationTier::Precise)
+        );
+        assert_eq!(
+            simulation.advance_observation_tier(observer, axis),
+            Ok(ObservationTier::Precise)
+        );
+        simulation
+            .set_observation_tier(observer, axis, ObservationTier::None)
+            .unwrap();
+    }
 }
 
 #[test]

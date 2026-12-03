@@ -7,6 +7,8 @@ use crate::{EntityId, StatusClassification, StatusDefinition, StatusModifier, St
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StatusObservation {
     id: String,
+    display_name: String,
+    description: Option<String>,
     classification: StatusClassification,
     remaining_ticks: u64,
     stacks: u8,
@@ -16,6 +18,14 @@ pub struct StatusObservation {
 impl StatusObservation {
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
     }
 
     pub const fn classification(&self) -> StatusClassification {
@@ -166,16 +176,14 @@ impl StatusStore {
         pulses
     }
 
-    pub fn has_status(&self, target: EntityId) -> bool {
-        self.entries.keys().any(|key| key.target == target)
-    }
-
     pub fn observations(&self, target: EntityId, tick: u64) -> Vec<StatusObservation> {
         self.entries
             .iter()
             .filter(|(key, _)| key.target == target)
             .map(|(key, instance)| StatusObservation {
                 id: key.status_id.clone(),
+                display_name: key.status_id.clone(),
+                description: None,
                 classification: instance.classification,
                 remaining_ticks: instance
                     .expires_at_tick

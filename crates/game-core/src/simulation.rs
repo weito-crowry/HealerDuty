@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::ai::NpcRuntime;
 
@@ -26,10 +26,10 @@ use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
     ContentPack, EntityId, EntityIdOverflow, EntitySnapshot, Faction, Health, LineOfSight,
-    LineOfSightResults, Mana, NpcSpatialSnapshot, PerceivedEntity, PerceivedEvent,
-    PerceivedEventKind, PerceptionError, PerceptionView, PositionCommitError, SenseLevel,
-    SpaceQuery, SpatialQueryError, SpatialQueryResult, StatusClassification, WorldPosition,
-    WorldState,
+    LineOfSightResults, Mana, NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent,
+    PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView,
+    PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult,
+    StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -507,7 +507,7 @@ impl std::error::Error for SimulationError {}
 pub struct Simulation {
     world: WorldState,
     tick: u64,
-    sense_levels: BTreeMap<EntityId, SenseLevel>,
+    perception_settings: BTreeMap<EntityId, PerceptionSettings>,
     combatants: BTreeMap<EntityId, CombatantState>,
     pending_combat_events: Vec<CombatEvent>,
     statuses: StatusStore,
@@ -524,7 +524,7 @@ impl Simulation {
         Self {
             world: WorldState::new(),
             tick: 0,
-            sense_levels: BTreeMap::new(),
+            perception_settings: BTreeMap::new(),
             combatants: BTreeMap::new(),
             pending_combat_events: Vec::new(),
             statuses: StatusStore::default(),
@@ -564,7 +564,8 @@ impl Simulation {
         position: WorldPosition,
     ) -> Result<EntityId, EntityIdOverflow> {
         let id = self.world.spawn(health, mana, faction, position)?;
-        self.sense_levels.insert(id, SenseLevel::Untrained);
+        self.perception_settings
+            .insert(id, PerceptionSettings::default());
         self.combatants.insert(id, CombatantState::default());
         self.facings.insert(id, default_facing());
         Ok(id)
@@ -630,7 +631,7 @@ impl Simulation {
         if !self.world.despawn(id) {
             return false;
         }
-        self.sense_levels.remove(&id);
+        self.perception_settings.remove(&id);
         self.combatants.remove(&id);
         self.statuses.clear_actor(id);
         self.threats.clear_actor(id);
@@ -654,9 +655,9 @@ impl Simulation {
     }
 
     pub fn sense_level(&self, observer: EntityId) -> Result<SenseLevel, PerceptionError> {
-        self.sense_levels
+        self.perception_settings
             .get(&observer)
-            .copied()
+            .map(|settings| settings.sense_level())
             .ok_or(PerceptionError::UnknownObserver(observer))
     }
 
@@ -665,10 +666,60 @@ impl Simulation {
         observer: EntityId,
         sense_level: SenseLevel,
     ) -> Result<(), PerceptionError> {
-        let Some(current) = self.sense_levels.get_mut(&observer) else {
+        let Some(current) = self.perception_settings.get_mut(&observer) else {
             return Err(PerceptionError::UnknownObserver(observer));
         };
-        *current = sense_level;
+        *current = current.with_sense_level(sense_level);
+        Ok(())
+    }
+
+    pub fn perception_settings(
+        &self,
+        observer: EntityId,
+    ) -> Result<PerceptionSettings, PerceptionError> {
+        self.perception_settings
+            .get(&observer)
+            .copied()
+            .ok_or(PerceptionError::UnknownObserver(observer))
+    }
+
+    pub fn observation_tier(
+        &self,
+        observer: EntityId,
+        axis: PerceptionAxis,
+    ) -> Result<ObservationTier, PerceptionError> {
+        Ok(self.perception_settings(observer)?.tier(axis))
+    }
+
+    pub fn set_observation_tier(
+        &mut self,
+        observer: EntityId,
+        axis: PerceptionAxis,
+        tier: ObservationTier,
+    ) -> Result<(), PerceptionError> {
+        let Some(settings) = self.perception_settings.get_mut(&observer) else {
+            return Err(PerceptionError::UnknownObserver(observer));
+        };
+        *settings = settings.with_tier(axis, tier);
+        Ok(())
+    }
+
+    pub fn advance_observation_tier(
+        &mut self,
+        observer: EntityId,
+        axis: PerceptionAxis,
+    ) -> Result<ObservationTier, PerceptionError> {
+        let next = self.observation_tier(observer, axis)?.next();
+        self.set_observation_tier(observer, axis, next)?;
+        Ok(next)
+    }
+
+    /// Resets only this observer's training permissions, including legacy HP sense.
+    pub fn reset_perception(&mut self, observer: EntityId) -> Result<(), PerceptionError> {
+        let Some(settings) = self.perception_settings.get_mut(&observer) else {
+            return Err(PerceptionError::UnknownObserver(observer));
+        };
+        *settings = PerceptionSettings::default();
         Ok(())
     }
 
@@ -682,19 +733,17 @@ impl Simulation {
     }
 
     pub fn perception_view(&self, observer: EntityId) -> Result<PerceptionView, PerceptionError> {
-        let sense_level = self.sense_level(observer)?;
-        let status_bearers = self
+        let settings = self.perception_settings(observer)?;
+        let entities = self
             .world
             .entities()
             .into_iter()
-            .filter(|entity| self.statuses.has_status(entity.id()))
-            .map(|entity| entity.id())
-            .collect::<BTreeSet<_>>();
-        Ok(PerceptionView::from_world(
+            .map(|entity| self.perceived_entity(observer, settings, entity))
+            .collect();
+        Ok(PerceptionView::new(
             observer,
-            sense_level,
-            &self.world,
-            &status_bearers,
+            settings,
+            entities,
             self.statuses.observations(observer, self.tick),
         ))
     }
@@ -704,17 +753,61 @@ impl Simulation {
         observer: EntityId,
         target: EntityId,
     ) -> Result<PerceivedEntity, PerceptionError> {
-        let sense_level = self.sense_level(observer)?;
+        let settings = self.perception_settings(observer)?;
         let entity = self
             .world
             .entity(target)
             .ok_or(PerceptionError::UnknownTarget(target))?;
-        Ok(PerceivedEntity::from_snapshot(
+        Ok(self.perceived_entity(observer, settings, entity))
+    }
+
+    fn perceived_entity(
+        &self,
+        observer: EntityId,
+        settings: PerceptionSettings,
+        entity: EntitySnapshot,
+    ) -> PerceivedEntity {
+        let statuses = self.statuses.observations(entity.id(), self.tick);
+        let threat_table =
+            self.perceived_threat_table(entity.id(), settings.tier(PerceptionAxis::Threat));
+        PerceivedEntity::from_snapshot(
             observer,
-            sense_level,
+            settings,
             entity,
-            self.statuses.has_status(target),
-        ))
+            &statuses,
+            self.threat_target(entity.id()),
+            &threat_table,
+        )
+    }
+
+    fn perceived_threat_table(
+        &self,
+        owner: EntityId,
+        tier: ObservationTier,
+    ) -> Vec<(EntityId, u64)> {
+        if tier == ObservationTier::None {
+            return Vec::new();
+        }
+        let Some(owner_entity) = self.world.entity(owner) else {
+            return Vec::new();
+        };
+        let mut candidates = self
+            .threats
+            .table(owner)
+            .into_iter()
+            .filter(|(target, threat)| {
+                *threat > 0
+                    && self.world.entity(*target).is_some_and(|entity| {
+                        entity.is_alive() && owner_entity.faction().is_hostile_to(entity.faction())
+                    })
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|(left_id, left_threat), (right_id, right_threat)| {
+            right_threat
+                .cmp(left_threat)
+                .then_with(|| left_id.cmp(right_id))
+        });
+        candidates
     }
 
     pub fn project_events(
@@ -722,7 +815,7 @@ impl Simulation {
         observer: EntityId,
         events: &[SimulationEvent],
     ) -> Result<Vec<PerceivedEvent>, PerceptionError> {
-        let sense_level = self.sense_level(observer)?;
+        let sense_level = self.perception_settings(observer)?.sense_level();
         let mut projected = Vec::with_capacity(events.len());
         for event in events {
             let (target, kind, requested, effective, overheal) = match *event {
@@ -1243,6 +1336,10 @@ impl Simulation {
 
     /// Explicit demo-only reset for repeated resource-use practice.
     pub fn reset_training_state(&mut self) {
+        for entity in self.world.entities() {
+            self.perception_settings
+                .insert(entity.id(), PerceptionSettings::default());
+        }
         for entity in self.world.entities() {
             if let Some(health) = self.world.health_mut(entity.id()) {
                 health.reset_to_max();

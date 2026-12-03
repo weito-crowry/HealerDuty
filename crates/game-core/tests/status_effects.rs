@@ -1,6 +1,6 @@
 use healer_duty_core::{
     CombatEvent, CombatRequest, ContentPack, Faction, Health, InternalEffectEvent,
-    LineOfSightResults, Mana, Simulation, WorldPosition,
+    LineOfSightResults, Mana, ObservationTier, PerceptionAxis, Simulation, WorldPosition,
 };
 
 const EFFECTS: &str = r#"[
@@ -156,6 +156,49 @@ fn hot_and_dot_start_on_next_period_and_stop_at_expiry() {
             .self_statuses()
             .len(),
         0
+    );
+}
+
+#[test]
+fn basic_status_projection_merges_same_id_from_multiple_sources_and_precise_restores_details() {
+    let content = content();
+    let mut simulation = Simulation::new();
+    let observer = spawn(&mut simulation, Faction::Ally, 100, 100);
+    let first_source = spawn(&mut simulation, Faction::Ally, 100, 100);
+    let second_source = spawn(&mut simulation, Faction::Ally, 100, 100);
+    let target = spawn(&mut simulation, Faction::Ally, 100, 100);
+    advance(
+        &mut simulation,
+        &content,
+        &[
+            CombatRequest::use_skill(first_source, target, "hot"),
+            CombatRequest::use_skill(second_source, target, "hot"),
+        ],
+    );
+
+    simulation
+        .set_observation_tier(observer, PerceptionAxis::Statuses, ObservationTier::Basic)
+        .unwrap();
+    let basic = simulation.perception_view(observer).unwrap();
+    let statuses = basic.entity(target).unwrap().statuses();
+    assert!(basic.entity(target).unwrap().has_statuses());
+    assert_eq!(statuses.len(), 1);
+    assert_eq!(statuses[0].id(), "regeneration");
+    assert_eq!(statuses[0].display_name(), "regeneration");
+    assert_eq!(statuses[0].remaining_ticks(), None);
+    assert_eq!(statuses[0].stacks(), None);
+    assert_eq!(statuses[0].remaining_shield(), None);
+
+    simulation
+        .set_observation_tier(observer, PerceptionAxis::Statuses, ObservationTier::Precise)
+        .unwrap();
+    let precise = simulation.perception_view(observer).unwrap();
+    let statuses = precise.entity(target).unwrap().statuses();
+    assert_eq!(statuses.len(), 2);
+    assert!(
+        statuses
+            .iter()
+            .all(|status| status.remaining_ticks() == Some(3))
     );
 }
 

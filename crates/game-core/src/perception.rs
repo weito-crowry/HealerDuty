@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::simulation::StatusObservation;
-use crate::{EntityId, EntitySnapshot, Faction, Mana, WorldState};
+use crate::{EntityId, EntitySnapshot, Faction, Mana, StatusClassification};
 
 /// Provisional awareness level retained independently for each live observer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +16,94 @@ impl SenseLevel {
         match self {
             Self::Untrained => Self::LifeSense,
             Self::LifeSense | Self::Precise => Self::Precise,
+        }
+    }
+}
+
+/// Independent observer permission for non-HP perception axes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservationTier {
+    None,
+    Basic,
+    Precise,
+}
+
+impl ObservationTier {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::None => Self::Basic,
+            Self::Basic | Self::Precise => Self::Precise,
+        }
+    }
+}
+
+/// A perception axis whose permission is independent of the legacy HP sense level.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PerceptionAxis {
+    Mana,
+    Statuses,
+    Threat,
+    Telegraph,
+}
+
+/// Current settings for one observer. HP remains represented by the legacy `SenseLevel`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PerceptionSettings {
+    sense_level: SenseLevel,
+    mana: ObservationTier,
+    statuses: ObservationTier,
+    threat: ObservationTier,
+    telegraph: ObservationTier,
+}
+
+impl PerceptionSettings {
+    pub const fn sense_level(self) -> SenseLevel {
+        self.sense_level
+    }
+
+    pub const fn tier(self, axis: PerceptionAxis) -> ObservationTier {
+        match axis {
+            PerceptionAxis::Mana => self.mana,
+            PerceptionAxis::Statuses => self.statuses,
+            PerceptionAxis::Threat => self.threat,
+            PerceptionAxis::Telegraph => self.telegraph,
+        }
+    }
+
+    pub(crate) const fn with_sense_level(self, sense_level: SenseLevel) -> Self {
+        Self {
+            sense_level,
+            ..self
+        }
+    }
+
+    pub(crate) const fn with_tier(self, axis: PerceptionAxis, tier: ObservationTier) -> Self {
+        match axis {
+            PerceptionAxis::Mana => Self { mana: tier, ..self },
+            PerceptionAxis::Statuses => Self {
+                statuses: tier,
+                ..self
+            },
+            PerceptionAxis::Threat => Self {
+                threat: tier,
+                ..self
+            },
+            PerceptionAxis::Telegraph => Self {
+                telegraph: tier,
+                ..self
+            },
+        }
+    }
+}
+
+impl Default for PerceptionSettings {
+    fn default() -> Self {
+        Self {
+            sense_level: SenseLevel::Untrained,
+            mana: ObservationTier::None,
+            statuses: ObservationTier::None,
+            threat: ObservationTier::None,
+            telegraph: ObservationTier::None,
         }
     }
 }
@@ -36,7 +124,7 @@ pub enum HealthObservation {
     Exact { current_hp: u32, maximum_hp: u32 },
 }
 
-/// Exact MP exposed only to its owner during the initial combat phase.
+/// Exact MP exposed to its owner or to an observer with precise mana perception.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ManaObservation {
     current_mp: u32,
@@ -47,65 +135,206 @@ impl ManaObservation {
     pub const fn current_mp(self) -> u32 {
         self.current_mp
     }
+
     pub const fn maximum_mp(self) -> u32 {
         self.maximum_mp
     }
 }
 
+/// One status row that already obeys this observer's status tier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PerceivedStatus {
+    id: String,
+    display_name: String,
+    description: Option<String>,
+    classification: StatusClassification,
+    remaining_ticks: Option<u64>,
+    stacks: Option<u8>,
+    remaining_shield: Option<u64>,
+}
+
+impl PerceivedStatus {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    pub const fn classification(&self) -> StatusClassification {
+        self.classification
+    }
+
+    pub const fn remaining_ticks(&self) -> Option<u64> {
+        self.remaining_ticks
+    }
+
+    pub const fn stacks(&self) -> Option<u8> {
+        self.stacks
+    }
+
+    pub const fn remaining_shield(&self) -> Option<u64> {
+        self.remaining_shield
+    }
+
+    fn from_observation(observation: &StatusObservation, precise: bool) -> Self {
+        Self {
+            id: observation.id().to_owned(),
+            display_name: observation.display_name().to_owned(),
+            description: observation.description().map(str::to_owned),
+            classification: observation.classification(),
+            remaining_ticks: precise.then_some(observation.remaining_ticks()),
+            stacks: precise.then_some(observation.stacks()),
+            remaining_shield: precise.then_some(observation.remaining_shield()).flatten(),
+        }
+    }
+}
+
+/// A target's rank among the live hostile candidates of an observed threat owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ThreatRank {
+    rank: usize,
+    target: EntityId,
+    threat: Option<u64>,
+}
+
+impl ThreatRank {
+    pub const fn rank(self) -> usize {
+        self.rank
+    }
+
+    pub const fn target(self) -> EntityId {
+        self.target
+    }
+
+    /// Exact threat is present only for a precise threat observer.
+    pub const fn threat(self) -> Option<u64> {
+        self.threat
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PerceivedEntity {
     id: EntityId,
     health: HealthObservation,
     faction: Faction,
     alive: bool,
     mana: Option<ManaObservation>,
+    mana_percentage: Option<u8>,
     status_present: bool,
+    statuses: Vec<PerceivedStatus>,
+    attention_target: Option<EntityId>,
+    threat_ranks: Vec<ThreatRank>,
 }
 
 impl PerceivedEntity {
-    pub const fn id(self) -> EntityId {
+    pub const fn id(&self) -> EntityId {
         self.id
     }
 
-    pub const fn health(self) -> HealthObservation {
+    pub const fn health(&self) -> HealthObservation {
         self.health
     }
 
-    pub const fn faction(self) -> Faction {
+    pub const fn faction(&self) -> Faction {
         self.faction
     }
 
-    pub const fn is_alive(self) -> bool {
+    pub const fn is_alive(&self) -> bool {
         self.alive
     }
 
-    pub const fn mana(self) -> Option<ManaObservation> {
+    pub const fn mana(&self) -> Option<ManaObservation> {
         self.mana
     }
 
-    pub const fn has_statuses(self) -> bool {
+    /// A rounded whole-percent bar available only at the basic MP tier.
+    pub const fn mana_percentage(&self) -> Option<u8> {
+        self.mana_percentage
+    }
+
+    pub const fn has_statuses(&self) -> bool {
         self.status_present
+    }
+
+    pub fn statuses(&self) -> &[PerceivedStatus] {
+        &self.statuses
+    }
+
+    /// Current attention target stays visible as a qualitative combat signal at every tier.
+    pub const fn attention_target(&self) -> Option<EntityId> {
+        self.attention_target
+    }
+
+    pub fn threat_ranks(&self) -> &[ThreatRank] {
+        &self.threat_ranks
     }
 
     pub(crate) fn from_snapshot(
         observer: EntityId,
-        sense_level: SenseLevel,
+        settings: PerceptionSettings,
         entity: EntitySnapshot,
-        status_present: bool,
+        statuses: &[StatusObservation],
+        attention_target: Option<EntityId>,
+        threat_table: &[(EntityId, u64)],
     ) -> Self {
+        let status_tier = settings.tier(PerceptionAxis::Statuses);
+        let status_present = !statuses.is_empty();
+        let mut perceived_statuses = Vec::new();
+        let show_details = entity.id() == observer || status_tier == ObservationTier::Precise;
+        if entity.id() == observer || status_tier != ObservationTier::None {
+            let mut seen = BTreeSet::new();
+            for status in statuses {
+                if status_tier == ObservationTier::Basic
+                    && entity.id() != observer
+                    && !seen.insert(status.id())
+                {
+                    continue;
+                }
+                perceived_statuses.push(PerceivedStatus::from_observation(status, show_details));
+            }
+        }
+
+        let mana: Mana = entity.mana();
+        let own_entity = entity.id() == observer;
+        let mana_tier = settings.tier(PerceptionAxis::Mana);
+        let exact_mana = own_entity || mana_tier == ObservationTier::Precise;
+        let mana_percentage = (!own_entity && mana_tier == ObservationTier::Basic)
+            .then(|| rounded_percentage(mana.current_mp(), mana.maximum_mp()));
+        let threat_tier = settings.tier(PerceptionAxis::Threat);
+        let threat_ranks = if threat_tier == ObservationTier::None {
+            Vec::new()
+        } else {
+            threat_table
+                .iter()
+                .enumerate()
+                .map(|(index, (target, value))| ThreatRank {
+                    rank: index + 1,
+                    target: *target,
+                    threat: (threat_tier == ObservationTier::Precise).then_some(*value),
+                })
+                .collect()
+        };
+
         Self {
             id: entity.id(),
-            health: observe_health(observer, sense_level, entity),
+            health: observe_health(observer, settings.sense_level(), entity),
             faction: entity.faction(),
             alive: entity.is_alive(),
-            mana: (entity.id() == observer).then(|| {
-                let mana: Mana = entity.mana();
-                ManaObservation {
-                    current_mp: mana.current_mp(),
-                    maximum_mp: mana.maximum_mp(),
-                }
+            mana: exact_mana.then(|| ManaObservation {
+                current_mp: mana.current_mp(),
+                maximum_mp: mana.maximum_mp(),
             }),
+            mana_percentage,
             status_present,
+            statuses: perceived_statuses,
+            attention_target,
+            threat_ranks,
         }
     }
 }
@@ -114,7 +343,7 @@ impl PerceivedEntity {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PerceptionView {
     observer: EntityId,
-    sense_level: SenseLevel,
+    settings: PerceptionSettings,
     entities: Vec<PerceivedEntity>,
     self_statuses: Vec<StatusObservation>,
 }
@@ -125,7 +354,11 @@ impl PerceptionView {
     }
 
     pub const fn sense_level(&self) -> SenseLevel {
-        self.sense_level
+        self.settings.sense_level()
+    }
+
+    pub const fn settings(&self) -> PerceptionSettings {
+        self.settings
     }
 
     pub fn entities(&self) -> &[PerceivedEntity] {
@@ -140,28 +373,15 @@ impl PerceptionView {
         &self.self_statuses
     }
 
-    pub(crate) fn from_world(
+    pub(crate) fn new(
         observer: EntityId,
-        sense_level: SenseLevel,
-        world: &WorldState,
-        status_bearers: &BTreeSet<EntityId>,
+        settings: PerceptionSettings,
+        entities: Vec<PerceivedEntity>,
         self_statuses: Vec<StatusObservation>,
     ) -> Self {
-        let entities = world
-            .entities()
-            .into_iter()
-            .map(|entity| {
-                PerceivedEntity::from_snapshot(
-                    observer,
-                    sense_level,
-                    entity,
-                    status_bearers.contains(&entity.id()),
-                )
-            })
-            .collect();
         Self {
             observer,
-            sense_level,
+            settings,
             entities,
             self_statuses,
         }
