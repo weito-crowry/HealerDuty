@@ -22,14 +22,21 @@ pub struct NpcSpatialQuery {
     actor: EntityId,
     target: EntityId,
     candidates: Vec<WorldPosition>,
+    requires_candidates: bool,
 }
 
 impl NpcSpatialQuery {
-    pub(crate) fn new(actor: EntityId, target: EntityId, candidates: Vec<WorldPosition>) -> Self {
+    pub(crate) fn new(
+        actor: EntityId,
+        target: EntityId,
+        candidates: Vec<WorldPosition>,
+        requires_candidates: bool,
+    ) -> Self {
         Self {
             actor,
             target,
             candidates,
+            requires_candidates,
         }
     }
 
@@ -43,6 +50,10 @@ impl NpcSpatialQuery {
 
     pub fn candidates(&self) -> &[WorldPosition] {
         &self.candidates
+    }
+
+    pub const fn requires_candidates(&self) -> bool {
+        self.requires_candidates
     }
 }
 

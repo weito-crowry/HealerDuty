@@ -14,9 +14,14 @@ var support_rejection_counts: Dictionary = {}
 var measured_combat_ticks := 0
 var measured_tick_usec_total := 0
 var measured_tick_usec_max := 0
+var measured_tick_usec_samples: Array[int] = []
 var measured_npc_query_pairs := 0
 var measured_spatial_candidates := 0
 var measured_los_rays := 0
+var measured_candidate_los_rays := 0
+var measured_operation_counts: Dictionary = {}
+var measured_stage_totals: Dictionary = {}
+var measured_stage_max: Dictionary = {}
 var measured_actor_nodes_max := 0
 
 const MAX_VERIFICATION_FRAMES := 7200
@@ -122,6 +127,7 @@ func _verify_boss() -> void:
 		_fail("could not place the party in the guardian arena")
 		_finish(1)
 		return
+	main.set("performance_diagnostics_enabled", true)
 	var initial_region_ids := _ordinary_enemy_ids(main)
 	main.set("selected_entity_id", guardian_id)
 	main.call("_start_combat_session")
@@ -158,21 +164,23 @@ func _verify_boss() -> void:
 				last_support_tick = current_tick
 		await physics_frame
 		var previous_tick := int(core.call("current_tick"))
-		var counts := _query_load_snapshot(main, core) if int(main.get("combat_frame_accumulator")) == 2 else {}
 		var tick_started_usec := Time.get_ticks_usec()
 		main.call("_physics_process", 1.0 / 60.0)
 		var tick_elapsed_usec := Time.get_ticks_usec() - tick_started_usec
 		if int(core.call("current_tick")) <= previous_tick:
 			continue
 		ticks += 1
-		if not counts.is_empty():
-			measured_combat_ticks += 1
-			measured_tick_usec_total += tick_elapsed_usec
-			measured_tick_usec_max = maxi(measured_tick_usec_max, tick_elapsed_usec)
-			measured_npc_query_pairs += int(counts.get("npc_pairs", 0))
-			measured_spatial_candidates += int(counts.get("spatial_candidates", 0))
-			measured_los_rays += int(counts.get("los_rays", 0))
-			measured_actor_nodes_max = maxi(measured_actor_nodes_max, (main.get("actor_nodes_by_id") as Dictionary).size())
+		measured_combat_ticks += 1
+		measured_tick_usec_total += tick_elapsed_usec
+		measured_tick_usec_max = maxi(measured_tick_usec_max, tick_elapsed_usec)
+		measured_tick_usec_samples.append(tick_elapsed_usec)
+		var performance_metrics: Dictionary = main.get("last_performance_metrics")
+		_record_performance_sample(performance_metrics)
+		measured_npc_query_pairs += int(performance_metrics.get("core_los_replan_count", 0))
+		measured_spatial_candidates += int(performance_metrics.get("candidate_query_count", 0))
+		measured_los_rays += int(performance_metrics.get("combat_los_count", 0))
+		measured_candidate_los_rays += int(performance_metrics.get("candidate_los_count", 0))
+		measured_actor_nodes_max = maxi(measured_actor_nodes_max, (main.get("actor_nodes_by_id") as Dictionary).size())
 		_observe_tick(main, core, guardian_id, player_id)
 		for rejection in core.call("combat_rejections"):
 			if rejection is Dictionary:
@@ -272,8 +280,51 @@ func _verify_boss() -> void:
 	print("BOSS_VERIFY_RESULT outcome=victory ticks=%d phases=%s summons=%d poison=%s cleanse=%d retreat=PASS fresh_rechallenge=PASS" % [ticks, str(observed_phases), summoned_ids.size(), str(poison_seen), int(player_report.get("cleansed_status_count", 0))])
 	print("BOSS_VERIFY_FRAME_RATE physics=60Hz combat=20Hz; visual_nodes=%d" % (main.get("telegraph_nodes") as Dictionary).size())
 	var average_tick_ms := float(measured_tick_usec_total) / float(maxi(1, measured_combat_ticks)) / 1000.0
-	print("BOSS_VERIFY_QUERY_LOAD sampled_ticks=%d actor_nodes_max=%d npc_pairs=%d spatial_candidates=%d los_rays=%d game_demo_tick_ms_avg=%.3f max=%.3f" % [measured_combat_ticks, measured_actor_nodes_max, measured_npc_query_pairs, measured_spatial_candidates, measured_los_rays, average_tick_ms, float(measured_tick_usec_max) / 1000.0])
+	print("BOSS_VERIFY_PERF sampled_ticks=%d scope=headless_game_demo_physics_process avg_ms=%.3f median_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over_50ms=%d over_16_7ms=%d" % [measured_combat_ticks, average_tick_ms, float(_percentile_usec(measured_tick_usec_samples, 0.50)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.95)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.99)) / 1000.0, float(measured_tick_usec_max) / 1000.0, _count_over_budget(measured_tick_usec_samples, 50000), _count_over_budget(measured_tick_usec_samples, 16700)])
+	print("BOSS_VERIFY_QUERY_LOAD sampled_ticks=%d actor_nodes_max=%d npc_pairs=%d candidates=%d combat_los_rays=%d candidate_los_rays=%d nav_closest_points=%d nav_paths=%d spawn_points=%d" % [measured_combat_ticks, measured_actor_nodes_max, measured_npc_query_pairs, measured_spatial_candidates, measured_los_rays, measured_candidate_los_rays, int(measured_operation_counts.get("nav_closest_point", 0)), int(measured_operation_counts.get("nav_path", 0)), int(measured_operation_counts.get("spawn_query", 0))])
+	_print_performance_stages()
 	_finish(0)
+
+
+func _record_performance_sample(metrics: Dictionary) -> void:
+	for key_value in metrics.keys():
+		var key := str(key_value)
+		if key.ends_with("_count"):
+			var operation := key.trim_suffix("_count")
+			measured_operation_counts[operation] = int(measured_operation_counts.get(operation, 0)) + int(metrics[key])
+		elif key.ends_with("_usec"):
+			var stage := key.trim_suffix("_usec")
+			var elapsed := int(metrics[key])
+			measured_stage_totals[stage] = int(measured_stage_totals.get(stage, 0)) + elapsed
+			measured_stage_max[stage] = maxi(int(measured_stage_max.get(stage, 0)), elapsed)
+
+
+func _percentile_usec(samples: Array[int], percentile: float) -> int:
+	if samples.is_empty():
+		return 0
+	var ordered := samples.duplicate()
+	ordered.sort()
+	var index := clampi(int(ceil(float(ordered.size()) * percentile)) - 1, 0, ordered.size() - 1)
+	return ordered[index]
+
+
+func _count_over_budget(samples: Array[int], budget_usec: int) -> int:
+	var count := 0
+	for sample in samples:
+		if sample > budget_usec:
+			count += 1
+	return count
+
+
+func _print_performance_stages() -> void:
+	var stages := measured_stage_totals.keys()
+	stages.sort()
+	for stage_value in stages:
+		var stage := str(stage_value)
+		var average_ms := float(measured_stage_totals[stage]) / float(maxi(1, measured_combat_ticks)) / 1000.0
+		var maximum_ms := float(measured_stage_max[stage]) / 1000.0
+		var operation_count := int(measured_operation_counts.get(stage, 0))
+		print("BOSS_VERIFY_PERF_STAGE name=%s avg_ms=%.3f max_ms=%.3f operations=%d" % [stage, average_ms, maximum_ms, operation_count])
 
 
 func _queue_supported_player_action(core: Object, player_id: int, guardian_id: int, ids_by_role: Dictionary) -> void:

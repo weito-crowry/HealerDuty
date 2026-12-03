@@ -5,9 +5,9 @@ use healer_duty_core::{
     AreaTargetShape, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
     FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health, HealthCondition,
     HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole,
-    NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
-    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
-    RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode,
+    PartyOrder, PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
+    PerceptionSettings, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
     StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
@@ -57,6 +57,23 @@ impl SpaceQuery for GodotRayQuery {
     fn line_of_sight(&self, _from: WorldPosition, _to: WorldPosition) -> bool {
         self.line_of_sight_clear
     }
+}
+
+fn spatial_queries_to_array(queries: Vec<NpcSpatialQuery>) -> VarArray {
+    let mut result = VarArray::new();
+    for query in queries {
+        let mut dictionary = VarDictionary::new();
+        dictionary.set("actor_id", godot_id(query.actor()));
+        dictionary.set("target_id", godot_id(query.target()));
+        dictionary.set("requires_spatial", query.requires_candidates());
+        let mut candidates = PackedVector3Array::new();
+        for position in query.candidates() {
+            candidates.push(Vector3::new(position.x(), position.y(), position.z()));
+        }
+        dictionary.set("candidates", &candidates);
+        result.push(&dictionary);
+    }
+    result
 }
 
 #[godot_api]
@@ -329,6 +346,11 @@ impl HealerCore {
     }
 
     #[func]
+    fn field_spawn_candidates_due(&self) -> bool {
+        self.simulation.field_spawn_candidates_due("forest")
+    }
+
+    #[func]
     fn set_field_spawn_candidates(&mut self, indices: PackedInt64Array) -> bool {
         let indices = indices
             .as_slice()
@@ -360,6 +382,12 @@ impl HealerCore {
                     .map(|point| Vector3::new(point.x(), point.y(), point.z()))
                     .collect()
             })
+    }
+
+    #[func]
+    fn boss_spawn_candidates_due(&self, encounter_id: GString) -> bool {
+        self.simulation
+            .boss_spawn_candidates_due(encounter_id.to_string().as_str())
     }
 
     #[func]
@@ -403,6 +431,15 @@ impl HealerCore {
                     .map(|point| Vector3::new(point.x(), point.y(), point.z()))
                     .collect()
             })
+    }
+
+    #[func]
+    fn boss_summon_candidates_due(&self, encounter_id: GString) -> bool {
+        let Some(content) = self.content.as_ref() else {
+            return false;
+        };
+        self.simulation
+            .boss_summon_candidates_due(content, encounter_id.to_string().as_str())
     }
 
     #[func]
@@ -1769,22 +1806,48 @@ impl HealerCore {
 
     #[func]
     fn npc_spatial_queries(&self) -> VarArray {
-        let mut queries = VarArray::new();
         let Some(content) = self.content.as_ref() else {
-            return queries;
+            return VarArray::new();
         };
-        for query in self.simulation.npc_spatial_queries(content) {
-            let mut dictionary = VarDictionary::new();
-            dictionary.set("actor_id", godot_id(query.actor()));
-            dictionary.set("target_id", godot_id(query.target()));
-            let mut candidates = PackedVector3Array::new();
-            for position in query.candidates() {
-                candidates.push(Vector3::new(position.x(), position.y(), position.z()));
-            }
-            dictionary.set("candidates", &candidates);
-            queries.push(&dictionary);
+        spatial_queries_to_array(self.simulation.npc_spatial_queries(content))
+    }
+
+    #[func]
+    fn npc_spatial_queries_with_los(&mut self, packed_los: PackedInt64Array) -> VarArray {
+        if packed_los.len() % 3 != 0 {
+            self.last_error = Some("line-of-sight results must contain triples".to_owned());
+            return VarArray::new();
         }
-        queries
+        let mut line_of_sight = LineOfSightResults::new();
+        for index in (0..packed_los.len()).step_by(3) {
+            let actor = packed_los.get(index).unwrap_or(-1);
+            let target = packed_los.get(index + 1).unwrap_or(-1);
+            let state = packed_los.get(index + 2).unwrap_or(-1);
+            if actor < 0 || target < 0 || actor == target {
+                continue;
+            }
+            match state {
+                0 => line_of_sight.clear(
+                    EntityId::from_raw(actor as u64),
+                    EntityId::from_raw(target as u64),
+                ),
+                1 => line_of_sight.block(
+                    EntityId::from_raw(actor as u64),
+                    EntityId::from_raw(target as u64),
+                ),
+                _ => {
+                    self.last_error = Some("line-of-sight state must be 0 or 1".to_owned());
+                    return VarArray::new();
+                }
+            }
+        }
+        let Some(content) = self.content.as_ref() else {
+            return VarArray::new();
+        };
+        spatial_queries_to_array(
+            self.simulation
+                .npc_spatial_queries_with_los(content, &line_of_sight),
+        )
     }
 
     #[func]

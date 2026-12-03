@@ -139,6 +139,8 @@ impl Simulation {
                     personality,
                     telegraph_awareness: BTreeMap::new(),
                     next_decision_tick: self.tick.saturating_add(1),
+                    last_target_los_target: None,
+                    last_target_los: None,
                     focus_target: None,
                     opening_taunt_pending: role == NpcRole::Tank,
                     preferred_range_m,
@@ -189,7 +191,25 @@ impl Simulation {
     }
 
     pub fn npc_spatial_queries(&self, content: &ContentPack) -> Vec<NpcSpatialQuery> {
-        let mut queries = BTreeMap::<(EntityId, EntityId), Vec<crate::WorldPosition>>::new();
+        self.npc_spatial_queries_internal(content, None)
+    }
+
+    pub fn npc_spatial_queries_with_los(
+        &self,
+        content: &ContentPack,
+        line_of_sight: &LineOfSightResults,
+    ) -> Vec<NpcSpatialQuery> {
+        self.npc_spatial_queries_internal(content, Some(line_of_sight))
+    }
+
+    fn npc_spatial_queries_internal(
+        &self,
+        content: &ContentPack,
+        line_of_sight: Option<&LineOfSightResults>,
+    ) -> Vec<NpcSpatialQuery> {
+        let mut queries =
+            BTreeMap::<(EntityId, EntityId), (Vec<crate::WorldPosition>, bool)>::new();
+        let telegraphs = self.telegraph_visuals();
         if let Some((allies, enemies)) = self.combat_session.rosters() {
             for runtime in self.npc_actors.values().filter(|runtime| {
                 self.active_npc_session_actors
@@ -201,13 +221,33 @@ impl Simulation {
                 else {
                     continue;
                 };
-                let Some(profile) = content.npc_role(runtime.assignment.role()) else {
-                    continue;
-                };
                 let targets = if runtime.assignment.role() == NpcRole::Enemy {
                     allies
                 } else {
                     enemies
+                };
+                let old_target = runtime.action.target();
+                let target_lost = old_target.is_some_and(|target| {
+                    targets.contains(&target)
+                        && self
+                            .world
+                            .entity(target)
+                            .is_none_or(|entity| !entity.is_alive())
+                });
+                let enemy_target_changed = runtime.assignment.role() == NpcRole::Enemy
+                    && self.threat_target(actor) != old_target;
+                let target_los_changed = line_of_sight.is_some_and(|line_of_sight| {
+                    old_target.is_some_and(|target| {
+                        runtime.last_target_los_target != Some(target)
+                            || runtime.last_target_los != line_of_sight.get(actor, target)
+                    })
+                });
+                let actor_decision_due = runtime.next_decision_tick <= self.tick.saturating_add(1)
+                    || target_lost
+                    || enemy_target_changed
+                    || target_los_changed;
+                let Some(profile) = content.npc_role(runtime.assignment.role()) else {
+                    continue;
                 };
                 for &target in targets {
                     let Some(target_snapshot) = self.world.entity(target).filter(|entity| {
@@ -240,19 +280,46 @@ impl Simulation {
                             )
                         },
                     );
-                    let mut candidates = crate::space::sample_npc_destinations(
-                        target_snapshot.position(),
-                        minimum,
-                        preferred,
-                        maximum,
-                    );
-                    candidates.extend(crate::space::sample_npc_destinations(
-                        actor_snapshot.position(),
-                        1,
-                        2,
-                        3,
-                    ));
-                    queries.insert((actor, target), candidates);
+                    let telegraph_candidate_due = telegraphs.iter().any(|telegraph| {
+                        if telegraph.caster() != target
+                            || !actor_snapshot
+                                .faction()
+                                .is_hostile_to(target_snapshot.faction())
+                        {
+                            return false;
+                        }
+                        runtime
+                            .telegraph_awareness
+                            .get(&telegraph.id())
+                            .is_none_or(|awareness| {
+                                self.tick.saturating_add(1)
+                                    >= awareness
+                                        .first_observed_tick
+                                        .saturating_add(awareness.reaction_delay_ticks)
+                                    || awareness.evade_requested
+                                    || awareness.escaped
+                            })
+                    });
+                    let requires_candidates = actor_decision_due || telegraph_candidate_due;
+                    let mut candidates = if requires_candidates {
+                        crate::space::sample_npc_destinations(
+                            target_snapshot.position(),
+                            minimum,
+                            preferred,
+                            maximum,
+                        )
+                    } else {
+                        Vec::new()
+                    };
+                    if requires_candidates {
+                        candidates.extend(crate::space::sample_npc_destinations(
+                            actor_snapshot.position(),
+                            1,
+                            2,
+                            3,
+                        ));
+                    }
+                    queries.insert((actor, target), (candidates, requires_candidates));
                 }
             }
         }
@@ -371,7 +438,10 @@ impl Simulation {
                             continue;
                         }
                         queries.entry((tank, enemy)).or_insert_with(|| {
-                            crate::space::sample_npc_destinations(entity.position(), 1, 2, 4)
+                            (
+                                crate::space::sample_npc_destinations(entity.position(), 1, 2, 4),
+                                true,
+                            )
                         });
                         let _ = active;
                     }
@@ -421,7 +491,7 @@ impl Simulation {
                         || entity.position().distance_to(active.home_position)
                             > f64::from(behavior.leash_range_m());
                     if needs_return {
-                        queries.insert((actor, actor), vec![active.home_position]);
+                        queries.insert((actor, actor), (vec![active.home_position], true));
                     } else if behavior.patrol_radius_m() > 0
                         && self.tick.saturating_add(1) >= active.next_patrol_tick
                     {
@@ -437,14 +507,16 @@ impl Simulation {
                                 candidates.push(position);
                             }
                         }
-                        queries.insert((actor, actor), candidates);
+                        queries.insert((actor, actor), (candidates, true));
                     }
                 }
             }
         }
         queries
             .into_iter()
-            .map(|((actor, target), candidates)| NpcSpatialQuery::new(actor, target, candidates))
+            .map(|((actor, target), (candidates, requires_candidates))| {
+                NpcSpatialQuery::new(actor, target, candidates, requires_candidates)
+            })
             .collect()
     }
 
@@ -553,6 +625,10 @@ impl Simulation {
                 enemies.iter().find_map(|enemy| self.threat_target(*enemy))
             };
             let enemy_target_changed = role == NpcRole::Enemy && current_enemy_target != old_target;
+            let target_los_changed = old_target.is_some_and(|target| {
+                runtime.last_target_los_target != Some(target)
+                    || runtime.last_target_los != line_of_sight.get(actor, target)
+            });
             let tank_target = if role == NpcRole::Tank {
                 runtime.focus_target
             } else {
@@ -626,8 +702,11 @@ impl Simulation {
                         && point_inside_telegraph(entity.position(), **telegraph)
                 })
                 .map(|telegraph| telegraph.id());
-            let urgent = target_lost || enemy_target_changed || endangered;
+            let urgent = target_lost || enemy_target_changed || endangered || target_los_changed;
             if self.tick < runtime.next_decision_tick && !urgent {
+                runtime.last_target_los_target = old_target;
+                runtime.last_target_los =
+                    old_target.and_then(|target| line_of_sight.get(actor, target));
                 self.npc_actors.insert(actor, runtime);
                 continue;
             }
@@ -727,6 +806,11 @@ impl Simulation {
                 awareness.evade_requested = true;
             }
             runtime.action = decision;
+            runtime.last_target_los_target = runtime.action.target();
+            runtime.last_target_los = runtime
+                .action
+                .target()
+                .and_then(|target| line_of_sight.get(actor, target));
             runtime.next_decision_tick = self
                 .tick
                 .saturating_add(personality_decision_interval_ticks(&runtime.personality));

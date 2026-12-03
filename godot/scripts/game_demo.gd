@@ -50,6 +50,8 @@ var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
 var field_mode := false
 var training_fixture_mode := false
+var performance_diagnostics_enabled := false
+var last_performance_metrics: Dictionary = {}
 
 
 func _ready() -> void:
@@ -562,44 +564,75 @@ func _create_actor_selection_ring(body: CharacterBody3D, actor_id: int) -> MeshI
 	return ring
 
 
-func _refresh_field_spawn_candidates() -> bool:
+func _refresh_field_spawn_candidates(force_boss: bool = false) -> bool:
 	if not field_mode or core == null or navigation_region == null:
 		return true
-	var points: PackedVector3Array = core.call("field_spawn_points")
+	var started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
+	var point_checks := 0
+	var field_due := bool(core.call("field_spawn_candidates_due"))
+	var boss_due := force_boss or bool(core.call("boss_spawn_candidates_due", "forest_guardian"))
+	var summon_due := bool(core.call("boss_summon_candidates_due", "forest_guardian"))
+	if not field_due and not boss_due and not summon_due:
+		_record_performance_since("spawn_query", started_usec, 0)
+		return true
 	var navigation_map: RID = navigation_region.get_navigation_map()
 	if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
-		core.call("set_field_spawn_candidates", PackedInt64Array())
-		core.call("set_boss_spawn_candidates", "forest_guardian", PackedInt64Array())
-		core.call("set_boss_summon_candidates", "forest_guardian", PackedInt64Array())
+		if field_due:
+			core.call("set_field_spawn_candidates", PackedInt64Array())
+		if boss_due:
+			core.call("set_boss_spawn_candidates", "forest_guardian", PackedInt64Array())
+		if summon_due:
+			core.call("set_boss_summon_candidates", "forest_guardian", PackedInt64Array())
+		_record_performance_since("spawn_query", started_usec, 0)
 		return true
 	var space := get_world_3d().direct_space_state
-	var candidate_indices := _confirmed_spawn_indices(points, navigation_map, space, Vector3(0.78, 1.55, 0.78), 0.92)
-	if not core.call("set_field_spawn_candidates", candidate_indices):
-		hud.set_feedback("spawn候補を同期できませんでした: %s" % core.call("last_error"))
-		return false
-	var boss_points: PackedVector3Array = core.call("boss_spawn_points", "forest_guardian")
-	var boss_candidates := _confirmed_spawn_indices(boss_points, navigation_map, space, Vector3(1.8, 2.65, 1.8), 1.5)
-	if not core.call("set_boss_spawn_candidates", "forest_guardian", boss_candidates):
-		hud.set_feedback("守護者のspawn候補を同期できませんでした: %s" % core.call("last_error"))
-		return false
-	var summon_points: PackedVector3Array = core.call("boss_summon_spawn_points", "forest_guardian")
-	var summon_candidates := _confirmed_spawn_indices(summon_points, navigation_map, space, Vector3(0.86, 1.4, 0.86), 0.82)
-	if not core.call("set_boss_summon_candidates", "forest_guardian", summon_candidates):
-		hud.set_feedback("増援のspawn候補を同期できませんでした: %s" % core.call("last_error"))
-		return false
+	if field_due:
+		var points: PackedVector3Array = core.call("field_spawn_points")
+		point_checks += points.size()
+		var candidate_indices := _confirmed_spawn_indices(points, navigation_map, space, Vector3(0.78, 1.55, 0.78), 0.92)
+		if not core.call("set_field_spawn_candidates", candidate_indices):
+			hud.set_feedback("spawn候補を同期できませんでした: %s" % core.call("last_error"))
+			return false
+	if boss_due:
+		var boss_points: PackedVector3Array = core.call("boss_spawn_points", "forest_guardian")
+		point_checks += boss_points.size()
+		var boss_candidates := _confirmed_spawn_indices(boss_points, navigation_map, space, Vector3(1.8, 2.65, 1.8), 1.5)
+		if not core.call("set_boss_spawn_candidates", "forest_guardian", boss_candidates):
+			hud.set_feedback("守護者のspawn候補を同期できませんでした: %s" % core.call("last_error"))
+			return false
+	if summon_due:
+		var summon_points: PackedVector3Array = core.call("boss_summon_spawn_points", "forest_guardian")
+		point_checks += summon_points.size()
+		var summon_candidates := _confirmed_spawn_indices(summon_points, navigation_map, space, Vector3(0.86, 1.4, 0.86), 0.82)
+		if not core.call("set_boss_summon_candidates", "forest_guardian", summon_candidates):
+			hud.set_feedback("増援のspawn候補を同期できませんでした: %s" % core.call("last_error"))
+			return false
+	_record_performance_since("spawn_query", started_usec, point_checks)
 	return true
 
 
 func _confirmed_spawn_indices(points: PackedVector3Array, navigation_map: RID, space: PhysicsDirectSpaceState3D, body_size: Vector3, center_y: float) -> PackedInt64Array:
 	var candidates := PackedInt64Array()
+	var closest_point_usec := 0
+	var path_usec := 0
+	var shape_query_usec := 0
+	var closest_point_count := 0
+	var path_count := 0
+	var shape_query_count := 0
 	var shape := BoxShape3D.new()
 	shape.size = body_size
 	for index in range(points.size()):
 		var point := points[index]
+		var query_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		var nav_point := NavigationServer3D.map_get_closest_point(navigation_map, point)
+		closest_point_count += 1
+		closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 		if nav_point.distance_to(point) > 0.8:
 			continue
+		query_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		var path: PackedVector3Array = NavigationServer3D.map_get_path(navigation_map, player.global_position, nav_point, true)
+		path_count += 1
+		path_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 		if path.is_empty() and player.global_position.distance_to(nav_point) > 0.45:
 			continue
 		if not path.is_empty() and path[path.size() - 1].distance_to(nav_point) > 0.8:
@@ -608,8 +641,14 @@ func _confirmed_spawn_indices(points: PackedVector3Array, navigation_map: RID, s
 		query.shape = shape
 		query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * center_y)
 		query.collision_mask = 1
+		query_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		if space.intersect_shape(query, 1).is_empty():
 			candidates.append(index)
+		shape_query_count += 1
+		shape_query_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
+	_record_performance("spawn_nav_closest_point", closest_point_usec, closest_point_count)
+	_record_performance("spawn_nav_path", path_usec, path_count)
+	_record_performance("spawn_shape_query", shape_query_usec, shape_query_count)
 	return candidates
 
 
@@ -680,8 +719,10 @@ func _commit_demo_positions() -> bool:
 
 
 func _collect_combat_los(queries: Array = []) -> PackedInt64Array:
+	var started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var results := PackedInt64Array()
 	if core == null:
+		_record_performance_since("combat_los", started_usec, 0)
 		return results
 	if queries.is_empty():
 		queries = core.call("npc_spatial_queries")
@@ -730,20 +771,32 @@ func _collect_combat_los(queries: Array = []) -> PackedInt64Array:
 		results.append(source_id)
 		results.append(target_id)
 		results.append(0 if hit.is_empty() else 1)
+	_record_performance_since("combat_los", started_usec, results.size() / 3)
 	return results
 
 
 func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
+	var started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var packed_ids := PackedInt64Array()
 	var packed_values := PackedFloat64Array()
 	if core == null or navigation_region == null:
+		_record_performance_since("candidate_query", started_usec, 0)
 		return {"ids": packed_ids, "values": packed_values}
 	if queries.is_empty():
 		queries = core.call("npc_spatial_queries")
 	var navigation_map: RID = navigation_region.get_navigation_map()
 	var space := get_world_3d().direct_space_state
+	var closest_point_usec := 0
+	var path_usec := 0
+	var candidate_los_usec := 0
+	var closest_point_count := 0
+	var path_count := 0
+	var candidate_los_count := 0
+	var candidate_count := 0
 	for query in queries:
 		if not query is Dictionary:
+			continue
+		if not bool(query.get("requires_spatial", false)):
 			continue
 		var actor_id := int(query.get("actor_id", -1))
 		var target_id := int(query.get("target_id", -1))
@@ -752,6 +805,8 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 		var actor := actor_nodes_by_id[actor_id] as CharacterBody3D
 		var target := actor_nodes_by_id[target_id] as CharacterBody3D
 		var candidate_positions: PackedVector3Array = query.get("candidates", PackedVector3Array())
+		if actor_id != target_id:
+			candidate_count += candidate_positions.size()
 		if candidate_positions.is_empty():
 			packed_ids.append(actor_id)
 			packed_ids.append(target_id)
@@ -763,11 +818,17 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 			packed_values.append(0.0)
 			continue
 		for raw_candidate in candidate_positions:
+			var query_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 			var candidate := NavigationServer3D.map_get_closest_point(navigation_map, raw_candidate)
+			closest_point_count += 1
+			closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 			var reachable := candidate.distance_to(raw_candidate) <= 0.8
 			var route_length := 0.0
 			if reachable:
+				query_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 				var path: PackedVector3Array = NavigationServer3D.map_get_path(navigation_map, actor.global_position, candidate, true)
+				path_count += 1
+				path_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 				if path.is_empty():
 					reachable = actor.global_position.distance_to(candidate) <= 0.45
 				else:
@@ -781,7 +842,10 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 			)
 			ray.collision_mask = 1
 			ray.exclude = [actor.get_rid(), target.get_rid()]
+			query_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 			var hit := space.intersect_ray(ray)
+			candidate_los_count += 1
+			candidate_los_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 			packed_ids.append(actor_id)
 			packed_ids.append(target_id)
 			packed_ids.append(1 if reachable else 0)
@@ -790,6 +854,10 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 			packed_values.append(candidate.y)
 			packed_values.append(candidate.z)
 			packed_values.append(route_length)
+	_record_performance_since("candidate_query", started_usec, candidate_count)
+	_record_performance("nav_closest_point", closest_point_usec, closest_point_count)
+	_record_performance("nav_path", path_usec, path_count)
+	_record_performance("candidate_los", candidate_los_usec, candidate_los_count)
 	return {"ids": packed_ids, "values": packed_values}
 
 
@@ -890,21 +958,58 @@ func _clear_telegraphs() -> void:
 
 
 func _advance_core_combat_tick() -> int:
+	if performance_diagnostics_enabled:
+		last_performance_metrics = {}
+	var total_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	if not _refresh_field_spawn_candidates():
 		return -2
 	_apply_field_lifecycle_events()
+	var plan_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var queries: Array = core.call("npc_spatial_queries")
+	_record_performance_since("core_spatial_plan", plan_started_usec, _spatial_query_pair_count(queries))
+	var line_of_sight := _collect_combat_los(queries)
+	plan_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
+	queries = core.call("npc_spatial_queries_with_los", line_of_sight)
+	_record_performance_since("core_los_replan", plan_started_usec, _spatial_query_pair_count(queries))
 	var spatial: Dictionary = _collect_npc_spatial_results(queries)
+	var core_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var result := int(core.call(
 		"advance_combat_tick_with_space",
-		_collect_combat_los(queries),
+		line_of_sight,
 		spatial.get("ids", PackedInt64Array()),
 		spatial.get("values", PackedFloat64Array())
 	))
+	_record_performance_since("core_advance", core_started_usec, 1)
 	if result >= 0:
 		_apply_field_lifecycle_events()
 		_consume_combat_feedback()
+	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
+
+
+func _spatial_query_pair_count(queries: Array) -> int:
+	var count := 0
+	for query in queries:
+		if not query is Dictionary:
+			continue
+		var actor_id := int(query.get("actor_id", -1))
+		var target_id := int(query.get("target_id", -1))
+		if actor_id != target_id and actor_nodes_by_id.has(actor_id) and actor_nodes_by_id.has(target_id):
+			count += 1
+	return count
+
+
+func _record_performance(name: String, elapsed_usec: int, count: int) -> void:
+	if not performance_diagnostics_enabled:
+		return
+	last_performance_metrics["%s_usec" % name] = int(last_performance_metrics.get("%s_usec" % name, 0)) + elapsed_usec
+	last_performance_metrics["%s_count" % name] = int(last_performance_metrics.get("%s_count" % name, 0)) + count
+
+
+func _record_performance_since(name: String, started_usec: int, count: int) -> void:
+	if not performance_diagnostics_enabled:
+		return
+	_record_performance(name, Time.get_ticks_usec() - started_usec, count)
 
 
 func _role_for_entity_id(entity_id: int) -> String:
@@ -1193,6 +1298,8 @@ func _start_combat_session() -> void:
 
 func _rechallenge_boss() -> void:
 	if core == null:
+		return
+	if not _refresh_field_spawn_candidates(true):
 		return
 	var actor_id := int(core.call("rechallenge_boss", "forest_guardian"))
 	if actor_id < 0:

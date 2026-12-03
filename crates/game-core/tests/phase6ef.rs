@@ -244,6 +244,29 @@ fn configured_guardian() -> (
 }
 
 #[test]
+fn summon_candidates_are_requested_before_same_tick_phase_entry() {
+    let (content, mut simulation, player, guardian, los) = configured_guardian();
+    assert!(simulation.boss_summon_candidates_due(&content, "forest_guardian"));
+
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[TrainingCommand::Damage {
+                source: player,
+                target: guardian,
+                amount: 300,
+            }],
+            &los,
+        )
+        .unwrap();
+
+    assert_eq!(simulation.boss_summon_actors("forest_guardian").len(), 2);
+    assert!(!simulation.boss_summon_candidates_due(&content, "forest_guardian"));
+}
+
+#[test]
 fn guardian_phase_thresholds_are_inclusive_monotonic_and_emit_ordered_entries() {
     let (content, mut simulation, player, guardian, los) = configured_guardian();
     let crossed_half = simulation
@@ -344,6 +367,45 @@ fn guardian_crossing_both_thresholds_enters_each_phase_once_in_order() {
     assert_eq!(entries, ["毒気", "激昂"]);
     assert_eq!(simulation.boss_phase_index("forest_guardian"), Some(2));
     assert_eq!(simulation.boss_summon_actors("forest_guardian").len(), 2);
+}
+
+#[test]
+fn victory_rechallenge_waits_until_the_boss_corpse_has_retired() {
+    let (content, mut simulation, player, guardian, los) = configured_guardian();
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[TrainingCommand::Damage {
+                source: player,
+                target: guardian,
+                amount: 600,
+            }],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        simulation.combat_report().unwrap().outcome(),
+        healer_duty_core::CombatOutcome::Victory
+    );
+    assert!(!simulation.can_rechallenge_boss(&content, "forest_guardian"));
+    assert!(matches!(
+        simulation.rechallenge_boss(&content, "forest_guardian"),
+        Err(healer_duty_core::BossEncounterError::BossAlive)
+    ));
+
+    for _ in 0..40 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    assert!(simulation.can_rechallenge_boss(&content, "forest_guardian"));
+    simulation
+        .set_boss_spawn_candidates(&content, "forest_guardian", &[0])
+        .unwrap();
+    let rechallenged = simulation
+        .rechallenge_boss(&content, "forest_guardian")
+        .unwrap();
+    assert_ne!(rechallenged, guardian);
 }
 
 #[test]

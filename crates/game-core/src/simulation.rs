@@ -773,6 +773,8 @@ impl Simulation {
                     personality,
                     telegraph_awareness: BTreeMap::new(),
                     next_decision_tick: self.tick,
+                    last_target_los_target: None,
+                    last_target_los: None,
                     focus_target: None,
                     opening_taunt_pending: false,
                     preferred_range_m: role_profile.preferred_range_m(),

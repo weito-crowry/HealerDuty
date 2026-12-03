@@ -294,6 +294,8 @@ pub(crate) struct NpcRuntime {
     pub personality: NpcPersonalityProfile,
     pub telegraph_awareness: BTreeMap<crate::TelegraphId, TelegraphAwareness>,
     pub next_decision_tick: u64,
+    pub last_target_los_target: Option<EntityId>,
+    pub last_target_los: Option<LineOfSight>,
     pub focus_target: Option<EntityId>,
     pub opening_taunt_pending: bool,
     pub preferred_range_m: u16,

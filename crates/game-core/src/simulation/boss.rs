@@ -138,6 +138,40 @@ impl Simulation {
             .then(|| vec![definition.spawn_point()])
     }
 
+    pub fn boss_spawn_candidates_due(&self, encounter_id: &str) -> bool {
+        self.boss_encounters
+            .get(encounter_id)
+            .is_some_and(|runtime| runtime.boss_actor.is_none() && !runtime.completed)
+    }
+
+    pub fn boss_summon_candidates_due(&self, content: &ContentPack, encounter_id: &str) -> bool {
+        let Some(definition) = content.boss_encounter(encounter_id) else {
+            return false;
+        };
+        let Some(runtime) = self.boss_encounters.get(encounter_id) else {
+            return false;
+        };
+        let retry_due = runtime
+            .pending_summons
+            .front()
+            .is_some_and(|pending| pending.next_attempt_at <= self.tick.saturating_add(1));
+        let phase_may_summon_this_tick = runtime.boss_actor.is_some_and(|boss| {
+            self.combat_session
+                .rosters()
+                .is_some_and(|(_, enemies)| enemies.contains(&boss))
+        }) && definition.summon().is_some_and(|summon| {
+            u16::from(runtime.summoned_total)
+                .saturating_add(u16::try_from(runtime.pending_summons.len()).unwrap_or(u16::MAX))
+                < u16::from(summon.maximum_count())
+                && definition
+                    .phases()
+                    .iter()
+                    .skip(runtime.phase_index + 1)
+                    .any(|phase| phase.summon_count() > 0)
+        });
+        retry_due || phase_may_summon_this_tick
+    }
+
     pub fn set_boss_spawn_candidates(
         &mut self,
         content: &ContentPack,
@@ -251,13 +285,9 @@ impl Simulation {
             return false;
         };
         runtime.completed
-            && runtime.spawn_confirmed
             && self.combat_session.rosters().is_none()
-            && !runtime.boss_actor.is_some_and(|actor| {
-                self.world
-                    .entity(actor)
-                    .is_some_and(|entity| entity.is_alive())
-            })
+            && runtime.boss_actor.is_none()
+            && runtime.summons.is_empty()
             && !self.world.entities().iter().any(|entity| {
                 entity.position().distance_to(definition.spawn_point()) < 2.0
                     && runtime.boss_actor != Some(entity.id())
@@ -283,15 +313,11 @@ impl Simulation {
         if !runtime.completed {
             return Err(BossEncounterError::NotConfigured);
         }
+        if runtime.boss_actor.is_some() || !runtime.summons.is_empty() {
+            return Err(BossEncounterError::BossAlive);
+        }
         if !runtime.spawn_confirmed {
             return Err(BossEncounterError::NoConfirmedSpawnPoint);
-        }
-        if runtime.boss_actor.is_some_and(|actor| {
-            self.world
-                .entity(actor)
-                .is_some_and(|entity| entity.is_alive())
-        }) {
-            return Err(BossEncounterError::BossAlive);
         }
         let old_actors = std::iter::once(runtime.boss_actor)
             .flatten()

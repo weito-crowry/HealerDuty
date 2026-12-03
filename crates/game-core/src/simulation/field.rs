@@ -150,6 +150,16 @@ impl Simulation {
         })
     }
 
+    pub fn field_spawn_candidates_due(&self, region_id: &str) -> bool {
+        self.field_spawns.get(region_id).is_some_and(|runtime| {
+            !runtime.initial_monsters.is_empty()
+                || runtime
+                    .pending_respawns
+                    .iter()
+                    .any(|pending| pending.due_tick <= self.tick.saturating_add(1))
+        })
+    }
+
     /// Supplies point indices that the active space adapter has confirmed are
     /// reachable and clear for the next fixed-tick spawn attempt.
     pub fn set_field_spawn_candidates(
