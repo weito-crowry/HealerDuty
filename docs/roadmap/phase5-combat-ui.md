@@ -69,7 +69,7 @@ skill slotは1〜0の10枠とU/M/T/R、Q alias。playerの既存14 demo skillを
 - `scripts/build-godot.ps1` release GDExtension build/copy PASS (13.73秒)、`verify-godot.ps1` extension PASS、`verify-field.ps1` PASS (19.68秒)、`verify-hud.ps1` PASS (3.20秒)、Godot実main scene finite-frame PASS (0.63秒)。report metadata、情報境界、Retreat、freeze/reset/rebattle、report/log/practice panel layout、GUI合成入力routingを確認した。
 - `scripts/export-windows.ps1` PASS (21.09秒)、HealerDuty.exe 109,127,680 bytes。exported EXE headless smoke PASS (3.55秒)。最終`git diff --check` PASS。
 - Windows実画面キャプチャをrepo外の一時領域`C:\Users\weito\AppData\Local\Temp\healer-duty-phase5ef-final-102da8b5a6184fce9ac6e185dc63f349.png`へ保存し、main sceneの描画を確認した。これは起動画面の記録でありGUI目視/人手操作/OS mouse acceptanceではない。Windows GUI目視とOS mouse eventは`NOT_RUN`。READMEに手動確認チェックリストあり。Node.js環境は変更していない。
-- 実装commit SHAはcloseout commitに記録する。Phase 6引継ぎ: 複数敵/world roster、spawn、狩場、ボス、despawnをまたぐreport identity/assignment管理。Phase 7引継ぎ: 育成、正式感知習得、装備、save、永続report履歴。これらはPhase 5E/Fに含めない。
+- Phase 5E/F実装commit: `e44c01672d622e375e83c4e4594af612faef4e10`。Phase 6引継ぎ: 複数敵/world roster、spawn、狩場、ボス、despawnをまたぐreport identity/assignment管理。Phase 7引継ぎ: 育成、正式感知習得、装備、save、永続report履歴。これらはPhase 5E/Fに含めない。
 
 ## 後続段階
 

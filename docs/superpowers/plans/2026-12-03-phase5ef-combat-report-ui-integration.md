@@ -28,4 +28,4 @@
 
 - `cargo check --workspace` 12.25秒、clippy 11.92秒、`cargo test --workspace` 177件/0 fail・163.29秒。CLI 6 mode 9.80秒。release GDExtension build 13.73秒、field verify 19.68秒、HUD verify 3.20秒、main scene 0.63秒、Windows export 21.09秒、EXE smoke 3.55秒。`git diff --check` PASS。
 - 実画面起動キャプチャ: `C:\Users\weito\AppData\Local\Temp\healer-duty-phase5ef-final-102da8b5a6184fce9ac6e185dc63f349.png` (repo外)。GUI目視・人手操作・OS mouse acceptanceは`NOT_RUN`。
-- 実装commit SHA: closeout commitに追記する。
+- 実装commit SHA: `e44c01672d622e375e83c4e4594af612faef4e10`。
