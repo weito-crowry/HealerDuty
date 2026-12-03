@@ -15,7 +15,7 @@
 
 - `TickResult`の通常Combat/InternalEffectイベントをcoreでobserver別に一回投影し、GDExtensionの通常gameplay APIは投影結果だけを返す。旧`project_events`/`combat_events`互換は残す。diagnostic APIは別経路とし、raw diagnostic HP変更は通常ログへ流さない。`SimulationEvent`と`InternalEffectEvent`が表す同一HP効果は内部効果側だけから数え、Cleansed/StatusRemoved等の重複も統合する。
 - HP数値は自己またはHP Preciseのみ、MP/status/shield/threat値は対応する独立tierのみ。HP割合ではdamage/heal量を出さない。overhealはHP exactが許す場合だけ。未知の他者skill名、NPCの正確cast完了tick・cancel理由・拒否理由・内部数値は通常投影しない。自己requestの拒否は理由を表示できる。projectionはtick結果の権限snapshotで確定し、後のtier変更で過去へ遡及しない。権限を下げる訓練操作では画面ログをclearする。
-- 決定的なtick内順序/sequence、単一のbridge消費点、有限履歴150件を暫定値とし、reset/scene終了でclearする。同tick複数actor・複数効果を保ち、非数値イベントは定性的に表現する。
+- 決定的なtick内順序/sequence、単一のbridge消費点、有限履歴150件を暫定値とし、reset/scene終了でclearする。通常投影には内部tickを含めず、bridgeはTickResultごとに一度だけ消費して再読表示を防ぐ。同tick複数actor・複数効果を保ち、非数値イベントは定性的に表現する。
 - HUDに小さく折り畳める日本語時系列ログ、対象bodyの短いflash/回復色/盾/状態/KO・復帰表示を加える。許可された数値だけfloating numberに使う。表示はcore結果の表現に限り、戦闘状態を変更しない。予兆meshはTelegraphIdで再利用し、終了/取消/KO/resetで一度だけ除去する。3 viewportで中央fieldを保つ。
 
 ## 対象外と受入

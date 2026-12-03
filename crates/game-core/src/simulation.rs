@@ -4,6 +4,7 @@ use crate::ai::NpcRuntime;
 
 mod ai;
 mod combat;
+mod feedback;
 mod hazards;
 mod party;
 mod report;
@@ -11,6 +12,7 @@ mod status;
 mod threat;
 
 use combat::EffectAttribution;
+pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use report::CombatSessionState;
@@ -464,6 +466,7 @@ pub struct TickResult {
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
     internal_effects: Vec<InternalEffectEvent>,
+    observer_settings: BTreeMap<EntityId, PerceptionSettings>,
 }
 
 impl TickResult {
@@ -1597,6 +1600,7 @@ impl Simulation {
             combat_events,
             combat_rejections,
             internal_effects,
+            observer_settings: self.perception_settings.clone(),
         }
     }
 }

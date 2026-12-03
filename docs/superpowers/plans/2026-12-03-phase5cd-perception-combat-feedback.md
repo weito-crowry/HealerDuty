@@ -45,21 +45,21 @@
 
 **Interfaces:** Produces core `PerceivedTelegraph` from the active AreaCastSnapshot and content; visual ID remains stable. Shape is always available; timing/basic and attack/base-damage/precise fields follow the observer tier.
 
-- [ ] Add failing optional localized-status metadata and telegraph tier tests (remaining time, cancel, base damage).
-- [ ] Run focused tests and confirm failures.
-- [ ] Implement metadata and core projection without Godot timer inference.
-- [ ] Run focused tests.
+- [x] Add failing optional localized-status metadata and telegraph tier tests (remaining time, cancel, base damage).
+- [x] Run focused tests and confirm failures.
+- [x] Implement metadata and core projection without Godot timer inference.
+- [x] Run focused tests.
 
 ### Task 3: Unified event-time combat feedback
 
-**Files:** `crates/game-core/src/simulation.rs`, new focused `crates/game-core/src/simulation/feedback.rs`, `crates/game-core/src/lib.rs`, `crates/game-core/tests/perception.rs`, `crates/game-core/tests/combat_runtime.rs`, `crates/game-core/tests/status_effects.rs`
+**Files:** `crates/game-core/src/simulation.rs`, new focused `crates/game-core/src/simulation/feedback.rs`, `crates/game-core/src/lib.rs`, new `crates/game-core/tests/combat_feedback.rs`
 
 **Interfaces:** Produces observer-specific `PerceivedCombatEvent` entries from one `TickResult`; the result retains tier snapshot and deterministic tick-local sequence. `project_events()` remains unchanged.
 
-- [ ] Add failing projection tests for each event family, allowed/hidden values, event-time tiers, stable order, diagnosis exclusion, and duplicate suppression.
-- [ ] Run focused tests and confirm failures.
-- [ ] Implement the single projection path using InternalEffectEvent for combat effects and omit raw diagnostics.
-- [ ] Run focused core tests.
+- [x] Add failing projection tests for each event family, allowed/hidden values, event-time tiers, stable order, diagnosis exclusion, and duplicate suppression.
+- [x] Run focused tests and confirm failures.
+- [x] Implement the single projection path using InternalEffectEvent for combat effects and omit raw diagnostics.
+- [x] Run focused core tests.
 
 ### Task 4: GDExtension API and training controls
 

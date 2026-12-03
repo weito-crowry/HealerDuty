@@ -29,12 +29,12 @@ pub use perception::{
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use simulation::{
     ActorCombatReport, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
-    COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatOutcome,
-    CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError, CombatSessionSummary,
-    CombatStatus, DiagnosticCommand, InternalEffectEvent, PerceivedTelegraph,
-    RejectedCombatRequest, RejectedCommand, RejectionReason, Simulation, SimulationError,
-    SimulationEvent, SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual,
-    TickResult, TrainingCommand,
+    COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatFeedbackKind,
+    CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError,
+    CombatSessionSummary, CombatStatus, DiagnosticCommand, InternalEffectEvent,
+    PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest, RejectedCommand,
+    RejectionReason, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
+    StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
