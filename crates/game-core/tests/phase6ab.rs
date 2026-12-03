@@ -143,13 +143,21 @@ fn starting_a_multi_enemy_session_preserves_unjoined_enemy_assignment() {
 }
 
 #[test]
-fn an_unjoined_enemys_existing_status_pauses_during_another_session() {
+fn an_unjoined_enemys_status_uses_world_time_without_out_of_session_damage() {
     let content = ContentPack::embedded_demo().unwrap();
     let mut simulation = Simulation::new();
     let player = spawn(&mut simulation, Faction::Ally, 0.0);
     let first_enemy = spawn(&mut simulation, Faction::Enemy, 5.0);
     let second_enemy = spawn(&mut simulation, Faction::Enemy, 6.0);
     let unjoined_enemy = spawn(&mut simulation, Faction::Enemy, 10.0);
+    simulation
+        .register_field_actor(
+            &content,
+            unjoined_enemy,
+            FieldActorIdentity::new(FieldActorKind::Monster, "poison_spider", "毒蜘蛛"),
+            Some(NpcAssignment::new(unjoined_enemy, NpcRole::Enemy, None)),
+        )
+        .unwrap();
     simulation
         .set_observation_tier(player, PerceptionAxis::Statuses, ObservationTier::Precise)
         .unwrap();
@@ -201,7 +209,7 @@ fn an_unjoined_enemys_existing_status_pauses_during_another_session() {
         .find(|status| status.id() == "poison")
         .and_then(|status| status.remaining_ticks())
         .expect("the unjoined enemy's status should remain visible");
-    assert_eq!(remaining_during, remaining_before);
+    assert_eq!(remaining_during, remaining_before - 20);
     assert_eq!(
         simulation
             .world()
@@ -216,19 +224,29 @@ fn an_unjoined_enemys_existing_status_pauses_during_another_session() {
     simulation
         .advance_combat_tick(&content, &[], &line_of_sight)
         .unwrap();
+    let remaining_after_session = remaining_during;
     for _ in 0..20 {
         simulation
             .advance_combat_tick(&content, &[], &line_of_sight)
             .unwrap();
     }
+    let remaining_after_world_ticks = simulation
+        .perceive_entity(player, unjoined_enemy)
+        .unwrap()
+        .statuses()
+        .iter()
+        .find(|status| status.id() == "poison")
+        .and_then(|status| status.remaining_ticks())
+        .expect("the poison should expire by world time");
+    assert!(remaining_after_world_ticks < remaining_after_session);
     assert_eq!(
         simulation
             .world()
             .entity(unjoined_enemy)
             .unwrap()
             .current_hp(),
-        96,
-        "the field status should resume its fixed-tick pulse after the unrelated session ends"
+        100,
+        "a hostile periodic effect must not pulse on an unjoined field enemy"
     );
 }
 
@@ -596,6 +614,139 @@ fn field_monster_respawn_uses_new_entity_and_keeps_completed_report() {
             .unwrap()
             .actor_report(first_enemy)
             .is_some()
+    );
+}
+
+#[test]
+fn multi_enemy_session_victory_survives_a_ko_corpse_despawn() {
+    let content_json = PHASE6_CONTENT
+        .replace(
+            "\"initial_monsters\":[\"slime\"],",
+            "\"initial_monsters\":[\"slime\",\"slime\"],",
+        )
+        .replace(
+            "\"spawn_points\":[{\"x\":20.0,\"y\":0.0,\"z\":20.0}]",
+            "\"spawn_points\":[{\"x\":20.0,\"y\":0.0,\"z\":20.0},{\"x\":24.0,\"y\":0.0,\"z\":20.0}]",
+        );
+    let content = ContentPack::load_json("phase6-corpse-regression.json", &content_json).unwrap();
+    let mut simulation = Simulation::new();
+    let player = spawn(&mut simulation, Faction::Ally, 0.0);
+    simulation
+        .configure_field_spawns(&content, "forest")
+        .unwrap();
+    simulation
+        .set_field_spawn_candidates("forest", &[0, 1])
+        .unwrap();
+    simulation
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .unwrap();
+    let spawned = simulation.take_field_lifecycle_events();
+    let enemies = spawned
+        .iter()
+        .filter_map(|event| match event {
+            FieldLifecycleEvent::Spawned { actor, .. } => Some(*actor),
+            FieldLifecycleEvent::Despawned { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(enemies.len(), 2);
+    let [first_enemy, second_enemy] = enemies.as_slice() else {
+        panic!("expected two field enemies");
+    };
+
+    simulation
+        .start_combat_session(&[player], &enemies)
+        .unwrap();
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[healer_duty_core::TrainingCommand::Damage {
+                source: player,
+                target: *first_enemy,
+                amount: 200,
+            }],
+            &LineOfSightResults::new(),
+        )
+        .unwrap();
+    for _ in 0..40 {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+    }
+
+    assert!(simulation.world().entity(*first_enemy).is_none());
+    assert!(simulation.combat_session_summary().is_some());
+    assert!(simulation.combat_report().is_none());
+
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[healer_duty_core::TrainingCommand::Damage {
+                source: player,
+                target: *second_enemy,
+                amount: 200,
+            }],
+            &LineOfSightResults::new(),
+        )
+        .unwrap();
+
+    let report = simulation.combat_report().unwrap();
+    assert_eq!(report.outcome(), CombatOutcome::Victory);
+    assert_eq!(report.actor_report(*first_enemy).unwrap().knockouts(), 1);
+    assert_eq!(report.actor_report(*second_enemy).unwrap().knockouts(), 1);
+    assert_eq!(report.actor_report(player).unwrap().damage_dealt(), 160);
+    assert_eq!(
+        report.actor_report(*first_enemy).unwrap().faction(),
+        Faction::Enemy
+    );
+    assert_eq!(
+        report.actor_report(*second_enemy).unwrap().faction(),
+        Faction::Enemy
+    );
+    let retired_queries = simulation.npc_spatial_queries(&content);
+    assert!(
+        retired_queries
+            .iter()
+            .all(|query| query.actor() != *first_enemy && query.target() != *first_enemy)
+    );
+    assert!(
+        simulation
+            .npc_movement_intents()
+            .iter()
+            .all(|intent| intent.actor() != *first_enemy)
+    );
+    assert!(simulation.field_actor_registration(*first_enemy).is_none());
+    assert!(simulation.threat_target(*first_enemy).is_none());
+}
+
+#[test]
+fn missing_live_enemy_still_interrupts_a_multi_enemy_session() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = spawn(&mut simulation, Faction::Ally, 0.0);
+    let missing_enemy = spawn(&mut simulation, Faction::Enemy, 5.0);
+    let surviving_enemy = spawn(&mut simulation, Faction::Enemy, 6.0);
+    simulation
+        .start_combat_session(&[player], &[missing_enemy, surviving_enemy])
+        .unwrap();
+
+    assert!(simulation.despawn_entity(missing_enemy));
+    simulation
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .unwrap();
+
+    let report = simulation.combat_report().unwrap();
+    assert_eq!(report.outcome(), CombatOutcome::Interrupted);
+    assert_eq!(
+        report.actor_report(missing_enemy).unwrap().faction(),
+        Faction::Enemy
+    );
+    assert_eq!(
+        report.actor_report(surviving_enemy).unwrap().faction(),
+        Faction::Enemy
     );
 }
 

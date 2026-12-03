@@ -80,6 +80,7 @@ pub(super) struct StatusPulse {
     pub target: EntityId,
     pub status_id: String,
     pub stacks: u8,
+    pub classification: StatusClassification,
     pub modifiers: Vec<StatusModifier>,
 }
 
@@ -155,17 +156,6 @@ impl StatusStore {
         expired
     }
 
-    pub fn pause_outside_session(&mut self, active_actors: &BTreeSet<EntityId>) {
-        for (key, instance) in &mut self.entries {
-            if active_actors.contains(&key.source) && active_actors.contains(&key.target) {
-                continue;
-            }
-            instance.expires_at_tick = instance.expires_at_tick.saturating_add(1);
-            instance.next_period_tick =
-                instance.next_period_tick.map(|tick| tick.saturating_add(1));
-        }
-    }
-
     pub fn take_due_pulses(&mut self, tick: u64, content: &crate::ContentPack) -> Vec<StatusPulse> {
         let mut pulses = Vec::new();
         for (key, instance) in &mut self.entries {
@@ -187,6 +177,7 @@ impl StatusStore {
                 target: key.target,
                 status_id: key.status_id.clone(),
                 stacks: instance.stacks,
+                classification: definition.classification(),
                 modifiers: definition.modifiers().to_vec(),
             });
         }
@@ -404,14 +395,13 @@ impl Simulation {
         events: &mut Vec<SimulationEvent>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) {
-        if let Some((allies, enemies)) = self.combat_session.rosters() {
-            let active_actors = allies
+        let active_actors = self.combat_session.rosters().map(|(allies, enemies)| {
+            allies
                 .iter()
                 .chain(enemies)
                 .copied()
-                .collect::<BTreeSet<_>>();
-            self.statuses.pause_outside_session(&active_actors);
-        }
+                .collect::<BTreeSet<_>>()
+        });
         for (target, source, status_id) in self.statuses.expire(self.tick) {
             internal_effects.push(InternalEffectEvent::StatusRemoved {
                 source,
@@ -424,9 +414,18 @@ impl Simulation {
 
         let pulses = self.statuses.take_due_pulses(self.tick, content);
         for pulse in pulses {
-            if self.combat_session.rosters().is_some()
-                && (!self.actor_in_active_session(pulse.source)
-                    || !self.actor_in_active_session(pulse.target))
+            let pulse_in_active_session = active_actors.as_ref().is_some_and(|actors| {
+                actors.contains(&pulse.source) && actors.contains(&pulse.target)
+            });
+            let field_monster_effect = [pulse.source, pulse.target].into_iter().any(|actor| {
+                self.field_actors.get(&actor).is_some_and(|registration| {
+                    registration.identity.kind() == crate::FieldActorKind::Monster
+                })
+            });
+            if (active_actors.is_some() && !pulse_in_active_session)
+                || (active_actors.is_none()
+                    && pulse.classification.is_harmful()
+                    && field_monster_effect)
             {
                 continue;
             }

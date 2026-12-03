@@ -189,49 +189,263 @@ impl Simulation {
     }
 
     pub fn npc_spatial_queries(&self, content: &ContentPack) -> Vec<NpcSpatialQuery> {
-        let Some((allies, enemies)) = self.combat_session.rosters() else {
-            return Vec::new();
-        };
-        let mut queries = Vec::new();
-        for runtime in self.npc_actors.values().filter(|runtime| {
-            self.active_npc_session_actors
-                .contains(&runtime.assignment.actor())
-        }) {
-            let actor = runtime.assignment.actor();
-            let Some(actor_snapshot) = self.world.entity(actor).filter(|entity| entity.is_alive())
-            else {
-                continue;
-            };
-            let Some(profile) = content.npc_role(runtime.assignment.role()) else {
-                continue;
-            };
-            let targets = if runtime.assignment.role() == NpcRole::Enemy {
-                allies
-            } else {
-                enemies
-            };
-            for &target in targets {
-                let Some(target_snapshot) = self.world.entity(target).filter(|entity| {
-                    entity.is_alive() && actor_snapshot.faction().is_hostile_to(entity.faction())
-                }) else {
+        let mut queries = BTreeMap::<(EntityId, EntityId), Vec<crate::WorldPosition>>::new();
+        if let Some((allies, enemies)) = self.combat_session.rosters() {
+            for runtime in self.npc_actors.values().filter(|runtime| {
+                self.active_npc_session_actors
+                    .contains(&runtime.assignment.actor())
+            }) {
+                let actor = runtime.assignment.actor();
+                let Some(actor_snapshot) =
+                    self.world.entity(actor).filter(|entity| entity.is_alive())
+                else {
                     continue;
                 };
-                let mut candidates = crate::space::sample_npc_destinations(
-                    target_snapshot.position(),
-                    profile.minimum_range_m(),
-                    profile.preferred_range_m(),
-                    profile.maximum_range_m(),
-                );
-                candidates.extend(crate::space::sample_npc_destinations(
-                    actor_snapshot.position(),
-                    1,
-                    2,
-                    3,
-                ));
-                queries.push(NpcSpatialQuery::new(actor, target, candidates));
+                let Some(profile) = content.npc_role(runtime.assignment.role()) else {
+                    continue;
+                };
+                let targets = if runtime.assignment.role() == NpcRole::Enemy {
+                    allies
+                } else {
+                    enemies
+                };
+                for &target in targets {
+                    let Some(target_snapshot) = self.world.entity(target).filter(|entity| {
+                        entity.is_alive()
+                            && actor_snapshot.faction().is_hostile_to(entity.faction())
+                    }) else {
+                        continue;
+                    };
+                    let loadout = self
+                        .field_actors
+                        .get(&actor)
+                        .filter(|registration| {
+                            registration.identity.kind() == FieldActorKind::Monster
+                        })
+                        .and_then(|registration| {
+                            content.monster(registration.identity.definition_id())
+                        })
+                        .and_then(crate::MonsterDefinition::combat_loadout);
+                    let (minimum, preferred, maximum) = loadout.map_or(
+                        (
+                            profile.minimum_range_m(),
+                            profile.preferred_range_m(),
+                            profile.maximum_range_m(),
+                        ),
+                        |loadout| {
+                            (
+                                loadout.minimum_range_m(),
+                                loadout.preferred_range_m(),
+                                loadout.maximum_range_m(),
+                            )
+                        },
+                    );
+                    let mut candidates = crate::space::sample_npc_destinations(
+                        target_snapshot.position(),
+                        minimum,
+                        preferred,
+                        maximum,
+                    );
+                    candidates.extend(crate::space::sample_npc_destinations(
+                        actor_snapshot.position(),
+                        1,
+                        2,
+                        3,
+                    ));
+                    queries.insert((actor, target), candidates);
+                }
+            }
+        }
+
+        let party_observers = self
+            .party_roster
+            .iter()
+            .filter_map(|actor| {
+                self.world
+                    .entity(*actor)
+                    .is_some_and(|entity| entity.is_alive())
+                    .then_some(*actor)
+            })
+            .chain(self.party_roster.iter().filter_map(|actor| {
+                let target = self.npc_actors.get(actor)?.assignment.follow_target()?;
+                self.world
+                    .entity(target)
+                    .is_some_and(|entity| entity.is_alive())
+                    .then_some(target)
+            }))
+            .collect::<BTreeSet<_>>();
+        let mut engaged_monsters = self
+            .combat_session
+            .rosters()
+            .map(|(_, enemies)| {
+                enemies
+                    .iter()
+                    .filter_map(|actor| {
+                        let registration = self.field_actors.get(actor)?;
+                        (registration.identity.kind() == FieldActorKind::Monster)
+                            .then_some((*actor, registration.identity.definition_id().to_owned()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if self.combat_session.rosters().is_none() {
+            for spawn_runtime in self.field_spawns.values() {
+                for (&actor, active) in &spawn_runtime.active {
+                    let Some(monster) = content.monster(&active.monster_id) else {
+                        continue;
+                    };
+                    let Some(behavior) = monster.behavior() else {
+                        continue;
+                    };
+                    if behavior.aggro_policy() != crate::MonsterAggroPolicy::Proactive {
+                        continue;
+                    }
+                    let Some(entity) = self.world.entity(actor).filter(|entity| entity.is_alive())
+                    else {
+                        continue;
+                    };
+                    let can_start = party_observers.iter().any(|target| {
+                        self.world.entity(*target).is_some_and(|target_entity| {
+                            target_entity.is_alive()
+                                && entity.position().distance_to(target_entity.position())
+                                    <= f64::from(behavior.sight_range_m())
+                        })
+                    });
+                    if can_start {
+                        engaged_monsters.push((actor, monster.id().to_owned()));
+                    }
+                }
+            }
+            engaged_monsters.sort_unstable_by_key(|(actor, _)| *actor);
+            engaged_monsters.dedup_by_key(|(actor, _)| *actor);
+        }
+        if self.party_state.autonomous_hunting_enabled()
+            && self.party_state.autonomous_hunting_state() == crate::AutonomousHuntingState::Search
+            && self.tick.saturating_add(1) >= self.party_state.next_hunt_search_tick()
+            && self.combat_session.rosters().is_none()
+        {
+            let tank = self
+                .party_roster
+                .iter()
+                .find(|actor| {
+                    self.npc_actors.get(actor).is_some_and(|runtime| {
+                        runtime.assignment.role() == NpcRole::Tank
+                            && self
+                                .world
+                                .entity(**actor)
+                                .is_some_and(|entity| entity.is_alive())
+                    })
+                })
+                .copied()
+                .or_else(|| {
+                    self.party_roster.iter().copied().find(|actor| {
+                        self.world
+                            .entity(*actor)
+                            .is_some_and(|entity| entity.is_alive())
+                    })
+                });
+            let player_position = tank.and_then(|tank| {
+                let player = self.npc_actors.get(&tank)?.assignment.follow_target()?;
+                self.world.entity(player).map(|entity| entity.position())
+            });
+            let anchor = if self.party_state.hunting_mode() == crate::PartyHuntingMode::Camp {
+                self.party_state.camp_anchor().or(player_position)
+            } else {
+                player_position
+            };
+            if let (Some(tank), Some(anchor)) = (tank, anchor) {
+                let search_radius =
+                    if self.party_state.hunting_mode() == crate::PartyHuntingMode::Camp {
+                        12.0
+                    } else {
+                        16.0
+                    };
+                for spawn_runtime in self.field_spawns.values() {
+                    for (&enemy, active) in &spawn_runtime.active {
+                        let Some(entity) =
+                            self.world.entity(enemy).filter(|entity| entity.is_alive())
+                        else {
+                            continue;
+                        };
+                        if entity.position().distance_to(anchor) > search_radius {
+                            continue;
+                        }
+                        queries.entry((tank, enemy)).or_insert_with(|| {
+                            crate::space::sample_npc_destinations(entity.position(), 1, 2, 4)
+                        });
+                        let _ = active;
+                    }
+                }
+            }
+        }
+        for spawn_runtime in self.field_spawns.values() {
+            for (&actor, active) in &spawn_runtime.active {
+                let Some(monster) = content.monster(&active.monster_id) else {
+                    continue;
+                };
+                let Some(behavior) = monster.behavior() else {
+                    continue;
+                };
+                let Some(entity) = self.world.entity(actor).filter(|entity| entity.is_alive())
+                else {
+                    continue;
+                };
+                let enrolled = self
+                    .combat_session
+                    .rosters()
+                    .is_some_and(|(_, enemies)| enemies.contains(&actor));
+                if !enrolled && behavior.aggro_policy() == crate::MonsterAggroPolicy::Proactive {
+                    for target in &party_observers {
+                        if self.world.entity(*target).is_some_and(|target_entity| {
+                            entity.position().distance_to(target_entity.position())
+                                <= f64::from(behavior.sight_range_m())
+                        }) {
+                            queries.entry((actor, *target)).or_default();
+                        }
+                    }
+                }
+                if !enrolled && behavior.social_link_range_m() > 0 {
+                    for (engaged, definition_id) in &engaged_monsters {
+                        if definition_id == monster.id()
+                            && self.world.entity(*engaged).is_some_and(|other| {
+                                entity.position().distance_to(other.position())
+                                    <= f64::from(behavior.social_link_range_m())
+                            })
+                        {
+                            queries.entry((actor, *engaged)).or_default();
+                        }
+                    }
+                }
+                if !enrolled {
+                    let needs_return = active.returning_home
+                        || entity.position().distance_to(active.home_position)
+                            > f64::from(behavior.leash_range_m());
+                    if needs_return {
+                        queries.insert((actor, actor), vec![active.home_position]);
+                    } else if behavior.patrol_radius_m() > 0
+                        && self.tick.saturating_add(1) >= active.next_patrol_tick
+                    {
+                        let radius = f32::from(behavior.patrol_radius_m());
+                        let mut candidates = Vec::with_capacity(8);
+                        for index in 0..8 {
+                            let angle = f64::from(index) * std::f64::consts::TAU / 8.0;
+                            if let Ok(position) = crate::WorldPosition::try_new(
+                                active.home_position.x() + angle.cos() as f32 * radius,
+                                active.home_position.y(),
+                                active.home_position.z() + angle.sin() as f32 * radius,
+                            ) {
+                                candidates.push(position);
+                            }
+                        }
+                        queries.insert((actor, actor), candidates);
+                    }
+                }
             }
         }
         queries
+            .into_iter()
+            .map(|((actor, target), candidates)| NpcSpatialQuery::new(actor, target, candidates))
+            .collect()
     }
 
     fn refresh_facing_to_threat_targets(&mut self) {
@@ -456,6 +670,14 @@ impl Simulation {
                     .iter()
                     .any(|status| status.id() == status_id)
             });
+            let monster_loadout = self
+                .field_actors
+                .get(&actor)
+                .filter(|registration| {
+                    registration.identity.kind() == crate::FieldActorKind::Monster
+                })
+                .and_then(|registration| content.monster(registration.identity.definition_id()))
+                .and_then(crate::MonsterDefinition::combat_loadout);
             let decision = decide_npc_action(
                 NpcDecisionInput {
                     actor,
@@ -463,6 +685,7 @@ impl Simulation {
                     active_session: true,
                     perception: &perception,
                     combat_status: &combat_status,
+                    monster_loadout,
                     content,
                     positions: &positions,
                     facings: &facings,

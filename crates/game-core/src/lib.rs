@@ -15,13 +15,14 @@ pub use ai::{
     NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    AreaTargetShape, AreaTargeting, ContentError, ContentPack, MonsterDefinition,
+    AreaTargetShape, AreaTargeting, ContentError, ContentPack, MonsterAggroPolicy, MonsterBehavior,
+    MonsterCombatLoadout, MonsterDefinition, MonsterSecondaryCondition, MonsterSecondarySkill,
     NpcPersonalityProfile, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint,
     SpawnRegion, StatusClassification, StatusDefinition, StatusModifier, StatusStacking,
     TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
-pub use party::{PartyHuntingMode, PartyOrder, PartyOrderError};
+pub use party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder, PartyOrderError};
 pub use perception::{
     HealthCondition, HealthObservation, ManaObservation, ObservationTier, PerceivedEntity,
     PerceivedEvent, PerceivedEventKind, PerceivedStatus, PerceptionAxis, PerceptionError,

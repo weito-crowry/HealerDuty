@@ -154,7 +154,7 @@ anchor_right = 1.0
 offset_left = -302.0
 offset_top = 16.0
 offset_right = -16.0
-offset_bottom = 210.0
+offset_bottom = 258.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/CommandPanel"]
 layout_mode = 2
@@ -171,6 +171,12 @@ mouse_filter = 2
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "指示: Follow　狩り: 移動"
+mouse_filter = 2
+
+[node name="HuntingStatus" type="Label" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "自律狩り: OFF / idle"
 mouse_filter = 2
 
 [node name="CombatButtons" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
@@ -236,6 +242,17 @@ custom_minimum_size = Vector2(130, 32)
 layout_mode = 2
 focus_mode = 0
 text = "移動 P"
+
+[node name="HuntingControl" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="AutonomousHuntingButton" type="Button" parent="Layout/CommandPanel/Content/HuntingControl"]
+custom_minimum_size = Vector2(254, 32)
+layout_mode = 2
+focus_mode = 0
+text = "自律狩り開始 H"
+tooltip_text = "Tankが近くの到達可能な敵をpullし、勝利後に回復・次の敵の検索を行います。"
 
 [node name="UtilityRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
 layout_mode = 2

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::COMBAT_TICK_HZ;
 use crate::{EntityId, Faction, InternalEffectEvent, WorldState};
@@ -205,6 +205,7 @@ struct ActiveCombatSession {
     allies: Vec<EntityId>,
     enemies: Vec<EntityId>,
     actors: BTreeMap<EntityId, ActorCombatReport>,
+    retired_enemies: BTreeSet<EntityId>,
     retreat_requested: bool,
 }
 
@@ -253,6 +254,7 @@ impl CombatSessionState {
             allies: allies.to_vec(),
             enemies: enemies.to_vec(),
             actors,
+            retired_enemies: BTreeSet::new(),
             retreat_requested: false,
         });
         Ok(())
@@ -305,6 +307,40 @@ impl CombatSessionState {
         {
             report.add(|value| &mut value.knockouts, 1);
         }
+    }
+
+    pub fn record_normal_enemy_retirement(&mut self, actor: EntityId) {
+        if let Some(active) = self.active.as_mut()
+            && active.enemies.contains(&actor)
+        {
+            active.retired_enemies.insert(actor);
+        }
+    }
+
+    pub fn join_enemy(
+        &mut self,
+        world: &WorldState,
+        actor: EntityId,
+    ) -> Result<bool, CombatSessionError> {
+        let active = self
+            .active
+            .as_mut()
+            .ok_or(CombatSessionError::EmptyRoster)?;
+        if active.enemies.contains(&actor) {
+            return Ok(false);
+        }
+        let entity = world
+            .entity(actor)
+            .ok_or(CombatSessionError::UnknownActor(actor))?;
+        if entity.faction() != Faction::Enemy {
+            return Err(CombatSessionError::WrongFaction(actor));
+        }
+        active.enemies.push(actor);
+        active.enemies.sort_unstable();
+        active
+            .actors
+            .insert(actor, ActorCombatReport::new(actor, entity.faction()));
+        Ok(true)
     }
 
     pub fn finish_tick(
@@ -397,10 +433,10 @@ impl CombatSessionState {
             }
         }
 
-        let has_despawned_actor = active
+        let has_unexpected_missing_actor = active
             .all_actors()
-            .any(|actor| world.entity(actor).is_none());
-        let outcome = if has_despawned_actor {
+            .any(|actor| world.entity(actor).is_none() && !active.retired_enemies.contains(&actor));
+        let outcome = if has_unexpected_missing_actor {
             Some(CombatOutcome::Interrupted)
         } else if active.allies.iter().all(|actor| {
             world
@@ -411,9 +447,10 @@ impl CombatSessionState {
         } else if active.retreat_requested {
             Some(CombatOutcome::Retreat)
         } else if active.enemies.iter().all(|actor| {
-            world
-                .entity(*actor)
-                .is_some_and(|entity| !entity.is_alive())
+            active.retired_enemies.contains(actor)
+                || world
+                    .entity(*actor)
+                    .is_some_and(|entity| !entity.is_alive())
         }) {
             Some(CombatOutcome::Victory)
         } else {

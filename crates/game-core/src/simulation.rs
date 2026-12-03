@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ai::{NpcAssignment, NpcRuntime};
+use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
 
 mod ai;
 mod combat;
@@ -643,6 +643,8 @@ pub struct Simulation {
     field_lifecycle_events: Vec<FieldLifecycleEvent>,
     facings: BTreeMap<EntityId, WorldPosition>,
     party_state: PartyState,
+    field_aggro_grace_until_tick: u64,
+    field_aggro_requires_clear: bool,
 }
 
 impl Simulation {
@@ -665,6 +667,8 @@ impl Simulation {
             field_lifecycle_events: Vec::new(),
             facings: BTreeMap::new(),
             party_state: PartyState::default(),
+            field_aggro_grace_until_tick: 0,
+            field_aggro_requires_clear: false,
         }
     }
 
@@ -739,6 +743,32 @@ impl Simulation {
         } else if identity.kind != FieldActorKind::Player {
             return Err(FieldActorRegistrationError::MissingAssignment(actor));
         }
+        let monster_runtime = if identity.kind() == FieldActorKind::Monster {
+            assignment.as_ref().map(|assignment| {
+                let role_profile = content
+                    .npc_role(assignment.role())
+                    .expect("assignment role validated");
+                let personality_id = assignment
+                    .personality_profile_id()
+                    .unwrap_or(role_profile.personality_profile_id());
+                let personality = content
+                    .npc_personality_profile(personality_id)
+                    .expect("assignment personality validated")
+                    .clone();
+                NpcRuntime {
+                    assignment: assignment.clone(),
+                    personality,
+                    telegraph_awareness: BTreeMap::new(),
+                    next_decision_tick: self.tick,
+                    focus_target: None,
+                    opening_taunt_pending: false,
+                    preferred_range_m: role_profile.preferred_range_m(),
+                    action: empty_action(assignment, crate::NpcAiState::Idle, "fieldで待機"),
+                }
+            })
+        } else {
+            None
+        };
         self.field_actors.insert(
             actor,
             FieldActorRegistration {
@@ -746,6 +776,16 @@ impl Simulation {
                 assignment,
             },
         );
+        if let Some(runtime) = monster_runtime {
+            self.npc_actors.insert(actor, runtime);
+            let settings = self
+                .perception_settings
+                .get(&actor)
+                .copied()
+                .unwrap_or_default()
+                .with_tier(PerceptionAxis::Statuses, ObservationTier::Precise);
+            self.perception_settings.insert(actor, settings);
+        }
         Ok(())
     }
 
@@ -1162,6 +1202,14 @@ impl Simulation {
         let accepted = self.combat_session.request_retreat();
         if accepted {
             self.party_state.set_order(PartyOrder::Retreat);
+            self.party_state.set_autonomous_hunting(
+                false,
+                crate::AutonomousHuntingState::Return,
+                "撤退中は新規pullを停止",
+                self.tick,
+            );
+            self.field_aggro_grace_until_tick = self.tick.saturating_add(80);
+            self.field_aggro_requires_clear = true;
             let mut events = Vec::new();
             self.cancel_session_casts(&mut events);
             self.pending_combat_events.extend(events);
@@ -1333,6 +1381,9 @@ impl Simulation {
         let mut combat_rejections = Vec::new();
 
         self.advance_status_effects(content, &mut events, &mut internal_effects);
+        self.advance_autonomous_hunting(content, line_of_sight, spatial);
+        self.process_field_aggro(content, line_of_sight);
+        self.request_field_leash_retreat(content);
         let retreat_pending = self.combat_session.retreat_requested();
         if retreat_pending {
             self.cancel_session_casts(&mut combat_events);
@@ -1545,6 +1596,10 @@ impl Simulation {
         }
         self.advance_field_lifecycle(content);
         self.refresh_npc_actor_states();
+        if self.combat_session.rosters().is_none() {
+            self.refresh_noncombat_party_actions();
+        }
+        self.update_field_monster_idle_actions(content, spatial);
         Ok(self.result(
             events,
             rejections,
@@ -1688,6 +1743,21 @@ impl Simulation {
     }
 
     fn cleanup_finished_session(&mut self, combat_events: &mut Vec<CombatEvent>) {
+        let ended_as_retreat = self
+            .combat_session
+            .report()
+            .is_some_and(|report| report.outcome() == CombatOutcome::Retreat);
+        if ended_as_retreat {
+            self.field_aggro_grace_until_tick = self.tick.saturating_add(80);
+            self.field_aggro_requires_clear = true;
+            for runtime in self.field_spawns.values_mut() {
+                for (actor, active) in &mut runtime.active {
+                    if self.active_npc_session_actors.contains(actor) {
+                        active.returning_home = true;
+                    }
+                }
+            }
+        }
         let actors = self
             .combat_session
             .report()

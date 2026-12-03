@@ -90,6 +90,7 @@ func _connect_hud() -> void:
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
+	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
 
 
 func _exit_tree() -> void:
@@ -211,6 +212,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			KEY_F6:
 				_retreat_combat_session()
+				get_viewport().set_input_as_handled()
+			KEY_H:
+				_toggle_autonomous_hunting()
 				get_viewport().set_input_as_handled()
 			KEY_J:
 				_order_follow()
@@ -1266,6 +1270,18 @@ func _apply_hunting_mode(mode: String) -> void:
 		hud.set_feedback("狩りモードを%sにしました。" % ("定点" if mode == "camp" else "移動"))
 	else:
 		hud.set_feedback(_core_feedback("狩りモードを変更できませんでした。"))
+	_refresh_hud()
+
+
+func _toggle_autonomous_hunting() -> void:
+	if core == null:
+		return
+	var party: Dictionary = core.call("party_state")
+	var enabled := not bool(party.get("autonomous_hunting", false))
+	if core.call("set_autonomous_hunting", enabled):
+		hud.set_feedback("自律狩りを%sにしました。" % ("開始" if enabled else "停止"))
+	else:
+		hud.set_feedback(_core_feedback("自律狩りを変更できませんでした。"))
 	_refresh_hud()
 
 

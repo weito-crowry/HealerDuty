@@ -73,6 +73,25 @@ func _verify_field_roster() -> void:
 		_fail("forest spawn region should expose twelve validated content points")
 		_finish(1)
 		return
+	var initial_monster_positions: Dictionary = {}
+	for actor_id in enemy_ids:
+		initial_monster_positions[actor_id] = (actor_nodes[actor_id] as CharacterBody3D).global_position
+	for _frame in range(1000):
+		await physics_frame
+	if not core.call("combat_session_summary").is_empty():
+		_fail("field monsters started a session while the party remained outside their detection range")
+		_finish(1)
+		return
+	var patrol_moved := false
+	for actor_id in enemy_ids:
+		var body := actor_nodes[actor_id] as CharacterBody3D
+		if body.global_position.distance_to(initial_monster_positions[actor_id]) >= 0.25:
+			patrol_moved = true
+			break
+	if not patrol_moved:
+		_fail("Godot NavigationAgent did not move any idle monster along a reachable patrol candidate")
+		_finish(1)
+		return
 
 	# E selects the nearest enemy first and then advances by distance and EntityId.
 	var party_ids: Dictionary = main.get("entity_ids_by_role")
@@ -121,6 +140,87 @@ func _verify_field_roster() -> void:
 	var first := enemy_ids[0]
 	var second := enemy_ids[4]
 	var outsider := enemy_ids[2]
+	var party_nodes: Dictionary = main.get("party_nodes")
+	for index in range(enemy_ids.size()):
+		var body := actor_nodes[enemy_ids[index]] as CharacterBody3D
+		body.global_position = spawn_points[index]
+	player_body.global_position = spawn_points[4] + Vector3(-5.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-3.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-4.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-6.0, 0.0, 2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not prepare the field actors near the spider home anchor")
+		_finish(1)
+		return
+
+	# A proactive wolf starts a natural field session, then a same-species wolf joins over LOS.
+	var wolf_home := spawn_points[2]
+	var wolf_first := enemy_ids[2]
+	var wolf_second := enemy_ids[3]
+	(actor_nodes[wolf_first] as CharacterBody3D).global_position = wolf_home
+	(actor_nodes[wolf_second] as CharacterBody3D).global_position = wolf_home + Vector3(0.0, 0.0, 6.0)
+	player_body.global_position = wolf_home + Vector3(0.0, 0.0, -6.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = wolf_home + Vector3(1.0, 0.0, -6.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = wolf_home + Vector3(-1.0, 0.0, -6.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = wolf_home + Vector3(0.0, 0.0, -5.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not prepare the proactive wolf and social-link layout")
+		_finish(1)
+		return
+	var wolf_spatial_queries: Array = core.call("npc_spatial_queries")
+	var wolf_los: PackedInt64Array = main.call("_collect_combat_los", wolf_spatial_queries)
+	if not _has_clear_los(wolf_los, wolf_first, player_id) or not _has_clear_los(wolf_los, wolf_second, wolf_first):
+		_fail("Godot LOS adapter did not expose the intended wolf detection and social-link rays: %s" % str(wolf_los))
+		_finish(1)
+		return
+	if int(main.call("_advance_core_combat_tick")) < 0 or not bool(core.call("combat_session_summary").get("active", false)):
+		_fail("proactive wolf did not start a session from its current visible party target: state=%s error=%s" % [str(core.call("party_state")), str(core.call("last_error"))])
+		_finish(1)
+		return
+	if not core.call("request_combat_retreat") or int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("natural wolf session could not finish through the ordinary retreat path")
+		_finish(1)
+		return
+	var wolf_report: Dictionary = core.call("combat_report")
+	if not _report_has_actor(wolf_report, wolf_first) or not _report_has_actor(wolf_report, wolf_second):
+		_fail("same-species wolf did not join the natural session roster: %s" % str(wolf_report))
+		_finish(1)
+		return
+	if not _report_actor_name(wolf_report, wolf_first).contains("森林狼") or not _report_actor_name(wolf_report, wolf_second).contains("森林狼"):
+		_fail("natural aggro/join report lost registered monster identity: %s" % str(wolf_report.get("actors", [])))
+		_finish(1)
+		return
+	for index in range(enemy_ids.size()):
+		(actor_nodes[enemy_ids[index]] as CharacterBody3D).global_position = spawn_points[index]
+	player_body.global_position = Vector3(0.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = Vector3(-1.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, -2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not clear the wolf detection area after retreat")
+		_finish(1)
+		return
+	for _tick in range(81):
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("aggro grace tick failed after the natural wolf retreat")
+			_finish(1)
+			return
+	if not core.call("combat_session_summary").is_empty():
+		_fail("natural wolf session immediately re-aggroed during the retreat grace window")
+		_finish(1)
+		return
+	player_body.global_position = spawn_points[4] + Vector3(-5.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-3.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-4.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = spawn_points[4] + Vector3(-6.0, 0.0, 2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not restore the multi-enemy field acceptance layout")
+		_finish(1)
+		return
+	if not core.call("set_perception_axis", "statuses", "precise"):
+		_fail("could not enable status observation for the field poison acceptance")
+		_finish(1)
+		return
 	var outsider_hp_before := _current_hp(core.call("perception_view"), outsider)
 	if not core.call("start_combat_session_with_enemies", PackedInt64Array([first, second])):
 		_fail("typed multi-enemy session API rejected two field EntityIds: %s" % core.call("last_error"))
@@ -138,7 +238,7 @@ func _verify_field_roster() -> void:
 	main.call("_refresh_telegraphs")
 	var telegraph_nodes: Dictionary = main.get("telegraph_nodes")
 	if warnings.size() != 1 or telegraph_nodes.size() != 1 or int(telegraph_nodes.keys()[0]) != int(warnings[0].get("id", -1)):
-		_fail("multi-enemy cast did not keep its core telegraph and Godot visual keyed by the same ID: warnings=%s visuals=%s rejections=%s events=%s session=%s error=%s" % [str(warnings), str(telegraph_nodes.keys()), str(core.call("diagnostic_combat_rejections")), str(core.call("diagnostic_combat_events")), str(core.call("combat_session_summary")), str(core.call("last_error"))])
+		_fail("multi-enemy cast did not keep its core telegraph and Godot visual keyed by the same ID: warnings=%s visuals=%s rejections=%s events=%s session=%s report=%s view=%s error=%s" % [str(warnings), str(telegraph_nodes.keys()), str(core.call("combat_rejections")), str(core.call("combat_events")), str(core.call("combat_session_summary")), str(core.call("combat_report")), str(core.call("perception_view").get("entities", [])), str(core.call("last_error"))])
 		_finish(1)
 		return
 	var rejection_seen := false
@@ -178,12 +278,179 @@ func _verify_field_roster() -> void:
 		_fail("latest result notification replaced the current Rest state or report")
 		_finish(1)
 		return
+	main.call("_apply_party_order", "follow")
+	for index in range(enemy_ids.size()):
+		(actor_nodes[enemy_ids[index]] as CharacterBody3D).global_position = spawn_points[index]
+	player_body.global_position = Vector3(0.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = Vector3(-1.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, -2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not clear proactive enemy detection before monster-specific combat checks")
+		_finish(1)
+		return
+	for _tick in range(81):
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field aggro grace tick failed before spider combat")
+			_finish(1)
+			return
+	if not core.call("combat_session_summary").is_empty():
+		_fail("field aggro resumed before the spider combat setup")
+		_finish(1)
+		return
+
+	# Poison is a normal hostile skill and the player's ordinary Cleanse removes it.
+	var spider_target_id := enemy_ids[4]
+	var poison_tank_id := int(party_ids["tank"])
+	var spider_home := spawn_points[4]
+	(actor_nodes[spider_target_id] as CharacterBody3D).global_position = spider_home
+	(actor_nodes[enemy_ids[5]] as CharacterBody3D).global_position = spawn_points[5] + Vector3(0.0, 0.0, 12.0)
+	(actor_nodes[enemy_ids[6]] as CharacterBody3D).global_position = spawn_points[6] + Vector3(0.0, 0.0, 18.0)
+	(actor_nodes[enemy_ids[7]] as CharacterBody3D).global_position = spawn_points[7] + Vector3(0.0, 0.0, 20.0)
+	player_body.global_position = spider_home + Vector3(-3.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = spider_home + Vector3(-1.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = spider_home + Vector3(-2.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = spider_home + Vector3(-4.0, 0.0, 2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not prepare the spider and party positions")
+		_finish(1)
+		return
+	var spider_queries: Array = core.call("npc_spatial_queries")
+	var spider_los: PackedInt64Array = main.call("_collect_combat_los", spider_queries)
+	if not _has_clear_los(spider_los, spider_target_id, poison_tank_id):
+		_fail("Godot LOS adapter did not return a clear spider-to-tank ray: %s" % str(spider_los))
+		_finish(1)
+		return
+	if int(main.call("_advance_core_combat_tick")) < 0 or not bool(core.call("combat_session_summary").get("active", false)):
+		_fail("visible field spider did not naturally start combat")
+		_finish(1)
+		return
+	var spider_cast_started := _combat_event_started(core.call("diagnostic_combat_events"), spider_target_id, "spider_venom")
+	for _tick in range(5):
+		if spider_cast_started:
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field spider poison request tick failed")
+			_finish(1)
+			return
+		spider_cast_started = _combat_event_started(core.call("diagnostic_combat_events"), spider_target_id, "spider_venom")
+	if not spider_cast_started:
+		_fail("field spider AI did not request its content-defined poison skill: %s" % str(core.call("diagnostic_combat_events")))
+		_finish(1)
+		return
+	var poison_applied := false
+	for _tick in range(12):
+		if _has_status(core.call("perception_view"), poison_tank_id, "poison"):
+			poison_applied = true
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field spider poison cast completion tick failed")
+			_finish(1)
+			return
+	if not poison_applied:
+		_fail("field spider poison did not resolve through the shared status path")
+		_finish(1)
+		return
+	main.set("selected_entity_id", poison_tank_id)
+	if not core.call("queue_skill", player_id, poison_tank_id, "cleanse") or int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("player Cleanse request failed during the field spider encounter: %s" % str(core.call("last_error")))
+		_finish(1)
+		return
+	if _has_status(core.call("perception_view"), poison_tank_id, "poison"):
+		_fail("the ordinary player Cleanse did not remove spider poison: hp=%d status=%s events=%s rejections=%s error=%s" % [_current_hp(core.call("perception_view"), poison_tank_id), str(core.call("combat_status", player_id)), str(core.call("diagnostic_combat_events")), str(core.call("combat_rejections")), str(core.call("last_error"))])
+		_finish(1)
+		return
+	if not core.call("request_combat_retreat") or int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("field spider test encounter could not retreat cleanly")
+		_finish(1)
+		return
+	var spider_report: Dictionary = core.call("combat_report")
+	if not _report_has_actor(spider_report, spider_target_id) or not _report_actor_name(spider_report, spider_target_id).contains("毒蜘蛛"):
+		_fail("natural spider session report lost its actor identity: %s" % str(spider_report))
+		_finish(1)
+		return
+	for index in range(enemy_ids.size()):
+		(actor_nodes[enemy_ids[index]] as CharacterBody3D).global_position = spawn_points[index]
+	player_body.global_position = Vector3(0.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = Vector3(-1.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = Vector3(-2.0, 0.0, -2.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not clear spider detection before caster combat")
+		_finish(1)
+		return
+	for _tick in range(81):
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field aggro grace tick failed before caster combat")
+			_finish(1)
+			return
+
+	# The field caster uses its range band, LOS adapter, cast timer, and mana cost.
+	var caster_target_id := enemy_ids[6]
+	var caster_home := spawn_points[6]
+	(actor_nodes[enemy_ids[7]] as CharacterBody3D).global_position = spawn_points[7] + Vector3(0.0, 0.0, 20.0)
+	player_body.global_position = caster_home + Vector3(0.0, 0.0, 8.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = caster_home + Vector3(0.5, 0.0, 8.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = caster_home + Vector3(-0.5, 0.0, 8.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = caster_home + Vector3(0.0, 0.0, 9.0)
+	if not main.call("_commit_demo_positions"):
+		_fail("could not prepare the caster's eight-meter firing range")
+		_finish(1)
+		return
+	var caster_queries: Array = core.call("npc_spatial_queries")
+	var caster_los: PackedInt64Array = main.call("_collect_combat_los", caster_queries)
+	if not _has_clear_los(caster_los, caster_target_id, int(party_ids["tank"])):
+		_fail("Godot LOS adapter did not return a clear caster-to-party ray: %s" % str(caster_los))
+		_finish(1)
+		return
+	var party_hp_before := {
+		player_id: _current_hp(core.call("perception_view"), player_id),
+		int(party_ids["tank"]): _current_hp(core.call("perception_view"), int(party_ids["tank"])),
+		int(party_ids["melee_dps"]): _current_hp(core.call("perception_view"), int(party_ids["melee_dps"])),
+		int(party_ids["magic_dps"]): _current_hp(core.call("perception_view"), int(party_ids["magic_dps"])),
+	}
+	if int(main.call("_advance_core_combat_tick")) < 0 or not bool(core.call("combat_session_summary").get("active", false)):
+		_fail("visible field caster did not naturally start combat")
+		_finish(1)
+		return
+	var caster_cast_started := _combat_event_started(core.call("diagnostic_combat_events"), caster_target_id, "caster_bolt")
+	for _tick in range(5):
+		if caster_cast_started:
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field caster cast request tick failed")
+			_finish(1)
+			return
+		caster_cast_started = _combat_event_started(core.call("diagnostic_combat_events"), caster_target_id, "caster_bolt")
+	if not caster_cast_started:
+		_fail("field caster did not request its ranged skill through the normal path: %s" % str(core.call("diagnostic_combat_events")))
+		_finish(1)
+		return
+	var caster_cast_completed := false
+	for _tick in range(24):
+		if _combat_event_seen(core.call("diagnostic_combat_events"), caster_target_id, "cast_completed", "caster_bolt"):
+			caster_cast_completed = true
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("field caster cast completion tick failed")
+			_finish(1)
+			return
+	var caster_hit_target := _combat_event_target(core.call("diagnostic_combat_events"), caster_target_id, "cast_completed", "caster_bolt")
+	if not caster_cast_completed or caster_hit_target < 0 or _current_hp(core.call("perception_view"), caster_hit_target) >= int(party_hp_before.get(caster_hit_target, -1)):
+		_fail("field caster bolt did not complete through its range/LOS and effect path: completed=%s target=%d current_hp=%d before=%d events=%s" % [str(caster_cast_completed), caster_hit_target, _current_hp(core.call("perception_view"), caster_hit_target), int(party_hp_before.get(caster_hit_target, -1)), str(core.call("diagnostic_combat_events"))])
+		_finish(1)
+		return
+	if not core.call("request_combat_retreat") or int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("field caster test encounter could not retreat cleanly")
+		_finish(1)
+		return
 
 	# A normal single-target pull uses only the selected enemy and does not reuse the practice fixture.
-	var kill_target := enemy_ids[0]
+	var kill_target := enemy_ids[4]
 	main.set("selected_entity_id", kill_target)
 	var target_body := actor_nodes[kill_target] as CharacterBody3D
-	target_body.global_position = player_body.global_position + Vector3(0.0, 0.0, -8.0)
+	player_body.global_position = spawn_points[4] + Vector3(-2.0, 0.0, 0.0)
+	target_body.global_position = spawn_points[4] + Vector3(2.0, 0.0, 0.0)
 	if not main.call("_commit_demo_positions"):
 		_fail("could not commit the selected monster position")
 		_finish(1)
@@ -194,6 +461,7 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 	var target_number_seen := false
+	var shot_outcomes: Array = []
 	for _shot in range(6):
 		if not _is_alive(core.call("perception_view"), kill_target):
 			break
@@ -201,16 +469,18 @@ func _verify_field_roster() -> void:
 			_fail("selected target could not receive the player's ordinary skill request")
 			_finish(1)
 			return
-		for _tick in range(22):
+		for tick_index in range(42):
 			if int(main.call("_advance_core_combat_tick")) < 0:
 				_fail("core field combat tick failed during the selected pull")
 				_finish(1)
 				return
+			if tick_index == 0:
+				shot_outcomes.append({"shot": _shot, "events": core.call("diagnostic_combat_events"), "rejections": core.call("combat_rejections"), "mp": core.call("combat_status", player_id).get("current_mp", -1)})
 		for number in main.get("floating_number_nodes"):
 			if number is Label3D and number.get_parent() == target_body and number.text == "−20":
 				target_number_seen = true
 	if _is_alive(core.call("perception_view"), kill_target):
-		_fail("selected monster did not reach KO through the shared skill path")
+		_fail("selected monster did not reach KO through the shared skill path: hp=%d player_status=%s shots=%s session=%s report=%s error=%s target_position=%s player_position=%s" % [_current_hp(core.call("perception_view"), kill_target), str(core.call("combat_status", player_id)), str(shot_outcomes), str(core.call("combat_session_summary")), str(core.call("combat_report")), str(core.call("last_error")), str(target_body.global_position), str(player_body.global_position)])
 		_finish(1)
 		return
 	if not target_number_seen:
@@ -250,7 +520,70 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 
-	print("FIELD_ROSTER_VERIFY_OK actors=8 types=4 cap=12 ray_click=EntityId target_ring=EntityId multi_session=2 outsider_unchanged=true telegraph_id=stable report_identity_frozen=true selected_pull=floating-number EntityId KO/despawn/respawn=new-EntityId=true")
+	# Move the party to a passive slime's home and keep every other monster outside its search radius.
+	var hunting_target := enemy_ids[1]
+	var hunting_body := actor_nodes.get(hunting_target) as CharacterBody3D
+	if hunting_body == null or not _is_alive(core.call("perception_view"), hunting_target):
+		_fail("the passive slime hunting target is not alive")
+		_finish(1)
+		return
+	var hunt_home := spawn_points[1]
+	player_body.global_position = hunt_home + Vector3(-4.0, 0.0, 0.0)
+	(party_nodes["tank"] as CharacterBody3D).global_position = hunt_home + Vector3(-2.0, 0.0, 0.0)
+	(party_nodes["melee_dps"] as CharacterBody3D).global_position = hunt_home + Vector3(-3.0, 0.0, 2.0)
+	(party_nodes["magic_dps"] as CharacterBody3D).global_position = hunt_home + Vector3(-5.0, 0.0, 2.0)
+	var far_index := 0
+	for raw_id in actor_nodes:
+		var actor_id := int(raw_id)
+		if str(roles_by_id.get(actor_id, "")) != "enemy" or actor_id == hunting_target:
+			continue
+		var body := actor_nodes[actor_id] as CharacterBody3D
+		body.global_position = player_body.global_position + Vector3(18.0 + float(far_index % 3) * 3.0, 0.0, 15.0 + float(far_index / 3) * 3.0)
+		far_index += 1
+	hunting_body.global_position = hunt_home
+	if not main.call("_commit_demo_positions") or not core.call("set_party_hunting_mode", "camp"):
+		_fail("could not prepare the main-scene Camp hunting layout")
+		_finish(1)
+		return
+	main.call("_toggle_autonomous_hunting")
+	var hunting_button := main.get_node("HUD/Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton") as Button
+	if not bool(core.call("party_state").get("autonomous_hunting", false)) or not hunting_button.text.contains("停止"):
+		_fail("H control did not start autonomous hunting or update the HUD")
+		_finish(1)
+		return
+	main.call("_toggle_autonomous_hunting")
+	if bool(core.call("party_state").get("autonomous_hunting", true)) or bool(core.call("combat_session_summary").get("active", false)):
+		_fail("stopping before a pull did not leave the field idle")
+		_finish(1)
+		return
+	main.call("_toggle_autonomous_hunting")
+	var hunt_started := false
+	for _frame in range(900):
+		await physics_frame
+		var state: Dictionary = core.call("party_state")
+		var session: Dictionary = core.call("combat_session_summary")
+		if bool(session.get("active", false)) and str(state.get("hunting_state", "")) == "fight":
+			hunt_started = int(state.get("hunting_target_id", -1)) == hunting_target
+			break
+	if not hunt_started:
+		_fail("main-scene Camp hunting did not pull the reachable passive slime: state=%s session=%s error=%s" % [str(core.call("party_state")), str(core.call("combat_session_summary")), str(core.call("last_error"))])
+		_finish(1)
+		return
+	main.call("_toggle_autonomous_hunting")
+	if bool(core.call("party_state").get("autonomous_hunting", true)) or not bool(core.call("combat_session_summary").get("active", false)):
+		_fail("stopping hunting changed or discarded the current active fight")
+		_finish(1)
+		return
+	if not core.call("request_combat_retreat") or int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("could not stop the main-scene autonomous test fight")
+		_finish(1)
+		return
+	if str(core.call("combat_report").get("outcome", "")) != "retreat":
+		_fail("stopped autonomous test fight did not keep the Retreat report")
+		_finish(1)
+		return
+
+	print("FIELD_ROSTER_VERIFY_OK actors=8 types=4 cap=12 patrol=reachable-nav natural_aggro=wolf-los+social-join+report-identity spider=poison+player-cleanse caster=8m-los+cast+effect ray_click=EntityId target_ring=EntityId multi_session=outsider-unchanged telegraph_id=stable selected_pull=floating-number KO/despawn/respawn=new-EntityId auto_hunt=camp-passive-pull+toggle+retreat")
 	_finish(0)
 
 
@@ -272,6 +605,51 @@ func _report_has_actor(report: Dictionary, actor_id: int) -> bool:
 	for actor in report.get("actors", []):
 		if actor is Dictionary and int(actor.get("actor_id", -1)) == actor_id:
 			return true
+	return false
+
+
+func _report_actor_name(report: Dictionary, actor_id: int) -> String:
+	for actor in report.get("actors", []):
+		if actor is Dictionary and int(actor.get("actor_id", -1)) == actor_id:
+			return str(actor.get("display_name", ""))
+	return ""
+
+
+func _has_clear_los(results: PackedInt64Array, source_id: int, target_id: int) -> bool:
+	for index in range(0, results.size(), 3):
+		if results[index] == source_id and results[index + 1] == target_id and results[index + 2] == 0:
+			return true
+	return false
+
+
+func _combat_event_started(events: Array, actor_id: int, skill_id: String) -> bool:
+	for event in events:
+		if event is Dictionary and str(event.get("kind", "")) == "cast_started" and int(event.get("actor", -1)) == actor_id and str(event.get("skill_id", "")) == skill_id:
+			return true
+	return false
+
+
+func _combat_event_seen(events: Array, actor_id: int, kind: String, skill_id: String) -> bool:
+	for event in events:
+		if event is Dictionary and str(event.get("kind", "")) == kind and int(event.get("actor", -1)) == actor_id and str(event.get("skill_id", "")) == skill_id:
+			return true
+	return false
+
+
+func _combat_event_target(events: Array, actor_id: int, kind: String, skill_id: String) -> int:
+	for event in events:
+		if event is Dictionary and str(event.get("kind", "")) == kind and int(event.get("actor", -1)) == actor_id and str(event.get("skill_id", "")) == skill_id:
+			return int(event.get("target", -1))
+	return -1
+
+
+func _has_status(view: Dictionary, actor_id: int, status_id: String) -> bool:
+	for entity in view.get("entities", []):
+		if not entity is Dictionary or int(entity.get("id", -1)) != actor_id:
+			continue
+		for status in entity.get("statuses", []):
+			if status is Dictionary and str(status.get("id", "")) == status_id:
+				return true
 	return false
 
 

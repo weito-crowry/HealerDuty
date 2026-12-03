@@ -352,8 +352,8 @@ fn report_attributes_shields_healing_overheal_status_cleanse_and_mana() {
     let report = simulation.combat_report().unwrap();
     let healer_report = report.actor_report(healer).unwrap();
     assert_eq!(healer_report.healing_effective(), 5);
-    assert_eq!(healer_report.overheal(), 12);
-    assert!((healer_report.healing_efficiency() - (5.0 / 17.0)).abs() < 1e-12);
+    assert_eq!(healer_report.overheal(), 15);
+    assert!((healer_report.healing_efficiency() - 0.25).abs() < 1e-12);
     assert_eq!(healer_report.mana_spent(), 12);
     assert_eq!(healer_report.mana_restored(), 30);
     assert_eq!(healer_report.beneficial_status_applications(), 1);

@@ -41,6 +41,28 @@ const PERSONALITY_CONTENT: &str = r#"
 }
 "#;
 
+const MONSTER_AI_CONTENT: &str = r#"
+{
+  "effects": [
+    {"id":"damage", "kind":"damage", "amount":8},
+    {"id":"poison_apply", "kind":"apply_status", "status_id":"poison"}
+  ],
+  "statuses": [
+    {"id":"poison", "classification":"harmful", "duration_ticks":100, "period_ticks":20, "dispellable":true, "stacking":"stack", "maximum_stacks":3, "modifiers":[{"kind":"dot", "amount":4}]}
+  ],
+  "skills": [
+    {"id":"spider_bite", "effect_id":"damage", "target":"hostile", "range_m":2, "requires_line_of_sight":true, "mana_cost":0, "cast_ticks":0, "cooldown_ticks":24, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":false},
+    {"id":"spider_venom", "effect_id":"poison_apply", "target":"hostile", "range_m":3, "requires_line_of_sight":true, "mana_cost":2, "cast_ticks":10, "cooldown_ticks":100, "gcd_ticks":20, "recovery_ticks":5, "interrupt_on_movement":true}
+  ],
+  "npc_personality_profiles": [{"id":"default", "mastery":50, "reaction_speed":100, "aggression":50, "caution":50, "coordination":50, "resource_management":50, "threat_management":50}],
+  "npc_roles": [{"role":"enemy", "attack_skill":"spider_bite", "preferred_range_m":1}],
+  "monsters": [{"id":"spider", "display_name":"毒蜘蛛", "max_hp":80, "max_mp":20, "role":"enemy", "personality_profile_id":"default", "appearance_key":"spider", "movement_speed_milli_mps":3200,
+    "combat_loadout":{"attack_skill_id":"spider_bite", "secondary_skill":{"skill_id":"spider_venom", "priority":80, "condition":{"kind":"target_missing_status", "status_id":"poison"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
+    "behavior":{"aggro_policy":"proactive", "sight_range_m":8, "social_link_range_m":0, "leash_range_m":16, "patrol_radius_m":2, "patrol_interval_ticks":40}}
+  ]
+}
+"#;
+
 #[test]
 fn typed_npc_personality_profile_content_is_accepted() {
     let content = ContentPack::load_json("personality.json", PERSONALITY_CONTENT).unwrap();
@@ -52,6 +74,109 @@ fn typed_npc_personality_profile_content_is_accepted() {
     assert_eq!(profile.coordination(), 50);
     assert_eq!(profile.resource_management(), 50);
     assert_eq!(profile.threat_management(), 50);
+}
+
+#[test]
+fn monster_combat_and_field_behavior_are_typed_and_keep_legacy_fallback_optional() {
+    let content = ContentPack::load_json("monster-ai.json", MONSTER_AI_CONTENT).unwrap();
+    let spider = content.monster("spider").unwrap();
+    let loadout = spider.combat_loadout().unwrap();
+    let secondary = loadout.secondary_skill().unwrap();
+    let behavior = spider.behavior().unwrap();
+
+    assert_eq!(loadout.attack_skill_id(), "spider_bite");
+    assert_eq!(loadout.minimum_range_m(), 0);
+    assert_eq!(loadout.preferred_range_m(), 1);
+    assert_eq!(loadout.maximum_range_m(), 2);
+    assert_eq!(secondary.skill_id(), "spider_venom");
+    assert_eq!(secondary.priority(), 80);
+    assert_eq!(
+        secondary.condition(),
+        &healer_duty_core::MonsterSecondaryCondition::TargetMissingStatus {
+            status_id: "poison".to_owned()
+        }
+    );
+    assert_eq!(
+        behavior.aggro_policy(),
+        healer_duty_core::MonsterAggroPolicy::Proactive
+    );
+    assert_eq!(behavior.sight_range_m(), 8);
+    assert_eq!(behavior.social_link_range_m(), 0);
+    assert_eq!(behavior.leash_range_m(), 16);
+    assert_eq!(behavior.patrol_radius_m(), 2);
+    assert_eq!(behavior.patrol_interval_ticks(), 40);
+
+    let mut legacy_value: serde_json::Value = serde_json::from_str(MONSTER_AI_CONTENT).unwrap();
+    let legacy_monster = legacy_value["monsters"][0].as_object_mut().unwrap();
+    legacy_monster.remove("combat_loadout");
+    legacy_monster.remove("behavior");
+    let legacy = ContentPack::load_json("legacy-monster.json", &legacy_value.to_string()).unwrap();
+    let legacy_spider = legacy.monster("spider").unwrap();
+    assert!(legacy_spider.combat_loadout().is_none());
+    assert!(legacy_spider.behavior().is_none());
+}
+
+#[test]
+fn monster_loadout_and_behavior_reject_invalid_skill_condition_and_range_combinations() {
+    let out_of_skill_range =
+        MONSTER_AI_CONTENT.replace("\"maximum_range_m\":2", "\"maximum_range_m\":4");
+    let error = ContentPack::load_json("invalid-monster-range.json", &out_of_skill_range)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("combat_loadout"), "{error}");
+    assert!(error.contains("attack skill range"), "{error}");
+
+    let unknown_status = MONSTER_AI_CONTENT.replace(
+        "\"status_id\":\"poison\"",
+        "\"status_id\":\"unknown_status\"",
+    );
+    let error = ContentPack::load_json("invalid-monster-condition.json", &unknown_status)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown_status"), "{error}");
+
+    let sight_beyond_leash =
+        MONSTER_AI_CONTENT.replace("\"sight_range_m\":8", "\"sight_range_m\":17");
+    let error = ContentPack::load_json("invalid-monster-sight.json", &sight_beyond_leash)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("leash_range_m"), "{error}");
+    assert!(error.contains("fit inside the leash"), "{error}");
+}
+
+#[test]
+fn monster_loadout_rejects_duplicate_skills_unusable_mp_costs_and_excessive_speed() {
+    let duplicate_skill = MONSTER_AI_CONTENT.replace(
+        "\"skill_id\":\"spider_venom\"",
+        "\"skill_id\":\"spider_bite\"",
+    );
+    let error = ContentPack::load_json("duplicate-monster-skill.json", &duplicate_skill)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("secondary skill must differ"), "{error}");
+
+    let unusable_primary = MONSTER_AI_CONTENT
+        .replace("\"max_mp\":20", "\"max_mp\":3")
+        .replace(
+            "\"mana_cost\":0, \"cast_ticks\":0, \"cooldown_ticks\":24",
+            "\"mana_cost\":5, \"cast_ticks\":0, \"cooldown_ticks\":24",
+        );
+    let error = ContentPack::load_json("unusable-monster-mp.json", &unusable_primary)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no usable mana fallback"), "{error}");
+
+    let excessive_speed = MONSTER_AI_CONTENT.replace(
+        "\"movement_speed_milli_mps\":3200",
+        "\"movement_speed_milli_mps\":20001",
+    );
+    let error = ContentPack::load_json("excessive-monster-speed.json", &excessive_speed)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("movement speed must not exceed 20m/s"),
+        "{error}"
+    );
 }
 
 #[test]

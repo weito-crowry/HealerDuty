@@ -71,6 +71,18 @@
 - 5Fはlogの末尾追従/過去閲覧維持/150件eviction/最新復帰、event identityでの連続拒否まとめ、実投影fieldのみの日本語文言、tier低下時の旧表示消去、wheelのscroll/field zoom分離、Escapeのpanel close優先を対象にする。実main sceneのfinite-frame合成入力検証とWindows GUI目視/OS mouse受入を分けて記録し、人手確認を推定で済ませない。
 - Phase 5の自動受入と手動GUIチェックリストをREADME/roadmapへ記録する。Phase 6複数敵/world roster/spawn/狩場/ボス、Phase 7育成/感知習得/装備/saveは後続段階で扱い、5E/Fに先行追加しない。
 
+## Phase 6A/B/C/D実装範囲
+
+- Phase 6A/Bは実装・自動受入済みの歴史記録として保持する。複数EntityId field roster、初期8体/4種、cap12、KO corpse40 tick、despawn後respawn200 tick、通常skill/rejection境界、field report/identityは[6A/B契約](docs/design/phase6ab-field-roster-spawn.md)と[Phase 6 roadmap](docs/roadmap/phase6-monsters-hunting.md)に従う。
+- Phase 6C/Dの確定契約は`docs/design/phase6cd-monster-ai-autonomous-hunting.md`を参照する。monster loadout/behaviorはcontent型で定義し、既存Enemy role fallbackを維持する。NPC判断、CombatRequest、effect/skill/MP/CD/cast/LOS/range、status、報告を共通core経路に通し、種別IDの分岐やGodot内の戦闘規則を増やさない。
+- natural proactive aggroは生存party actorとの当tick clear LOSとsight range、social linkは同種・設定範囲・clear LOSを要求する。passiveは自然pullしない。session参加/roster/report/threat更新は決定的EntityId順とし、既存actor stateをresetしない。新respawn EntityIdは正規aggro/明示Attackなしで既存sessionに追加しない。
+- KO後40 tickのcorpse despawnを維持する。active sessionではcoreが確認した正常retire enemy IDを記録して、撃破済みactorのidentity/faction/report集計を保持する。全missing actorを撃破扱いしてはならず、生存actorの予期しないdespawnはInterruptedを維持する。dead actorをAI focus/movement/aggro/spatial候補から外し、status/threat/runtimeをcleanupする。
+- world status duration/pulse scheduleはsession外もtickする。field monster由来harmful pulseは有効な同一session roster内だけ適用し、off-sessionではdamageを発生させない。friendly buff/HoTの時間は継続し、別session/off-roster pulseでreportを汚さない。既存closeoutを上書きせず理由をPhase 6 roadmapへ記録する。
+- 敵profile初回値: slime passive 2.5m/s slow melee、wolf proactive 4.0m/s short-CD melee/10m same-species link、spider proactive 3.2m/s bite+dispellable poison、caster proactive 2.8m/s 6〜10m cast+low-MP staff fallback。値は仮設定として変更根拠とともに記録する。巡回は固定候補、Nav到達性/LOSはadapterが返し、pathfinding規則をcore/Godotに重複実装しない。
+- autonomous huntingは初期OFF、HUD/Hでtoggle、C/PでCamp/MoveWithPlayer。Camp search 12m、mobile 16m、tank主体、danger count/distance/EntityId tie-break、未成立時20 tick retry。Wait/Rest/Retreatで新pull停止、Follow/Gatherは整合、playerの移動/heal/skillは手動。KO party memberは自動蘇生せずpullを止める。Defeatは停止、Retreat/Interruptedは停止/帰還、Victory後はtank exact HP/MPとPerceptionView HPで既存3%HP/5%MP毎秒の休憩か次戦を選ぶ。閾値、hysteresis、grace/leash、状態名は6C/D設計契約の値を使い、計画外の承認段階を追加しない。
+- Phase 6C/D受入証跡は[Phase 6 roadmap](docs/roadmap/phase6-monsters-hunting.md)に記録する。現状はworkspace 200件、既存CLI 6 modeとfield/hunting scenario、Godot release/headless field+HUD/monster roster、Windows export/smokeが成功。GUI目視/OS mouseは`NOT_RUN`、6E boss/6F closeout/Phase 7/9は後続。
+- Windows GUI目視とOS mouse確認はheadless受入と区別し、未実施は`NOT_RUN`と記録する。6E boss、6F総合closeout、Phase 7成長/装備/報酬/save、Phase 9並行party/world simulationを先行追加しない。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

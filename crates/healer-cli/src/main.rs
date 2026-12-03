@@ -20,10 +20,11 @@ fn main() {
         [flag] if flag == "--combat-report" => "combat_report",
         [flag] if flag == "--autonomous-combat" => "autonomous_combat",
         [flag] if flag == "--field-scenario" => "field_scenario",
+        [flag] if flag == "--hunting-scenario" => "hunting_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario]"
             );
             process::exit(2);
         }
@@ -54,6 +55,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 6A/B field scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "hunting_scenario" {
+        match field::run_hunting_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 6C/D hunting scenario error: {error}");
                 process::exit(1);
             }
         }

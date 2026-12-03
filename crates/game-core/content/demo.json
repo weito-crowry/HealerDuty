@@ -9,6 +9,11 @@
     {"id": "damage_melee_strike", "kind": "damage", "amount": 20},
     {"id": "damage_enemy_strike", "kind": "damage", "amount": 35},
     {"id": "damage_enemy_sweep", "kind": "damage", "amount": 24},
+    {"id": "damage_slime_slam", "kind": "damage", "amount": 7},
+    {"id": "damage_wolf_bite", "kind": "damage", "amount": 15},
+    {"id": "damage_spider_bite", "kind": "damage", "amount": 8},
+    {"id": "damage_caster_bolt", "kind": "damage", "amount": 14},
+    {"id": "damage_caster_staff", "kind": "damage", "amount": 4},
     {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
     {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
     {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
@@ -26,7 +31,7 @@
     {"id": "barrier", "short_name": "障壁", "description": "被ダメージを盾で吸収します。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "shield", "amount": 60}]},
     {"id": "blessing", "short_name": "祝福", "description": "与えるダメージを高めます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_bonus", "basis_points": 1500}]},
     {"id": "protection", "short_name": "守護", "description": "受けるダメージを抑えます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
-    {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}, {"kind": "healing_received_reduction", "basis_points": 2000}]}
+    {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]}
   ],
   "skills": [
     {"id": "basic_heal", "display_name": "基本回復", "description": "味方1人のHPを回復します。", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
@@ -49,6 +54,12 @@
     {"id": "enemy_strike", "effect_id": "damage_enemy_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 30, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "enemy_sweep", "effect_id": "damage_enemy_sweep", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 20, "cooldown_ticks": 80, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
       "area": {"kind": "cone", "range_m": 5, "half_angle_degrees": 40, "telegraph_ticks": 20}},
+    {"id": "slime_slam", "effect_id": "damage_slime_slam", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "wolf_bite", "effect_id": "damage_wolf_bite", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 16, "gcd_ticks": 16, "recovery_ticks": 4, "interrupt_on_movement": false},
+    {"id": "spider_bite", "effect_id": "damage_spider_bite", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 24, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "spider_venom", "effect_id": "apply_poison", "target": "hostile", "range_m": 3, "requires_line_of_sight": true, "mana_cost": 2, "cast_ticks": 10, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "caster_bolt", "effect_id": "damage_caster_bolt", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 24, "gcd_ticks": 24, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "caster_staff", "effect_id": "damage_caster_staff", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 4, "interrupt_on_movement": false},
     {"id": "tank_guard", "effect_id": "apply_protection", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
   ],
   "diagnostic_effects": [
@@ -80,10 +91,18 @@
     {"role": "enemy", "attack_skill": "enemy_strike", "area_skill": "enemy_sweep", "preferred_range_m": 1}
   ],
   "monsters": [
-    {"id": "slime", "display_name": "スライム", "max_hp": 100, "max_mp": 0, "role": "enemy", "personality_profile_id": "careful_novice", "appearance_key": "slime", "movement_speed_milli_mps": 2500},
-    {"id": "forest_wolf", "display_name": "森林狼", "max_hp": 150, "max_mp": 0, "role": "enemy", "personality_profile_id": "aggressive_striker", "appearance_key": "forest_wolf", "movement_speed_milli_mps": 4000},
-    {"id": "poison_spider", "display_name": "毒蜘蛛", "max_hp": 120, "max_mp": 20, "role": "enemy", "personality_profile_id": "cautious_guard", "appearance_key": "poison_spider", "movement_speed_milli_mps": 3200},
-    {"id": "forest_caster", "display_name": "森の術師", "max_hp": 100, "max_mp": 60, "role": "enemy", "personality_profile_id": "disciplined_mage", "appearance_key": "forest_caster", "movement_speed_milli_mps": 2800}
+    {"id": "slime", "display_name": "スライム", "max_hp": 100, "max_mp": 0, "role": "enemy", "personality_profile_id": "careful_novice", "appearance_key": "slime", "movement_speed_milli_mps": 2500,
+      "combat_loadout": {"attack_skill_id":"slime_slam", "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
+      "behavior": {"aggro_policy":"passive", "sight_range_m":6, "social_link_range_m":0, "leash_range_m":12, "patrol_radius_m":2, "patrol_interval_ticks":60}},
+    {"id": "forest_wolf", "display_name": "森林狼", "max_hp": 150, "max_mp": 0, "role": "enemy", "personality_profile_id": "aggressive_striker", "appearance_key": "forest_wolf", "movement_speed_milli_mps": 4000,
+      "combat_loadout": {"attack_skill_id":"wolf_bite", "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":10, "social_link_range_m":10, "leash_range_m":18, "patrol_radius_m":3, "patrol_interval_ticks":50}},
+    {"id": "poison_spider", "display_name": "毒蜘蛛", "max_hp": 120, "max_mp": 20, "role": "enemy", "personality_profile_id": "cautious_guard", "appearance_key": "poison_spider", "movement_speed_milli_mps": 3200,
+      "combat_loadout": {"attack_skill_id":"spider_bite", "secondary_skill":{"skill_id":"spider_venom", "priority":80, "condition":{"kind":"target_missing_status", "status_id":"poison"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":8, "social_link_range_m":0, "leash_range_m":14, "patrol_radius_m":2, "patrol_interval_ticks":40}},
+    {"id": "forest_caster", "display_name": "森の術師", "max_hp": 100, "max_mp": 60, "role": "enemy", "personality_profile_id": "disciplined_mage", "appearance_key": "forest_caster", "movement_speed_milli_mps": 2800,
+      "combat_loadout": {"attack_skill_id":"caster_bolt", "secondary_skill":{"skill_id":"caster_staff", "priority":80, "condition":{"kind":"self_mana_below_attack_cost"}}, "minimum_range_m":6, "preferred_range_m":8, "maximum_range_m":10},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":12, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":2, "patrol_interval_ticks":60}}
   ],
   "spawn_regions": [
     {

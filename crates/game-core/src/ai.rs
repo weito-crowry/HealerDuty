@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     CombatRequest, CombatSessionError, CombatStatus, ContentPack, EntityId, Faction,
-    HealthObservation, LineOfSight, LineOfSightResults, NpcPersonalityProfile, NpcRole,
-    NpcRoleDefinition, NpcSpatialCandidate, NpcSpatialSnapshot, PerceptionView, TelegraphVisual,
-    WorldPosition,
+    HealthObservation, LineOfSight, LineOfSightResults, MonsterCombatLoadout,
+    MonsterSecondaryCondition, NpcPersonalityProfile, NpcRole, NpcRoleDefinition,
+    NpcSpatialCandidate, NpcSpatialSnapshot, PerceptionView, TelegraphVisual, WorldPosition,
 };
 
 use crate::party::PartyOrder;
@@ -270,6 +270,7 @@ pub(crate) struct NpcDecisionInput<'a> {
     pub perception: &'a PerceptionView,
     pub combat_status: &'a CombatStatus,
     pub content: &'a ContentPack,
+    pub monster_loadout: Option<&'a MonsterCombatLoadout>,
     pub positions: &'a BTreeMap<EntityId, WorldPosition>,
     pub facings: &'a BTreeMap<EntityId, WorldPosition>,
     pub spatial: &'a NpcSpatialSnapshot,
@@ -418,16 +419,52 @@ pub(crate) fn decide_npc_action(
         && input.combat_status.recovery_remaining_ticks() == 0;
 
     let distance = actor_position.distance_to(*target_position);
+    let primary_skill_id = input.monster_loadout.map_or_else(
+        || profile.attack_skill(),
+        |loadout| loadout.attack_skill_id(),
+    );
+    let primary_attack = input
+        .content
+        .skill(primary_skill_id)
+        .expect("role and monster attack skills are validated by ContentPack");
+    let secondary = input
+        .monster_loadout
+        .and_then(MonsterCombatLoadout::secondary_skill);
+    let mana_fallback = secondary.is_some_and(|secondary| {
+        matches!(
+            secondary.condition(),
+            MonsterSecondaryCondition::SelfManaBelowAttackCost
+        ) && input.combat_status.current_mp() < primary_attack.mana_cost()
+    });
+    let attack_skill_id = if mana_fallback {
+        secondary
+            .expect("mana fallback requires a secondary skill")
+            .skill_id()
+    } else {
+        primary_skill_id
+    };
     let attack = input
         .content
-        .skill(profile.attack_skill())
-        .expect("role skill references are validated by ContentPack");
+        .skill(attack_skill_id)
+        .expect("secondary monster skill references are validated by ContentPack");
     let target_los = input.line_of_sight.get(input.actor, target);
     let los_ready = !attack.requires_line_of_sight() || target_los == Some(LineOfSight::Clear);
     let los_blocked = attack.requires_line_of_sight() && target_los == Some(LineOfSight::Blocked);
-    let minimum_range = profile.minimum_range_m();
-    let preferred_range = profile.preferred_range_m();
-    let maximum_range = profile.maximum_range_m().min(attack.range_m());
+    let (minimum_range, preferred_range, maximum_range) = if mana_fallback {
+        (0, 1, attack.range_m())
+    } else if let Some(loadout) = input.monster_loadout {
+        (
+            loadout.minimum_range_m(),
+            loadout.preferred_range_m(),
+            loadout.maximum_range_m().min(attack.range_m()),
+        )
+    } else {
+        (
+            profile.minimum_range_m(),
+            profile.preferred_range_m(),
+            profile.maximum_range_m().min(attack.range_m()),
+        )
+    };
     let in_range_band = distance + POSITION_RANGE_TOLERANCE_M >= f64::from(minimum_range)
         && distance <= f64::from(maximum_range) + POSITION_RANGE_TOLERANCE_M
         && distance <= f64::from(attack.range_m());
@@ -535,6 +572,7 @@ pub(crate) fn decide_npc_action(
     }
 
     if input.role == NpcRole::Enemy
+        && input.monster_loadout.is_none()
         && can_use_skill
         && let Some(skill_id) = profile.area_skill()
         && skill_ready(&input, skill_id)
@@ -563,6 +601,39 @@ pub(crate) fn decide_npc_action(
 
     let can_act_at_target =
         can_use_skill && !needs_reposition && distance <= f64::from(attack.range_m());
+    if !mana_fallback
+        && can_use_skill
+        && let Some(secondary) = secondary
+        && secondary_condition_met(
+            &input,
+            secondary.condition(),
+            target,
+            primary_attack.mana_cost(),
+        )
+        && let Some(skill) = input.content.skill(secondary.skill_id())
+        && skill_ready(&input, secondary.skill_id())
+        && distance <= f64::from(skill.range_m())
+        && (!skill.requires_line_of_sight() || target_los == Some(LineOfSight::Clear))
+    {
+        candidates.push(ScoredAction {
+            utility: 50 + i32::from(secondary.priority()),
+            tie_break: 1,
+            action: action(
+                &assignment,
+                NpcAiState::Act,
+                Some(target),
+                Some(CombatRequest::use_skill(
+                    input.actor,
+                    target,
+                    secondary.skill_id(),
+                )),
+                NpcMovementKind::Stop,
+                None,
+                0,
+                "敵種loadoutの条件付きskillを使用",
+            ),
+        });
+    }
     if can_act_at_target && los_ready {
         if input.role == NpcRole::Tank
             && (input.opening_taunt_pending || input.taunt_required)
@@ -588,7 +659,7 @@ pub(crate) fn decide_npc_action(
                 ),
             });
         }
-        if skill_ready(&input, profile.attack_skill()) {
+        if skill_ready(&input, attack_skill_id) {
             candidates.push(ScoredAction {
                 utility: attack_utility(input.personality),
                 tie_break: 3,
@@ -599,7 +670,7 @@ pub(crate) fn decide_npc_action(
                     Some(CombatRequest::use_skill(
                         input.actor,
                         target,
-                        profile.attack_skill(),
+                        attack_skill_id,
                     )),
                     NpcMovementKind::Stop,
                     None,
@@ -714,6 +785,28 @@ pub(crate) fn decide_npc_action(
         .min_by_key(|candidate| (std::cmp::Reverse(candidate.utility), candidate.tie_break))
         .expect("a candidate was added")
         .action
+}
+
+fn secondary_condition_met(
+    input: &NpcDecisionInput<'_>,
+    condition: &MonsterSecondaryCondition,
+    target: EntityId,
+    primary_mana_cost: u32,
+) -> bool {
+    match condition {
+        MonsterSecondaryCondition::Always => true,
+        MonsterSecondaryCondition::TargetMissingStatus { status_id } => {
+            input.perception.entity(target).is_some_and(|entity| {
+                entity
+                    .statuses()
+                    .iter()
+                    .all(|status| status.id() != status_id)
+            })
+        }
+        MonsterSecondaryCondition::SelfManaBelowAttackCost => {
+            input.combat_status.current_mp() < primary_mana_cost
+        }
+    }
 }
 
 struct ScoredAction {
@@ -1329,6 +1422,7 @@ mod tests {
             active_session: true,
             perception: &perception,
             combat_status: &status,
+            monster_loadout: None,
             content: &content,
             positions: &positions,
             facings: &facings,
@@ -1413,6 +1507,7 @@ mod tests {
                     active_session: true,
                     perception: &perception,
                     combat_status: &status,
+                    monster_loadout: None,
                     content: &content,
                     positions: &positions,
                     facings: &facings,

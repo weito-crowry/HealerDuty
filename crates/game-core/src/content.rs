@@ -55,6 +55,112 @@ pub struct MonsterDefinition {
     personality_profile_id: String,
     appearance_key: String,
     movement_speed_milli_mps: u16,
+    combat_loadout: Option<MonsterCombatLoadout>,
+    behavior: Option<MonsterBehavior>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonsterCombatLoadout {
+    attack_skill_id: String,
+    secondary_skill: Option<MonsterSecondarySkill>,
+    minimum_range_m: u16,
+    preferred_range_m: u16,
+    maximum_range_m: u16,
+}
+
+impl MonsterCombatLoadout {
+    pub fn attack_skill_id(&self) -> &str {
+        &self.attack_skill_id
+    }
+
+    pub fn secondary_skill(&self) -> Option<&MonsterSecondarySkill> {
+        self.secondary_skill.as_ref()
+    }
+
+    pub const fn minimum_range_m(&self) -> u16 {
+        self.minimum_range_m
+    }
+
+    pub const fn preferred_range_m(&self) -> u16 {
+        self.preferred_range_m
+    }
+
+    pub const fn maximum_range_m(&self) -> u16 {
+        self.maximum_range_m
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonsterSecondarySkill {
+    skill_id: String,
+    priority: u8,
+    condition: MonsterSecondaryCondition,
+}
+
+impl MonsterSecondarySkill {
+    pub fn skill_id(&self) -> &str {
+        &self.skill_id
+    }
+
+    pub const fn priority(&self) -> u8 {
+        self.priority
+    }
+
+    pub const fn condition(&self) -> &MonsterSecondaryCondition {
+        &self.condition
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MonsterSecondaryCondition {
+    Always,
+    TargetMissingStatus { status_id: String },
+    SelfManaBelowAttackCost,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MonsterAggroPolicy {
+    Passive,
+    Proactive,
+    Social,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonsterBehavior {
+    aggro_policy: MonsterAggroPolicy,
+    sight_range_m: u16,
+    social_link_range_m: u16,
+    leash_range_m: u16,
+    patrol_radius_m: u16,
+    patrol_interval_ticks: u32,
+}
+
+impl MonsterBehavior {
+    pub const fn aggro_policy(&self) -> MonsterAggroPolicy {
+        self.aggro_policy
+    }
+
+    pub const fn sight_range_m(&self) -> u16 {
+        self.sight_range_m
+    }
+
+    pub const fn social_link_range_m(&self) -> u16 {
+        self.social_link_range_m
+    }
+
+    pub const fn leash_range_m(&self) -> u16 {
+        self.leash_range_m
+    }
+
+    pub const fn patrol_radius_m(&self) -> u16 {
+        self.patrol_radius_m
+    }
+
+    pub const fn patrol_interval_ticks(&self) -> u32 {
+        self.patrol_interval_ticks
+    }
 }
 
 impl MonsterDefinition {
@@ -81,6 +187,14 @@ impl MonsterDefinition {
     }
     pub const fn movement_speed_milli_mps(&self) -> u16 {
         self.movement_speed_milli_mps
+    }
+
+    pub fn combat_loadout(&self) -> Option<&MonsterCombatLoadout> {
+        self.combat_loadout.as_ref()
+    }
+
+    pub fn behavior(&self) -> Option<&MonsterBehavior> {
+        self.behavior.as_ref()
     }
 }
 
@@ -539,6 +653,42 @@ struct RawMonsterDefinition {
     personality_profile_id: String,
     appearance_key: String,
     movement_speed_milli_mps: NonZeroU16,
+    #[serde(default)]
+    combat_loadout: Option<RawMonsterCombatLoadout>,
+    #[serde(default)]
+    behavior: Option<RawMonsterBehavior>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonsterCombatLoadout {
+    attack_skill_id: String,
+    #[serde(default)]
+    secondary_skill: Option<RawMonsterSecondarySkill>,
+    minimum_range_m: u16,
+    preferred_range_m: NonZeroU16,
+    maximum_range_m: NonZeroU16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonsterSecondarySkill {
+    skill_id: String,
+    priority: u16,
+    condition: MonsterSecondaryCondition,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonsterBehavior {
+    aggro_policy: MonsterAggroPolicy,
+    sight_range_m: NonZeroU16,
+    #[serde(default)]
+    social_link_range_m: u16,
+    leash_range_m: NonZeroU16,
+    #[serde(default)]
+    patrol_radius_m: u16,
+    patrol_interval_ticks: NonZeroU32,
 }
 
 #[derive(Deserialize)]
@@ -1125,6 +1275,13 @@ impl ContentPack {
                     "monster must reference the defined enemy role/loadout".to_owned(),
                 ));
             }
+            if raw_monster.movement_speed_milli_mps.get() > 20_000 {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.movement_speed_milli_mps"),
+                    "monster movement speed must not exceed 20m/s".to_owned(),
+                ));
+            }
             if !npc_personality_profiles.contains_key(&raw_monster.personality_profile_id) {
                 return Err(ContentError::semantic(
                     &file,
@@ -1135,6 +1292,214 @@ impl ContentPack {
                     ),
                 ));
             }
+            let combat_loadout = if let Some(raw_loadout) = raw_monster.combat_loadout {
+                let loadout_path = format!("{path}.combat_loadout");
+                let Some(attack_skill) = skills.get(&raw_loadout.attack_skill_id) else {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{loadout_path}.attack_skill_id"),
+                        format!("unknown skill ID '{}'", raw_loadout.attack_skill_id),
+                    ));
+                };
+                if attack_skill.target() != TargetRule::Hostile
+                    || !attack_skill.effect_ids().iter().any(|effect_id| {
+                        matches!(
+                            effects.get(effect_id),
+                            Some(EffectDefinition::Damage { .. })
+                        )
+                    })
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{loadout_path}.attack_skill_id"),
+                        "primary monster attack must be a hostile damage skill".to_owned(),
+                    ));
+                }
+                let minimum_range_m = raw_loadout.minimum_range_m;
+                let preferred_range_m = raw_loadout.preferred_range_m.get();
+                let maximum_range_m = raw_loadout.maximum_range_m.get();
+                if minimum_range_m > preferred_range_m
+                    || preferred_range_m > maximum_range_m
+                    || maximum_range_m > 32
+                    || maximum_range_m > attack_skill.range_m()
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{loadout_path}.preferred_range_m"),
+                        format!(
+                            "range band {minimum_range_m}..={preferred_range_m}..={maximum_range_m}m must be ordered, at most 32m, and within attack skill range {}m",
+                            attack_skill.range_m(),
+                        ),
+                    ));
+                }
+                let secondary_skill = if let Some(secondary) = raw_loadout.secondary_skill {
+                    let secondary_path = format!("{loadout_path}.secondary_skill");
+                    if secondary.skill_id == raw_loadout.attack_skill_id {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{secondary_path}.skill_id"),
+                            "secondary skill must differ from the primary attack".to_owned(),
+                        ));
+                    }
+                    let Some(skill) = skills.get(&secondary.skill_id) else {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{secondary_path}.skill_id"),
+                            format!("unknown skill ID '{}'", secondary.skill_id),
+                        ));
+                    };
+                    if skill.target() != TargetRule::Hostile
+                        || !skill.effect_ids().iter().any(|effect_id| {
+                            matches!(
+                                effects.get(effect_id),
+                                Some(
+                                    EffectDefinition::Damage { .. }
+                                        | EffectDefinition::ApplyStatus { .. }
+                                )
+                            )
+                        })
+                    {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{secondary_path}.skill_id"),
+                            "secondary monster skill must be a hostile damage or status skill"
+                                .to_owned(),
+                        ));
+                    }
+                    if !(1..=100).contains(&secondary.priority) {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{secondary_path}.priority"),
+                            "secondary skill priority must be between 1 and 100".to_owned(),
+                        ));
+                    }
+                    if skill.mana_cost() > raw_monster.max_mp {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{secondary_path}.skill_id"),
+                            format!(
+                                "secondary skill costs {} MP, above monster max_mp {}",
+                                skill.mana_cost(),
+                                raw_monster.max_mp
+                            ),
+                        ));
+                    }
+                    match &secondary.condition {
+                        MonsterSecondaryCondition::Always => {}
+                        MonsterSecondaryCondition::TargetMissingStatus { status_id } => {
+                            if !statuses.contains_key(status_id) {
+                                return Err(ContentError::semantic(
+                                    &file,
+                                    format!("{secondary_path}.condition.status_id"),
+                                    format!("unknown status ID '{status_id}'"),
+                                ));
+                            }
+                            if !skill.effect_ids().iter().any(|effect_id| {
+                                matches!(
+                                    effects.get(effect_id),
+                                    Some(EffectDefinition::ApplyStatus { status_id: applied })
+                                        if applied == status_id
+                                )
+                            }) {
+                                return Err(ContentError::semantic(
+                                    &file,
+                                    format!("{secondary_path}.condition.status_id"),
+                                    format!(
+                                        "skill '{}' does not apply status '{status_id}'",
+                                        secondary.skill_id
+                                    ),
+                                ));
+                            }
+                        }
+                        MonsterSecondaryCondition::SelfManaBelowAttackCost => {
+                            if attack_skill.mana_cost() == 0
+                                || skill.mana_cost() >= attack_skill.mana_cost()
+                            {
+                                return Err(ContentError::semantic(
+                                    &file,
+                                    format!("{secondary_path}.condition"),
+                                    "mana fallback requires a mana-costing primary and a cheaper secondary skill".to_owned(),
+                                ));
+                            }
+                        }
+                    }
+                    Some(MonsterSecondarySkill {
+                        skill_id: secondary.skill_id,
+                        priority: secondary.priority as u8,
+                        condition: secondary.condition,
+                    })
+                } else {
+                    None
+                };
+                let has_usable_mana_fallback = secondary_skill.as_ref().is_some_and(|secondary| {
+                    matches!(
+                        secondary.condition(),
+                        MonsterSecondaryCondition::SelfManaBelowAttackCost
+                    )
+                });
+                if attack_skill.mana_cost() > raw_monster.max_mp && !has_usable_mana_fallback {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{loadout_path}.attack_skill_id"),
+                        format!(
+                            "primary attack costs {} MP above monster max_mp {} and has no usable mana fallback",
+                            attack_skill.mana_cost(),
+                            raw_monster.max_mp
+                        ),
+                    ));
+                }
+                Some(MonsterCombatLoadout {
+                    attack_skill_id: raw_loadout.attack_skill_id,
+                    secondary_skill,
+                    minimum_range_m,
+                    preferred_range_m,
+                    maximum_range_m,
+                })
+            } else {
+                None
+            };
+            let behavior = if let Some(raw_behavior) = raw_monster.behavior {
+                let behavior_path = format!("{path}.behavior");
+                let sight_range_m = raw_behavior.sight_range_m.get();
+                let social_link_range_m = raw_behavior.social_link_range_m;
+                let leash_range_m = raw_behavior.leash_range_m.get();
+                let patrol_radius_m = raw_behavior.patrol_radius_m;
+                let combat_maximum_range_m = combat_loadout.as_ref().map_or_else(
+                    || npc_roles[&NpcRole::Enemy].maximum_range_m(),
+                    MonsterCombatLoadout::maximum_range_m,
+                );
+                let invalid_social_policy = match raw_behavior.aggro_policy {
+                    MonsterAggroPolicy::Passive => social_link_range_m != 0,
+                    MonsterAggroPolicy::Proactive => false,
+                    MonsterAggroPolicy::Social => social_link_range_m == 0,
+                };
+                if sight_range_m > 64
+                    || social_link_range_m > 64
+                    || leash_range_m > 64
+                    || patrol_radius_m > 16
+                    || sight_range_m > leash_range_m
+                    || combat_maximum_range_m > leash_range_m
+                    || social_link_range_m > leash_range_m
+                    || patrol_radius_m > leash_range_m
+                    || invalid_social_policy
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{behavior_path}.leash_range_m"),
+                        "field ranges must be bounded, fit inside the leash, and use a social link only with proactive or social aggro".to_owned(),
+                    ));
+                }
+                Some(MonsterBehavior {
+                    aggro_policy: raw_behavior.aggro_policy,
+                    sight_range_m,
+                    social_link_range_m,
+                    leash_range_m,
+                    patrol_radius_m,
+                    patrol_interval_ticks: raw_behavior.patrol_interval_ticks.get(),
+                })
+            } else {
+                None
+            };
             let definition = MonsterDefinition {
                 id: raw_monster.id.clone(),
                 display_name: raw_monster.display_name,
@@ -1144,6 +1509,8 @@ impl ContentPack {
                 personality_profile_id: raw_monster.personality_profile_id,
                 appearance_key: raw_monster.appearance_key,
                 movement_speed_milli_mps: raw_monster.movement_speed_milli_mps.get(),
+                combat_loadout,
+                behavior,
             };
             if monsters.insert(definition.id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(

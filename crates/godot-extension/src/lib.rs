@@ -805,6 +805,20 @@ impl HealerCore {
     }
 
     #[func]
+    fn set_autonomous_hunting(&mut self, enabled: bool) -> bool {
+        match self.simulation.set_autonomous_hunting_enabled(enabled) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
     fn party_state(&self) -> VarDictionary {
         let mut dictionary = VarDictionary::new();
         let order = self.simulation.party_order();
@@ -813,6 +827,25 @@ impl HealerCore {
         dictionary.set(
             "hunting_mode",
             self.simulation.party_hunting_mode().as_str(),
+        );
+        dictionary.set(
+            "autonomous_hunting",
+            self.simulation.autonomous_hunting_enabled(),
+        );
+        dictionary.set(
+            "hunting_state",
+            self.simulation.autonomous_hunting_state().as_str(),
+        );
+        dictionary.set(
+            "hunting_target_id",
+            self.simulation
+                .autonomous_hunting_target()
+                .map(godot_id)
+                .unwrap_or(-1),
+        );
+        dictionary.set(
+            "hunting_reason",
+            self.simulation.autonomous_hunting_reason(),
         );
         dictionary
     }
@@ -1068,6 +1101,7 @@ impl HealerCore {
         for ((actor, target), candidates) in grouped_spatial {
             spatial.set_candidates(actor, target, candidates);
         }
+        self.capture_missing_field_report_actor_metadata();
         let (Some(content), Some(observer)) = (self.content.as_ref(), self.player_id) else {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
@@ -1867,36 +1901,46 @@ impl HealerCore {
                 },
             );
         }
-        for (actor, registration) in self.simulation.field_actor_registrations() {
-            self.report_actor_metadata.insert(
-                actor,
-                ReportActorMetadata {
-                    display_name: match registration.identity().kind() {
-                        FieldActorKind::Player => "自分".to_owned(),
-                        FieldActorKind::Monster => format!(
-                            "{} (#{})",
-                            registration.identity().display_name(),
-                            actor.as_u64()
-                        ),
-                        FieldActorKind::TrainingFixture
-                            if self.training_enemy.is_some_and(|member| member.id == actor) =>
-                        {
-                            report_actor_name("training_enemy", actor)
-                        }
-                        FieldActorKind::PartyMember | FieldActorKind::TrainingFixture => {
-                            registration.identity().display_name().to_owned()
-                        }
-                    },
-                    is_player: registration.identity().kind() == FieldActorKind::Player,
-                },
-            );
-        }
+        self.capture_missing_field_report_actor_metadata();
         if let Some(target) = target {
             self.report_actor_metadata
                 .entry(target)
                 .or_insert_with(|| ReportActorMetadata {
                     display_name: format!("Actor {}", target.as_u64()),
                     is_player: false,
+                });
+        }
+    }
+
+    fn capture_missing_field_report_actor_metadata(&mut self) {
+        let registrations = self
+            .simulation
+            .field_actor_registrations()
+            .map(|(actor, registration)| {
+                (
+                    actor,
+                    registration.identity().kind(),
+                    registration.identity().display_name().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (actor, kind, registered_name) in registrations {
+            let is_training_enemy = self.training_enemy.is_some_and(|member| member.id == actor);
+            let display_name = match kind {
+                FieldActorKind::Player => "自分".to_owned(),
+                FieldActorKind::Monster => {
+                    format!("{} (#{})", registered_name, actor.as_u64())
+                }
+                FieldActorKind::TrainingFixture if is_training_enemy => {
+                    report_actor_name("training_enemy", actor)
+                }
+                FieldActorKind::PartyMember | FieldActorKind::TrainingFixture => registered_name,
+            };
+            self.report_actor_metadata
+                .entry(actor)
+                .or_insert(ReportActorMetadata {
+                    display_name,
+                    is_player: kind == FieldActorKind::Player,
                 });
         }
     }

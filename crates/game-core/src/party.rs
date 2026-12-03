@@ -38,6 +38,29 @@ pub enum PartyHuntingMode {
     MoveWithPlayer,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutonomousHuntingState {
+    Idle,
+    Search,
+    Pull,
+    Fight,
+    Recover,
+    Return,
+}
+
+impl AutonomousHuntingState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Search => "search",
+            Self::Pull => "pull",
+            Self::Fight => "fight",
+            Self::Recover => "recover",
+            Self::Return => "return",
+        }
+    }
+}
+
 impl PartyHuntingMode {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -95,6 +118,12 @@ pub(crate) struct PartyState {
     camp_anchor: Option<WorldPosition>,
     hp_remainders: BTreeMap<EntityId, u32>,
     mp_remainders: BTreeMap<EntityId, u32>,
+    autonomous_hunting_enabled: bool,
+    autonomous_hunting_state: AutonomousHuntingState,
+    autonomous_hunting_target: Option<EntityId>,
+    autonomous_hunting_reason: String,
+    next_hunt_search_tick: u64,
+    last_hunt_report_end_tick: u64,
 }
 
 impl Default for PartyState {
@@ -105,6 +134,12 @@ impl Default for PartyState {
             camp_anchor: None,
             hp_remainders: BTreeMap::new(),
             mp_remainders: BTreeMap::new(),
+            autonomous_hunting_enabled: false,
+            autonomous_hunting_state: AutonomousHuntingState::Idle,
+            autonomous_hunting_target: None,
+            autonomous_hunting_reason: "自律狩り停止中".to_owned(),
+            next_hunt_search_tick: 0,
+            last_hunt_report_end_tick: 0,
         }
     }
 }
@@ -120,6 +155,61 @@ impl PartyState {
 
     pub const fn camp_anchor(&self) -> Option<WorldPosition> {
         self.camp_anchor
+    }
+
+    pub const fn autonomous_hunting_enabled(&self) -> bool {
+        self.autonomous_hunting_enabled
+    }
+
+    pub const fn autonomous_hunting_state(&self) -> AutonomousHuntingState {
+        self.autonomous_hunting_state
+    }
+
+    pub const fn autonomous_hunting_target(&self) -> Option<EntityId> {
+        self.autonomous_hunting_target
+    }
+
+    pub fn autonomous_hunting_reason(&self) -> &str {
+        &self.autonomous_hunting_reason
+    }
+
+    pub const fn next_hunt_search_tick(&self) -> u64 {
+        self.next_hunt_search_tick
+    }
+
+    pub const fn last_hunt_report_end_tick(&self) -> u64 {
+        self.last_hunt_report_end_tick
+    }
+
+    pub fn set_autonomous_hunting(
+        &mut self,
+        enabled: bool,
+        state: AutonomousHuntingState,
+        reason: &str,
+        next_search_tick: u64,
+    ) {
+        self.autonomous_hunting_enabled = enabled;
+        self.autonomous_hunting_state = state;
+        self.autonomous_hunting_reason = reason.to_owned();
+        self.autonomous_hunting_target = None;
+        self.next_hunt_search_tick = next_search_tick;
+    }
+
+    pub fn set_hunting_progress(
+        &mut self,
+        state: AutonomousHuntingState,
+        target: Option<EntityId>,
+        reason: &str,
+        next_search_tick: u64,
+    ) {
+        self.autonomous_hunting_state = state;
+        self.autonomous_hunting_target = target;
+        self.autonomous_hunting_reason = reason.to_owned();
+        self.next_hunt_search_tick = next_search_tick;
+    }
+
+    pub fn note_hunt_report(&mut self, ended_at_tick: u64) {
+        self.last_hunt_report_end_tick = ended_at_tick;
     }
 
     pub fn set_order(&mut self, order: PartyOrder) {

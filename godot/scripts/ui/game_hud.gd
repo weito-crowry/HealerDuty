@@ -9,6 +9,7 @@ signal combat_start_requested
 signal combat_retreat_requested
 signal party_order_requested(order: String)
 signal hunting_mode_requested(mode: String)
+signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
 signal perception_axis_set(axis: String, tier: String)
 signal perception_axis_advance(axis: String)
@@ -48,6 +49,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var threat_target: Label = $Layout/TargetPanel/Content/ThreatTarget
 @onready var combat_state: Label = $Layout/CommandPanel/Content/CombatState
 @onready var party_mode: Label = $Layout/CommandPanel/Content/PartyMode
+@onready var hunting_status: Label = $Layout/CommandPanel/Content/HuntingStatus
 @onready var practice_panel: PanelContainer = $Layout/PracticePanel
 @onready var report_panel: PanelContainer = $Layout/ReportPanel
 @onready var combat_log_panel: PanelContainer = $Layout/CombatLogPanel
@@ -120,6 +122,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/Orders/RestButton.pressed.connect(_emit_order.bind("rest"))
 	$Layout/CommandPanel/Content/HuntingModes/CampButton.pressed.connect(_emit_hunting_mode.bind("camp"))
 	$Layout/CommandPanel/Content/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
+	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
 	report_toggle.pressed.connect(_toggle_report)
 	$Layout/PracticePanel/Content/Items/SenseButton.pressed.connect(func(): sense_requested.emit())
@@ -793,6 +796,13 @@ func _update_combat_and_party_state(session: Dictionary, report: Dictionary, par
 		order += " → %s" % (target_display if not target_display.is_empty() else "ID%d" % target_id)
 	var mode := "定点" if party.get("hunting_mode", "move_with_player") == "camp" else "移動"
 	party_mode.text = "指示: %s　狩り: %s" % [order, mode]
+	var hunting_enabled := bool(party.get("autonomous_hunting", false))
+	var hunting_state := str(party.get("hunting_state", "idle"))
+	var hunting_target := int(party.get("hunting_target_id", -1))
+	var hunting_target_name := _entity_name(_current_view.get("entities", []), hunting_target) if hunting_target >= 0 else ""
+	hunting_status.text = "自律狩り: %s / %s%s" % ["ON" if hunting_enabled else "OFF", hunting_state, " → " + hunting_target_name if not hunting_target_name.is_empty() else ""]
+	hunting_status.tooltip_text = str(party.get("hunting_reason", ""))
+	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.text = "自律狩り停止 H" if hunting_enabled else "自律狩り開始 H"
 	var previous_report_key := str(report_panel.call("report_key"))
 	var report_changed := bool(report_panel.call("apply_report", report))
 	if report.is_empty():
