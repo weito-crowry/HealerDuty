@@ -268,7 +268,10 @@ func _entity_name(entities: Array, entity_id: int) -> String:
 	for entity in entities:
 		if entity is Dictionary and int(entity.get("id", -1)) == entity_id:
 			var role := str(entity.get("role", ""))
-			return "自分" if role == "player" else str(entity.get("name", _role_name(role)))
+			if role == "player":
+				return "自分"
+			var name := str(entity.get("name", _role_name(role)))
+			return "%s (#%d)" % [name, entity_id] if str(entity.get("faction", "")) == "enemy" else name
 	return ""
 
 
@@ -494,6 +497,11 @@ func _status_event_details(event: Dictionary) -> String:
 
 
 func _feedback_actor_name(event: Dictionary, prefix: String) -> String:
+	var actor_id := int(event.get(prefix + "_id", -1))
+	if actor_id >= 0:
+		var projected_name := _entity_name(_current_view.get("entities", []), actor_id)
+		if not projected_name.is_empty():
+			return projected_name
 	var role_key := prefix + "_role"
 	var role := str(event.get(role_key, ""))
 	if role.is_empty():
@@ -525,7 +533,7 @@ func apply_telegraphs(warnings: Array) -> void:
 	for warning in warnings:
 		if not warning is Dictionary:
 			continue
-		var caster := _role_name(str(warning.get("caster_role", "")))
+		var caster := str(warning.get("caster_name", _role_name(str(warning.get("caster_role", "")))))
 		var label := "%sの予兆" % caster
 		if warning.has("remaining_ticks"):
 			label += " 残り%d tick" % int(warning["remaining_ticks"])
@@ -602,7 +610,8 @@ func _update_selected_target(entities: Array) -> void:
 		treat_threat_target("")
 		return
 	var role := str(selected.get("role", "entity"))
-	target_name.text = str(selected.get("name", _role_name(role)))
+	var selected_name := str(selected.get("name", _role_name(role)))
+	target_name.text = "%s (#%d)" % [selected_name, _selected_entity_id] if str(selected.get("faction", "")) == "enemy" else selected_name
 	target_role.text = _role_detail(role)
 	var alive := bool(selected.get("alive", true))
 	target_life_state.text = "生存" if alive else "戦闘不能"
@@ -777,8 +786,6 @@ func _update_combat_and_party_state(session: Dictionary, report: Dictionary, par
 			"retreat": combat_state.text = "撤退中"
 			"attack": combat_state.text = "攻撃待機"
 			_: combat_state.text = "待機中"
-	if not report.is_empty():
-		combat_state.text = "戦闘終了: %s" % _outcome_text(str(report.get("outcome", "unknown")))
 	var order := _order_name(order_name)
 	var target_id := int(party.get("target_id", -1))
 	if target_id >= 0:

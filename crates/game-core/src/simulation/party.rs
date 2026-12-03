@@ -5,9 +5,11 @@ use crate::ai::{
     idle_or_follow_action,
 };
 use crate::party::{PartyHuntingMode, PartyOrder, PartyOrderError, PartyState};
-use crate::{ContentPack, EntityId, Faction, NpcRole, WorldPosition};
+use crate::{
+    ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind, NpcRole, WorldPosition,
+};
 
-use super::Simulation;
+use super::{FieldActorRegistration, Simulation};
 
 impl Simulation {
     pub fn configure_npc_roster(
@@ -64,7 +66,11 @@ impl Simulation {
             }
         }
 
-        self.npc_actors.clear();
+        self.party_roster = assignments
+            .iter()
+            .filter(|assignment| assignment.role() != NpcRole::Enemy)
+            .map(NpcAssignment::actor)
+            .collect();
         for assignment in assignments {
             let role = assignment.role();
             let profile = content.npc_role(role).expect("roster role was validated");
@@ -75,6 +81,22 @@ impl Simulation {
                 .world
                 .entity(assignment.actor())
                 .is_some_and(|entity| entity.is_alive());
+            let registration = self
+                .field_actors
+                .entry(assignment.actor())
+                .or_insert_with(|| FieldActorRegistration {
+                    identity: FieldActorIdentity::new(
+                        if role == NpcRole::Enemy {
+                            FieldActorKind::TrainingFixture
+                        } else {
+                            FieldActorKind::PartyMember
+                        },
+                        role_id(role),
+                        role_display_name(role),
+                    ),
+                    assignment: None,
+                });
+            registration.assignment = Some(assignment.clone());
             self.npc_actors.insert(
                 assignment.actor(),
                 NpcRuntime {
@@ -108,7 +130,7 @@ impl Simulation {
         content: &ContentPack,
         order: PartyOrder,
     ) -> Result<(), PartyOrderError> {
-        if self.npc_actors.is_empty() {
+        if self.party_roster.is_empty() {
             return Err(PartyOrderError::NoConfiguredRoster);
         }
         if order == PartyOrder::Rest && self.combat_session.rosters().is_some() {
@@ -159,24 +181,26 @@ impl Simulation {
             return Ok(());
         }
 
-        if !self
-            .npc_actors
+        let Some(enemy_assignment) = self
+            .field_actors
             .get(&target)
-            .is_some_and(|runtime| runtime.assignment.role() == NpcRole::Enemy)
-        {
+            .and_then(|registration| registration.assignment.as_ref())
+            .filter(|assignment| assignment.role() == NpcRole::Enemy)
+            .cloned()
+        else {
             return Err(PartyOrderError::InvalidTarget(target));
-        }
+        };
 
         let mut allies = BTreeSet::new();
         let mut assignments = Vec::new();
-        for runtime in self.npc_actors.values() {
-            let assignment = &runtime.assignment;
-            if assignment.role() == NpcRole::Enemy {
-                if assignment.actor() == target {
-                    assignments.push(assignment.clone());
-                }
+        for actor in &self.party_roster {
+            let Some(assignment) = self
+                .field_actors
+                .get(actor)
+                .and_then(|registration| registration.assignment.as_ref())
+            else {
                 continue;
-            }
+            };
             allies.insert(assignment.actor());
             if let Some(follow_target) = assignment.follow_target()
                 && self
@@ -188,12 +212,7 @@ impl Simulation {
             }
             assignments.push(assignment.clone());
         }
-        if assignments
-            .iter()
-            .all(|assignment| assignment.actor() != target)
-        {
-            return Err(PartyOrderError::InvalidTarget(target));
-        }
+        assignments.push(enemy_assignment);
         if allies.is_empty() {
             return Err(PartyOrderError::NoConfiguredRoster);
         }
@@ -210,8 +229,9 @@ impl Simulation {
     ) -> Result<(), PartyOrderError> {
         let anchor = if mode == PartyHuntingMode::Camp {
             let player = self
-                .npc_actors
-                .values()
+                .party_roster
+                .iter()
+                .filter_map(|actor| self.npc_actors.get(actor))
                 .filter_map(|runtime| runtime.assignment.follow_target())
                 .min()
                 .ok_or(PartyOrderError::NoPlayer)?;
@@ -243,11 +263,11 @@ impl Simulation {
             return;
         }
         let mut members = BTreeSet::new();
-        for runtime in self.npc_actors.values() {
-            if runtime.assignment.role() == NpcRole::Enemy {
+        for actor in &self.party_roster {
+            members.insert(*actor);
+            let Some(runtime) = self.npc_actors.get(actor) else {
                 continue;
-            }
-            members.insert(runtime.assignment.actor());
+            };
             if let Some(target) = runtime.assignment.follow_target() {
                 members.insert(target);
             }
@@ -278,22 +298,19 @@ impl Simulation {
         }
     }
 
-    pub(super) fn restore_party_order_actions(&mut self) {
-        self.refresh_party_order_actions();
-    }
-
     fn refresh_party_order_actions(&mut self) {
         let order = self.party_state.order();
         let hunting_mode = self.party_state.hunting_mode();
         let camp_anchor = self.party_state.camp_anchor();
         let player = self
-            .npc_actors
-            .values()
+            .party_roster
+            .iter()
+            .filter_map(|actor| self.npc_actors.get(actor))
             .filter_map(|runtime| runtime.assignment.follow_target())
             .min();
         let player_position =
             player.and_then(|player| self.world.entity(player).map(|e| e.position()));
-        let actors = self.npc_actors.keys().copied().collect::<Vec<_>>();
+        let actors = self.party_roster.iter().copied().collect::<Vec<_>>();
         for actor in actors {
             let Some(mut runtime) = self.npc_actors.get(&actor).cloned() else {
                 continue;
@@ -415,6 +432,24 @@ fn formation_offset(role: NpcRole) -> (f32, f32) {
         NpcRole::Melee => (-1.0, 2.0),
         NpcRole::Mage => (1.0, 2.0),
         NpcRole::Enemy => (0.0, 0.0),
+    }
+}
+
+fn role_id(role: NpcRole) -> &'static str {
+    match role {
+        NpcRole::Tank => "tank",
+        NpcRole::Melee => "melee",
+        NpcRole::Mage => "mage",
+        NpcRole::Enemy => "enemy",
+    }
+}
+
+fn role_display_name(role: NpcRole) -> &'static str {
+    match role {
+        NpcRole::Tank => "Tank",
+        NpcRole::Melee => "近接DPS",
+        NpcRole::Mage => "魔法DPS",
+        NpcRole::Enemy => "敵",
     }
 }
 

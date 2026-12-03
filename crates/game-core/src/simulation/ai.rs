@@ -8,8 +8,8 @@ use crate::ai::{
 };
 use crate::party::PartyOrder;
 use crate::{
-    CombatRequest, ContentPack, EntityId, Faction, LineOfSightResults, NpcRole, NpcSpatialQuery,
-    NpcSpatialSnapshot,
+    CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind,
+    LineOfSightResults, NpcRole, NpcSpatialQuery, NpcSpatialSnapshot,
 };
 
 use super::{Simulation, direction_between};
@@ -76,9 +76,42 @@ impl Simulation {
         self.combat_session
             .start(&self.world, self.tick, allies, enemies)
             .map_err(AutonomousSessionError::Session)?;
-        self.npc_actors.clear();
+        self.party_roster = assignments
+            .iter()
+            .filter(|assignment| assignment.role() != NpcRole::Enemy)
+            .map(NpcAssignment::actor)
+            .collect();
+        self.active_npc_session_actors = assignments.iter().map(NpcAssignment::actor).collect();
         for assignment in assignments {
             let role = assignment.role();
+            let identity = FieldActorIdentity::new(
+                if role == NpcRole::Enemy {
+                    FieldActorKind::TrainingFixture
+                } else {
+                    FieldActorKind::PartyMember
+                },
+                match role {
+                    NpcRole::Tank => "tank",
+                    NpcRole::Melee => "melee",
+                    NpcRole::Mage => "mage",
+                    NpcRole::Enemy => "enemy",
+                },
+                match role {
+                    NpcRole::Tank => "Tank",
+                    NpcRole::Melee => "近接DPS",
+                    NpcRole::Mage => "魔法DPS",
+                    NpcRole::Enemy => "敵",
+                },
+            );
+            self.field_actors
+                .entry(assignment.actor())
+                .and_modify(|registration| {
+                    registration.assignment = Some(assignment.clone());
+                })
+                .or_insert_with(|| super::FieldActorRegistration {
+                    identity,
+                    assignment: Some(assignment.clone()),
+                });
             let preferred_range_m = content
                 .npc_role(role)
                 .expect("NPC role was validated")
@@ -160,7 +193,10 @@ impl Simulation {
             return Vec::new();
         };
         let mut queries = Vec::new();
-        for runtime in self.npc_actors.values() {
+        for runtime in self.npc_actors.values().filter(|runtime| {
+            self.active_npc_session_actors
+                .contains(&runtime.assignment.actor())
+        }) {
             let actor = runtime.assignment.actor();
             let Some(actor_snapshot) = self.world.entity(actor).filter(|entity| entity.is_alive())
             else {
@@ -226,7 +262,11 @@ impl Simulation {
         };
         let allies = allies.to_vec();
         let enemies = enemies.to_vec();
-        let mut actor_ids = self.npc_actors.keys().copied().collect::<Vec<_>>();
+        let mut actor_ids = self
+            .active_npc_session_actors
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
         actor_ids.sort_by_key(|actor| {
             let role = self
                 .npc_actors
@@ -482,7 +522,10 @@ impl Simulation {
             .copied()
             .map(|actor| (actor, self.threat_target(actor)))
             .collect::<BTreeMap<_, _>>();
-        for runtime in self.npc_actors.values_mut() {
+        for runtime in self.npc_actors.values_mut().filter(|runtime| {
+            self.active_npc_session_actors
+                .contains(&runtime.assignment.actor())
+        }) {
             let actor = runtime.assignment.actor();
             if self
                 .world
@@ -552,7 +595,15 @@ impl Simulation {
         if matches!(self.party_state.order(), PartyOrder::Attack(_)) {
             self.party_state.set_order(PartyOrder::Follow);
         }
-        for runtime in self.npc_actors.values_mut() {
+        let actors = self
+            .active_npc_session_actors
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        for actor in actors {
+            let Some(runtime) = self.npc_actors.get_mut(&actor) else {
+                continue;
+            };
             runtime.focus_target = None;
             runtime.opening_taunt_pending = false;
             runtime.telegraph_awareness.clear();
@@ -576,7 +627,6 @@ impl Simulation {
             };
             runtime.next_decision_tick = self.tick.saturating_add(NPC_DECISION_INTERVAL_TICKS);
         }
-        self.restore_party_order_actions();
     }
 }
 

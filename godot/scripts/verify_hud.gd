@@ -56,6 +56,11 @@ func _verify_main_scene() -> void:
 	var main := packed_scene.instantiate()
 	root.add_child(main)
 	await _wait_physics_frames(5)
+	if not main.call("_enable_training_fixture_for_verification"):
+		_fail("explicit training fixture could not be activated for the legacy HUD checks")
+		_finish(1)
+		return
+	await _wait_physics_frames(1)
 
 	var missing: Array[String] = []
 	for node_path in REQUIRED_HUD_PATHS:
@@ -888,8 +893,8 @@ func _verify_main_scene() -> void:
 			_fail("rest after combat should continue through the existing core tick")
 			_finish(1)
 			return
-	if core.call("combat_report") != frozen_report or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("戦闘終了"):
-		_fail("rest outside combat should not mutate the frozen report or replace the ended combat state")
+	if core.call("combat_report") != frozen_report or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("休憩中") or not hud.call("report_is_open"):
+		_fail("rest outside combat should show the current Rest state and keep the frozen result panel available")
 		_finish(1)
 		return
 	var escape_report := InputEventKey.new()

@@ -192,6 +192,9 @@ impl Simulation {
         content: &crate::ContentPack,
         line_of_sight: &LineOfSightResults,
     ) -> Result<(Vec<SimulationEvent>, Vec<InternalEffectEvent>), CombatRejectionReason> {
+        if self.combat_session.rosters().is_some() && !self.actor_in_active_session(caster) {
+            return Err(CombatRejectionReason::OutsideActiveSession);
+        }
         let caster_entity = self
             .world
             .entity(caster)
@@ -224,6 +227,7 @@ impl Simulation {
             .filter(|entity| {
                 entity.is_alive()
                     && caster_faction.is_hostile_to(entity.faction())
+                    && self.actor_in_active_session(entity.id())
                     && inside_shape(area.visual, entity.position())
                     && line_of_sight.get(caster, entity.id()) == Some(LineOfSight::Clear)
             })

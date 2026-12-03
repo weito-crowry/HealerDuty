@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use godot::prelude::*;
 use healer_duty_core::{
     AreaTargetShape, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
-    Health, HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
-    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
-    PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind,
-    PerceptionAxis, PerceptionSettings, RejectedCombatRequest, SenseLevel, Simulation,
-    SimulationError, SpaceQuery, StatusClassification, TargetRule, TelegraphId, TrainingCommand,
-    WorldPosition,
+    FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health, HealthCondition,
+    HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole,
+    NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
+    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
+    RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
+    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -23,6 +23,7 @@ struct HealerCore {
     player_id: Option<EntityId>,
     party: Vec<PartyEntity>,
     training_enemy: Option<PartyEntity>,
+    field_mode: bool,
     content: Option<ContentPack>,
     pending_requests: Vec<CombatRequest>,
     pending_training_commands: Vec<TrainingCommand>,
@@ -119,9 +120,123 @@ impl HealerCore {
         self.party = party;
         self.training_enemy = Some(enemy);
         self.content = Some(content);
+        self.field_mode = false;
         if !self.configure_demo_npc_roster() {
             return false;
         }
+        self.last_error = None;
+        true
+    }
+
+    /// Initializes the normal field scene without the explicit training fixture.
+    #[func]
+    fn initialize_field(&mut self) -> bool {
+        if self.field_mode && self.party.len() == 4 {
+            return true;
+        }
+        let content = match ContentPack::embedded_demo() {
+            Ok(content) => content,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let definitions = [
+            ("player", Health::new(100, 100), Mana::new(100, 100)),
+            ("tank", Health::new(180, 180), Mana::new(100, 100)),
+            ("melee_dps", Health::new(110, 110), Mana::new(0, 0)),
+            ("magic_dps", Health::new(120, 120), Mana::new(100, 100)),
+        ];
+        let mut party = Vec::with_capacity(definitions.len());
+        for (role, health, mana) in definitions {
+            match self.simulation.spawn_entity_with_state(
+                health,
+                mana,
+                Faction::Ally,
+                WorldPosition::ZERO,
+            ) {
+                Ok(id) => party.push(PartyEntity { role, id }),
+                Err(error) => {
+                    for member in &party {
+                        self.simulation.despawn_entity(member.id);
+                    }
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
+            }
+        }
+        let player = party[0].id;
+        for member in &party {
+            let registration = if member.role == "player" {
+                self.simulation.register_field_actor(
+                    &content,
+                    member.id,
+                    FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+                    None,
+                )
+            } else {
+                let (kind, definition_id, display_name, role, profile) = match member.role {
+                    "tank" => (
+                        FieldActorKind::PartyMember,
+                        "tank",
+                        "Tank",
+                        NpcRole::Tank,
+                        "steadfast_veteran",
+                    ),
+                    "melee_dps" => (
+                        FieldActorKind::PartyMember,
+                        "melee",
+                        "近接DPS",
+                        NpcRole::Melee,
+                        "aggressive_striker",
+                    ),
+                    "magic_dps" => (
+                        FieldActorKind::PartyMember,
+                        "mage",
+                        "魔法DPS",
+                        NpcRole::Mage,
+                        "disciplined_mage",
+                    ),
+                    _ => unreachable!("fixed demo party role"),
+                };
+                let assignment = NpcAssignment::new(member.id, role, Some(player))
+                    .with_personality_profile_id(profile);
+                self.simulation.register_field_actor(
+                    &content,
+                    member.id,
+                    FieldActorIdentity::new(kind, definition_id, display_name),
+                    Some(assignment),
+                )
+            };
+            if let Err(error) = registration {
+                for spawned in &party {
+                    self.simulation.despawn_entity(spawned.id);
+                }
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        }
+        let assignments = [
+            NpcAssignment::new(party[1].id, NpcRole::Tank, Some(player))
+                .with_personality_profile_id("steadfast_veteran"),
+            NpcAssignment::new(party[2].id, NpcRole::Melee, Some(player))
+                .with_personality_profile_id("aggressive_striker"),
+            NpcAssignment::new(party[3].id, NpcRole::Mage, Some(player))
+                .with_personality_profile_id("disciplined_mage"),
+        ];
+        if let Err(error) = self.simulation.configure_npc_roster(&content, &assignments) {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
+        if let Err(error) = self.simulation.configure_field_spawns(&content, "forest") {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
+        self.player_id = Some(player);
+        self.party = party;
+        self.training_enemy = None;
+        self.field_mode = true;
+        self.content = Some(content);
         self.last_error = None;
         true
     }
@@ -194,6 +309,158 @@ impl HealerCore {
             entities.push(enemy);
         }
         self.positions(&entities)
+    }
+
+    #[func]
+    fn field_spawn_points(&self) -> PackedVector3Array {
+        self.simulation.field_spawn_points("forest").map_or_else(
+            PackedVector3Array::new,
+            |points| {
+                points
+                    .into_iter()
+                    .map(|point| Vector3::new(point.x(), point.y(), point.z()))
+                    .collect()
+            },
+        )
+    }
+
+    #[func]
+    fn set_field_spawn_candidates(&mut self, indices: PackedInt64Array) -> bool {
+        let indices = indices
+            .as_slice()
+            .iter()
+            .filter_map(|index| usize::try_from(*index).ok())
+            .collect::<Vec<_>>();
+        match self
+            .simulation
+            .set_field_spawn_candidates("forest", &indices)
+        {
+            Ok(()) => true,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn commit_actor_positions(
+        &mut self,
+        ids: PackedInt64Array,
+        positions: PackedVector3Array,
+    ) -> bool {
+        if ids.len() != positions.len() {
+            self.last_error = Some("actor ID and position counts differ".to_owned());
+            return false;
+        }
+        let mut updates = Vec::with_capacity(ids.len());
+        for index in 0..ids.len() {
+            let (Some(raw_id), Some(position)) = (ids.get(index), positions.get(index)) else {
+                self.last_error = Some(format!("actor position row {index} is incomplete"));
+                return false;
+            };
+            let Ok(id) = u64::try_from(raw_id) else {
+                self.last_error = Some(format!("actor ID at row {index} is negative"));
+                return false;
+            };
+            let position = match WorldPosition::try_new(position.x, position.y, position.z) {
+                Ok(position) => position,
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
+            };
+            updates.push((EntityId::from_raw(id), position));
+        }
+        match self.simulation.commit_space_positions(&updates) {
+            Ok(()) => true,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn take_field_lifecycle_events(&mut self) -> VarArray {
+        let mut events = VarArray::new();
+        for event in self.simulation.take_field_lifecycle_events() {
+            let (kind, actor, region_id, monster_id) = match event {
+                FieldLifecycleEvent::Spawned {
+                    region_id,
+                    actor,
+                    monster_id,
+                } => ("spawned", actor, region_id, monster_id),
+                FieldLifecycleEvent::Despawned {
+                    region_id,
+                    actor,
+                    monster_id,
+                } => ("despawned", actor, region_id, monster_id),
+            };
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("kind", kind);
+            dictionary.set("actor_id", godot_id(actor));
+            dictionary.set("region_id", region_id.as_str());
+            dictionary.set("monster_id", monster_id.as_str());
+            if let Some(position) = self
+                .simulation
+                .world()
+                .entity(actor)
+                .map(|entity| entity.position())
+            {
+                dictionary.set(
+                    "position",
+                    Vector3::new(position.x(), position.y(), position.z()),
+                );
+            }
+            if let Some(monster) = self
+                .content
+                .as_ref()
+                .and_then(|content| content.monster(&monster_id))
+            {
+                dictionary.set("display_name", monster.display_name());
+                dictionary.set("appearance_key", monster.appearance_key());
+                dictionary.set("max_hp", i64::from(monster.max_hp()));
+                dictionary.set("max_mp", i64::from(monster.max_mp()));
+                dictionary.set(
+                    "movement_speed",
+                    f64::from(monster.movement_speed_milli_mps()) / 1000.0,
+                );
+            }
+            events.push(&dictionary);
+        }
+        events
+    }
+
+    #[func]
+    fn field_actor_kind(&self, actor_raw: i64) -> GString {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            return GString::new();
+        };
+        let Some(registration) = self
+            .simulation
+            .field_actor_registration(EntityId::from_raw(actor))
+        else {
+            return GString::new();
+        };
+        GString::from(match registration.identity().kind() {
+            FieldActorKind::Player => "player",
+            FieldActorKind::PartyMember => "party_member",
+            FieldActorKind::Monster => "monster",
+            FieldActorKind::TrainingFixture => "training_fixture",
+        })
+    }
+
+    #[func]
+    fn field_actor_display_name(&self, actor_raw: i64) -> GString {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            return GString::new();
+        };
+        self.simulation
+            .field_actor_registration(EntityId::from_raw(actor))
+            .map_or_else(GString::new, |registration| {
+                GString::from(registration.identity().display_name())
+            })
     }
 
     #[func]
@@ -307,7 +574,11 @@ impl HealerCore {
     }
 
     #[func]
-    fn reset_training(&mut self) {
+    fn reset_training(&mut self) -> bool {
+        if self.field_mode {
+            self.last_error = Some("通常フィールドは練習リセットの対象外です。".to_owned());
+            return false;
+        }
         self.simulation.reset_training_state();
         self.report_actor_metadata.clear();
         self.pending_requests.clear();
@@ -316,7 +587,11 @@ impl HealerCore {
         self.telegraph_ids.clear();
         self.next_telegraph_id = 0;
         self.last_error = None;
-        self.configure_demo_npc_roster();
+        let configured = self.configure_demo_npc_roster();
+        if configured {
+            self.last_error = None;
+        }
+        configured
     }
 
     #[func]
@@ -339,6 +614,129 @@ impl HealerCore {
             .map(EntityId::from_raw)
             .unwrap_or(enemy.id);
         self.set_party_order(GString::from("attack"), godot_id(selected))
+    }
+
+    #[func]
+    fn attack_selected_enemy(&mut self, selected_target_raw: i64) -> bool {
+        let Ok(raw) = u64::try_from(selected_target_raw) else {
+            self.last_error = Some("敵を選択してください。".to_owned());
+            return false;
+        };
+        let target = EntityId::from_raw(raw);
+        let valid_kind = self
+            .simulation
+            .field_actor_registration(target)
+            .is_some_and(|registration| {
+                matches!(
+                    registration.identity().kind(),
+                    FieldActorKind::Monster | FieldActorKind::TrainingFixture
+                )
+            });
+        let alive_enemy = self
+            .simulation
+            .world()
+            .entity(target)
+            .is_some_and(|entity| entity.faction() == Faction::Enemy && entity.is_alive());
+        if !valid_kind || !alive_enemy {
+            self.last_error = Some("選択したEntityIdは生存中の敵ではありません。".to_owned());
+            return false;
+        }
+        self.set_party_order(GString::from("attack"), godot_id(target))
+    }
+
+    /// Explicit typed multi-enemy entry point used by the field integration acceptance.
+    #[func]
+    fn start_combat_session_with_enemies(&mut self, enemy_ids: PackedInt64Array) -> bool {
+        if enemy_ids.is_empty() {
+            self.last_error = Some("戦闘へ参加させる敵EntityIdがありません。".to_owned());
+            return false;
+        }
+        if self.player_id.is_none() {
+            self.last_error = Some("player actor is not initialized".to_owned());
+            return false;
+        }
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("content is not initialized".to_owned());
+            return false;
+        };
+        let mut enemies = Vec::with_capacity(enemy_ids.len());
+        for raw in enemy_ids.as_slice() {
+            let Ok(raw) = u64::try_from(*raw) else {
+                self.last_error = Some("enemy EntityId must be non-negative".to_owned());
+                return false;
+            };
+            let enemy = EntityId::from_raw(raw);
+            let valid_kind =
+                self.simulation
+                    .field_actor_registration(enemy)
+                    .is_some_and(|registration| {
+                        matches!(
+                            registration.identity().kind(),
+                            FieldActorKind::Monster | FieldActorKind::TrainingFixture
+                        )
+                    });
+            if !valid_kind
+                || !self
+                    .simulation
+                    .world()
+                    .entity(enemy)
+                    .is_some_and(|entity| entity.is_alive() && entity.faction() == Faction::Enemy)
+                || enemies.contains(&enemy)
+            {
+                self.last_error = Some(format!(
+                    "敵EntityId {} が無効、重複、または戦闘不能です",
+                    enemy.as_u64()
+                ));
+                return false;
+            }
+            enemies.push(enemy);
+        }
+        let allies = self
+            .party
+            .iter()
+            .map(|member| member.id)
+            .collect::<Vec<_>>();
+        let mut assignments = Vec::new();
+        for actor in self
+            .party
+            .iter()
+            .filter(|member| member.role != "player")
+            .map(|member| member.id)
+            .chain(enemies.iter().copied())
+        {
+            let Some(assignment) = self
+                .simulation
+                .field_actor_registration(actor)
+                .and_then(|registration| registration.assignment())
+                .cloned()
+            else {
+                self.last_error = Some(format!(
+                    "EntityId {} にNPC assignmentがありません",
+                    actor.as_u64()
+                ));
+                return false;
+            };
+            assignments.push(assignment);
+        }
+        if let Err(error) = self.simulation.start_autonomous_combat_session(
+            content,
+            &allies,
+            &enemies,
+            &assignments,
+        ) {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
+        if let Err(error) = self
+            .simulation
+            .set_party_order(content, PartyOrder::Attack(enemies[0]))
+        {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
+        self.capture_report_actor_metadata(Some(enemies[0]));
+        self.last_error = None;
+        true
     }
 
     #[func]
@@ -734,6 +1132,20 @@ impl HealerCore {
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", godot_id(entity.id()));
             dictionary.set("role", self.role_for(entity.id()));
+            if let Some(registration) = self.simulation.field_actor_registration(entity.id()) {
+                let display_name = if registration.identity().kind()
+                    == FieldActorKind::TrainingFixture
+                    && self
+                        .training_enemy
+                        .is_some_and(|member| member.id == entity.id())
+                {
+                    "訓練敵"
+                } else {
+                    registration.identity().display_name()
+                };
+                dictionary.set("name", display_name);
+                dictionary.set("definition_id", registration.identity().definition_id());
+            }
             dictionary.set("alive", entity.is_alive());
             dictionary.set("faction", faction_name(entity.faction()));
             dictionary.set("status_present", entity.has_statuses());
@@ -1399,6 +1811,17 @@ impl HealerCore {
             self.last_error = Some("demo NPC role mapping is incomplete".to_owned());
             return false;
         };
+        if self.simulation.field_actor_registration(player).is_none()
+            && let Err(error) = self.simulation.register_field_actor(
+                content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+                None,
+            )
+        {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
         let assignments = [
             NpcAssignment::new(tank, NpcRole::Tank, Some(player))
                 .with_personality_profile_id("steadfast_veteran"),
@@ -1441,6 +1864,30 @@ impl HealerCore {
                 ReportActorMetadata {
                     display_name: report_actor_name(enemy.role, enemy.id),
                     is_player: false,
+                },
+            );
+        }
+        for (actor, registration) in self.simulation.field_actor_registrations() {
+            self.report_actor_metadata.insert(
+                actor,
+                ReportActorMetadata {
+                    display_name: match registration.identity().kind() {
+                        FieldActorKind::Player => "自分".to_owned(),
+                        FieldActorKind::Monster => format!(
+                            "{} (#{})",
+                            registration.identity().display_name(),
+                            actor.as_u64()
+                        ),
+                        FieldActorKind::TrainingFixture
+                            if self.training_enemy.is_some_and(|member| member.id == actor) =>
+                        {
+                            report_actor_name("training_enemy", actor)
+                        }
+                        FieldActorKind::PartyMember | FieldActorKind::TrainingFixture => {
+                            registration.identity().display_name().to_owned()
+                        }
+                    },
+                    is_player: registration.identity().kind() == FieldActorKind::Player,
                 },
             );
         }
@@ -1518,6 +1965,12 @@ impl HealerCore {
             member.role
         } else if self.training_enemy.is_some_and(|member| member.id == id) {
             "training_enemy"
+        } else if self
+            .simulation
+            .field_actor_registration(id)
+            .is_some_and(|registration| registration.identity().kind() == FieldActorKind::Monster)
+        {
+            "enemy"
         } else {
             "entity"
         }

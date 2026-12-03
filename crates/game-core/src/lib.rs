@@ -15,9 +15,10 @@ pub use ai::{
     NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    AreaTargetShape, AreaTargeting, ContentError, ContentPack, NpcPersonalityProfile, NpcRole,
-    NpcRoleDefinition, SkillDefinition, SkillEffect, StatusClassification, StatusDefinition,
-    StatusModifier, StatusStacking, TargetRule, ThreatMode,
+    AreaTargetShape, AreaTargeting, ContentError, ContentPack, MonsterDefinition,
+    NpcPersonalityProfile, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint,
+    SpawnRegion, StatusClassification, StatusDefinition, StatusModifier, StatusStacking,
+    TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{PartyHuntingMode, PartyOrder, PartyOrderError};
@@ -31,10 +32,12 @@ pub use simulation::{
     ActorCombatReport, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
     COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatFeedbackKind,
     CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError,
-    CombatSessionSummary, CombatStatus, DiagnosticCommand, InternalEffectEvent,
-    PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest, RejectedCommand,
-    RejectionReason, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
-    StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
+    CombatSessionSummary, CombatStatus, DiagnosticCommand, FieldActorIdentity, FieldActorKind,
+    FieldActorRegistration, FieldActorRegistrationError, FieldLifecycleEvent, FieldSpawnError,
+    InternalEffectEvent, PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest,
+    RejectedCommand, RejectionReason, Simulation, SimulationError, SimulationEvent,
+    SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TickResult,
+    TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,

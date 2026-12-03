@@ -19,6 +19,7 @@
 | Phase 5A/B | ゲームHUD、対象選択、content参照hotbarを実装・自動受入済み |
 | Phase 5C/D | 独立感知tier、許可済み戦闘feedback、予兆再利用を実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | Phase 5E/F | 戦闘後report、通常party操作、HUD統合操作性を実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
+| Phase 6A/B | 複数EntityId field roster、monster content、有限spawn/respawn、単体交戦をfeature branchで実装・自動受入済み。GUI目視はNOT_RUN |
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
@@ -34,6 +35,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 3 戦闘・スキル実行](docs/roadmap/phase3-combat.md)
 - [Phase 4 NPC自律戦闘](docs/roadmap/phase4-npc-ai.md)
 - [Phase 5 戦闘UI](docs/roadmap/phase5-combat-ui.md)
+- [Phase 6 森林の敵・狩場](docs/roadmap/phase6-monsters-hunting.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -67,11 +69,13 @@ cargo run -p healer-duty-cli -- --combat
 cargo run -p healer-duty-cli -- --combat --internal
 cargo run -p healer-duty-cli -- --combat-report
 cargo run -p healer-duty-cli -- --autonomous-combat
+cargo run -p healer-duty-cli -- --field-scenario
 cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
 & .\scripts\verify-field.ps1
 & .\scripts\verify-hud.ps1
+& .\scripts\verify-field-roster.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 8
 .\scripts\export-windows.ps1
 & .\godot\export\HealerDuty.exe --headless --quit-after 8
@@ -90,18 +94,21 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 
 - **画面サイズ**: 1280x720を基準にし、1024x640〜1920x1080でHUD配置を検証しています。左上にparty list、上中央に選択対象、右上に戦闘/party操作、下中央に自己HP/MP・詠唱・hotbarを表示し、中央のフィールドを空けています。
 - **WASD / マウスホイール**: カメラ向きに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。
-- **party listクリック / フィールド左クリック / F1〜F4 / E**: party listから味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。選択中のactorにはフィールド上のringを表示し、KO中の味方も選べます。
+- **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
 - **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは未習得時に隠し、Basicで割合bar、Preciseでcurrent/maxを表示します。他者statusは未習得時に有無、Basicで状態名/分類、Preciseで許可された残りtick/stack/盾量を表示します。敵意は現在の注目対象と感知tierに応じた順位/数値を分けて表示します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。
 - **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。Escで自己詠唱を中断します。
-- **F**: 既存のHP感知段階を切り替えます。画面右上の「練習・開発」からHP/MP/状態/敵意/予兆を個別に選択・advance・初期化でき、感知tierの組み合わせを試せます。同panelから訓練damage/poison、リセット、tickと詳細AI診断も開けます。現在の各tierはhotbar上に簡潔に表示し、通常HUDにはAI内部理由やraw tickを常時表示しません。
+- **F**: 既存のHP感知段階を切り替えます。画面右上の「練習・開発」からHP/MP/状態/敵意/予兆を個別に選択・advance・初期化でき、感知tierの組み合わせを試せます。訓練damage/poisonと練習リセットは明示的な単一敵training fixture用で、通常森林fieldでは受け付けません。現在の各tierはhotbar上に簡潔に表示し、通常HUDにはAI内部理由やraw tickを常時表示しません。
 - **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。C / PはCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）を切り替えます。
-- **F5 / F6**: 戦闘開始 / 撤退。生存中の敵を選択していればその敵へAttackし、そうでなければ現行demoの訓練敵を使います。選択中の敵がKO/不正IDならcoreの理由を表示し、別の敵へ切り替えません。Wait/Gather/Follow中も戦闘と危険回避を続けます。予兆は地面の形状で表示します。KO bodyは床上で区別して描画し、移動/followを止めます。単一訓練敵の通常respawnは未実装です。勝利後の再戦は「練習リセット」を使い、撤退後に敵が生存している場合はF5で再戦できます。
+- **F5 / F6**: 選択した生存敵との戦闘開始 / 撤退。通常森林fieldで敵を選んでいない場合は選択を促し、味方/KO/不正EntityIdを選んだ場合はcoreの理由を表示します。別の敵やtraining fixtureへ自動切替しません。Wait/Gather/Follow中も戦闘と危険回避を続け、予兆は地面の形状で表示します。
+- **森林の敵spawn**: 初期配置はスライム、森林狼、毒蜘蛛、術師を各2体（計8体）、field内最大12体です。spawn地点はcontent定義の候補からNavigationMeshと物理adapterで確認します。KO後40 game tickでbodyを消し、200 game tick後に新EntityIdで再spawnします。全てcore 20Hz tickで進み、アプリ終了中は進みません。敵の自然aggro、patrol、link、bossは後続Phaseです。通常森林fieldは練習リセットで全敵を初期化しません。
 - **戦闘ログ/結果**: 右上の「戦闘ログ」で投影済みfeedbackを開閉し、scrollして確認できます。表示履歴は最大150件です。新着は末尾付近を表示中だけ自動追従し、過去行を読んでいる間は位置を保ちます。「新着を表示」で末尾へ戻れます。戦闘終了後は「新着結果」から日本語の勝敗/撤退/中断、経過時間、自分/味方/actor別の終了reportを開けます。reportは最新1戦のみで、休憩中も固定されます。新しい戦闘または練習リセットで消えます。
 - **HUD入力**: 開いている結果/ログ/練習panel上のホイールは内容のscroll、フィールド上のホイールはcamera zoomです。Escapeは開いたpanelを閉じ、panelが閉じているときは詠唱を中断します。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
 - **Windows GUI手動チェック**: 実機で起動し、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、結果panel・休憩・撤退・再戦を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
-- **練習リセット**: HP/MP、状態、脅威、cast、AI、reportに加えてparty/敵bodyの位置とpath状態を初期化し、再戦可能にします。
+- **練習リセット**: 明示的training fixtureでHP/MP、状態、脅威、cast、AI、report、actor位置とpath状態を初期化し、再戦可能にします。通常森林fieldの敵はKO表示、despawn、game tick後の新EntityId respawnで進みます。
 - **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。
+- **CLI `--field-scenario`**: 初期8体/4種、2体参加sessionと未参加敵保持、休憩後の別敵session、KO→despawn→新ID respawnを同じcore経路で確認します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
+- Phase 6 field roster/spawn/respawnの受入確認: & .\scripts\verify-field-roster.ps1（実main sceneで複数body、raycast選択、同じEntityIdのtarget ring/skill/telegraph/feedback/report、未参加敵、KO/despawn/respawnを有限frame検証）
 
 Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、訓練敵750 HP/100 MPです。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。訓練敵のenemy_sweepは前方扇形（range 5m、半角40度）、24 damage、20tick cast/予兆、10 MP、80tick cooldownです。Mageは6〜8〜10mの距離帯を使います。役割位置/AI許容距離0.55m、休憩回復は1秒あたり最大HPの3%・最大MPの5%です。個性profileはmastery、reaction speed、aggression、caution、coordination、resource management、threat managementを0〜100で指定し、既定値と判断への反映は[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)に記録しています。値はfixtureでの実用性を確認するための暫定設定で、最終バランスではありません。Phase 4のGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。

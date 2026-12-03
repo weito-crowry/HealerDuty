@@ -4,6 +4,7 @@ const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
 const FieldBuilder = preload("res://scripts/field_builder.gd")
 const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
+const FIELD_REGION_ID := "forest"
 const PLAYER_SPEED := 4.5
 const GRAVITY := 24.0
 const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
@@ -32,6 +33,8 @@ var player: CharacterBody3D
 var camera: Camera3D
 var navigation_region: NavigationRegion3D
 var party_nodes: Dictionary = {}
+var actor_nodes_by_id: Dictionary = {}
+var actor_roles_by_id: Dictionary = {}
 var entity_ids_by_role: Dictionary = {}
 var knocked_out_roles: Dictionary = {}
 var selected_entity_id := -1
@@ -45,6 +48,8 @@ var telegraph_specifications: Dictionary = {}
 var floating_number_nodes: Array[Label3D] = []
 var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
+var field_mode := false
+var training_fixture_mode := false
 
 
 func _ready() -> void:
@@ -55,14 +60,16 @@ func _ready() -> void:
 	_connect_hud()
 	_disable_hud_focus($HUD)
 	if _load_core():
-		if not core.call("initialize_demo"):
-			hud.set_feedback("デモ初期化に失敗しました: %s" % core.call("last_error"))
+		if not core.call("initialize_field"):
+			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
+		field_mode = true
 		if not _sync_core_roster():
 			return
 		if not hud.configure_skills(core.call("skill_presentations")):
 			hud.set_feedback("スキル表示を読み込めませんでした。")
 		selected_entity_id = int(entity_ids_by_role.get("tank", -1))
+		_refresh_field_spawn_candidates()
 		_refresh_hud()
 		_refresh_telegraphs()
 	else:
@@ -196,8 +203,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F4:
 				_choose_target("magic_dps")
 				get_viewport().set_input_as_handled()
-			KEY_E:
-				_choose_target("training_enemy")
+			KEY_E, KEY_TAB:
+				_cycle_enemy_target()
 				get_viewport().set_input_as_handled()
 			KEY_F5:
 				_start_combat_session()
@@ -262,39 +269,35 @@ func _move_player(delta: float) -> void:
 
 
 func _move_followers(delta: float) -> void:
-	var actions_by_role: Dictionary = {}
+	var actions_by_id: Dictionary = {}
 	for action in core.call("npc_actions"):
 		if action is Dictionary:
-			var action_role := str(action.get("role", ""))
-			match action_role:
-				"melee": action_role = "melee_dps"
-				"mage": action_role = "magic_dps"
-				"enemy": action_role = "training_enemy"
-			actions_by_role[action_role] = action
-	for role in ["tank", "melee_dps", "magic_dps", "training_enemy"]:
-		var body := party_nodes[role] as CharacterBody3D
-		if knocked_out_roles.get(role, false):
-			follower_status[role] = "knocked_out"
+			actions_by_id[int(action.get("actor_id", -1))] = action
+	var actor_ids := actor_nodes_by_id.keys()
+	actor_ids.sort()
+	for actor_id_value in actor_ids:
+		var actor_id := int(actor_id_value)
+		var role := _role_for_entity_id(actor_id)
+		if role == "player":
+			continue
+		var body := actor_nodes_by_id[actor_id] as CharacterBody3D
+		var action_key: Variant = actor_id if actor_id >= 0 else -1
+		if knocked_out_roles.get(actor_id, false):
+			follower_status[_actor_navigation_key(actor_id, role)] = "knocked_out"
 			_move_follower_body(body, Vector3.ZERO, delta)
 			continue
-		if role == "training_enemy":
-			if actions_by_role.has(role):
-				_move_npc_action(role, body, actions_by_role[role], delta)
-			else:
-				follower_status[role] = "idle"
-				_move_follower_body(body, Vector3.ZERO, delta)
+		if actions_by_id.has(action_key):
+			_move_npc_action(actor_id, role, body, actions_by_id[action_key], delta)
 			continue
-		if actions_by_role.has(role):
-			_move_npc_action(role, body, actions_by_role[role], delta)
-			continue
-		follower_status[role] = "no_core_action"
+		follower_status[_actor_navigation_key(actor_id, role)] = "idle" if role in ["enemy", "training_enemy"] else "no_core_action"
 		_move_follower_body(body, Vector3.ZERO, delta)
 
 
-func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, delta: float) -> void:
+func _move_npc_action(actor_id: int, role: String, body: CharacterBody3D, action: Dictionary, delta: float) -> void:
+	var navigation_key := _actor_navigation_key(actor_id, role)
 	var movement_kind: String = str(action.get("movement_kind", "stop"))
 	if movement_kind == "stop":
-		follower_status[role] = "stopped"
+		follower_status[navigation_key] = "stopped"
 		_move_follower_body(body, Vector3.ZERO, delta)
 		return
 	var destination_value: Variant = action.get("destination", null)
@@ -304,31 +307,34 @@ func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, d
 		var to_destination := destination - body.global_position
 		to_destination.y = 0.0
 		if to_destination.length() <= 0.35:
-			follower_status[role] = "arrived"
+			follower_status[navigation_key] = "arrived"
 			_move_follower_body(body, Vector3.ZERO, delta)
 			return
 		var destination_agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
 		destination_agent.target_desired_distance = 0.2
-		_update_follow_target(role, destination_agent, destination)
+		_update_follow_target(navigation_key, destination_agent, destination)
 		var destination_next := destination_agent.get_next_path_position()
 		var destination_direction := destination_next - body.global_position
 		destination_direction.y = 0.0
 		if not destination_agent.is_target_reachable() or destination_agent.is_navigation_finished() or destination_direction.length_squared() <= 0.0001:
-			follower_status[role] = "unreachable"
+			follower_status[navigation_key] = "unreachable"
 			_move_follower_body(body, Vector3.ZERO, delta)
 			return
 		var destination_steering := destination_direction.normalized()
-		if role != "training_enemy":
+		if role not in ["enemy", "training_enemy"]:
 			destination_steering += _party_separation(body, destination_steering) * PARTY_SEPARATION_WEIGHT
-		follower_status[role] = movement_kind
+		follower_status[navigation_key] = movement_kind
 		_move_follower_body(body, destination_steering.normalized(), delta)
 		return
-	var target_role: String = str(action.get("movement_target_role", ""))
-	if target_role.is_empty() or not party_nodes.has(target_role):
-		follower_status[role] = "no_target"
+	var target_id := int(action.get("movement_target_id", -1))
+	if target_id < 0:
+		var target_role: String = str(action.get("movement_target_role", ""))
+		target_id = int(entity_ids_by_role.get(target_role, -1))
+	if target_id < 0 or not actor_nodes_by_id.has(target_id):
+		follower_status[navigation_key] = "no_target"
 		_move_follower_body(body, Vector3.ZERO, delta)
 		return
-	var target_body := party_nodes[target_role] as CharacterBody3D
+	var target_body := actor_nodes_by_id[target_id] as CharacterBody3D
 	var target_position := target_body.global_position
 	var preferred_range := float(action.get("preferred_range_m", 0.0))
 	if movement_kind == "follow":
@@ -338,11 +344,11 @@ func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, d
 	var distance := toward_target.length()
 	var is_combat_approach := movement_kind in ["approach", "reposition", "evade"]
 	if is_combat_approach and distance <= preferred_range:
-		follower_status[role] = "arrived"
+		follower_status[navigation_key] = "arrived"
 		_move_follower_body(body, Vector3.ZERO, delta)
 		return
 	if not is_combat_approach and distance <= preferred_range + 0.3:
-		follower_status[role] = "arrived"
+		follower_status[navigation_key] = "arrived"
 		_move_follower_body(body, Vector3.ZERO, delta)
 		return
 	var goal := target_position
@@ -352,19 +358,19 @@ func _move_npc_action(role: String, body: CharacterBody3D, action: Dictionary, d
 	goal.y = body.global_position.y
 	var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
 	agent.target_desired_distance = 0.2 if is_combat_approach else 1.0
-	_update_follow_target(role, agent, goal)
+	_update_follow_target(navigation_key, agent, goal)
 	var next_path_position: Vector3 = agent.get_next_path_position()
 	var path_direction := next_path_position - body.global_position
 	path_direction.y = 0.0
 	if not agent.is_target_reachable() or agent.is_navigation_finished() or path_direction.length_squared() <= 0.0001:
-		follower_status[role] = "unreachable"
+		follower_status[navigation_key] = "unreachable"
 		_move_follower_body(body, Vector3.ZERO, delta)
 		return
 	var desired_direction := path_direction.normalized()
 	var steering_direction := desired_direction
-	if role != "training_enemy":
+	if role not in ["enemy", "training_enemy"]:
 		steering_direction += _party_separation(body, desired_direction) * PARTY_SEPARATION_WEIGHT
-	follower_status[role] = "moving"
+	follower_status[navigation_key] = "moving"
 	_move_follower_body(body, steering_direction.normalized(), delta)
 
 
@@ -412,19 +418,23 @@ func _update_follow_target(role: String, agent: NavigationAgent3D, target: Vecto
 	agent.target_position = target
 	last_follow_targets[role] = target
 	last_follow_target_frames[role] = current_frame
-	target_update_counts[role] = int(target_update_counts[role]) + 1
+	target_update_counts[role] = int(target_update_counts.get(role, 0)) + 1
 	follower_status[role] = "moving"
+
+
+func _actor_navigation_key(actor_id: int, role: String) -> String:
+	return role if entity_ids_by_role.get(role, -1) == actor_id else str(actor_id)
 
 
 func _create_demo_entities() -> void:
 	for role in PARTY_ROLES:
 		party_nodes[role] = FieldBuilder.create_party_member(self, role, DEMO_SPAWN_POSITIONS[role])
-	party_nodes["training_enemy"] = FieldBuilder.create_party_member(self, "training_enemy", DEMO_SPAWN_POSITIONS["training_enemy"])
 	player = party_nodes["player"] as CharacterBody3D
 
 
 func _create_selection_rings() -> void:
-	for role in DEMO_ROLES:
+	selection_ring_nodes.clear()
+	for role in PARTY_ROLES:
 		var ring := MeshInstance3D.new()
 		ring.name = "SelectionRing"
 		var mesh := TorusMesh.new()
@@ -436,7 +446,7 @@ func _create_selection_rings() -> void:
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.albedo_color = Color(0.22, 0.9, 0.82, 0.88) if role != "training_enemy" else Color(1.0, 0.48, 0.24, 0.88)
+		material.albedo_color = Color(0.22, 0.9, 0.82, 0.88)
 		ring.material_override = material
 		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ring.position = Vector3(0.0, 0.045, 0.0)
@@ -446,11 +456,13 @@ func _create_selection_rings() -> void:
 
 
 func _sync_core_roster() -> bool:
-	var roster: Array = core.call("demo_entities")
-	if roster.size() != DEMO_ROLES.size():
-		hud.set_feedback("core demo entityとGodot bodyの人数が一致しません。")
+	var roster: Array = core.call("party_entities")
+	if roster.size() != PARTY_ROLES.size():
+		hud.set_feedback("core party entityとGodot bodyの人数が一致しません。")
 		return false
 	entity_ids_by_role.clear()
+	actor_nodes_by_id.clear()
+	actor_roles_by_id.clear()
 	for member in roster:
 		if not member is Dictionary:
 			hud.set_feedback("core demo mappingが不正です。")
@@ -461,16 +473,149 @@ func _sync_core_roster() -> bool:
 			return false
 		var entity_id := int(member.get("id", -1))
 		entity_ids_by_role[role] = entity_id
-		(party_nodes[role] as CharacterBody3D).set_meta("entity_id", entity_id)
-	for role in DEMO_ROLES:
+		var body := party_nodes[role] as CharacterBody3D
+		body.set_meta("entity_id", entity_id)
+		body.set_meta("role", role)
+		body.set_meta("faction", "ally")
+		actor_nodes_by_id[entity_id] = body
+		actor_roles_by_id[entity_id] = role
+	for role in PARTY_ROLES:
 		if not entity_ids_by_role.has(role):
 			hud.set_feedback("core mappingにroleがありません: %s" % role)
 			return false
 	var rings_by_entity_id: Dictionary = {}
-	for role in DEMO_ROLES:
+	for role in PARTY_ROLES:
 		rings_by_entity_id[int(entity_ids_by_role[role])] = selection_ring_nodes[role]
 	selection_ring_nodes = rings_by_entity_id
 	return _commit_demo_positions()
+
+
+func _enable_training_fixture_for_verification() -> bool:
+	if training_fixture_mode:
+		return true
+	_clear_telegraphs()
+	_clear_floating_numbers()
+	var party_ids: Dictionary = {}
+	for id in entity_ids_by_role.values():
+		party_ids[int(id)] = true
+	for actor_id in actor_nodes_by_id.keys():
+		if not party_ids.has(int(actor_id)):
+			var old_body := actor_nodes_by_id[actor_id] as CharacterBody3D
+			if is_instance_valid(old_body):
+				old_body.queue_free()
+	core = ClassDB.instantiate(&"HealerCore")
+	if core == null or not core.call("initialize_demo"):
+		hud.set_feedback("明示練習fixtureを初期化できませんでした。")
+		return false
+	field_mode = false
+	training_fixture_mode = true
+	party_nodes["training_enemy"] = FieldBuilder.create_party_member(
+		self,
+		"training_enemy",
+		DEMO_SPAWN_POSITIONS["training_enemy"]
+	)
+	_create_selection_rings()
+	if not _sync_core_roster():
+		return false
+	for member in core.call("demo_entities"):
+		if member is Dictionary and str(member.get("role", "")) == "training_enemy":
+			var enemy_id := int(member.get("id", -1))
+			var enemy_body := party_nodes["training_enemy"] as CharacterBody3D
+			enemy_body.set_meta("entity_id", enemy_id)
+			enemy_body.set_meta("role", "training_enemy")
+			enemy_body.set_meta("faction", "enemy")
+			actor_nodes_by_id[enemy_id] = enemy_body
+			actor_roles_by_id[enemy_id] = "training_enemy"
+			_create_actor_selection_ring(enemy_body, enemy_id)
+			break
+	entity_ids_by_role["training_enemy"] = int(party_nodes["training_enemy"].get_meta("entity_id", -1))
+	last_perception_tiers = core.call("perception_tiers")
+	selected_entity_id = int(entity_ids_by_role.get("tank", -1))
+	_refresh_hud()
+	return entity_ids_by_role.get("training_enemy", -1) >= 0
+
+
+func _create_actor_selection_ring(body: CharacterBody3D, actor_id: int) -> MeshInstance3D:
+	var ring := MeshInstance3D.new()
+	ring.name = "SelectionRing"
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.72
+	mesh.outer_radius = 0.88
+	mesh.rings = 32
+	mesh.ring_segments = 8
+	ring.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(1.0, 0.48, 0.24, 0.9)
+	ring.material_override = material
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0.0, 0.045, 0.0)
+	ring.visible = actor_id == selected_entity_id
+	body.add_child(ring)
+	selection_ring_nodes[actor_id] = ring
+	return ring
+
+
+func _refresh_field_spawn_candidates() -> bool:
+	if not field_mode or core == null or navigation_region == null:
+		return true
+	var points: PackedVector3Array = core.call("field_spawn_points")
+	var candidate_indices := PackedInt64Array()
+	var navigation_map: RID = navigation_region.get_navigation_map()
+	if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
+		core.call("set_field_spawn_candidates", candidate_indices)
+		return true
+	var space := get_world_3d().direct_space_state
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.78, 1.55, 0.78)
+	for index in range(points.size()):
+		var point := points[index]
+		var nav_point := NavigationServer3D.map_get_closest_point(navigation_map, point)
+		if nav_point.distance_to(point) > 0.8:
+			continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape
+		query.transform = Transform3D(Basis.IDENTITY, point + Vector3.UP * 0.92)
+		query.collision_mask = 1
+		if space.intersect_shape(query, 1).is_empty():
+			candidate_indices.append(index)
+	if not core.call("set_field_spawn_candidates", candidate_indices):
+		hud.set_feedback("spawn候補を同期できませんでした: %s" % core.call("last_error"))
+		return false
+	return true
+
+
+func _apply_field_lifecycle_events() -> void:
+	if core == null or not field_mode:
+		return
+	for event in core.call("take_field_lifecycle_events"):
+		if not event is Dictionary:
+			continue
+		var actor_id := int(event.get("actor_id", -1))
+		if str(event.get("kind", "")) == "spawned":
+			if actor_nodes_by_id.has(actor_id):
+				continue
+			var body := FieldBuilder.create_monster(
+				self,
+				actor_id,
+				str(event.get("appearance_key", "")),
+				str(event.get("display_name", "敵")),
+				 event.get("position", Vector3.ZERO),
+				float(event.get("movement_speed", 3.0))
+			)
+			actor_nodes_by_id[actor_id] = body
+			actor_roles_by_id[actor_id] = "enemy"
+			_create_actor_selection_ring(body, actor_id)
+		else:
+			var old_body := actor_nodes_by_id.get(actor_id) as CharacterBody3D
+			if is_instance_valid(old_body):
+				old_body.queue_free()
+			actor_nodes_by_id.erase(actor_id)
+			actor_roles_by_id.erase(actor_id)
+			selection_ring_nodes.erase(actor_id)
+			if selected_entity_id == actor_id:
+				selected_entity_id = int(entity_ids_by_role.get("player", -1))
 
 
 func _commit_party_positions() -> bool:
@@ -484,6 +629,20 @@ func _commit_party_positions() -> bool:
 
 
 func _commit_demo_positions() -> bool:
+	if field_mode:
+		var actor_ids := actor_nodes_by_id.keys()
+		actor_ids.sort()
+		var ids := PackedInt64Array()
+		var positions := PackedVector3Array()
+		for actor_id_value in actor_ids:
+			var actor_id := int(actor_id_value)
+			var body := actor_nodes_by_id[actor_id] as CharacterBody3D
+			ids.append(actor_id)
+			positions.append(body.global_position)
+		if core.call("commit_actor_positions", ids, positions):
+			return true
+		hud.set_feedback("EntityId位置同期に失敗しました: %s" % core.call("last_error"))
+		return false
 	var positions := PackedVector3Array()
 	for role in DEMO_ROLES:
 		positions.append((party_nodes[role] as CharacterBody3D).global_position)
@@ -493,47 +652,72 @@ func _commit_demo_positions() -> bool:
 	return false
 
 
-func _collect_combat_los() -> PackedInt64Array:
+func _collect_combat_los(queries: Array = []) -> PackedInt64Array:
 	var results := PackedInt64Array()
+	if core == null:
+		return results
+	if queries.is_empty():
+		queries = core.call("npc_spatial_queries")
 	var space := get_world_3d().direct_space_state
-	for source_role in DEMO_ROLES:
-		for target_role in DEMO_ROLES:
-			if source_role == target_role:
-				continue
-			var source := party_nodes[source_role] as CharacterBody3D
-			var target := party_nodes[target_role] as CharacterBody3D
-			var ray := PhysicsRayQueryParameters3D.create(
-				source.global_position + Vector3(0.0, 1.0, 0.0),
-				target.global_position + Vector3(0.0, 1.0, 0.0)
-			)
-			ray.collision_mask = 1
-			ray.exclude = [source.get_rid(), target.get_rid()]
-			var hit := space.intersect_ray(ray)
-			results.append(int(entity_ids_by_role[source_role]))
-			results.append(int(entity_ids_by_role[target_role]))
-			results.append(0 if hit.is_empty() else 1)
+	var pairs: Dictionary = {}
+	if training_fixture_mode:
+		var fixture_actor_ids: Array = actor_nodes_by_id.keys()
+		fixture_actor_ids.sort()
+		for source_id_value in fixture_actor_ids:
+			for target_id_value in fixture_actor_ids:
+				var source_id := int(source_id_value)
+				var target_id := int(target_id_value)
+				if source_id != target_id:
+					pairs["%d:%d" % [source_id, target_id]] = [source_id, target_id]
+	else:
+		for query in queries:
+			if query is Dictionary:
+				var actor_id := int(query.get("actor_id", -1))
+				var target_id := int(query.get("target_id", -1))
+				if actor_id >= 0 and target_id >= 0 and actor_id != target_id:
+					pairs["%d:%d" % [actor_id, target_id]] = [actor_id, target_id]
+		var player_id := int(entity_ids_by_role.get("player", -1))
+		if player_id >= 0:
+			if selected_entity_id >= 0 and selected_entity_id != player_id:
+				pairs["%d:%d" % [player_id, selected_entity_id]] = [player_id, selected_entity_id]
+	for pair in pairs.values():
+		var source_id := int(pair[0])
+		var target_id := int(pair[1])
+		if not actor_nodes_by_id.has(source_id) or not actor_nodes_by_id.has(target_id):
+			continue
+		var source := actor_nodes_by_id[source_id] as CharacterBody3D
+		var target := actor_nodes_by_id[target_id] as CharacterBody3D
+		var ray := PhysicsRayQueryParameters3D.create(
+			source.global_position + Vector3(0.0, 1.0, 0.0),
+			target.global_position + Vector3(0.0, 1.0, 0.0)
+		)
+		ray.collision_mask = 1
+		ray.exclude = [source.get_rid(), target.get_rid()]
+		var hit := space.intersect_ray(ray)
+		results.append(source_id)
+		results.append(target_id)
+		results.append(0 if hit.is_empty() else 1)
 	return results
 
 
-func _collect_npc_spatial_results() -> Dictionary:
+func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 	var packed_ids := PackedInt64Array()
 	var packed_values := PackedFloat64Array()
 	if core == null or navigation_region == null:
 		return {"ids": packed_ids, "values": packed_values}
+	if queries.is_empty():
+		queries = core.call("npc_spatial_queries")
 	var navigation_map: RID = navigation_region.get_navigation_map()
 	var space := get_world_3d().direct_space_state
-	var queries: Array = core.call("npc_spatial_queries")
 	for query in queries:
 		if not query is Dictionary:
 			continue
 		var actor_id := int(query.get("actor_id", -1))
 		var target_id := int(query.get("target_id", -1))
-		var actor_role := _role_for_entity_id(actor_id)
-		var target_role := _role_for_entity_id(target_id)
-		if actor_role.is_empty() or target_role.is_empty():
+		if not actor_nodes_by_id.has(actor_id) or not actor_nodes_by_id.has(target_id):
 			continue
-		var actor := party_nodes[actor_role] as CharacterBody3D
-		var target := party_nodes[target_role] as CharacterBody3D
+		var actor := actor_nodes_by_id[actor_id] as CharacterBody3D
+		var target := actor_nodes_by_id[target_id] as CharacterBody3D
 		var candidate_positions: PackedVector3Array = query.get("candidates", PackedVector3Array())
 		if candidate_positions.is_empty():
 			packed_ids.append(actor_id)
@@ -668,14 +852,18 @@ func _clear_telegraphs() -> void:
 
 
 func _advance_core_combat_tick() -> int:
-	var spatial: Dictionary = _collect_npc_spatial_results()
+	if not _refresh_field_spawn_candidates():
+		return -2
+	var queries: Array = core.call("npc_spatial_queries")
+	var spatial: Dictionary = _collect_npc_spatial_results(queries)
 	var result := int(core.call(
 		"advance_combat_tick_with_space",
-		_collect_combat_los(),
+		_collect_combat_los(queries),
 		spatial.get("ids", PackedInt64Array()),
 		spatial.get("values", PackedFloat64Array())
 	))
 	if result >= 0:
+		_apply_field_lifecycle_events()
 		_consume_combat_feedback()
 	return result
 
@@ -684,7 +872,7 @@ func _role_for_entity_id(entity_id: int) -> String:
 	for role in entity_ids_by_role:
 		if int(entity_ids_by_role[role]) == entity_id:
 			return str(role)
-	return ""
+	return str(actor_roles_by_id.get(entity_id, ""))
 
 
 func query_line_of_sight(source_role: String, target_role: String, max_distance_m: float) -> Dictionary:
@@ -803,6 +991,41 @@ func _choose_target(role: String) -> void:
 	_select_entity(int(entity_ids_by_role[role]))
 
 
+func _cycle_enemy_target() -> void:
+	if core == null:
+		return
+	var enemy_ids: Array[int] = []
+	for entity in core.call("perception_view").get("entities", []):
+		if entity is Dictionary and str(entity.get("faction", "")) == "enemy":
+			enemy_ids.append(int(entity.get("id", -1)))
+	if enemy_ids.is_empty():
+		hud.set_feedback("現在選択できる敵がいません。")
+		return
+	var origin := player.global_position
+	enemy_ids.sort_custom(func(left_id: int, right_id: int) -> bool:
+		var left_body := actor_nodes_by_id.get(left_id) as Node3D
+		var right_body := actor_nodes_by_id.get(right_id) as Node3D
+		var left_distance := origin.distance_squared_to(left_body.global_position) if left_body != null else INF
+		var right_distance := origin.distance_squared_to(right_body.global_position) if right_body != null else INF
+		if not is_equal_approx(left_distance, right_distance):
+			return left_distance < right_distance
+		return left_id < right_id
+	)
+	var selected_index := enemy_ids.find(selected_entity_id)
+	var next_index := 0 if selected_index < 0 else (selected_index + 1) % enemy_ids.size()
+	var target_id := enemy_ids[next_index]
+	_select_entity(target_id)
+	hud.set_feedback("敵を選択: %s" % _actor_display_name(target_id))
+
+
+func _actor_display_name(entity_id: int) -> String:
+	if core != null:
+		var display_name := str(core.call("field_actor_display_name", entity_id))
+		if not display_name.is_empty():
+			return "%s (#%d)" % [display_name, entity_id]
+	return "%s (#%d)" % [_role_text(_role_for_entity_id(entity_id)), entity_id]
+
+
 func _select_entity(entity_id: int) -> void:
 	if core == null:
 		return
@@ -850,11 +1073,10 @@ func _submit_skill(skill_id: String) -> void:
 	if target_id < 0:
 		hud.set_feedback("対象を選択してください。")
 		return
-	var role := _role_for_entity_id(target_id)
 	var queued: bool = core.call("queue_skill", player_id, target_id, skill_id)
 	if queued:
 		hud.set_feedback("%sへ%sを要求しました。" % [
-			"自分" if target_id == player_id else _role_text(role),
+			"自分" if target_id == player_id else _actor_display_name(target_id),
 			str(presentation.get("display_name", skill_id)),
 		])
 	else:
@@ -881,7 +1103,9 @@ func _poison_ally() -> void:
 func _reset_training() -> void:
 	if core == null:
 		return
-	core.call("reset_training")
+	if not core.call("reset_training"):
+		hud.set_feedback(_core_feedback("森林フィールドでは練習リセットを使えません。"))
+		return
 	hud.clear_combat_log()
 	_clear_floating_numbers()
 	_clear_telegraphs()
@@ -910,18 +1134,18 @@ func _reset_training() -> void:
 func _start_combat_session() -> void:
 	if core == null:
 		return
-	var selected_id := selected_entity_id
-	if selected_id < 0:
-		selected_id = -1
-	else:
-		var selected_entity: Dictionary = {}
+	if training_fixture_mode:
+		var selected_is_knocked_out_ally := false
 		for entity in core.call("perception_view").get("entities", []):
-			if entity is Dictionary and int(entity.get("id", -1)) == selected_id:
-				selected_entity = entity
+			if entity is Dictionary and int(entity.get("id", -1)) == selected_entity_id:
+				selected_is_knocked_out_ally = str(entity.get("faction", "")) == "ally" and not bool(entity.get("alive", true))
 				break
-		if not selected_entity.is_empty() and str(selected_entity.get("faction", "")) == "ally" and bool(selected_entity.get("alive", true)):
-			selected_id = int(entity_ids_by_role.get("training_enemy", -1))
-	if core.call("attack_selected_or_training", selected_id):
+		if not selected_is_knocked_out_ally:
+			selected_entity_id = int(entity_ids_by_role.get("training_enemy", -1))
+	if selected_entity_id < 0:
+		hud.set_feedback("敵を選択してください。Eで近い敵から順に選択できます。")
+		return
+	if core.call("attack_selected_enemy", selected_entity_id):
 		hud.set_feedback("戦闘を開始しました。")
 	else:
 		hud.set_feedback(_core_feedback("戦闘を開始できませんでした。"))
@@ -960,12 +1184,15 @@ func _refresh_hud() -> void:
 	for value in entities:
 		if not value is Dictionary:
 			continue
-		entity_ids[int(value.get("id", -1))] = true
+		var entity_id := int(value.get("id", -1))
+		entity_ids[entity_id] = true
 		var role: String = value.get("role", "")
 		var is_alive: bool = value.get("alive", true)
 		if not is_alive:
-			knocked_out_roles[role] = true
-		_update_knockout_visual(role, not is_alive)
+			knocked_out_roles[entity_id] = true
+			if entity_ids_by_role.get(role, -1) == entity_id:
+				knocked_out_roles[role] = true
+		_update_knockout_actor_visual(entity_id, not is_alive)
 	if not entity_ids.has(selected_entity_id):
 		selected_entity_id = int(entity_ids_by_role.get("player", -1))
 	if not entity_ids.has(selected_entity_id):
@@ -1007,7 +1234,10 @@ func _refresh_npc_ai() -> void:
 func _apply_party_order(order: String) -> void:
 	if core == null:
 		return
-	var target_id := int(entity_ids_by_role.get("training_enemy", -1))
+	var target_id := selected_entity_id if order == "attack" else -1
+	if order == "attack" and (target_id < 0 or _role_for_entity_id(target_id) != "enemy" and not training_fixture_mode):
+		hud.set_feedback("攻撃指示には選択中の敵が必要です。")
+		return
 	if not core.call("set_party_order", order, target_id):
 		hud.set_feedback(_core_feedback("その指示は現在受け付けられません。"))
 	else:
@@ -1060,9 +1290,15 @@ func _outcome_text(outcome: String) -> String:
 
 
 func _update_knockout_visual(role: String, knocked_out: bool) -> void:
-	if not party_nodes.has(role):
+	var actor_id := int(entity_ids_by_role.get(role, -1))
+	if actor_id >= 0:
+		_update_knockout_actor_visual(actor_id, knocked_out)
+
+
+func _update_knockout_actor_visual(actor_id: int, knocked_out: bool) -> void:
+	if not actor_nodes_by_id.has(actor_id):
 		return
-	var body := party_nodes[role] as CharacterBody3D
+	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
 	var body_mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
 	if body_mesh != null and body_mesh.material_override is StandardMaterial3D:
 		var material := body_mesh.material_override as StandardMaterial3D
@@ -1082,8 +1318,11 @@ func _update_knockout_visual(role: String, knocked_out: bool) -> void:
 		body_mesh.position.y = 0.46 if knocked_out else 0.84
 	var role_label := body.get_node_or_null("RoleLabel") as Label3D
 	if role_label != null:
-		role_label.text = "%s [KO]" % _role_text(role) if knocked_out else _role_text(role)
-		role_label.position.y = 1.05 if knocked_out else 2.05
+		if not role_label.has_meta("base_label"):
+			role_label.set_meta("base_label", role_label.text)
+		var base_label := str(role_label.get_meta("base_label"))
+		role_label.text = "%s [KO]" % base_label if knocked_out else base_label
+		role_label.position.y = 1.05 if knocked_out else 1.75 if body.has_meta("appearance_key") else 2.05
 	for detail_name in ["Shield", "Blade", "Staff"]:
 		var detail := body.get_node_or_null(detail_name)
 		if detail != null:
@@ -1106,9 +1345,12 @@ func _consume_combat_feedback() -> void:
 
 func _show_combat_event_visual(event: Dictionary) -> void:
 	var kind := str(event.get("kind", ""))
-	var role := str(event.get("target_role", ""))
-	if role.is_empty() and event.has("target_id"):
-		role = _role_for_entity_id(int(event["target_id"]))
+	var actor_id := int(event.get("target_id", -1))
+	if actor_id < 0:
+		actor_id = int(event.get("source_id", -1))
+	if actor_id < 0 and training_fixture_mode:
+		var fixture_role := str(event.get("target_role", event.get("source_role", "")))
+		actor_id = int(entity_ids_by_role.get(fixture_role, -1))
 	var tint := Color(1.0, 0.3, 0.22, 1.0)
 	match kind:
 		"heal", "revived": tint = Color(0.25, 1.0, 0.52, 1.0)
@@ -1117,8 +1359,8 @@ func _show_combat_event_visual(event: Dictionary) -> void:
 		"knocked_out": tint = Color(1.0, 0.45, 0.25, 1.0)
 		"damage": tint = Color(1.0, 0.32, 0.22, 1.0)
 		_: return
-	if not role.is_empty():
-		_flash_actor(role, tint)
+	if actor_id >= 0:
+		_flash_actor(actor_id, tint)
 	if event.has("amount") and kind in ["damage", "heal", "shield_absorbed"]:
 		var number := str(int(event["amount"]))
 		if kind == "damage":
@@ -1127,13 +1369,13 @@ func _show_combat_event_visual(event: Dictionary) -> void:
 			number = "+" + number
 		else:
 			number = "盾 " + number
-		_spawn_floating_number(role, number, tint, int(event.get("sequence", 0)))
+		_spawn_floating_number(actor_id, number, tint, int(event.get("sequence", 0)))
 
 
-func _flash_actor(role: String, tint: Color) -> void:
-	if not party_nodes.has(role):
+func _flash_actor(actor_id: int, tint: Color) -> void:
+	if not actor_nodes_by_id.has(actor_id):
 		return
-	var body := party_nodes[role] as CharacterBody3D
+	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
 	var mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
 	if mesh == null or not mesh.material_override is StandardMaterial3D:
 		return
@@ -1146,8 +1388,8 @@ func _flash_actor(role: String, tint: Color) -> void:
 	mesh.set_meta("feedback_flash_until", Time.get_ticks_msec() + 360)
 
 
-func _spawn_floating_number(role: String, text: String, color: Color, sequence: int) -> void:
-	if not party_nodes.has(role):
+func _spawn_floating_number(actor_id: int, text: String, color: Color, sequence: int) -> void:
+	if not actor_nodes_by_id.has(actor_id):
 		return
 	for index in range(floating_number_nodes.size() - 1, -1, -1):
 		if not is_instance_valid(floating_number_nodes[index]):
@@ -1156,7 +1398,7 @@ func _spawn_floating_number(role: String, text: String, color: Color, sequence: 
 		var oldest: Label3D = floating_number_nodes.pop_front()
 		if is_instance_valid(oldest):
 			oldest.queue_free()
-	var body := party_nodes[role] as CharacterBody3D
+	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
 	var label := Label3D.new()
 	label.name = "CombatNumber"
 	label.text = text

@@ -127,6 +127,103 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	return actor
 
 
+static func create_monster(
+	root: Node3D,
+	entity_id: int,
+	appearance_key: String,
+	display_name: String,
+	spawn_position: Vector3,
+	movement_speed: float
+) -> CharacterBody3D:
+	var actor := CharacterBody3D.new()
+	actor.name = "Monster_%d" % entity_id
+	actor.position = spawn_position
+	actor.collision_layer = 2
+	actor.collision_mask = 1
+	actor.floor_snap_length = 0.2
+	actor.safe_margin = 0.02
+	actor.set_meta("entity_id", entity_id)
+	actor.set_meta("role", "enemy")
+	actor.set_meta("faction", "enemy")
+	actor.set_meta("appearance_key", appearance_key)
+
+	var collision := CollisionShape3D.new()
+	collision.name = "CollisionShape3D"
+	var body_shape := CapsuleShape3D.new()
+	body_shape.radius = 0.42
+	body_shape.height = 1.55
+	collision.shape = body_shape
+	collision.position.y = 0.78
+	actor.add_child(collision)
+
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "ProfessionBody"
+	var material := StandardMaterial3D.new()
+	material.roughness = 0.82
+	match appearance_key:
+		"slime":
+			var mesh := SphereMesh.new()
+			mesh.radius = 0.55
+			mesh.height = 1.0
+			mesh_instance.mesh = mesh
+			material.albedo_color = Color(0.24, 0.78, 0.48)
+			mesh_instance.position.y = 0.48
+		"forest_wolf":
+			var mesh := CapsuleMesh.new()
+			mesh.radius = 0.4
+			mesh.height = 1.3
+			mesh_instance.mesh = mesh
+			mesh_instance.rotation_degrees.x = 90.0
+			material.albedo_color = Color(0.46, 0.34, 0.25)
+			mesh_instance.position.y = 0.55
+		"poison_spider":
+			var mesh := SphereMesh.new()
+			mesh.radius = 0.43
+			mesh.height = 0.75
+			mesh_instance.mesh = mesh
+			material.albedo_color = Color(0.48, 0.2, 0.63)
+			mesh_instance.position.y = 0.52
+		"forest_caster":
+			var mesh := CylinderMesh.new()
+			mesh.top_radius = 0.18
+			mesh.bottom_radius = 0.4
+			mesh.height = 1.38
+			mesh_instance.mesh = mesh
+			material.albedo_color = Color(0.37, 0.52, 0.76)
+			mesh_instance.position.y = 0.72
+		_:
+			var mesh := BoxMesh.new()
+			mesh.size = Vector3(0.72, 1.3, 0.72)
+			mesh_instance.mesh = mesh
+			material.albedo_color = Color(0.7, 0.28, 0.2)
+			mesh_instance.position.y = 0.68
+	mesh_instance.material_override = material
+	mesh_instance.set_meta("entity_id", entity_id)
+	actor.add_child(mesh_instance)
+
+	var label := Label3D.new()
+	label.name = "RoleLabel"
+	label.text = "%s #%d" % [display_name, entity_id]
+	label.position.y = 1.75
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 25
+	label.outline_size = 5
+	label.modulate = Color(0.98, 0.96, 0.88)
+	actor.add_child(label)
+
+	var navigation_agent := NavigationAgent3D.new()
+	navigation_agent.name = "NavigationAgent3D"
+	navigation_agent.radius = 0.46
+	navigation_agent.height = 1.6
+	navigation_agent.max_speed = movement_speed
+	navigation_agent.path_desired_distance = 0.35
+	navigation_agent.path_max_distance = 4.0
+	navigation_agent.target_desired_distance = 1.0
+	actor.add_child(navigation_agent)
+	root.add_child(actor)
+	return actor
+
+
 static func create_camera(root: Node3D, follow_position: Vector3) -> Camera3D:
 	var camera := Camera3D.new()
 	camera.name = "Camera3D"

@@ -8,6 +8,7 @@ use healer_duty_core::{
     WorldPosition,
 };
 
+mod field;
 mod phase4ef;
 
 fn main() {
@@ -18,10 +19,11 @@ fn main() {
         [flag] if flag == "--combat" => "combat",
         [flag] if flag == "--combat-report" => "combat_report",
         [flag] if flag == "--autonomous-combat" => "autonomous_combat",
+        [flag] if flag == "--field-scenario" => "field_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario]"
             );
             process::exit(2);
         }
@@ -42,6 +44,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 4 autonomous combat scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "field_scenario" {
+        match field::run_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 6A/B field scenario error: {error}");
                 process::exit(1);
             }
         }

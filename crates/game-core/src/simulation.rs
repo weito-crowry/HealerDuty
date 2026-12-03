@@ -1,10 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ai::NpcRuntime;
+use crate::ai::{NpcAssignment, NpcRuntime};
 
 mod ai;
 mod combat;
 mod feedback;
+mod field;
 mod hazards;
 mod party;
 mod report;
@@ -13,6 +14,8 @@ mod threat;
 
 use combat::EffectAttribution;
 pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
+pub use field::{FieldLifecycleEvent, FieldSpawnError};
+use field::{FieldSpawnRuntime, record_field_actor_despawn};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use report::CombatSessionState;
@@ -28,15 +31,128 @@ use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
     ContentPack, EntityId, EntityIdOverflow, EntitySnapshot, Faction, Health, LineOfSight,
-    LineOfSightResults, Mana, NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent,
-    PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView,
-    PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult,
-    StatusClassification, WorldPosition, WorldState,
+    LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot, ObservationTier, PerceivedEntity,
+    PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings,
+    PerceptionView, PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError,
+    SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
 pub const COMBAT_TICK_MILLISECONDS: u32 = 1000 / COMBAT_TICK_HZ;
 pub const CAST_MOVEMENT_INTERRUPT_DISTANCE_M: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldActorKind {
+    Player,
+    PartyMember,
+    Monster,
+    TrainingFixture,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FieldActorIdentity {
+    kind: FieldActorKind,
+    definition_id: String,
+    display_name: String,
+}
+
+impl FieldActorIdentity {
+    pub fn new(
+        kind: FieldActorKind,
+        definition_id: impl Into<String>,
+        display_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            definition_id: definition_id.into(),
+            display_name: display_name.into(),
+        }
+    }
+
+    pub const fn kind(&self) -> FieldActorKind {
+        self.kind
+    }
+    pub fn definition_id(&self) -> &str {
+        &self.definition_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FieldActorRegistration {
+    identity: FieldActorIdentity,
+    assignment: Option<NpcAssignment>,
+}
+
+impl FieldActorRegistration {
+    pub const fn identity(&self) -> &FieldActorIdentity {
+        &self.identity
+    }
+    pub const fn assignment(&self) -> Option<&NpcAssignment> {
+        self.assignment.as_ref()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldActorRegistrationError {
+    UnknownEntity(EntityId),
+    AlreadyRegistered(EntityId),
+    EmptyIdentity,
+    AssignmentActorMismatch(EntityId),
+    MissingAssignment(EntityId),
+    UnknownRole(NpcRole),
+    RoleFactionMismatch(EntityId),
+    UnknownPersonalityProfile(EntityId),
+    InvalidFollowTarget(EntityId),
+}
+
+impl std::fmt::Display for FieldActorRegistrationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownEntity(actor) => {
+                write!(formatter, "unknown field actor {}", actor.as_u64())
+            }
+            Self::AlreadyRegistered(actor) => write!(
+                formatter,
+                "field actor {} is already registered",
+                actor.as_u64()
+            ),
+            Self::EmptyIdentity => formatter.write_str("field actor identity is blank"),
+            Self::AssignmentActorMismatch(actor) => write!(
+                formatter,
+                "field assignment does not belong to actor {}",
+                actor.as_u64()
+            ),
+            Self::MissingAssignment(actor) => write!(
+                formatter,
+                "field actor {} requires an NPC assignment",
+                actor.as_u64()
+            ),
+            Self::UnknownRole(role) => {
+                write!(formatter, "NPC role {role:?} is not defined in content")
+            }
+            Self::RoleFactionMismatch(actor) => write!(
+                formatter,
+                "field actor {} role does not match its faction",
+                actor.as_u64()
+            ),
+            Self::UnknownPersonalityProfile(actor) => write!(
+                formatter,
+                "field actor {} references an unknown personality profile",
+                actor.as_u64()
+            ),
+            Self::InvalidFollowTarget(actor) => write!(
+                formatter,
+                "field actor {} has an invalid follow target",
+                actor.as_u64()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FieldActorRegistrationError {}
 
 fn default_facing() -> WorldPosition {
     WorldPosition::try_new(0.0, 0.0, -1.0).expect("finite horizontal forward vector")
@@ -133,6 +249,7 @@ pub enum CombatRejectionReason {
     TargetCannotBeRevived,
     UnknownSkill,
     InvalidTarget,
+    OutsideActiveSession,
     OutOfRange,
     LineOfSightUnavailable,
     LineOfSightBlocked,
@@ -155,6 +272,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::TargetCannotBeRevived => "target_cannot_be_revived",
             Self::UnknownSkill => "unknown_skill",
             Self::InvalidTarget => "invalid_target",
+            Self::OutsideActiveSession => "outside_active_session",
             Self::OutOfRange => "out_of_range",
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
@@ -518,6 +636,11 @@ pub struct Simulation {
     threat_targets: BTreeMap<EntityId, EntityId>,
     combat_session: CombatSessionState,
     npc_actors: BTreeMap<EntityId, NpcRuntime>,
+    field_actors: BTreeMap<EntityId, FieldActorRegistration>,
+    active_npc_session_actors: BTreeSet<EntityId>,
+    party_roster: BTreeSet<EntityId>,
+    field_spawns: BTreeMap<String, FieldSpawnRuntime>,
+    field_lifecycle_events: Vec<FieldLifecycleEvent>,
     facings: BTreeMap<EntityId, WorldPosition>,
     party_state: PartyState,
 }
@@ -535,6 +658,11 @@ impl Simulation {
             threat_targets: BTreeMap::new(),
             combat_session: CombatSessionState::default(),
             npc_actors: BTreeMap::new(),
+            field_actors: BTreeMap::new(),
+            active_npc_session_actors: BTreeSet::new(),
+            party_roster: BTreeSet::new(),
+            field_spawns: BTreeMap::new(),
+            field_lifecycle_events: Vec::new(),
             facings: BTreeMap::new(),
             party_state: PartyState::default(),
         }
@@ -545,6 +673,96 @@ impl Simulation {
     }
     pub fn world(&self) -> &WorldState {
         &self.world
+    }
+
+    pub(super) fn actor_in_active_session(&self, actor: EntityId) -> bool {
+        self.combat_session
+            .rosters()
+            .is_none_or(|(allies, enemies)| allies.contains(&actor) || enemies.contains(&actor))
+    }
+
+    pub fn register_field_actor(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        identity: FieldActorIdentity,
+        assignment: Option<NpcAssignment>,
+    ) -> Result<(), FieldActorRegistrationError> {
+        let entity = self
+            .world
+            .entity(actor)
+            .ok_or(FieldActorRegistrationError::UnknownEntity(actor))?;
+        if self.field_actors.contains_key(&actor) {
+            return Err(FieldActorRegistrationError::AlreadyRegistered(actor));
+        }
+        if identity.definition_id.trim().is_empty() || identity.display_name.trim().is_empty() {
+            return Err(FieldActorRegistrationError::EmptyIdentity);
+        }
+        match identity.kind {
+            FieldActorKind::Player if entity.faction() == Faction::Ally && assignment.is_none() => {
+            }
+            FieldActorKind::PartyMember
+                if entity.faction() == Faction::Ally
+                    && assignment
+                        .as_ref()
+                        .is_some_and(|assignment| assignment.role() != NpcRole::Enemy) => {}
+            FieldActorKind::Monster | FieldActorKind::TrainingFixture
+                if entity.faction() == Faction::Enemy
+                    && assignment
+                        .as_ref()
+                        .is_some_and(|assignment| assignment.role() == NpcRole::Enemy) => {}
+            _ => return Err(FieldActorRegistrationError::RoleFactionMismatch(actor)),
+        }
+        if let Some(assignment) = assignment.as_ref() {
+            if assignment.actor() != actor {
+                return Err(FieldActorRegistrationError::AssignmentActorMismatch(actor));
+            }
+            let Some(role_profile) = content.npc_role(assignment.role()) else {
+                return Err(FieldActorRegistrationError::UnknownRole(assignment.role()));
+            };
+            let profile_id = assignment
+                .personality_profile_id()
+                .unwrap_or(role_profile.personality_profile_id());
+            if content.npc_personality_profile(profile_id).is_none() {
+                return Err(FieldActorRegistrationError::UnknownPersonalityProfile(
+                    actor,
+                ));
+            }
+            if let Some(follow_target) = assignment.follow_target()
+                && (actor == follow_target
+                    || self.world.entity(follow_target).is_none_or(|target| {
+                        !target.is_alive() || target.faction() != Faction::Ally
+                    }))
+            {
+                return Err(FieldActorRegistrationError::InvalidFollowTarget(actor));
+            }
+        } else if identity.kind != FieldActorKind::Player {
+            return Err(FieldActorRegistrationError::MissingAssignment(actor));
+        }
+        self.field_actors.insert(
+            actor,
+            FieldActorRegistration {
+                identity,
+                assignment,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn field_actor_registration(&self, actor: EntityId) -> Option<&FieldActorRegistration> {
+        self.field_actors.get(&actor)
+    }
+
+    pub fn field_actor_registrations(
+        &self,
+    ) -> impl Iterator<Item = (EntityId, &FieldActorRegistration)> + '_ {
+        self.field_actors
+            .iter()
+            .map(|(&actor, registration)| (actor, registration))
+    }
+
+    pub fn unregister_field_actor(&mut self, actor: EntityId) -> bool {
+        self.despawn_entity(actor)
     }
 
     pub fn spawn_entity(&mut self, health: Health) -> Result<EntityId, EntityIdOverflow> {
@@ -634,6 +852,12 @@ impl Simulation {
         if !self.world.despawn(id) {
             return false;
         }
+        record_field_actor_despawn(
+            &mut self.field_spawns,
+            &mut self.field_lifecycle_events,
+            id,
+            self.tick,
+        );
         self.perception_settings.remove(&id);
         self.combatants.remove(&id);
         self.statuses.clear_actor(id);
@@ -652,8 +876,42 @@ impl Simulation {
         }
         self.refresh_threat_targets();
         self.npc_actors.remove(&id);
+        self.field_actors.remove(&id);
+        self.active_npc_session_actors.remove(&id);
+        self.party_roster.remove(&id);
+        self.party_state.discard_rest_remainders(id);
+        if self.party_state.order().target() == Some(id) {
+            self.party_state.set_order(PartyOrder::Follow);
+        }
+        for registration in self.field_actors.values_mut() {
+            if let Some(assignment) = registration.assignment.as_ref()
+                && assignment.follow_target() == Some(id)
+            {
+                registration.assignment = Some(assignment.clone().with_follow_target(None));
+            }
+        }
+        for runtime in self.npc_actors.values_mut() {
+            let lost_follow = runtime.assignment.follow_target() == Some(id);
+            let lost_focus = runtime.focus_target == Some(id);
+            let lost_action_target = runtime.action.target() == Some(id);
+            if lost_follow {
+                runtime.assignment = runtime.assignment.clone().with_follow_target(None);
+            }
+            if lost_focus {
+                runtime.focus_target = None;
+            }
+            if lost_follow || lost_focus || lost_action_target {
+                runtime.action = crate::ai::empty_action(
+                    &runtime.assignment,
+                    crate::ai::NpcAiState::Idle,
+                    "対象がfieldから退出したため停止",
+                );
+                runtime.telegraph_awareness.clear();
+            }
+        }
         self.facings.remove(&id);
         self.refresh_npc_actor_states();
+        self.refresh_noncombat_party_actions();
         true
     }
 
@@ -876,7 +1134,17 @@ impl Simulation {
     ) -> Result<(), CombatSessionError> {
         self.combat_session
             .start(&self.world, self.tick, allies, enemies)?;
-        self.npc_actors.clear();
+        let roster = allies
+            .iter()
+            .chain(enemies)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        self.active_npc_session_actors = self
+            .npc_actors
+            .keys()
+            .filter(|actor| roster.contains(actor))
+            .copied()
+            .collect();
         Ok(())
     }
 
@@ -919,6 +1187,7 @@ impl Simulation {
         {
             self.cleanup_finished_session(&mut combat_events);
         }
+        self.advance_field_despawns();
         self.refresh_npc_actor_states();
         Ok(self.result(
             events,
@@ -1274,6 +1543,7 @@ impl Simulation {
         {
             self.cleanup_finished_session(&mut combat_events);
         }
+        self.advance_field_lifecycle(content);
         self.refresh_npc_actor_states();
         Ok(self.result(
             events,
@@ -1359,8 +1629,10 @@ impl Simulation {
         self.threat_targets.clear();
         self.pending_combat_events.clear();
         self.combat_session.reset();
-        self.npc_actors.clear();
         self.party_state = PartyState::default();
+        self.npc_actors.clear();
+        self.restore_npc_following();
+        self.active_npc_session_actors.clear();
         self.facings.clear();
         for entity in self.world.entities() {
             self.facings.insert(entity.id(), default_facing());
@@ -1432,6 +1704,7 @@ impl Simulation {
         }
         self.refresh_threat_targets();
         self.restore_npc_following();
+        self.active_npc_session_actors.clear();
     }
 
     fn record_health_transition(

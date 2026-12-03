@@ -37,6 +37,11 @@ impl Simulation {
             .world
             .entity(target)
             .ok_or(CombatRejectionReason::UnknownTarget)?;
+        if self.combat_session.rosters().is_some()
+            && (!self.actor_in_active_session(actor) || !self.actor_in_active_session(target))
+        {
+            return Err(CombatRejectionReason::OutsideActiveSession);
+        }
         if matches!(skill.target(), TargetRule::FriendlyKnockedOut) {
             if target_entity.is_alive() {
                 return Err(CombatRejectionReason::TargetNotKnockedOut);

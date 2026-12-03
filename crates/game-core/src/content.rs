@@ -5,7 +5,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{DiagnosticCommand, EntityId};
+use crate::{DiagnosticCommand, EntityId, WorldPosition};
 
 /// Validated skill, effect, status and diagnostic definitions shared by all adapters.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16,6 +16,8 @@ pub struct ContentPack {
     diagnostics: BTreeMap<String, String>,
     npc_roles: BTreeMap<NpcRole, NpcRoleDefinition>,
     npc_personality_profiles: BTreeMap<String, NpcPersonalityProfile>,
+    monsters: BTreeMap<String, MonsterDefinition>,
+    spawn_regions: BTreeMap<String, SpawnRegion>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
@@ -41,6 +43,98 @@ pub struct NpcRoleDefinition {
     minimum_range_m: u16,
     preferred_range_m: u16,
     maximum_range_m: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonsterDefinition {
+    id: String,
+    display_name: String,
+    max_hp: u32,
+    max_mp: u32,
+    role: NpcRole,
+    personality_profile_id: String,
+    appearance_key: String,
+    movement_speed_milli_mps: u16,
+}
+
+impl MonsterDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub const fn max_hp(&self) -> u32 {
+        self.max_hp
+    }
+    pub const fn max_mp(&self) -> u32 {
+        self.max_mp
+    }
+    pub const fn role(&self) -> NpcRole {
+        self.role
+    }
+    pub fn personality_profile_id(&self) -> &str {
+        &self.personality_profile_id
+    }
+    pub fn appearance_key(&self) -> &str {
+        &self.appearance_key
+    }
+    pub const fn movement_speed_milli_mps(&self) -> u16 {
+        self.movement_speed_milli_mps
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpawnPoint {
+    x_milli: i32,
+    y_milli: i32,
+    z_milli: i32,
+}
+
+impl SpawnPoint {
+    pub fn position(&self) -> WorldPosition {
+        WorldPosition::try_new(
+            self.x_milli as f32 / 1000.0,
+            self.y_milli as f32 / 1000.0,
+            self.z_milli as f32 / 1000.0,
+        )
+        .expect("validated spawn coordinates are finite")
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpawnRegion {
+    id: String,
+    maximum_count: u16,
+    initial_monsters: Vec<String>,
+    monster_cycle: Vec<String>,
+    corpse_ticks: u32,
+    respawn_ticks: u32,
+    spawn_points: Vec<SpawnPoint>,
+}
+
+impl SpawnRegion {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub const fn maximum_count(&self) -> u16 {
+        self.maximum_count
+    }
+    pub fn initial_monsters(&self) -> &[String] {
+        &self.initial_monsters
+    }
+    pub fn monster_cycle(&self) -> &[String] {
+        &self.monster_cycle
+    }
+    pub const fn corpse_ticks(&self) -> u32 {
+        self.corpse_ticks
+    }
+    pub const fn respawn_ticks(&self) -> u32 {
+        self.respawn_ticks
+    }
+    pub fn spawn_points(&self) -> &[SpawnPoint] {
+        &self.spawn_points
+    }
 }
 
 /// Deterministic actor-level decision preferences, independent from combat role.
@@ -389,6 +483,10 @@ struct RawContentPack {
     npc_roles: Vec<RawNpcRole>,
     #[serde(default)]
     npc_personality_profiles: Vec<RawNpcPersonalityProfile>,
+    #[serde(default)]
+    monsters: Vec<RawMonsterDefinition>,
+    #[serde(default)]
+    spawn_regions: Vec<RawSpawnRegion>,
 }
 
 #[derive(Deserialize)]
@@ -428,6 +526,39 @@ struct RawNpcRole {
     preferred_range_m: NonZeroU16,
     #[serde(default)]
     maximum_range_m: Option<NonZeroU16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonsterDefinition {
+    id: String,
+    display_name: String,
+    max_hp: NonZeroU32,
+    max_mp: u32,
+    role: NpcRole,
+    personality_profile_id: String,
+    appearance_key: String,
+    movement_speed_milli_mps: NonZeroU16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpawnRegion {
+    id: String,
+    maximum_count: NonZeroU16,
+    initial_monsters: Vec<String>,
+    monster_cycle: Vec<String>,
+    corpse_ticks: NonZeroU32,
+    respawn_ticks: NonZeroU32,
+    spawn_points: Vec<RawSpawnPoint>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpawnPoint {
+    x: f64,
+    y: f64,
+    z: f64,
 }
 
 #[derive(Deserialize)]
@@ -971,6 +1102,156 @@ impl ContentPack {
             }
         }
 
+        let mut monsters = BTreeMap::new();
+        for (index, raw_monster) in raw.monsters.into_iter().enumerate() {
+            let path = format!("$.monsters[{index}]");
+            validate_id(&file, &format!("{path}.id"), &raw_monster.id)?;
+            validate_id(
+                &file,
+                &format!("{path}.appearance_key"),
+                &raw_monster.appearance_key,
+            )?;
+            if raw_monster.display_name.trim().is_empty() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.display_name"),
+                    "display name must not be blank".to_owned(),
+                ));
+            }
+            if raw_monster.role != NpcRole::Enemy || !npc_roles.contains_key(&raw_monster.role) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.role"),
+                    "monster must reference the defined enemy role/loadout".to_owned(),
+                ));
+            }
+            if !npc_personality_profiles.contains_key(&raw_monster.personality_profile_id) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.personality_profile_id"),
+                    format!(
+                        "unknown NPC personality profile ID '{}'",
+                        raw_monster.personality_profile_id
+                    ),
+                ));
+            }
+            let definition = MonsterDefinition {
+                id: raw_monster.id.clone(),
+                display_name: raw_monster.display_name,
+                max_hp: raw_monster.max_hp.get(),
+                max_mp: raw_monster.max_mp,
+                role: raw_monster.role,
+                personality_profile_id: raw_monster.personality_profile_id,
+                appearance_key: raw_monster.appearance_key,
+                movement_speed_milli_mps: raw_monster.movement_speed_milli_mps.get(),
+            };
+            if monsters.insert(definition.id.clone(), definition).is_some() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.id"),
+                    format!("duplicate monster ID '{}'", raw_monster.id),
+                ));
+            }
+        }
+
+        let mut spawn_regions = BTreeMap::new();
+        for (index, raw_region) in raw.spawn_regions.into_iter().enumerate() {
+            let path = format!("$.spawn_regions[{index}]");
+            validate_id(&file, &format!("{path}.id"), &raw_region.id)?;
+            let maximum_count = raw_region.maximum_count.get();
+            if maximum_count > 30 {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.maximum_count"),
+                    "spawn region maximum_count must not exceed 30".to_owned(),
+                ));
+            }
+            if raw_region.initial_monsters.is_empty()
+                || raw_region.initial_monsters.len() > usize::from(maximum_count)
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.initial_monsters"),
+                    "initial monster count must be between 1 and maximum_count".to_owned(),
+                ));
+            }
+            if raw_region.monster_cycle.is_empty() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.monster_cycle"),
+                    "monster_cycle must contain at least one monster ID".to_owned(),
+                ));
+            }
+            for (field, monster_ids) in [
+                ("initial_monsters", &raw_region.initial_monsters),
+                ("monster_cycle", &raw_region.monster_cycle),
+            ] {
+                for (monster_index, monster_id) in monster_ids.iter().enumerate() {
+                    if !monsters.contains_key(monster_id) {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{path}.{field}[{monster_index}]"),
+                            format!("unknown monster ID '{monster_id}'"),
+                        ));
+                    }
+                }
+            }
+            if raw_region.spawn_points.is_empty()
+                || raw_region.spawn_points.len() < raw_region.initial_monsters.len()
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.spawn_points"),
+                    "spawn_points must cover every initial monster".to_owned(),
+                ));
+            }
+            let mut spawn_points = Vec::with_capacity(raw_region.spawn_points.len());
+            let mut unique_points = std::collections::BTreeSet::new();
+            for (point_index, raw_point) in raw_region.spawn_points.into_iter().enumerate() {
+                let coordinates = [raw_point.x, raw_point.y, raw_point.z];
+                if coordinates.iter().any(|value| !value.is_finite())
+                    || coordinates[0].abs() > 31.0
+                    || coordinates[1].abs() > 31.0
+                    || coordinates[2].abs() > 31.0
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.spawn_points[{point_index}]"),
+                        "spawn point must be finite and within the 64m forest field".to_owned(),
+                    ));
+                }
+                let point = SpawnPoint {
+                    x_milli: (raw_point.x * 1000.0).round() as i32,
+                    y_milli: (raw_point.y * 1000.0).round() as i32,
+                    z_milli: (raw_point.z * 1000.0).round() as i32,
+                };
+                if !unique_points.insert((point.x_milli, point.y_milli, point.z_milli)) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.spawn_points[{point_index}]"),
+                        "duplicate spawn point".to_owned(),
+                    ));
+                }
+                spawn_points.push(point);
+            }
+            let region = SpawnRegion {
+                id: raw_region.id.clone(),
+                maximum_count,
+                initial_monsters: raw_region.initial_monsters,
+                monster_cycle: raw_region.monster_cycle,
+                corpse_ticks: raw_region.corpse_ticks.get(),
+                respawn_ticks: raw_region.respawn_ticks.get(),
+                spawn_points,
+            };
+            if spawn_regions.insert(region.id.clone(), region).is_some() {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.id"),
+                    format!("duplicate spawn region ID '{}'", raw_region.id),
+                ));
+            }
+        }
+
         Ok(Self {
             skills,
             effects,
@@ -978,6 +1259,8 @@ impl ContentPack {
             diagnostics,
             npc_roles,
             npc_personality_profiles,
+            monsters,
+            spawn_regions,
         })
     }
 
@@ -1009,6 +1292,20 @@ impl ContentPack {
 
     pub fn npc_personality_profile(&self, profile_id: &str) -> Option<&NpcPersonalityProfile> {
         self.npc_personality_profiles.get(profile_id)
+    }
+
+    pub fn monster(&self, monster_id: &str) -> Option<&MonsterDefinition> {
+        self.monsters.get(monster_id)
+    }
+
+    pub fn monsters(&self) -> impl Iterator<Item = (&str, &MonsterDefinition)> + '_ {
+        self.monsters
+            .iter()
+            .map(|(id, definition)| (id.as_str(), definition))
+    }
+
+    pub fn spawn_region(&self, region_id: &str) -> Option<&SpawnRegion> {
+        self.spawn_regions.get(region_id)
     }
 
     pub(crate) fn effects_for_skill(&self, skill_id: &str) -> Option<Vec<EffectDefinition>> {

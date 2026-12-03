@@ -149,6 +149,11 @@ impl NpcAssignment {
         self
     }
 
+    pub fn with_follow_target(mut self, follow_target: Option<EntityId>) -> Self {
+        self.follow_target = follow_target;
+        self
+    }
+
     pub const fn actor(&self) -> EntityId {
         self.actor
     }

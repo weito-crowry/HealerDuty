@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::combat::EffectAttribution;
 use crate::{ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
@@ -153,6 +153,17 @@ impl StatusStore {
         self.entries
             .retain(|_, instance| instance.expires_at_tick > tick);
         expired
+    }
+
+    pub fn pause_outside_session(&mut self, active_actors: &BTreeSet<EntityId>) {
+        for (key, instance) in &mut self.entries {
+            if active_actors.contains(&key.source) && active_actors.contains(&key.target) {
+                continue;
+            }
+            instance.expires_at_tick = instance.expires_at_tick.saturating_add(1);
+            instance.next_period_tick =
+                instance.next_period_tick.map(|tick| tick.saturating_add(1));
+        }
     }
 
     pub fn take_due_pulses(&mut self, tick: u64, content: &crate::ContentPack) -> Vec<StatusPulse> {
@@ -393,6 +404,14 @@ impl Simulation {
         events: &mut Vec<SimulationEvent>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) {
+        if let Some((allies, enemies)) = self.combat_session.rosters() {
+            let active_actors = allies
+                .iter()
+                .chain(enemies)
+                .copied()
+                .collect::<BTreeSet<_>>();
+            self.statuses.pause_outside_session(&active_actors);
+        }
         for (target, source, status_id) in self.statuses.expire(self.tick) {
             internal_effects.push(InternalEffectEvent::StatusRemoved {
                 source,
@@ -405,6 +424,12 @@ impl Simulation {
 
         let pulses = self.statuses.take_due_pulses(self.tick, content);
         for pulse in pulses {
+            if self.combat_session.rosters().is_some()
+                && (!self.actor_in_active_session(pulse.source)
+                    || !self.actor_in_active_session(pulse.target))
+            {
+                continue;
+            }
             if self
                 .world
                 .entity(pulse.source)
