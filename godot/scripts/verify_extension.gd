@@ -21,7 +21,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -45,6 +45,19 @@ func _init() -> void:
 	for role in ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]:
 		if not ids_by_role.has(role):
 			_fail("demo role mapping is missing %s" % role)
+			return
+	var presentations: Array = core.call("skill_presentations")
+	var presentations_by_id := {}
+	for presentation in presentations:
+		if presentation is Dictionary:
+			presentations_by_id[presentation.get("id", "")] = presentation
+	var basic_heal: Dictionary = presentations_by_id.get("basic_heal", {})
+	if presentations_by_id.size() != 14 or basic_heal.get("display_name", "").is_empty() or basic_heal.get("description", "").is_empty() or basic_heal.get("target_rule") != "friendly" or basic_heal.get("mana_cost") != 8 or basic_heal.get("cast_ticks") != 20 or basic_heal.get("cooldown_ticks") != 20 or basic_heal.get("range_m") != 12:
+		_fail("skill presentation bridge should expose player-known Japanese names and content-defined combat values")
+		return
+	for hidden_skill_id in ["enemy_strike", "enemy_sweep", "tank_guard", "practice_heal", "practice_damage"]:
+		if presentations_by_id.has(hidden_skill_id):
+			_fail("player presentation API should omit NPC and practice-only skill definitions")
 			return
 	var other_combat_status: Dictionary = core.call("combat_status", int(ids_by_role["tank"]))
 	if not other_combat_status.is_empty():
@@ -160,7 +173,7 @@ func _init() -> void:
 	if core.call("advance_combat_tick", blocked_los) != 23:
 		_fail("blocked-LOS combat tick should advance")
 		return
-	var blocked_rejections: Array = core.call("combat_rejections")
+	var blocked_rejections: Array = core.call("diagnostic_combat_rejections")
 	if blocked_rejections.size() != 1 or blocked_rejections[0].get("reason") != "line_of_sight_blocked":
 		_fail("combat bridge should pass an explicit blocked LOS to core rules")
 		return
@@ -175,7 +188,7 @@ func _init() -> void:
 	if core.call("advance_combat_tick", los) != 24:
 		_fail("out-of-range combat tick should advance")
 		return
-	var range_rejections: Array = core.call("combat_rejections")
+	var range_rejections: Array = core.call("diagnostic_combat_rejections")
 	if range_rejections.size() != 1 or range_rejections[0].get("reason") != "out_of_range":
 		_fail("combat bridge should pass synced positions to core range rules")
 		return
@@ -339,7 +352,7 @@ func _init() -> void:
 	if not tank_ko or not active_after_ko.get("active", false) or not report_after_ko.is_empty():
 		_fail("KO should remain targetable while the session exposes only its active summary (alive=%s summary=%s report=%s)" % [str(not tank_ko), str(active_after_ko), str(report_after_ko)])
 		return
-	var ko_events: Array = core.call("combat_events")
+	var ko_events: Array = core.call("diagnostic_combat_events")
 	var ko_transition_count := 0
 	var tank_ko_transition_found := false
 	for event in ko_events:
@@ -362,7 +375,7 @@ func _init() -> void:
 	if not core.call("combat_report").is_empty():
 		_fail("the detailed report must stay hidden until combat ends")
 		return
-	var revive_events: Array = core.call("combat_events")
+	var revive_events: Array = core.call("diagnostic_combat_events")
 	var saw_revive := false
 	for event in revive_events:
 		if event.get("kind") == "revived" and event.get("source") == source_id and event.get("target") == target_id:
@@ -389,8 +402,37 @@ func _init() -> void:
 	if not core.call("combat_report").is_empty() or not core.call("combat_session_summary").is_empty():
 		_fail("practice reset should clear the completed report and session")
 		return
+	var tank_id: int = int(ids_by_role["tank"])
+	var enemy_id: int = int(ids_by_role["training_enemy"])
+	if not core.call("queue_skill", tank_id, enemy_id, "magic_bolt") or core.call("advance_combat_tick", los) < 0:
+		_fail("NPC cast projection fixture should start through the normal request path")
+		return
+	var diagnostic_cast_found := false
+	for event in core.call("diagnostic_combat_events"):
+		if event is Dictionary and event.get("kind") == "cast_started" and int(event.get("actor", -1)) == tank_id and event.has("completes_at_tick"):
+			diagnostic_cast_found = true
+	var public_cast_found := false
+	for event in core.call("combat_events"):
+		if event is Dictionary and event.get("kind") == "cast_started" and int(event.get("actor", -1)) == tank_id:
+			public_cast_found = true
+			if event.has("completes_at_tick") or event.has("reason") or event.has("skill_id") or event.has("target"):
+				_fail("normal NPC cast event should expose only a minimal public start signal")
+				return
+	if not diagnostic_cast_found or not public_cast_found:
+		_fail("NPC cast must be inspectable in explicit diagnostics and minimally visible in game feedback")
+		return
+	if not core.call("queue_skill", tank_id, enemy_id, "magic_bolt") or core.call("advance_combat_tick", los) < 0:
+		_fail("NPC rejection projection fixture should advance while its cast is active")
+		return
+	var npc_rejection_found := false
+	for rejected in core.call("diagnostic_combat_rejections"):
+		if rejected is Dictionary and int(rejected.get("actor", -1)) == tank_id and rejected.get("reason") == "already_casting":
+			npc_rejection_found = true
+	if not npc_rejection_found or not core.call("combat_rejections").is_empty():
+		_fail("NPC rejection reason should remain diagnostic and be absent from player feedback")
+		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 logical_tick=20Hz status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt projection=self-only=true")
+	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 presentation=true projection=player-safe diagnostics=explicit cast+rejection=true logical_tick=20Hz status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
 	quit(0)
 
 

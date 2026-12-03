@@ -136,6 +136,72 @@ fn typed_content_exposes_skill_timing_and_keeps_diagnostics_separate() {
 }
 
 #[test]
+fn skill_presentation_metadata_is_optional_and_typed() {
+    let source = VALID_CONTENT.replace(
+        "\"id\": \"basic_heal\"",
+        "\"id\": \"basic_heal\", \"display_name\": \"基本回復\", \"description\": \"味方のHPを回復する\"",
+    );
+    let content = ContentPack::load_json("presentation.json", &source).unwrap();
+    let skill = content.skill("basic_heal").unwrap();
+    assert_eq!(skill.display_name(), "基本回復");
+    assert_eq!(skill.description(), "味方のHPを回復する");
+    assert_eq!(content.skills().count(), 1);
+
+    let legacy = ContentPack::load_json("legacy-presentation.json", VALID_CONTENT).unwrap();
+    let legacy_skill = legacy.skill("basic_heal").unwrap();
+    assert_eq!(legacy_skill.display_name(), "basic_heal");
+    assert!(legacy_skill.description().is_empty());
+}
+
+#[test]
+fn skill_presentation_metadata_rejects_blank_values_at_the_field_path() {
+    for (source, expected_path) in [
+        (
+            VALID_CONTENT.replace(
+                "\"id\": \"basic_heal\"",
+                "\"id\": \"basic_heal\", \"display_name\": \"  \"",
+            ),
+            "skills[0].display_name",
+        ),
+        (
+            VALID_CONTENT.replace(
+                "\"id\": \"basic_heal\"",
+                "\"id\": \"basic_heal\", \"description\": \"  \"",
+            ),
+            "skills[0].description",
+        ),
+    ] {
+        let error = ContentPack::load_json("invalid-presentation.json", &source).unwrap_err();
+        assert!(error.to_string().contains(expected_path), "{error}");
+    }
+}
+
+#[test]
+fn demo_player_hotbar_skills_have_japanese_presentation_metadata() {
+    let content = ContentPack::embedded_demo().unwrap();
+    for skill_id in [
+        "basic_heal",
+        "quick_heal",
+        "greater_heal",
+        "magic_bolt",
+        "regen",
+        "barrier",
+        "blessing",
+        "protection",
+        "poison",
+        "cleanse",
+        "resurrection",
+        "meditation",
+        "taunt",
+        "fade",
+    ] {
+        let skill = content.skill(skill_id).unwrap();
+        assert!(!skill.display_name().trim().is_empty(), "{skill_id}");
+        assert!(!skill.description().trim().is_empty(), "{skill_id}");
+    }
+}
+
+#[test]
 fn duplicate_skill_ids_report_the_second_definition_path() {
     let duplicate = r#"{"id": "basic_heal", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true}"#;
     let input = VALID_CONTENT.replace("\"skills\": [", &format!("\"skills\": [{duplicate}, "));

@@ -16,10 +16,11 @@
 | Phase 4C | Tank/Melee/Mageの位置取り、射線再取得、扇形予兆と回避を実装・自動受入済み |
 | Phase 4D | Follow/Wait/Gather/Attack/Retreat/Rest、Camp/MoveWithPlayerを実装・自動受入済み |
 | Phase 4E/F | actor別NPC個性profileとPhase 4全体の統合自動受入を実装・自動受入済み |
+| Phase 5A/B | ゲームHUD、対象選択、content参照hotbarを実装・自動受入済み |
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
-Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4Fの合意範囲は自動受入済みです。Phase 4はcore内の決定的なNPC行動と7軸の個性、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、位置取り/射線再取得、扇形危険回避、パーティー指示と休憩、統合自動受入を含みます。数値は調整可能な仮値です。report UIはPhase 5、敵種/spawn/ボス/狩場はPhase 6、成長/装備はPhase 7、持続的なNPC社会はPhase 9に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[4C/D設計契約](docs/design/phase4cd-positioning-party-orders.md)、[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
+Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F、Phase 5A/Bの合意範囲は自動受入済みです。Phase 4はcore内の決定的なNPC行動と7軸の個性、通常skill経路を通る4人PT対訓練敵1体の戦闘、Godot実移動、位置取り/射線再取得、扇形危険回避、パーティー指示と休憩を含みます。Phase 5A/Bでは基本HUD、対象選択、hotbarと現行reportの簡潔な参照を追加しました。本格report・party操作UIはPhase 5E、独立感知拡張は5C、戦闘logは5Dです。数値や一部UI文言は調整可能な仮値です。敵種/spawn/ボス/狩場はPhase 6、成長/装備はPhase 7、持続的なNPC社会はPhase 9に残しています。詳細と受入結果は[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)、[4C/D設計契約](docs/design/phase4cd-positioning-party-orders.md)、[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)、[Phase 5ロードマップ](docs/roadmap/phase5-combat-ui.md)、[Phase 3ロードマップ](docs/roadmap/phase3-combat.md)、[3C/D実装契約](docs/design/phase3cd-status-threat-contract.md)、[3E/F実装契約](docs/design/phase3ef-ko-revive-report-contract.md)を参照してください。
 
 ## 設計の入口
 
@@ -30,6 +31,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 2 フィールド移動と空間境界](docs/roadmap/phase2-field-movement.md)
 - [Phase 3 戦闘・スキル実行](docs/roadmap/phase3-combat.md)
 - [Phase 4 NPC自律戦闘](docs/roadmap/phase4-npc-ai.md)
+- [Phase 5 戦闘UI](docs/roadmap/phase5-combat-ui.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -67,6 +69,7 @@ cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
 & .\scripts\verify-field.ps1
+& .\scripts\verify-hud.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 8
 .\scripts\export-windows.ps1
 & .\godot\export\HealerDuty.exe --headless --quit-after 8
@@ -76,26 +79,25 @@ Godot実行とWindows exportにはGodot 4.7.2 Standard、exportには対応templ
 
 ## Godot GUI起動と操作
 
-Visual Studio 2022のx64 Native Tools PowerShellで、まずGDExtensionをビルドします。
+Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行します。
 
 ```powershell
 .\scripts\build-godot.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --path .\godot
 ```
 
-- **WASD**: ヒーラーを移動。斜め移動は正規化され、カメラの向きに沿います。
-- **マウスホイール**: Orthographicカメラをズーム。範囲は12〜36です。
-- **F** / 感知ボタン: 感知段階を切り替えます。
-- **F1〜F4 / E**: 自分、Tank、Melee、Mage、訓練用敵を対象に選択します。KO中の味方も蘇生対象として選択できます。
-- **1 / Q**: Basic Heal、**2**: Quick Heal、**3**: Greater Heal、**4**: Magic Bolt、**5**: Regen、**6**: Barrier、**7**: Blessing、**8**: Protection、**9**: Poison、**0**: Cleanse、**U**: Resurrectionを要求します。**M**はMeditation、**T**はTaunt、**R**はFadeです。対象と距離/LOS/MP/cast状態はcoreが判定します。
-- **Esc**: castを中断します。HUDに対象HP観測、自己MP、cast進行、GCD/recovery/CD、発動/拒否理由を表示します。
-- **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。
-- **C / P**: 狩り行動をCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）へ切り替えます。自動pullや敵spawnは行いません。
-- **訓練: 敵のdamage / 毒付与**: 通常skill要求とは別の訓練commandでTankへ敵のdamage/poisonを適用し、coreの通常damage・status・threat処理を進めます。HUDは自分の状態名・残りtick・盾残量と、敵の脅威選択先を表示します。他entityの状態は有無だけを示します。
-- **戦闘開始 / 撤退（F5 / F6）**: 選択中の有効な敵（未選択時は訓練敵）へAttackを指示し、F6は次のcore tickでsessionを終了します。Wait/Gather/Follow中も戦闘と危険回避を続けます。Tank/Melee/Mage/敵の状態、対象、短い行動理由、現在orderと拒否理由をHUDに表示します。予兆は地面の赤い扇形で示し、damage量/残りtickは表示しません。進行中は経過tickだけを表示し、結果/actor別reportはsession終了後に表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
+- **画面サイズ**: 1280x720を基準にし、1024x640〜1920x1080でHUD配置を検証しています。左上にparty list、上中央に選択対象、右上に戦闘/party操作、下中央に自己HP/MP・詠唱・hotbarを表示し、中央のフィールドを空けています。
+- **WASD / マウスホイール**: カメラ向きに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。
+- **party listクリック / フィールド左クリック / F1〜F4 / E**: party listから味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。選択中のactorにはフィールド上のringを表示し、KO中の味方も選べます。
+- **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは表示せず、他者statusは有無だけを示します。
+- **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。Escで自己詠唱を中断します。
+- **F**: 既存の感知段階を切り替えます。画面右上の「練習・開発」から感知ボタン、訓練damage/poison、リセット、tickと詳細AI診断を開けます。通常HUDにはAI内部理由やraw tickを常時表示しません。
+- **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。C / PはCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）を切り替えます。
+- **F5 / F6**: 戦闘開始 / 撤退。選択中の訓練敵へAttackを指示し、選択中の敵がいない場合は訓練敵を使います。Wait/Gather/Follow中も戦闘と危険回避を続けます。予兆は地面の形状で表示します。KO bodyは床上で区別して描画し、移動/followを止めます。
+- **戦闘結果**: 戦闘終了後に右上の「戦闘結果」から現行reportを参照できます。
 - **練習リセット**: HP/MP、状態、脅威、cast、AI、reportに加えてparty/敵bodyの位置とpath状態を初期化し、再戦可能にします。
-- CLI `--combat-report`: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
-- CLI `--autonomous-combat`: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。
-- フィールドとcombatの受入確認: `& .\scripts\verify-field.ps1`（実main sceneをGodot headlessで固定physics frame実行）
+- **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
+- **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。
+- フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
 
 Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、訓練敵750 HP/100 MPです。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。訓練敵のenemy_sweepは前方扇形（range 5m、半角40度）、24 damage、20tick cast/予兆、10 MP、80tick cooldownです。Mageは6〜8〜10mの距離帯を使います。役割位置/AI許容距離0.55m、休憩回復は1秒あたり最大HPの3%・最大MPの5%です。個性profileはmastery、reaction speed、aggression、caution、coordination、resource management、threat managementを0〜100で指定し、既定値と判断への反映は[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)に記録しています。値はfixtureでの実用性を確認するための暫定設定で、最終バランスではありません。Phase 4のGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。

@@ -1,0 +1,431 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="1_hud"]
+
+[node name="HUD" type="CanvasLayer"]
+script = ExtResource("1_hud")
+
+[node name="Layout" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="PartyPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(254, 0)
+anchors_preset = 0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 270.0
+offset_bottom = 284.0
+
+[node name="Content" type="VBoxContainer" parent="Layout/PartyPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="PartyTitle" type="Label" parent="Layout/PartyPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "パーティー"
+mouse_filter = 2
+
+[node name="PartyRows" type="VBoxContainer" parent="Layout/PartyPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="TargetPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(360, 0)
+anchors_preset = 0
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -180.0
+offset_top = 16.0
+offset_right = 180.0
+offset_bottom = 150.0
+
+[node name="Content" type="VBoxContainer" parent="Layout/TargetPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="TargetHeading" type="Label" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "選択対象"
+theme_override_colors/font_color = Color(0.66, 0.82, 0.85, 1)
+mouse_filter = 2
+
+[node name="IdentityRow" type="HBoxContainer" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="TargetName" type="Label" parent="Layout/TargetPanel/Content/IdentityRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "対象なし"
+mouse_filter = 2
+
+[node name="TargetRole" type="Label" parent="Layout/TargetPanel/Content/IdentityRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+horizontal_alignment = 2
+mouse_filter = 2
+
+[node name="TargetLifeState" type="Label" parent="Layout/TargetPanel/Content/IdentityRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+mouse_filter = 2
+
+[node name="TargetHealthRow" type="HBoxContainer" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="TargetHealthBar" type="ProgressBar" parent="Layout/TargetPanel/Content/TargetHealthRow"]
+custom_minimum_size = Vector2(170, 16)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+mouse_filter = 2
+
+[node name="TargetHealthText" type="Label" parent="Layout/TargetPanel/Content/TargetHealthRow"]
+custom_minimum_size = Vector2(112, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = ""
+horizontal_alignment = 2
+mouse_filter = 2
+
+[node name="TargetStatus" type="Label" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+mouse_filter = 2
+
+[node name="ThreatTarget" type="Label" parent="Layout/TargetPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "敵の注目: なし"
+mouse_filter = 2
+
+[node name="CommandPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(286, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -302.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 272.0
+
+[node name="Content" type="VBoxContainer" parent="Layout/CommandPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="CombatState" type="Label" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "戦闘待機"
+mouse_filter = 2
+
+[node name="PartyMode" type="Label" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "指示: Follow　狩り: 移動"
+mouse_filter = 2
+
+[node name="CombatButtons" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="StartCombatButton" type="Button" parent="Layout/CommandPanel/Content/CombatButtons"]
+custom_minimum_size = Vector2(128, 34)
+layout_mode = 2
+focus_mode = 0
+text = "戦闘開始 F5"
+tooltip_text = "選択中の敵へAttackを指示します。"
+
+[node name="RetreatButton" type="Button" parent="Layout/CommandPanel/Content/CombatButtons"]
+custom_minimum_size = Vector2(112, 34)
+layout_mode = 2
+focus_mode = 0
+text = "撤退 F6"
+
+[node name="Orders" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="FollowButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+custom_minimum_size = Vector2(62, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Follow J"
+
+[node name="WaitButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+custom_minimum_size = Vector2(58, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Wait K"
+
+[node name="GatherButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+custom_minimum_size = Vector2(70, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Gather G"
+
+[node name="RestButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+custom_minimum_size = Vector2(58, 32)
+layout_mode = 2
+focus_mode = 0
+text = "Rest B"
+
+[node name="HuntingModes" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="CampButton" type="Button" parent="Layout/CommandPanel/Content/HuntingModes"]
+custom_minimum_size = Vector2(120, 32)
+layout_mode = 2
+focus_mode = 0
+text = "定点 C"
+
+[node name="MobileButton" type="Button" parent="Layout/CommandPanel/Content/HuntingModes"]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+text = "移動 P"
+
+[node name="UtilityRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="PracticeToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+text = "練習・開発"
+
+[node name="ReportToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+custom_minimum_size = Vector2(130, 32)
+layout_mode = 2
+focus_mode = 0
+text = "戦闘結果"
+
+[node name="HotbarPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(980, 0)
+anchors_preset = 0
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = -490.0
+offset_top = -234.0
+offset_right = 490.0
+offset_bottom = -12.0
+
+[node name="Content" type="VBoxContainer" parent="Layout/HotbarPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="SelfHealthRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="SelfHealthTitle" type="Label" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(38, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "HP"
+mouse_filter = 2
+
+[node name="SelfHealthBar" type="ProgressBar" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(150, 16)
+layout_mode = 2
+show_percentage = false
+mouse_filter = 2
+
+[node name="SelfHealthText" type="Label" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(100, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "HP --"
+mouse_filter = 2
+
+[node name="SelfManaRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="SelfManaTitle" type="Label" parent="Layout/HotbarPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(38, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "MP"
+mouse_filter = 2
+
+[node name="SelfManaBar" type="ProgressBar" parent="Layout/HotbarPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(150, 14)
+layout_mode = 2
+show_percentage = false
+mouse_filter = 2
+
+[node name="SelfManaText" type="Label" parent="Layout/HotbarPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(100, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "MP --"
+mouse_filter = 2
+
+[node name="CastRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="CastStatus" type="Label" parent="Layout/HotbarPanel/Content/CastRow"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "詠唱なし"
+mouse_filter = 2
+
+[node name="CastProgress" type="ProgressBar" parent="Layout/HotbarPanel/Content/CastRow"]
+custom_minimum_size = Vector2(260, 12)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+mouse_filter = 2
+
+[node name="CooldownSummary" type="Label" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = ""
+mouse_filter = 2
+
+[node name="SkillSlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="AuxiliarySlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="Feedback" type="Label" parent="Layout/HotbarPanel/Content"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+mouse_filter = 2
+
+[node name="PracticePanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(286, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -302.0
+offset_top = 284.0
+offset_right = -16.0
+offset_bottom = 484.0
+visible = false
+
+[node name="Content" type="VBoxContainer" parent="Layout/PracticePanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="PracticeTitle" type="Label" parent="Layout/PracticePanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "練習・開発"
+mouse_filter = 2
+
+[node name="SenseButton" type="Button" parent="Layout/PracticePanel/Content"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "感知 F"
+
+[node name="PracticeDamageButton" type="Button" parent="Layout/PracticePanel/Content"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "訓練: 敵damage"
+
+[node name="PracticePoisonButton" type="Button" parent="Layout/PracticePanel/Content"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "訓練: 毒付与"
+
+[node name="ResetButton" type="Button" parent="Layout/PracticePanel/Content"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "練習リセット"
+
+[node name="TickLabel" type="Label" parent="Layout/PracticePanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "開発tick: --"
+mouse_filter = 2
+
+[node name="AIDiagnostics" type="Label" parent="Layout/PracticePanel/Content"]
+custom_minimum_size = Vector2(260, 72)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "NPC診断なし"
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="ReportPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(286, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -302.0
+offset_top = 284.0
+offset_right = -16.0
+offset_bottom = 484.0
+visible = false
+
+[node name="Content" type="VBoxContainer" parent="Layout/ReportPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="ResultTitle" type="Label" parent="Layout/ReportPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "戦闘結果"
+mouse_filter = 2
+
+[node name="ReportText" type="Label" parent="Layout/ReportPanel/Content"]
+custom_minimum_size = Vector2(260, 126)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = ""
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="CloseReportButton" type="Button" parent="Layout/ReportPanel/Content"]
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+focus_mode = 0
+text = "閉じる"

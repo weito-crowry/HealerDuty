@@ -1,0 +1,79 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/party_member_row.gd" id="1_row"]
+
+[node name="PartyMemberRow" type="Button"]
+custom_minimum_size = Vector2(230, 52)
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = ""
+script = ExtResource("1_row")
+
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="IdentityRow" type="HBoxContainer" parent="Content"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="NameRole" type="Label" parent="Content/IdentityRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "party member"
+mouse_filter = 2
+
+[node name="LifeState" type="Label" parent="Content/IdentityRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "生存"
+mouse_filter = 2
+
+[node name="Status" type="Label" parent="Content/IdentityRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "状態なし"
+mouse_filter = 2
+
+[node name="HealthRow" type="HBoxContainer" parent="Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="HealthBar" type="ProgressBar" parent="Content/HealthRow"]
+custom_minimum_size = Vector2(100, 10)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+mouse_filter = 2
+
+[node name="HealthText" type="Label" parent="Content/HealthRow"]
+custom_minimum_size = Vector2(84, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "健康"
+horizontal_alignment = 2
+mouse_filter = 2
+
+[node name="ManaRow" type="HBoxContainer" parent="Content"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="ManaBar" type="ProgressBar" parent="Content/ManaRow"]
+custom_minimum_size = Vector2(100, 8)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+mouse_filter = 2
+
+[node name="ManaText" type="Label" parent="Content/ManaRow"]
+custom_minimum_size = Vector2(84, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+horizontal_alignment = 2
+mouse_filter = 2

@@ -17,7 +17,6 @@ const FOLLOW_TARGET_UPDATE_DISTANCE := 0.8
 const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 12
 const PARTY_SEPARATION_DISTANCE := 1.4
 const PARTY_SEPARATION_WEIGHT := 3.0
-const SKILL_IDS := ["basic_heal", "quick_heal", "greater_heal", "magic_bolt"]
 const DEMO_SPAWN_POSITIONS := {
 	"player": Vector3(-7.0, 0.0, 3.0),
 	"tank": Vector3(-9.0, 0.0, 3.0),
@@ -26,39 +25,7 @@ const DEMO_SPAWN_POSITIONS := {
 	"training_enemy": Vector3(-7.0, 0.0, 11.0),
 }
 
-@onready var ally_hp_label: Label = $HUD/Panel/Rows/AllyHP
-@onready var player_mp_label: Label = $HUD/Panel/Rows/PlayerMP
-@onready var self_status_label: Label = $HUD/Panel/Rows/SelfStatuses
-@onready var enemy_target_label: Label = $HUD/Panel/Rows/EnemyTarget
-@onready var cast_status_label: Label = $HUD/Panel/Rows/CastStatus
-@onready var cooldown_status_label: Label = $HUD/Panel/Rows/CooldownStatus
-@onready var tick_label: Label = $HUD/Panel/Rows/Tick
-@onready var npc_ai_label: Label = $HUD/Panel/Rows/NpcAI
-@onready var sense_button: Button = $HUD/Panel/Rows/Buttons/SenseButton
-@onready var heal_button: Button = $HUD/Panel/Rows/Buttons/HealButton
-@onready var damage_button: Button = $HUD/Panel/Rows/Buttons/DamageButton
-@onready var poison_button: Button = $HUD/Panel/Rows/Buttons/PoisonButton
-@onready var self_button: Button = $HUD/Panel/Rows/TargetButtons/SelfButton
-@onready var tank_button: Button = $HUD/Panel/Rows/TargetButtons/TankButton
-@onready var melee_button: Button = $HUD/Panel/Rows/TargetButtons/MeleeButton
-@onready var mage_button: Button = $HUD/Panel/Rows/TargetButtons/MageButton
-@onready var enemy_button: Button = $HUD/Panel/Rows/TargetButtons/EnemyButton
-@onready var quick_heal_button: Button = $HUD/Panel/Rows/SkillButtons/QuickHealButton
-@onready var greater_heal_button: Button = $HUD/Panel/Rows/SkillButtons/GreaterHealButton
-@onready var magic_bolt_button: Button = $HUD/Panel/Rows/SkillButtons/MagicBoltButton
-@onready var cancel_button: Button = $HUD/Panel/Rows/UtilityButtons/CancelButton
-@onready var reset_button: Button = $HUD/Panel/Rows/UtilityButtons/ResetButton
-@onready var start_combat_button: Button = $HUD/Panel/Rows/UtilityButtons/StartCombatButton
-@onready var retreat_button: Button = $HUD/Panel/Rows/UtilityButtons/RetreatButton
-@onready var follow_order_button: Button = $HUD/Panel/Rows/OrderButtons/FollowOrderButton
-@onready var wait_order_button: Button = $HUD/Panel/Rows/OrderButtons/WaitOrderButton
-@onready var gather_order_button: Button = $HUD/Panel/Rows/OrderButtons/GatherOrderButton
-@onready var rest_order_button: Button = $HUD/Panel/Rows/OrderButtons/RestOrderButton
-@onready var camp_mode_button: Button = $HUD/Panel/Rows/OrderButtons/CampModeButton
-@onready var mobile_mode_button: Button = $HUD/Panel/Rows/OrderButtons/MobileModeButton
-@onready var resurrection_button: Button = $HUD/Panel/Rows/SkillButtons/ResurrectionButton
-@onready var status_label: Label = $HUD/Panel/Rows/Status
-@onready var combat_session_label: Label = $HUD/Panel/Rows/CombatSession
+@onready var hud: CanvasLayer = $HUD
 
 var core: Object
 var player: CharacterBody3D
@@ -67,56 +34,48 @@ var navigation_region: NavigationRegion3D
 var party_nodes: Dictionary = {}
 var entity_ids_by_role: Dictionary = {}
 var knocked_out_roles: Dictionary = {}
-var selected_target_role := "tank"
+var selected_entity_id := -1
 var combat_frame_accumulator := 0
 var last_follow_targets: Dictionary = {}
 var last_follow_target_frames: Dictionary = {}
 var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "training_enemy": 0}
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
 var telegraph_nodes: Array[MeshInstance3D] = []
+var selection_ring_nodes: Dictionary = {}
 
 
 func _ready() -> void:
 	navigation_region = FieldBuilder.build(self)
 	_create_demo_entities()
+	_create_selection_rings()
 	camera = FieldBuilder.create_camera(self, player.global_position)
 	_connect_hud()
 	_disable_hud_focus($HUD)
 	if _load_core():
 		if not core.call("initialize_demo"):
-			status_label.text = "デモ初期化に失敗しました: %s" % core.call("last_error")
+			hud.set_feedback("デモ初期化に失敗しました: %s" % core.call("last_error"))
 			return
 		if not _sync_core_roster():
 			return
+		if not hud.configure_skills(core.call("skill_presentations")):
+			hud.set_feedback("スキル表示を読み込めませんでした。")
+		selected_entity_id = int(entity_ids_by_role.get("tank", -1))
 		_refresh_hud()
 	else:
-		status_label.text = "Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。"
+		hud.set_feedback("Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。")
 
 
 func _connect_hud() -> void:
-	sense_button.pressed.connect(_advance_sense)
-	heal_button.pressed.connect(_heal_selected)
-	damage_button.pressed.connect(_damage_ally)
-	poison_button.pressed.connect(_poison_ally)
-	self_button.pressed.connect(_select_player_target)
-	tank_button.pressed.connect(_select_tank_target)
-	melee_button.pressed.connect(_select_melee_target)
-	mage_button.pressed.connect(_select_mage_target)
-	enemy_button.pressed.connect(_select_enemy_target)
-	quick_heal_button.pressed.connect(_quick_heal)
-	greater_heal_button.pressed.connect(_greater_heal)
-	magic_bolt_button.pressed.connect(_magic_bolt)
-	cancel_button.pressed.connect(_cancel_cast)
-	reset_button.pressed.connect(_reset_training)
-	start_combat_button.pressed.connect(_start_combat_session)
-	retreat_button.pressed.connect(_retreat_combat_session)
-	follow_order_button.pressed.connect(_order_follow)
-	wait_order_button.pressed.connect(_order_wait)
-	gather_order_button.pressed.connect(_order_gather)
-	rest_order_button.pressed.connect(_order_rest)
-	camp_mode_button.pressed.connect(_set_camp_mode)
-	mobile_mode_button.pressed.connect(_set_mobile_mode)
-	resurrection_button.pressed.connect(_revive_selected)
+	hud.entity_selected.connect(_select_entity)
+	hud.skill_requested.connect(_submit_skill)
+	hud.sense_requested.connect(_advance_sense)
+	hud.practice_damage_requested.connect(_damage_ally)
+	hud.practice_poison_requested.connect(_poison_ally)
+	hud.training_reset_requested.connect(_reset_training)
+	hud.combat_start_requested.connect(_start_combat_session)
+	hud.combat_retreat_requested.connect(_retreat_combat_session)
+	hud.party_order_requested.connect(_apply_party_order)
+	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 
 
 func _disable_hud_focus(node: Node) -> void:
@@ -148,20 +107,26 @@ func _physics_process(delta: float) -> void:
 	combat_frame_accumulator -= COMBAT_FRAMES_PER_TICK
 	var tick_result: int = _advance_core_combat_tick()
 	if tick_result < 0:
-		status_label.text = "core combat tickに失敗しました: %s" % core.call("last_error")
+		hud.set_feedback("core combat tickに失敗しました: %s" % core.call("last_error"))
 		return
 	_refresh_hud()
 	_refresh_combat_feedback()
 	_refresh_telegraphs()
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("zoom_in"):
 		_adjust_camera_zoom(-CAMERA_ZOOM_STEP)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("zoom_out"):
 		_adjust_camera_zoom(CAMERA_ZOOM_STEP)
 		get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		if _pick_entity_from_world(event.position):
+			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_F:
@@ -198,7 +163,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_submit_skill("cleanse")
 				get_viewport().set_input_as_handled()
 			KEY_U:
-				_revive_selected()
+				_submit_skill("resurrection")
 				get_viewport().set_input_as_handled()
 			KEY_M:
 				_submit_skill("meditation")
@@ -447,25 +412,53 @@ func _create_demo_entities() -> void:
 	player = party_nodes["player"] as CharacterBody3D
 
 
+func _create_selection_rings() -> void:
+	for role in DEMO_ROLES:
+		var ring := MeshInstance3D.new()
+		ring.name = "SelectionRing"
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = 0.72
+		mesh.outer_radius = 0.88
+		mesh.rings = 32
+		mesh.ring_segments = 8
+		ring.mesh = mesh
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.albedo_color = Color(0.22, 0.9, 0.82, 0.88) if role != "training_enemy" else Color(1.0, 0.48, 0.24, 0.88)
+		ring.material_override = material
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.position = Vector3(0.0, 0.045, 0.0)
+		ring.visible = false
+		(party_nodes[role] as CharacterBody3D).add_child(ring)
+		selection_ring_nodes[role] = ring
+
+
 func _sync_core_roster() -> bool:
 	var roster: Array = core.call("demo_entities")
 	if roster.size() != DEMO_ROLES.size():
-		status_label.text = "core demo entityとGodot bodyの人数が一致しません。"
+		hud.set_feedback("core demo entityとGodot bodyの人数が一致しません。")
 		return false
 	entity_ids_by_role.clear()
 	for member in roster:
 		if not member is Dictionary:
-			status_label.text = "core demo mappingが不正です。"
+			hud.set_feedback("core demo mappingが不正です。")
 			return false
 		var role: String = member.get("role", "")
 		if not party_nodes.has(role) or entity_ids_by_role.has(role):
-			status_label.text = "core roleがGodot bodyへ対応しません: %s" % role
+			hud.set_feedback("core roleがGodot bodyへ対応しません: %s" % role)
 			return false
-		entity_ids_by_role[role] = member.get("id", -1)
+		var entity_id := int(member.get("id", -1))
+		entity_ids_by_role[role] = entity_id
+		(party_nodes[role] as CharacterBody3D).set_meta("entity_id", entity_id)
 	for role in DEMO_ROLES:
 		if not entity_ids_by_role.has(role):
-			status_label.text = "core mappingにroleがありません: %s" % role
+			hud.set_feedback("core mappingにroleがありません: %s" % role)
 			return false
+	var rings_by_entity_id: Dictionary = {}
+	for role in DEMO_ROLES:
+		rings_by_entity_id[int(entity_ids_by_role[role])] = selection_ring_nodes[role]
+	selection_ring_nodes = rings_by_entity_id
 	return _commit_demo_positions()
 
 
@@ -475,7 +468,7 @@ func _commit_party_positions() -> bool:
 		positions.append((party_nodes[role] as CharacterBody3D).global_position)
 	if core.call("commit_party_positions", positions):
 		return true
-	status_label.text = "party位置同期に失敗しました: %s" % core.call("last_error")
+	hud.set_feedback("party位置同期に失敗しました: %s" % core.call("last_error"))
 	return false
 
 
@@ -485,7 +478,7 @@ func _commit_demo_positions() -> bool:
 		positions.append((party_nodes[role] as CharacterBody3D).global_position)
 	if core.call("commit_demo_positions", positions):
 		return true
-	status_label.text = "demo位置同期に失敗しました: %s" % core.call("last_error")
+	hud.set_feedback("demo位置同期に失敗しました: %s" % core.call("last_error"))
 	return false
 
 
@@ -677,10 +670,9 @@ func _advance_sense() -> void:
 		return
 	var stage: String = core.call("advance_sense_stage")
 	if stage.is_empty():
-		status_label.text = "感知段階を更新できませんでした。"
+		hud.set_feedback("感知段階を更新できませんでした。")
 		return
-	sense_button.text = "感知: %s (F)" % _sense_stage_text(stage)
-	status_label.text = "観測Viewを更新しました。"
+	hud.set_feedback("感知を%sへ切り替えました。" % _sense_stage_text(stage))
 	_refresh_hud()
 
 
@@ -692,54 +684,86 @@ func _sense_stage_text(stage: String) -> String:
 		_: return stage
 
 
-func _select_player_target() -> void: _choose_target("player")
-func _select_tank_target() -> void: _choose_target("tank")
-func _select_melee_target() -> void: _choose_target("melee_dps")
-func _select_mage_target() -> void: _choose_target("magic_dps")
-func _select_enemy_target() -> void: _choose_target("training_enemy")
-
-
 func _choose_target(role: String) -> void:
 	if not entity_ids_by_role.has(role):
-		status_label.text = "対象を選択できません: %s" % role
+		hud.set_feedback("対象を選択できません。")
 		return
-	selected_target_role = role
+	_select_entity(int(entity_ids_by_role[role]))
+
+
+func _select_entity(entity_id: int) -> void:
+	if core == null:
+		return
+	for entity in core.call("perception_view").get("entities", []):
+		if entity is Dictionary and int(entity.get("id", -1)) == entity_id:
+			selected_entity_id = entity_id
+			_refresh_hud()
+			return
+	hud.set_feedback("その対象は現在選択できません。")
+	selected_entity_id = int(entity_ids_by_role.get("player", -1))
 	_refresh_hud()
-	status_label.text = "対象: %s" % _role_text(role)
+
+
+func _pick_entity_from_world(screen_position: Vector2) -> bool:
+	if camera == null:
+		return false
+	var ray_origin := camera.project_ray_origin(screen_position)
+	var ray_end := ray_origin + camera.project_ray_normal(screen_position) * 300.0
+	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collision_mask = 3
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return false
+	var collider := hit.get("collider") as Node
+	while collider != null and collider != self:
+		if collider.has_meta("entity_id"):
+			_select_entity(int(collider.get_meta("entity_id")))
+			return true
+		collider = collider.get_parent()
+	return false
 
 
 func _heal_selected() -> void: _submit_skill("basic_heal")
-func _quick_heal() -> void: _submit_skill("quick_heal")
-func _greater_heal() -> void: _submit_skill("greater_heal")
-func _magic_bolt() -> void: _submit_skill("magic_bolt")
-func _revive_selected() -> void: _submit_skill("resurrection")
 
 
 func _submit_skill(skill_id: String) -> void:
-	if core == null or not entity_ids_by_role.has("player") or not entity_ids_by_role.has(selected_target_role):
+	if core == null or not entity_ids_by_role.has("player"):
 		return
-	var queued: bool = core.call("queue_skill", int(entity_ids_by_role["player"]), int(entity_ids_by_role[selected_target_role]), skill_id)
+	var presentation: Dictionary = hud.skill_presentation(skill_id)
+	if presentation.is_empty():
+		hud.set_feedback("このスキルは現在のcontentにありません。")
+		return
+	var player_id := int(entity_ids_by_role["player"])
+	var target_id := player_id if str(presentation.get("target_rule", "")) == "self_only" else selected_entity_id
+	if target_id < 0:
+		hud.set_feedback("対象を選択してください。")
+		return
+	var role := _role_for_entity_id(target_id)
+	var queued: bool = core.call("queue_skill", player_id, target_id, skill_id)
 	if queued:
-		status_label.text = "%s を対象 %s に要求しました。" % [skill_id, _role_text(selected_target_role)]
+		hud.set_feedback("%sへ%sを要求しました。" % [
+			"自分" if target_id == player_id else _role_text(role),
+			str(presentation.get("display_name", skill_id)),
+		])
 	else:
-		status_label.text = "skill requestをqueueできません: %s" % core.call("last_error")
+		hud.set_feedback("スキル要求を受け付けられませんでした。")
 
 
 func _cancel_cast() -> void:
 	if core == null or not entity_ids_by_role.has("player"):
 		return
 	if core.call("queue_cancel_cast", int(entity_ids_by_role["player"])):
-		status_label.text = "cast中断を要求しました。"
+		hud.set_feedback("詠唱中断を要求しました。")
 
 
 func _damage_ally() -> void:
 	if core != null and core.call("queue_practice_damage"):
-		status_label.text = "訓練用の敵damageをcoreの通常damage/threat経路へqueueしました。"
+		hud.set_feedback("訓練ダメージを要求しました。")
 
 
 func _poison_ally() -> void:
 	if core != null and core.call("queue_practice_poison"):
-		status_label.text = "訓練用の毒をTankへqueueしました。状態周期は通常core経路で進みます。"
+		hud.set_feedback("Tankへ訓練用の毒を要求しました。")
 
 
 func _reset_training() -> void:
@@ -762,7 +786,8 @@ func _reset_training() -> void:
 	if not _commit_demo_positions():
 		return
 	_refresh_telegraphs()
-	status_label.text = "位置、HP/MP、状態、脅威、AI/path、reportを練習初期状態へ戻しました。"
+	selected_entity_id = int(entity_ids_by_role.get("tank", -1))
+	hud.set_feedback("練習状態を初期化しました。")
 	_refresh_hud()
 
 
@@ -770,24 +795,24 @@ func _start_combat_session() -> void:
 	if core == null:
 		return
 	var selected_id := int(entity_ids_by_role.get("training_enemy", -1))
-	if selected_target_role == "training_enemy":
-		selected_id = int(entity_ids_by_role.get(selected_target_role, selected_id))
+	if _role_for_entity_id(selected_entity_id) == "training_enemy":
+		selected_id = selected_entity_id
 	if core.call("attack_selected_or_training", selected_id):
-		status_label.text = "練習戦闘を開始しました。"
+		hud.set_feedback("戦闘を開始しました。")
 	else:
-		status_label.text = "練習戦闘を開始できません: %s" % core.call("last_error")
-	_refresh_combat_session()
+		hud.set_feedback("戦闘を開始できませんでした。")
+	_refresh_hud()
 
 
 func _retreat_combat_session() -> void:
 	if core == null:
 		return
 	if core.call("request_combat_retreat"):
-		status_label.text = "撤退を要求しました。次のcore tickで戦闘を終了します。"
+		hud.set_feedback("撤退を要求しました。")
 		_refresh_telegraphs()
 	else:
-		status_label.text = "撤退できません: %s" % core.call("last_error")
-	_refresh_combat_session()
+		hud.set_feedback("撤退を受け付けられませんでした。")
+	_refresh_hud()
 
 
 func _refresh_hud() -> void:
@@ -796,78 +821,36 @@ func _refresh_hud() -> void:
 	var view: Dictionary = core.call("perception_view")
 	var entities: Array = view.get("entities", [])
 	knocked_out_roles.clear()
-	var selected: Dictionary = {}
-	var enemy: Dictionary = {}
+	var entity_ids: Dictionary = {}
 	for value in entities:
 		if not value is Dictionary:
 			continue
-		if value.get("role") == "player":
-			player_mp_label.text = "自分 MP: %d / %d" % [value.get("current_mp", 0), value.get("maximum_mp", 0)]
-		if value.get("role") == selected_target_role:
-			selected = value
-		if value.get("role") == "training_enemy":
-			enemy = value
+		entity_ids[int(value.get("id", -1))] = true
 		var role: String = value.get("role", "")
 		var is_alive: bool = value.get("alive", true)
 		if not is_alive:
 			knocked_out_roles[role] = true
 		_update_knockout_visual(role, not is_alive)
-	_show_selected_hp(selected)
-	_update_self_statuses(view.get("self_statuses", []))
-	var threat_target: String = enemy.get("threat_target_role", "")
-	enemy_target_label.text = "敵の注意対象 (threat): %s" % _role_text(threat_target) if not threat_target.is_empty() else "敵の注意対象 (threat): なし"
-	tick_label.text = "Combat tick (20Hz): %d" % core.call("current_tick")
-	_update_target_button_labels()
-	_update_combat_status()
+	if not entity_ids.has(selected_entity_id):
+		selected_entity_id = int(entity_ids_by_role.get("player", -1))
+	if not entity_ids.has(selected_entity_id):
+		selected_entity_id = -1
+	for ring_id in selection_ring_nodes:
+		(selection_ring_nodes[ring_id] as MeshInstance3D).visible = int(ring_id) == selected_entity_id
+	var session: Dictionary = core.call("combat_session_summary")
+	var report: Dictionary = core.call("combat_report")
+	var party: Dictionary = core.call("party_state")
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
+	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
 	_refresh_npc_ai()
-	_refresh_combat_session()
 
 
 func _refresh_npc_ai() -> void:
-	if core == null:
+	if core == null or not hud.is_practice_open():
 		return
-	var party: Dictionary = core.call("party_state")
-	var order_label := _party_order_text(str(party.get("order", "follow")))
-	var mode_label := "定点" if party.get("hunting_mode", "move_with_player") == "camp" else "移動"
 	var actions: Array = core.call("npc_actions")
-	var lines := PackedStringArray(["指示: %s / 狩り: %s" % [order_label, mode_label]])
-	for action in actions:
-		if not action is Dictionary:
-			continue
-		var role := str(action.get("role", "NPC"))
-		var target := str(action.get("target_role", ""))
-		var target_text := "対象なし" if target.is_empty() else _role_text(target)
-		lines.append("%s %s → %s: %s" % [
-			_role_text(role),
-			_npc_state_text(str(action.get("state", "idle"))),
-			target_text,
-			str(action.get("reason", "")),
-		])
-	npc_ai_label.text = "\n".join(lines)
-
-
-func _npc_state_text(state: String) -> String:
-	match state:
-		"follow": return "追従"
-		"idle": return "待機"
-		"approach": return "接近"
-		"reposition": return "射線/位置調整"
-		"evade": return "危険回避"
-		"act": return "行動"
-		"wait": return "待機"
-		"knocked_out": return "戦闘不能"
-		_: return state
-
-
-func _party_order_text(order: String) -> String:
-	match order:
-		"follow": return "Follow"
-		"wait": return "Wait"
-		"gather": return "Gather"
-		"attack": return "Attack"
-		"retreat": return "Retreat"
-		"rest": return "Rest"
-		_: return order
+	hud.apply_diagnostics(actions, int(core.call("current_tick")))
 
 
 func _apply_party_order(order: String) -> void:
@@ -875,9 +858,9 @@ func _apply_party_order(order: String) -> void:
 		return
 	var target_id := int(entity_ids_by_role.get("training_enemy", -1))
 	if not core.call("set_party_order", order, target_id):
-		status_label.text = "指示を受け付けません: %s" % core.call("last_error")
+		hud.set_feedback("戦闘中は休憩できません。" if order == "rest" else "その指示は現在受け付けられません。")
 	else:
-		status_label.text = "party指示: %s" % _party_order_text(order)
+		hud.set_feedback("指示を%sにしました。" % _order_name(order))
 	_refresh_hud()
 
 
@@ -888,60 +871,32 @@ func _order_rest() -> void: _apply_party_order("rest")
 
 
 func _set_camp_mode() -> void:
-	if core == null:
-		return
-	if core.call("set_party_hunting_mode", "camp"):
-		status_label.text = "定点狩り: 現在地をcamp anchorにしました。"
-	else:
-		status_label.text = "狩りモードを変更できません: %s" % core.call("last_error")
-	_refresh_hud()
+	_apply_hunting_mode("camp")
 
 
 func _set_mobile_mode() -> void:
+	_apply_hunting_mode("move_with_player")
+
+
+func _apply_hunting_mode(mode: String) -> void:
 	if core == null:
 		return
-	if core.call("set_party_hunting_mode", "move_with_player"):
-		status_label.text = "移動狩り: playerへの追従を設定しました。"
+	if core.call("set_party_hunting_mode", mode):
+		hud.set_feedback("狩りモードを%sにしました。" % ("定点" if mode == "camp" else "移動"))
 	else:
-		status_label.text = "狩りモードを変更できません: %s" % core.call("last_error")
+		hud.set_feedback("狩りモードを変更できませんでした。")
 	_refresh_hud()
 
 
-func _refresh_combat_session() -> void:
-	if core == null:
-		return
-	var active: Dictionary = core.call("combat_session_summary")
-	if active.get("active", false):
-		var ticks := int(active.get("elapsed_ticks", 0))
-		combat_session_label.text = "戦闘中: %d tick / %.1f 秒" % [ticks, float(ticks) / 20.0]
-		return
-	var report: Dictionary = core.call("combat_report")
-	if report.is_empty():
-		combat_session_label.text = "練習戦闘: 未開始"
-		return
-	var lines := PackedStringArray()
-	lines.append("結果: %s　%d tick / %.1f 秒" % [
-		_outcome_text(str(report.get("outcome", "unknown"))),
-		int(report.get("duration_ticks", 0)),
-		float(report.get("duration_seconds", 0.0)),
-	])
-	for actor in report.get("actors", []):
-		if not actor is Dictionary:
-			continue
-		lines.append("ID%d dmg%d heal%d+%d over shield%d MP-%d/+%d KO%d 蘇%d 浄%d buff%d" % [
-			int(actor.get("actor_id", 0)),
-			int(actor.get("damage_dealt", 0)),
-			int(actor.get("healing_effective", 0)),
-			int(actor.get("overheal", 0)),
-			int(actor.get("shield_absorbed", 0)),
-			int(actor.get("mana_spent", 0)),
-			int(actor.get("mana_restored", 0)),
-			int(actor.get("knockouts", 0)),
-			int(actor.get("revives", 0)),
-			int(actor.get("cleansed_status_count", 0)),
-			int(actor.get("beneficial_status_applications", 0)),
-		])
-	combat_session_label.text = "\n".join(lines)
+func _order_name(order: String) -> String:
+	match order:
+		"follow": return "Follow"
+		"wait": return "Wait"
+		"gather": return "Gather"
+		"attack": return "Attack"
+		"retreat": return "Retreat"
+		"rest": return "Rest"
+		_: return order
 
 
 func _outcome_text(outcome: String) -> String:
@@ -975,90 +930,54 @@ func _update_knockout_visual(role: String, knocked_out: bool) -> void:
 			detail.visible = not knocked_out
 
 
-func _show_selected_hp(entity: Dictionary) -> void:
-	if entity.is_empty():
-		ally_hp_label.text = "対象HP: 未選択"
-		return
-	var state: String = "" if entity.get("alive", true) else " [戦闘不能]"
-	var status_hint := " / 状態あり" if entity.get("status_present", false) else ""
-	ally_hp_label.text = "対象 %s: %s%s%s" % [_role_text(selected_target_role), _health_text(entity), state, status_hint]
-
-
-func _update_self_statuses(statuses: Array) -> void:
-	if statuses.is_empty():
-		self_status_label.text = "自分の状態: なし"
-		return
-	var labels := PackedStringArray()
-	for status in statuses:
-		if not status is Dictionary:
-			continue
-		var text := "%s x%d 残り%d tick" % [status.get("id", "?"), status.get("stacks", 1), status.get("remaining_ticks", 0)]
-		if status.has("remaining_shield"):
-			text += " 盾%d" % status.get("remaining_shield", 0)
-		labels.append(text)
-	self_status_label.text = "自分の状態: %s" % "、".join(labels) if not labels.is_empty() else "自分の状態: なし"
-
-
-func _update_combat_status() -> void:
-	var actor_id := int(entity_ids_by_role.get("player", -1))
-	var status: Dictionary = core.call("combat_status", actor_id)
-	var cast: Dictionary = status.get("cast", {})
-	if cast.is_empty():
-		cast_status_label.text = "cast: なし"
-	else:
-		var started := int(cast.get("started_at_tick", 0))
-		var finishes := int(cast.get("completes_at_tick", started))
-		var current := int(core.call("current_tick"))
-		var duration: int = maxi(1, finishes - started)
-		var progress := clampf(float(current - started) / float(duration), 0.0, 1.0)
-		cast_status_label.text = "cast: %s %d%% (残り%d tick)" % [cast.get("skill_id", "?"), roundi(progress * 100.0), max(0, finishes - current)]
-	var cooldowns: Dictionary = status.get("cooldowns", {})
-	cooldown_status_label.text = "GCD: %d　recovery: %d　CD 1-4: %d/%d/%d/%d" % [
-		status.get("gcd_remaining_ticks", 0), status.get("recovery_remaining_ticks", 0),
-		cooldowns.get("basic_heal", 0), cooldowns.get("quick_heal", 0),
-		cooldowns.get("greater_heal", 0), cooldowns.get("magic_bolt", 0),
-	]
-
-
 func _refresh_combat_feedback() -> void:
+	var player_id := int(entity_ids_by_role.get("player", -1))
 	var rejected: Array = core.call("combat_rejections")
 	if not rejected.is_empty():
-		status_label.text = "skill拒否: %s" % rejected[-1].get("reason", "unknown")
+		var last_rejection: Dictionary = rejected[-1]
+		if int(last_rejection.get("actor", -1)) == player_id:
+			hud.set_feedback(_player_rejection_text(str(last_rejection.get("reason", ""))))
 		return
 	var events: Array = core.call("combat_events")
-	if events.is_empty():
-		return
-	var event: Dictionary = events[-1]
-	match event.get("kind", ""):
-		"cast_started": status_label.text = "詠唱開始: %s" % event.get("skill_id", "")
-		"cast_completed": status_label.text = "発動: %s" % event.get("skill_id", "")
-		"cast_cancelled": status_label.text = "cast中断: %s" % event.get("reason", "unknown")
+	for event in events:
+		if not event is Dictionary or int(event.get("actor", -1)) != player_id:
+			continue
+		var skill_id := str(event.get("skill_id", ""))
+		match str(event.get("kind", "")):
+			"cast_started":
+				hud.set_feedback("%sの詠唱を開始しました。" % _skill_display_name(skill_id))
+			"cast_completed":
+				hud.set_feedback("%sを発動しました。" % _skill_display_name(skill_id))
+			"cast_cancelled":
+				hud.set_feedback("%sの詠唱が中断されました。" % _skill_display_name(skill_id))
 
 
-func _update_target_button_labels() -> void:
-	self_button.text = ("▶ " if selected_target_role == "player" else "") + "自分 F1"
-	tank_button.text = ("▶ " if selected_target_role == "tank" else "") + "Tank F2"
-	melee_button.text = ("▶ " if selected_target_role == "melee_dps" else "") + "Melee F3"
-	mage_button.text = ("▶ " if selected_target_role == "magic_dps" else "") + "Mage F4"
-	enemy_button.text = ("▶ " if selected_target_role == "training_enemy" else "") + "敵 E"
+func _player_rejection_text(reason: String) -> String:
+	match reason:
+		"insufficient_mana": return "MPが足りません。"
+		"target_out_of_range": return "対象が射程外です。"
+		"line_of_sight_blocked": return "対象への視線が通っていません。"
+		"global_cooldown": return "共通クールダウン中です。"
+		"recovery": return "行動の回復中です。"
+		"cooldown": return "スキルのクールダウン中です。"
+		"already_casting": return "詠唱中です。"
+		"target_knocked_out": return "対象は戦闘不能です。"
+		"target_requires_alive": return "生存対象を選択してください。"
+		_: return "スキルを使用できません。"
 
 
 func _role_text(role: String) -> String:
 	match role:
-		"player": return "自分"
+		"player": return "ヒーラー"
 		"tank": return "Tank"
 		"melee", "melee_dps": return "Melee"
 		"mage", "magic_dps": return "Mage"
-		"enemy", "training_enemy": return "Training Enemy"
+		"enemy", "training_enemy": return "訓練敵"
 		_: return role
 
 
-func _health_text(entity: Dictionary) -> String:
-	match entity.get("health_mode", ""):
-		"qualitative": return _condition_text(entity.get("condition", "unknown"))
-		"percentage": return "約%d%%" % entity.get("rounded_percent", 0)
-		"exact": return "%d / %d" % [entity.get("current_hp", 0), entity.get("maximum_hp", 0)]
-		_: return "観測不能"
+func _skill_display_name(skill_id: String) -> String:
+	return str(hud.skill_presentation(skill_id).get("display_name", skill_id))
 
 
 func _condition_text(condition: String) -> String:

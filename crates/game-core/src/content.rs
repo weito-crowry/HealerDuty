@@ -153,6 +153,8 @@ pub enum TargetRule {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinition {
+    display_name: String,
+    description: String,
     effect_ids: Vec<String>,
     target: TargetRule,
     range_m: u16,
@@ -191,6 +193,14 @@ pub enum AreaTargetShape {
 }
 
 impl SkillDefinition {
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
     pub fn effect_ids(&self) -> &[String] {
         &self.effect_ids
     }
@@ -441,6 +451,10 @@ struct RawEffect {
 #[serde(deny_unknown_fields)]
 struct RawSkill {
     id: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
     #[serde(default)]
     effect_id: Option<String>,
     #[serde(default)]
@@ -695,7 +709,18 @@ impl ContentPack {
             };
 
             let id = raw_skill.id;
+            let display_name = presentation_text(
+                &file,
+                &path,
+                "display_name",
+                raw_skill.display_name,
+                Some(id.clone()),
+            )?;
+            let description =
+                presentation_text(&file, &path, "description", raw_skill.description, None)?;
             let definition = SkillDefinition {
+                display_name,
+                description,
                 effect_ids,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
@@ -954,6 +979,12 @@ impl ContentPack {
 
     pub fn skill(&self, skill_id: &str) -> Option<&SkillDefinition> {
         self.skills.get(skill_id)
+    }
+
+    pub fn skills(&self) -> impl Iterator<Item = (&str, &SkillDefinition)> + '_ {
+        self.skills
+            .iter()
+            .map(|(id, definition)| (id.as_str(), definition))
     }
 
     pub fn status(&self, status_id: &str) -> Option<&StatusDefinition> {
@@ -1407,6 +1438,24 @@ fn required_string(
             "missing required field".to_owned(),
         )
     })
+}
+
+fn presentation_text(
+    file: &str,
+    base: &str,
+    field: &str,
+    value: Option<String>,
+    fallback: Option<String>,
+) -> Result<String, ContentError> {
+    match value {
+        Some(value) if value.trim().is_empty() => Err(ContentError::semantic(
+            file,
+            format!("{base}.{field}"),
+            "presentation text must not be empty or whitespace".to_owned(),
+        )),
+        Some(value) => Ok(value.trim().to_owned()),
+        None => Ok(fallback.unwrap_or_default()),
+    }
 }
 
 impl ContentError {

@@ -46,6 +46,16 @@
 - Phase4自動受入とCLI比較は`--autonomous-combat`で行う。実Godot main sceneの有限frame検査を含む。Windows GUIの目視確認は別に記録し、今回の自動受入結果では`NOT_RUN`。
 - Phase6の複数敵移行ではsession開始時に未参加敵assignmentが失われ得る。今回world rosterを追加せず、課題をroadmapに記録する。Phase5本格UI、Phase6敵種/spawn/ボス、Phase7成長/装備/永続ID、Phase9 NPC社会は対象外。
 
+## Phase 5A/B実装範囲
+
+- Phase 5A/Bはdocs/design/phase5ab-game-hud-targeting-hotbar.mdとdocs/roadmap/phase5-combat-ui.mdの契約に従い、現在checkoutの初期4PT/訓練敵sceneへ実装する。5C以降とPhase 6 world roster/可変敵は対象外。
+- godot/scripts/ui/game_hud.gd、party_member_row.gd、skill_slot.gdと対応sceneをHUDの表示部品とし、coreのPerceptionView、playerだけのCombatStatus、skill content metadataを投影する。HUDへHP/MPや戦闘可否の規則を複製しない。
+- 選択正本はselected_entity_idひとつ。初期demoのroleとEntityIdの変換はgame_demo.gd adapterに留める。party行、F1-F4/E、camera ray pickは同じ選択を更新し、rayの先にある地形を越えて選択しない。KO actorは選択でき、world clickは移動を起こさない。
+- 他者HPは未習得=定性的表示、生命感知=数値なしbar、精密=数値/bar。自己HP/MPはexact、他者MPは非表示、他者statusは有無のみ。hidden barへ古いexact値を残さない。
+- player hotbarはcontentのskill presentation APIを使い、1-0の10枠とU/M/T/Rの補助4枠を出す。Q alias、Esc、F1-F6、F、J/K/G/B/C/P、WASD、wheelを維持する。CD/MP表示はhintに留め、requestはcoreへ送る。
+- 詳細AI診断、tick、訓練damage/poison/resetは閉じた練習・開発panelに置く。通常のevent/rejection投影へNPC内部理由や完了tickを含めず、テスト診断はdiagnostic_* APIとして区別する。現行reportへのアクセスは結果panelに保つ。
+- scripts/verify-hud.ps1は実main sceneの有限frame検証を行う。viewport layout、EntityId選択/地形遮蔽、3段階HP表示、MP/status/event境界、14 hotbar skill、cast/CD、report/reset等の受入状況とGUI目視の実施有無はPhase 5 roadmapへ記録する。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

@@ -65,9 +65,9 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 
-	var title := main.get_node_or_null("HUD/Panel/Rows/Title") as Label
-	if title == null or not title.text.contains("Phase 4"):
-		_fail("HUD title must identify Phase 4")
+	var title := main.get_node_or_null("HUD/Layout/PartyPanel/Content/PartyTitle") as Label
+	if title == null or not title.text.contains("パーティー"):
+		_fail("party list should have a visible Japanese title")
 		_finish(1)
 		return
 
@@ -112,7 +112,7 @@ func _verify_main_scene() -> void:
 		_fail("the Godot adapter should preserve an explicitly empty spatial query as a valid no-candidate result")
 		_finish(1)
 		return
-	for node_path in ["HUD/Panel/Rows/OrderButtons/FollowOrderButton", "HUD/Panel/Rows/OrderButtons/WaitOrderButton", "HUD/Panel/Rows/OrderButtons/GatherOrderButton", "HUD/Panel/Rows/OrderButtons/RestOrderButton", "HUD/Panel/Rows/OrderButtons/CampModeButton", "HUD/Panel/Rows/OrderButtons/MobileModeButton"]:
+	for node_path in ["HUD/Layout/CommandPanel/Content/Orders/FollowButton", "HUD/Layout/CommandPanel/Content/Orders/WaitButton", "HUD/Layout/CommandPanel/Content/Orders/GatherButton", "HUD/Layout/CommandPanel/Content/Orders/RestButton", "HUD/Layout/CommandPanel/Content/HuntingModes/CampButton", "HUD/Layout/CommandPanel/Content/HuntingModes/MobileButton"]:
 		if main.get_node_or_null(node_path) == null:
 			_fail("Phase 4D HUD order control is missing: %s" % node_path)
 			_finish(1)
@@ -163,7 +163,7 @@ func _verify_main_scene() -> void:
 	var wheel_event := InputEventMouseButton.new()
 	wheel_event.button_index = MOUSE_BUTTON_WHEEL_UP
 	wheel_event.pressed = true
-	main.call("_unhandled_input", wheel_event)
+	main.call("_input", wheel_event)
 	if not is_equal_approx(camera.size, original_zoom - 2.0):
 		_fail("mouse wheel should adjust orthographic zoom")
 		_finish(1)
@@ -337,7 +337,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	var sense_button := main.get_node("HUD/Panel/Rows/Buttons/SenseButton") as Button
+	var sense_button := main.get_node("HUD/Layout/PracticePanel/Content/SenseButton") as Button
 	sense_button.pressed.emit()
 	if sense_button.focus_mode != Control.FOCUS_NONE or main.get_viewport().gui_get_focus_owner() != null:
 		_fail("HUD buttons must release focus so keyboard movement remains available")
@@ -353,8 +353,8 @@ func _verify_main_scene() -> void:
 		return
 
 	main.call("_choose_target", "training_enemy")
-	if main.get("selected_target_role") != "training_enemy":
-		_fail("enemy target selection should update the active target")
+	if int(main.get("selected_entity_id")) != int(main.get("entity_ids_by_role")["training_enemy"]):
+		_fail("enemy target selection should update the active EntityId")
 		_finish(1)
 		return
 	player.global_position = Vector3(-12.0, 0.0, -12.0)
@@ -412,7 +412,7 @@ func _verify_main_scene() -> void:
 	var movement_cancelled := false
 	for _frame in range(6):
 		await physics_frame
-		var move_events: Array = core.call("combat_events")
+		var move_events: Array = core.call("diagnostic_combat_events")
 		for event in move_events:
 			if event is Dictionary and event.get("kind") == "cast_cancelled" and event.get("reason") == "movement":
 				movement_cancelled = true
@@ -429,13 +429,13 @@ func _verify_main_scene() -> void:
 		return
 
 	core.call("reset_training")
-	main.get_node("HUD/Panel/Rows/UtilityButtons/StartCombatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/StartCombatButton").pressed.emit()
 	if not core.call("combat_session_summary").get("active", false):
 		_fail("the real HUD start button should begin the core combat session")
 		_finish(1)
 		return
 	for _hit in range(12):
-		main.get_node("HUD/Panel/Rows/Buttons/DamageButton").pressed.emit()
+		main.get_node("HUD/Layout/PracticePanel/Content/PracticeDamageButton").pressed.emit()
 	var ko_los: PackedInt64Array = main.call("_collect_combat_los")
 	if main.call("_advance_core_combat_tick") < 0:
 		_fail("training damage should KO the tank in the real scene")
@@ -481,14 +481,14 @@ func _verify_main_scene() -> void:
 		_fail("revival should remain in the active scene without early report or floor loss")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/UtilityButtons/RetreatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/RetreatButton").pressed.emit()
 	if main.call("_advance_core_combat_tick") < 0:
 		_fail("the real HUD retreat should end the training session on the next tick")
 		_finish(1)
 		return
 	main.call("_refresh_hud")
 	var completed_report: Dictionary = core.call("combat_report")
-	var session_label := main.get_node("HUD/Panel/Rows/CombatSession") as Label
+	var session_label := main.get_node("HUD/Layout/CommandPanel/Content/CombatState") as Label
 	if completed_report.get("outcome") != "retreat" or not session_label.text.contains("撤退"):
 		_fail("completed real scene report should display the retreat result")
 		_finish(1)
@@ -498,7 +498,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
 	await _wait_physics_frames(4)
 	if core.call("combat_report").size() != 0 or core.call("combat_session_summary").get("active", false):
 		_fail("training reset should clear the prior report and session")
@@ -530,7 +530,7 @@ func _verify_main_scene() -> void:
 	var melee_id: int = int(main.get("entity_ids_by_role")["melee_dps"])
 	var mage_id: int = int(main.get("entity_ids_by_role")["magic_dps"])
 	var enemy_id: int = int(main.get("entity_ids_by_role")["training_enemy"])
-	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/WaitButton").pressed.emit()
 	if core.call("party_state").get("order") != "wait":
 		_fail("precombat Wait should stop the Follow roster before placing the AoE fixture")
 		_finish(1)
@@ -548,7 +548,7 @@ func _verify_main_scene() -> void:
 	var tank_start: Vector3 = tank.global_position
 	var enemy_start: Vector3 = training_enemy.global_position
 	main.call("_choose_target", "training_enemy")
-	main.get_node("HUD/Panel/Rows/UtilityButtons/StartCombatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/StartCombatButton").pressed.emit()
 	if main.call("_advance_core_combat_tick") < 0:
 		_fail("first clustered training tick should advance through the main scene core adapter")
 		_finish(1)
@@ -561,17 +561,17 @@ func _verify_main_scene() -> void:
 		_fail("F5 should begin an Attack order against the selected live enemy")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/RestOrderButton").pressed.emit()
-	if core.call("party_state").get("order") == "rest" or not str(main.get_node("HUD/Panel/Rows/Status").text).contains("休憩"):
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/RestButton").pressed.emit()
+	if core.call("party_state").get("order") == "rest" or not str(main.get_node("HUD/Layout/HotbarPanel/Content/Feedback").text).contains("休憩"):
 		_fail("Rest should be rejected with a visible reason during combat")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/WaitButton").pressed.emit()
 	if not core.call("combat_session_summary").get("active", false) or core.call("party_state").get("order") != "wait":
 		_fail("Wait during combat should be accepted without ending the session")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/FollowOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/FollowButton").pressed.emit()
 	var npc_moved := false
 	var enemy_moved := false
 	var tank_attack_observed := false
@@ -598,7 +598,7 @@ func _verify_main_scene() -> void:
 		var current_combat_tick := int(core.call("current_tick"))
 		npc_moved = npc_moved or tank.global_position.distance_to(tank_start) > 0.75
 		enemy_moved = enemy_moved or training_enemy.global_position.distance_to(enemy_start) > 0.75
-		for event in core.call("combat_events"):
+		for event in core.call("diagnostic_combat_events"):
 			if not event is Dictionary:
 				continue
 			var actor_id := int(event.get("actor", -1))
@@ -692,7 +692,7 @@ func _verify_main_scene() -> void:
 	var player_heal_observed := false
 	for _frame in range(12):
 		await physics_frame
-		for event in core.call("combat_events"):
+		for event in core.call("diagnostic_combat_events"):
 			if event is Dictionary and event.get("kind") == "cast_completed" and int(event.get("actor", -1)) == player_id and event.get("skill_id") == "quick_heal":
 				player_heal_observed = true
 		if player_heal_observed:
@@ -707,7 +707,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Panel/Rows/UtilityButtons/RetreatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/RetreatButton").pressed.emit()
 	for _frame in range(12):
 		if not core.call("combat_session_summary").get("active", false):
 			break
@@ -738,7 +738,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
 	await _wait_physics_frames(4)
 	if core.call("combat_report").size() != 0 or core.call("npc_actions").size() != 4 or core.call("party_state").get("order") != "follow" or not _positions_match_core(main, core):
 		_fail("reset should clear battle data and restore the Follow roster and synchronized positions")
@@ -748,48 +748,48 @@ func _verify_main_scene() -> void:
 		_fail("re-battle reset should restore the original five demo positions")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/UtilityButtons/StartCombatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/StartCombatButton").pressed.emit()
 	await _wait_physics_frames(6)
 	if not core.call("combat_session_summary").get("active", false) or core.call("npc_actions").size() != 4:
 		_fail("reset training scene should support starting a second autonomous combat")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/UtilityButtons/RetreatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/RetreatButton").pressed.emit()
 	await _wait_physics_frames(6)
 	if core.call("combat_session_summary").get("active", false) or core.call("combat_report").get("outcome") != "retreat":
 		_fail("second battle should stop cleanly after retreat")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
-	main.get_node("HUD/Panel/Rows/OrderButtons/WaitOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/WaitButton").pressed.emit()
 	if core.call("party_state").get("order") != "wait":
 		_fail("Wait HUD button should update the core party order")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/GatherOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/GatherButton").pressed.emit()
 	var gather_action := _npc_action_for_actor(core, tank_id)
 	if core.call("party_state").get("order") != "gather" or gather_action.get("movement_kind") != "reposition":
 		_fail("Gather HUD button should request a core formation destination")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/CampModeButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/HuntingModes/CampButton").pressed.emit()
 	if core.call("party_state").get("hunting_mode") != "camp":
 		_fail("Camp HUD button should set the core hunting mode")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/MobileModeButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/HuntingModes/MobileButton").pressed.emit()
 	if core.call("party_state").get("hunting_mode") != "move_with_player":
 		_fail("Mobile HUD button should set the core hunting mode")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/OrderButtons/FollowOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/FollowButton").pressed.emit()
 	var hp_before_rest := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
 	if not core.call("queue_practice_damage") or main.call("_advance_core_combat_tick") < 0:
 		_fail("main scene should route the training hit through the core before Rest")
 		_finish(1)
 		return
 	var hp_after_damage := int(_role_observation(core.call("perception_view"), "tank").get("current_hp", -1))
-	main.get_node("HUD/Panel/Rows/OrderButtons/RestOrderButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/Orders/RestButton").pressed.emit()
 	for _tick in range(20):
 		if main.call("_advance_core_combat_tick") < 0:
 			_fail("Rest should advance through the main scene core tick adapter")
@@ -800,7 +800,7 @@ func _verify_main_scene() -> void:
 		_fail("Rest should regenerate an injured party member over core ticks")
 		_finish(1)
 		return
-	main.get_node("HUD/Panel/Rows/UtilityButtons/ResetButton").pressed.emit()
+	main.get_node("HUD/Layout/PracticePanel/Content/ResetButton").pressed.emit()
 
 	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning profile-reaction=delayed-and-compared AoE=evader-avoids/exposed-hit orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)

@@ -6,7 +6,7 @@ use healer_duty_core::{
     Health, HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
     NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, PartyHuntingMode, PartyOrder,
     PerceivedEvent, PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation,
-    SimulationError, SpaceQuery, StatusClassification, TrainingCommand, WorldPosition,
+    SimulationError, SpaceQuery, StatusClassification, TargetRule, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -126,6 +126,34 @@ impl HealerCore {
             entities.push(enemy);
         }
         self.entities_array(&entities)
+    }
+
+    #[func]
+    fn skill_presentations(&self) -> VarArray {
+        let mut presentations = VarArray::new();
+        let Some(content) = self.content.as_ref() else {
+            return presentations;
+        };
+        for (id, skill) in content.skills() {
+            // Only skills with explicit player-facing presentation metadata belong in the HUD API.
+            if skill.description().is_empty() {
+                continue;
+            }
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("id", id);
+            dictionary.set("display_name", skill.display_name());
+            dictionary.set("description", skill.description());
+            dictionary.set("target_rule", target_rule_name(skill.target()));
+            dictionary.set("mana_cost", i64::from(skill.mana_cost()));
+            dictionary.set("cast_ticks", i64::from(skill.cast_ticks()));
+            dictionary.set("cooldown_ticks", i64::from(skill.cooldown_ticks()));
+            dictionary.set("gcd_ticks", i64::from(skill.gcd_ticks()));
+            dictionary.set("recovery_ticks", i64::from(skill.recovery_ticks()));
+            dictionary.set("range_m", i64::from(skill.range_m()));
+            dictionary.set("requires_line_of_sight", skill.requires_line_of_sight());
+            presentations.push(&dictionary);
+        }
+        presentations
     }
 
     #[func]
@@ -782,6 +810,93 @@ impl HealerCore {
     #[func]
     fn combat_events(&self) -> VarArray {
         let mut events = VarArray::new();
+        let Some(player) = self.player_id else {
+            return events;
+        };
+        for event in &self.combat_events {
+            let mut dictionary = VarDictionary::new();
+            match event {
+                CombatEvent::KnockedOut { actor } => {
+                    dictionary.set("kind", "knocked_out");
+                    dictionary.set("actor", godot_id(*actor));
+                }
+                CombatEvent::Revived { source, target } => {
+                    dictionary.set("kind", "revived");
+                    dictionary.set("source", godot_id(*source));
+                    dictionary.set("target", godot_id(*target));
+                }
+                CombatEvent::CastStarted {
+                    actor,
+                    target,
+                    skill_id,
+                    ..
+                } => {
+                    dictionary.set("kind", "cast_started");
+                    dictionary.set("actor", godot_id(*actor));
+                    if *actor == player {
+                        dictionary.set("target", godot_id(*target));
+                        dictionary.set("skill_id", skill_id.as_str());
+                    }
+                }
+                CombatEvent::CastCompleted {
+                    actor,
+                    target,
+                    skill_id,
+                } => {
+                    dictionary.set("kind", "cast_completed");
+                    dictionary.set("actor", godot_id(*actor));
+                    if *actor == player {
+                        dictionary.set("target", godot_id(*target));
+                        dictionary.set("skill_id", skill_id.as_str());
+                    }
+                }
+                CombatEvent::CastCancelled {
+                    actor,
+                    target,
+                    skill_id,
+                    reason,
+                } => {
+                    dictionary.set("kind", "cast_cancelled");
+                    dictionary.set("actor", godot_id(*actor));
+                    if *actor == player {
+                        dictionary.set("target", godot_id(*target));
+                        dictionary.set("skill_id", skill_id.as_str());
+                        dictionary.set("reason", reason.to_string());
+                    }
+                }
+            }
+            events.push(&dictionary);
+        }
+        events
+    }
+
+    #[func]
+    fn combat_rejections(&self) -> VarArray {
+        let mut rejections = VarArray::new();
+        let Some(player) = self.player_id else {
+            return rejections;
+        };
+        for rejected in &self.combat_rejections {
+            if rejected.actor() != player {
+                continue;
+            }
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("actor", godot_id(rejected.actor()));
+            if let Some(target) = rejected.target() {
+                dictionary.set("target", godot_id(target));
+            }
+            if let Some(skill_id) = rejected.skill_id() {
+                dictionary.set("skill_id", skill_id);
+            }
+            dictionary.set("reason", rejected.reason().to_string());
+            rejections.push(&dictionary);
+        }
+        rejections
+    }
+
+    #[func]
+    fn diagnostic_combat_events(&self) -> VarArray {
+        let mut events = VarArray::new();
         for event in &self.combat_events {
             let mut dictionary = VarDictionary::new();
             match event {
@@ -838,7 +953,7 @@ impl HealerCore {
     }
 
     #[func]
-    fn combat_rejections(&self) -> VarArray {
+    fn diagnostic_combat_rejections(&self) -> VarArray {
         let mut rejections = VarArray::new();
         for rejected in &self.combat_rejections {
             let mut dictionary = VarDictionary::new();
@@ -1200,6 +1315,15 @@ const fn status_classification_name(classification: StatusClassification) -> &'s
     match classification {
         StatusClassification::Beneficial => "beneficial",
         StatusClassification::Harmful => "harmful",
+    }
+}
+
+const fn target_rule_name(target: TargetRule) -> &'static str {
+    match target {
+        TargetRule::SelfOnly => "self_only",
+        TargetRule::Friendly => "friendly",
+        TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
+        TargetRule::Hostile => "hostile",
     }
 }
 
