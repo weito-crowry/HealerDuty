@@ -491,6 +491,20 @@ func _init() -> void:
 		return
 	var healer_report := _actor_report(combat_report, source_id)
 	var tank_report := _actor_report(combat_report, target_id)
+	var enemy_report := _actor_report(combat_report, int(ids_by_role["training_enemy"]))
+	if healer_report.get("faction") != "ally" or healer_report.get("display_name") != "自分" or not healer_report.get("is_player", false):
+		_fail("ended report should retain the player's ID-based identity and faction")
+		return
+	if tank_report.get("faction") != "ally" or tank_report.get("display_name") != "Tank" or tank_report.get("is_player", false):
+		_fail("ended report should retain ally identity independently of current selection")
+		return
+	if enemy_report.get("faction") != "enemy" or enemy_report.get("display_name") != "訓練敵" or enemy_report.get("is_player", true):
+		_fail("ended report should retain enemy identity independently of current world projection")
+		return
+	for actor_report in combat_report.get("actors", []):
+		if actor_report.has("current_hp") or actor_report.has("current_mp") or actor_report.has("threat"):
+			_fail("completed statistics must not expose current hidden combat state")
+			return
 	if healer_report.get("mana_spent") != 30 or healer_report.get("revives") != 1:
 		_fail("report should attribute successful revive cost and count to its caster")
 		return
@@ -558,6 +572,22 @@ func _init() -> void:
 		return
 	if not core.call("queue_cancel_cast", enemy_id) or core.call("advance_combat_tick", los) < 0 or not core.call("perceived_telegraphs").is_empty():
 		_fail("cancelled area casts should remove their active telegraph projection")
+		return
+	var target_core: Object = ClassDB.instantiate(&"HealerCore")
+	if target_core == null or not target_core.call("initialize_demo"):
+		_fail("a separate core should initialize the F5 fallback target check")
+		return
+	var target_roster: Array = target_core.call("demo_entities")
+	var fallback_enemy_id := -1
+	for entity in target_roster:
+		if entity is Dictionary and entity.get("role") == "training_enemy":
+			fallback_enemy_id = int(entity.get("id", -1))
+	if fallback_enemy_id < 0 or not target_core.call("attack_selected_or_training", -1) or int(target_core.call("party_state").get("target_id", -1)) != fallback_enemy_id:
+		_fail("an absent selection should keep the existing training-enemy fallback")
+		return
+	target_core.call("reset_training")
+	if target_core.call("attack_selected_or_training", 999999) or not target_core.call("combat_session_summary").is_empty():
+		_fail("an explicitly invalid target must be rejected without attacking the training enemy")
 		return
 
 	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 presentation=true projection=independent-tiers+events+telegraphs diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")

@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 
-config/name="HealerDuty (仮称) - Phase 3A/B 戦闘・スキル"
+config/name="HealerDuty (仮称)"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 

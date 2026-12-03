@@ -30,6 +30,7 @@ struct HealerCore {
     combat_feedback: Vec<PerceivedCombatEvent>,
     telegraph_ids: BTreeMap<TelegraphId, i64>,
     next_telegraph_id: i64,
+    report_actor_metadata: BTreeMap<EntityId, ReportActorMetadata>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
     last_error: Option<String>,
@@ -39,6 +40,12 @@ struct HealerCore {
 struct PartyEntity {
     role: &'static str,
     id: EntityId,
+}
+
+#[derive(Clone)]
+struct ReportActorMetadata {
+    display_name: String,
+    is_player: bool,
 }
 
 struct GodotRayQuery {
@@ -302,6 +309,7 @@ impl HealerCore {
     #[func]
     fn reset_training(&mut self) {
         self.simulation.reset_training_state();
+        self.report_actor_metadata.clear();
         self.pending_requests.clear();
         self.pending_training_commands.clear();
         self.clear_observation_history();
@@ -326,40 +334,11 @@ impl HealerCore {
             self.last_error = Some("training enemy is not initialized".to_owned());
             return false;
         };
-        let Some(content) = self.content.as_ref() else {
-            self.last_error = Some("demo content is not initialized".to_owned());
-            return false;
-        };
         let selected = u64::try_from(selected_target_raw)
             .ok()
             .map(EntityId::from_raw)
             .unwrap_or(enemy.id);
-        match self
-            .simulation
-            .set_party_order(content, PartyOrder::Attack(selected))
-        {
-            Ok(()) => {
-                self.last_error = None;
-                true
-            }
-            Err(_error) if selected != enemy.id => match self
-                .simulation
-                .set_party_order(content, PartyOrder::Attack(enemy.id))
-            {
-                Ok(()) => {
-                    self.last_error = None;
-                    true
-                }
-                Err(fallback_error) => {
-                    self.last_error = Some(fallback_error.to_string());
-                    false
-                }
-            },
-            Err(error) => {
-                self.last_error = Some(error.to_string());
-                false
-            }
-        }
+        self.set_party_order(GString::from("attack"), godot_id(selected))
     }
 
     #[func]
@@ -387,8 +366,14 @@ impl HealerCore {
             self.last_error = Some("demo content is not initialized".to_owned());
             return false;
         };
+        let starts_session = matches!(order, PartyOrder::Attack(_))
+            && self.simulation.combat_session_summary().is_none();
+        let report_target = order.target();
         match self.simulation.set_party_order(content, order) {
             Ok(()) => {
+                if starts_session {
+                    self.capture_report_actor_metadata(report_target);
+                }
                 self.last_error = None;
                 true
             }
@@ -440,7 +425,7 @@ impl HealerCore {
         if accepted {
             self.last_error = None;
         } else {
-            self.last_error = Some("no active combat session to retreat from".to_owned());
+            self.last_error = Some("撤退できる戦闘sessionがありません".to_owned());
         }
         accepted
     }
@@ -487,6 +472,16 @@ impl HealerCore {
         for actor in report.actor_reports() {
             let mut details = VarDictionary::new();
             details.set("actor_id", godot_id(actor.actor()));
+            details.set("faction", faction_name(actor.faction()));
+            let metadata = self.report_actor_metadata.get(&actor.actor());
+            let display_name = metadata
+                .map(|identity| identity.display_name.clone())
+                .unwrap_or_else(|| report_actor_name(self.role_for(actor.actor()), actor.actor()));
+            details.set("display_name", display_name);
+            details.set(
+                "is_player",
+                metadata.is_some_and(|identity| identity.is_player),
+            );
             details.set(
                 "damage_dealt",
                 i64::try_from(actor.damage_dealt()).unwrap_or(i64::MAX),
@@ -1429,6 +1424,36 @@ impl HealerCore {
             .map(|member| member.id)
     }
 
+    fn capture_report_actor_metadata(&mut self, target: Option<EntityId>) {
+        self.report_actor_metadata.clear();
+        for member in &self.party {
+            self.report_actor_metadata.insert(
+                member.id,
+                ReportActorMetadata {
+                    display_name: report_actor_name(member.role, member.id),
+                    is_player: member.role == "player",
+                },
+            );
+        }
+        if let Some(enemy) = self.training_enemy {
+            self.report_actor_metadata.insert(
+                enemy.id,
+                ReportActorMetadata {
+                    display_name: report_actor_name(enemy.role, enemy.id),
+                    is_player: false,
+                },
+            );
+        }
+        if let Some(target) = target {
+            self.report_actor_metadata
+                .entry(target)
+                .or_insert_with(|| ReportActorMetadata {
+                    display_name: format!("Actor {}", target.as_u64()),
+                    is_player: false,
+                });
+        }
+    }
+
     fn entities_array(&self, members: &[PartyEntity]) -> VarArray {
         let mut entities = VarArray::new();
         for member in members {
@@ -1697,6 +1722,17 @@ const fn faction_name(faction: Faction) -> &'static str {
     match faction {
         Faction::Ally => "ally",
         Faction::Enemy => "enemy",
+    }
+}
+
+fn report_actor_name(role: &str, actor: EntityId) -> String {
+    match role {
+        "player" => "自分".to_owned(),
+        "tank" => "Tank".to_owned(),
+        "melee_dps" => "Melee".to_owned(),
+        "magic_dps" => "Mage".to_owned(),
+        "training_enemy" => "訓練敵".to_owned(),
+        _ => format!("Actor {}", actor.as_u64()),
     }
 }
 

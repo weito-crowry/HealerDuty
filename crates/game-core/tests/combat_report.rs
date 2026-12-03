@@ -96,6 +96,14 @@ fn report_is_private_until_multi_enemy_victory_and_counts_training_once() {
     assert_eq!(report.duration_ticks(), 2);
     assert_eq!(report.duration_seconds(), 0.1);
     assert_eq!(report.actor_reports().count(), 3);
+    assert_eq!(
+        report.actor_report(striker).unwrap().faction(),
+        Faction::Ally
+    );
+    assert_eq!(
+        report.actor_report(first).unwrap().faction(),
+        Faction::Enemy
+    );
     assert_eq!(report.actor_report(striker).unwrap().damage_dealt(), 193);
     assert_eq!(
         report.actor_report(striker).unwrap().healing_efficiency(),

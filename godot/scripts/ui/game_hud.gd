@@ -52,11 +52,11 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var report_panel: PanelContainer = $Layout/ReportPanel
 @onready var combat_log_panel: PanelContainer = $Layout/CombatLogPanel
 @onready var report_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ReportToggle
-@onready var combat_log_toggle: Button = $Layout/CommandPanel/Content/CombatLogToggle
-@onready var report_title: Label = $Layout/ReportPanel/Content/ResultTitle
-@onready var report_text: Label = $Layout/ReportPanel/Content/ReportScroll/ReportText
+@onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
+@onready var combat_log_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/CombatLogToggle
 @onready var combat_log_rows: VBoxContainer = $Layout/CombatLogPanel/Content/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CombatLogPanel/Content/LogScroll
+@onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
 @onready var self_health_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthBar
 @onready var self_health_text: Label = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthText
 @onready var self_mana_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfManaRow/SelfManaBar
@@ -74,6 +74,16 @@ var _skills_by_id: Dictionary = {}
 var _skill_slots: Array[Control] = []
 var _combat_log_messages: Array[String] = []
 var _last_combat_log_repeat := 1
+var _next_log_row_id := 0
+var _last_rejection_key := ""
+var _active_dock := ""
+var _report_seen_key := ""
+var _log_following_latest := true
+var _log_unread_count := 0
+var _log_scroll_update_pending := false
+var _log_pending_follow := false
+var _log_pending_restore := 0.0
+var _applying_log_scroll := false
 
 
 func _ready() -> void:
@@ -83,6 +93,7 @@ func _ready() -> void:
 	report_panel.hide()
 	combat_log_panel.hide()
 	report_toggle.hide()
+	log_latest_button.hide()
 	target_health_bar.show_percentage = false
 	target_mana_bar.show_percentage = false
 	self_health_bar.show_percentage = false
@@ -115,9 +126,11 @@ func _connect_controls() -> void:
 	$Layout/PracticePanel/Content/Items/PracticeDamageButton.pressed.connect(func(): practice_damage_requested.emit())
 	$Layout/PracticePanel/Content/Items/PracticePoisonButton.pressed.connect(func(): practice_poison_requested.emit())
 	$Layout/PracticePanel/Content/Items/ResetButton.pressed.connect(func(): training_reset_requested.emit())
-	$Layout/ReportPanel/Content/CloseReportButton.pressed.connect(_toggle_report)
+	report_panel.connect("close_requested", _close_report)
 	combat_log_toggle.pressed.connect(_toggle_combat_log)
+	log_latest_button.pressed.connect(scroll_combat_log_to_latest)
 	$Layout/CombatLogPanel/Content/CloseButton.pressed.connect(_toggle_combat_log)
+	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 
 
 func _configure_perception_controls() -> void:
@@ -310,44 +323,131 @@ func append_combat_feedback(event: Dictionary) -> String:
 	var message := _combat_feedback_text(event)
 	if message.is_empty():
 		return ""
-	if kind == "request_rejected" and not _combat_log_messages.is_empty() and _combat_log_messages[-1].begins_with(message):
+	var rejection_key := _combat_rejection_key(event)
+	var was_following_latest := _log_following_latest and _is_log_near_bottom()
+	var scroll_before := combat_log_scroll.scroll_vertical
+	if not rejection_key.is_empty() and rejection_key == _last_rejection_key and not _combat_log_messages.is_empty():
 		_last_combat_log_repeat += 1
 		_combat_log_messages[-1] = "%s ×%d" % [message, _last_combat_log_repeat]
 		var last_row := combat_log_rows.get_child(combat_log_rows.get_child_count() - 1) as Label
 		last_row.text = _combat_log_messages[-1]
-		_scroll_combat_log_to_bottom()
+		_after_log_change(was_following_latest, scroll_before, 0.0)
 		return message
 	_last_combat_log_repeat = 1
+	_last_rejection_key = rejection_key
 	_combat_log_messages.append(message)
 	var row := Label.new()
-	row.name = "CombatEvent%03d" % _combat_log_messages.size()
+	row.name = "CombatEvent%d" % _next_log_row_id
+	_next_log_row_id += 1
 	row.text = message
 	row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_theme_font_size_override("font_size", 12)
 	combat_log_rows.add_child(row)
+	var removed_height := 0.0
 	while _combat_log_messages.size() > MAX_COMBAT_LOG_ENTRIES:
 		_combat_log_messages.pop_front()
-		var oldest := combat_log_rows.get_child(0)
+		var oldest := combat_log_rows.get_child(0) as Control
+		removed_height += oldest.get_combined_minimum_size().y + combat_log_rows.get_theme_constant("separation")
 		combat_log_rows.remove_child(oldest)
 		oldest.queue_free()
-	_scroll_combat_log_to_bottom()
+	_after_log_change(was_following_latest, scroll_before, removed_height)
 	return message
 
 
 func clear_combat_log() -> void:
 	_combat_log_messages.clear()
 	_last_combat_log_repeat = 1
+	_last_rejection_key = ""
+	_log_following_latest = true
+	_log_unread_count = 0
+	_update_latest_button()
 	for row in combat_log_rows.get_children():
 		combat_log_rows.remove_child(row)
 		row.queue_free()
+	_applying_log_scroll = true
+	combat_log_scroll.scroll_vertical = 0
+	_applying_log_scroll = false
 
 
 func combat_log_messages() -> Array[String]:
 	return _combat_log_messages.duplicate()
 
 
-func _scroll_combat_log_to_bottom() -> void:
-	combat_log_scroll.call_deferred("set", "scroll_vertical", 1000000)
+func scroll_combat_log_to_latest() -> void:
+	_log_following_latest = true
+	_log_unread_count = 0
+	_update_latest_button()
+	_queue_log_scroll_update(true, 0.0)
+
+
+func _after_log_change(was_following_latest: bool, scroll_before: float, removed_height: float) -> void:
+	if was_following_latest:
+		_log_following_latest = true
+		_log_unread_count = 0
+	else:
+		_log_following_latest = false
+		_log_unread_count += 1
+	_update_latest_button()
+	_queue_log_scroll_update(was_following_latest, maxf(0.0, scroll_before - removed_height))
+
+
+func _queue_log_scroll_update(follow_latest: bool, restore_value: float) -> void:
+	_log_pending_follow = follow_latest
+	_log_pending_restore = restore_value
+	if _log_scroll_update_pending:
+		return
+	_log_scroll_update_pending = true
+	_apply_pending_log_scroll.call_deferred()
+
+
+func _apply_pending_log_scroll() -> void:
+	await get_tree().process_frame
+	# Let ScrollContainer recalculate its range after rows are added or evicted.
+	await get_tree().process_frame
+	_applying_log_scroll = true
+	for _layout_pass in range(2):
+		var scroll_bar := combat_log_scroll.get_v_scroll_bar()
+		var scroll_limit := maxf(0.0, scroll_bar.max_value - scroll_bar.page)
+		if _log_pending_follow:
+			combat_log_scroll.scroll_vertical = int(scroll_limit)
+		else:
+			combat_log_scroll.scroll_vertical = int(minf(_log_pending_restore, scroll_limit))
+		await get_tree().process_frame
+	_applying_log_scroll = false
+	_log_scroll_update_pending = false
+
+
+func _is_log_near_bottom() -> bool:
+	var scroll_bar := combat_log_scroll.get_v_scroll_bar()
+	return scroll_bar.max_value - scroll_bar.page - combat_log_scroll.scroll_vertical <= 20.0
+
+
+func _on_log_scroll_value_changed(value: float) -> void:
+	if _applying_log_scroll:
+		return
+	var scroll_bar := combat_log_scroll.get_v_scroll_bar()
+	_log_following_latest = scroll_bar.max_value - scroll_bar.page - value <= 20.0
+	_log_pending_follow = _log_following_latest
+	_log_pending_restore = value
+	if _log_following_latest:
+		_log_unread_count = 0
+	_update_latest_button()
+
+
+func _update_latest_button() -> void:
+	log_latest_button.visible = _log_unread_count > 0
+	log_latest_button.text = "新着%d件　最新へ" % _log_unread_count
+
+
+func _combat_rejection_key(event: Dictionary) -> String:
+	if str(event.get("kind", "")) != "request_rejected":
+		return ""
+	return "%s|%s|%s|%s" % [
+		str(event.get("source_id", "")),
+		str(event.get("skill_id", "")),
+		str(event.get("target_id", "")),
+		str(event.get("rejection_reason", "")),
+	]
 
 
 func _combat_feedback_text(event: Dictionary) -> String:
@@ -377,8 +477,8 @@ func _combat_feedback_text(event: Dictionary) -> String:
 		"cast_completed": return "%sが%sを発動" % [source, skill_name]
 		"cast_cancelled": return "%sの詠唱が中断" % source
 		"request_rejected": return "スキル要求: " + _rejection_name(str(event.get("rejection_reason", "")))
-		"mana_spent": return "%sがMPを消費%s" % [target, " %d" % int(event["mana_amount"]) if event.has("mana_amount") else ""]
-		"mana_restored": return "%sのMPが回復%s" % [target, " %d" % int(event["mana_amount"]) if event.has("mana_amount") else ""]
+		"mana_spent": return "%sがMPを消費%s" % [source, amount_text]
+		"mana_restored": return "%sが%sのMPを回復%s" % [source, target, amount_text]
 		_: return ""
 
 
@@ -446,6 +546,10 @@ func is_practice_open() -> bool:
 
 func combat_log_is_open() -> bool:
 	return combat_log_panel.visible
+
+
+func report_is_open() -> bool:
+	return report_panel.visible
 
 
 func party_row_for(entity_id: int) -> Control:
@@ -661,42 +765,38 @@ func _update_self_resources(entities: Array) -> void:
 
 
 func _update_combat_and_party_state(session: Dictionary, report: Dictionary, party: Dictionary) -> void:
+	var order_name := str(party.get("order", "follow"))
 	if session.get("active", false):
-		combat_state.text = "戦闘中"
-	elif not report.is_empty():
-		combat_state.text = "戦闘終了: %s" % _outcome_text(str(report.get("outcome", "unknown")))
+		combat_state.text = "撤退中" if order_name == "retreat" else "戦闘中"
 	else:
-		combat_state.text = "戦闘待機"
-	var order := _order_name(str(party.get("order", "follow")))
+		match order_name:
+			"rest": combat_state.text = "休憩中"
+			"wait": combat_state.text = "待機中"
+			"gather": combat_state.text = "集合中"
+			"follow": combat_state.text = "追従中"
+			"retreat": combat_state.text = "撤退中"
+			"attack": combat_state.text = "攻撃待機"
+			_: combat_state.text = "待機中"
+	if not report.is_empty():
+		combat_state.text = "戦闘終了: %s" % _outcome_text(str(report.get("outcome", "unknown")))
+	var order := _order_name(order_name)
+	var target_id := int(party.get("target_id", -1))
+	if target_id >= 0:
+		var target_display := _entity_name(_current_view.get("entities", []), target_id)
+		order += " → %s" % (target_display if not target_display.is_empty() else "ID%d" % target_id)
 	var mode := "定点" if party.get("hunting_mode", "move_with_player") == "camp" else "移動"
 	party_mode.text = "指示: %s　狩り: %s" % [order, mode]
-	report_toggle.visible = not report.is_empty()
+	var previous_report_key := str(report_panel.call("report_key"))
+	var report_changed := bool(report_panel.call("apply_report", report))
 	if report.is_empty():
-		report_panel.hide()
-		report_toggle.text = "戦闘結果"
-		return
-	report_title.text = "結果: %s　%.1f秒" % [
-		_outcome_text(str(report.get("outcome", "unknown"))),
-		float(report.get("duration_seconds", 0.0)),
-	]
-	var lines := PackedStringArray()
-	for actor in report.get("actors", []):
-		if not actor is Dictionary:
-			continue
-		var role := "ID%d" % int(actor.get("actor_id", 0))
-		for entity in _current_view.get("entities", []):
-			if entity is Dictionary and int(entity.get("id", -1)) == int(actor.get("actor_id", -2)):
-				role = _role_name(str(entity.get("role", role)))
-				break
-		lines.append("%s  与%d / 回復%d(+%d) / 蘇生%d / 状態浄化%d" % [
-			role,
-			int(actor.get("damage_dealt", 0)),
-			int(actor.get("healing_effective", 0)),
-			int(actor.get("overheal", 0)),
-			int(actor.get("revives", 0)),
-			int(actor.get("cleansed_status_count", 0)),
-		])
-	report_text.text = "\n".join(lines)
+		if _active_dock == "report":
+			_set_open_dock("")
+		_report_seen_key = ""
+	else:
+		report_toggle.visible = true
+		if report_changed and str(report_panel.call("report_key")) != previous_report_key:
+			_report_seen_key = ""
+	_refresh_dock_buttons()
 
 
 func _on_entity_selected(entity_id: int) -> void:
@@ -712,26 +812,90 @@ func _emit_hunting_mode(mode: String) -> void:
 
 
 func _toggle_practice() -> void:
-	practice_panel.visible = not practice_panel.visible
-	if practice_panel.visible:
-		report_panel.hide()
-		combat_log_panel.hide()
+	_toggle_dock("practice")
 
 
 func _toggle_report() -> void:
-	if report_toggle.visible:
-		report_panel.visible = not report_panel.visible
-		if report_panel.visible:
-			practice_panel.hide()
-			combat_log_panel.hide()
-		report_toggle.text = "結果を閉じる" if report_panel.visible else "戦闘結果"
+	_toggle_dock("report")
 
 
 func _toggle_combat_log() -> void:
-	combat_log_panel.visible = not combat_log_panel.visible
-	if combat_log_panel.visible:
-		practice_panel.hide()
-		report_panel.hide()
+	_toggle_dock("log")
+
+
+func _toggle_dock(name: String) -> void:
+	if _active_dock == name:
+		_set_open_dock("")
+	else:
+		_set_open_dock(name)
+
+
+func _set_open_dock(name: String) -> void:
+	if name == "report" and not bool(report_panel.call("has_report")):
+		name = ""
+	_active_dock = name
+	practice_panel.visible = name == "practice"
+	report_panel.visible = name == "report"
+	combat_log_panel.visible = name == "log"
+	if name == "report":
+		_report_seen_key = str(report_panel.call("report_key"))
+	if name == "log":
+		scroll_combat_log_to_latest()
+	_refresh_dock_buttons()
+
+
+func _close_report() -> void:
+	if _active_dock == "report":
+		_set_open_dock("")
+
+
+func close_open_dock() -> bool:
+	if _active_dock.is_empty():
+		return false
+	_set_open_dock("")
+	return true
+
+
+func handle_scroll_wheel(event: InputEvent) -> bool:
+	if not event is InputEventMouseButton or not event.pressed or event.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		return false
+	var scroll_controls: Array[ScrollContainer] = [
+		$Layout/PracticePanel/Content,
+		report_panel.get_node("Content/ReportScroll"),
+		combat_log_scroll,
+	]
+	for scroll in scroll_controls:
+		if not scroll.is_visible_in_tree() or not scroll.get_global_rect().has_point(event.position):
+			continue
+		var scroll_bar := scroll.get_v_scroll_bar()
+		var scroll_limit := maxi(0, int(scroll_bar.max_value - scroll_bar.page))
+		var direction := -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		scroll.scroll_vertical = clampi(scroll.scroll_vertical + direction * 48, 0, scroll_limit)
+		return true
+	return false
+
+
+func _refresh_dock_buttons() -> void:
+	practice_toggle.text = "閉じる" if _active_dock == "practice" else "練習"
+	var current_report_key := str(report_panel.call("report_key"))
+	if current_report_key.is_empty():
+		report_toggle.text = "戦闘結果"
+		report_toggle.visible = false
+	elif _active_dock == "report":
+		report_toggle.text = "閉じる"
+		report_toggle.visible = true
+	elif _report_seen_key != current_report_key:
+		report_toggle.text = "新着結果"
+		report_toggle.visible = true
+	else:
+		report_toggle.text = "結果を見る"
+		report_toggle.visible = true
+	if _active_dock == "log":
+		combat_log_toggle.text = "閉じる"
+	elif _log_unread_count > 0:
+		combat_log_toggle.text = "新着%d" % _log_unread_count
+	else:
+		combat_log_toggle.text = "ログ"
 
 
 func _apply_panel_style(panel: PanelContainer) -> void:

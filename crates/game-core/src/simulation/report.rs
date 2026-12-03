@@ -61,6 +61,7 @@ impl CombatSessionSummary {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActorCombatReport {
     actor: EntityId,
+    faction: Faction,
     damage_dealt: u64,
     healing_effective: u64,
     overheal: u64,
@@ -76,6 +77,10 @@ pub struct ActorCombatReport {
 impl ActorCombatReport {
     pub const fn actor(&self) -> EntityId {
         self.actor
+    }
+
+    pub const fn faction(&self) -> Faction {
+        self.faction
     }
 
     pub const fn damage_dealt(&self) -> u64 {
@@ -132,9 +137,10 @@ impl ActorCombatReport {
         *value = value.saturating_add(amount);
     }
 
-    fn new(actor: EntityId) -> Self {
+    fn new(actor: EntityId, faction: Faction) -> Self {
         Self {
             actor,
+            faction,
             damage_dealt: 0,
             healing_effective: 0,
             overheal: 0,
@@ -233,7 +239,13 @@ impl CombatSessionState {
         let actors = unique
             .iter()
             .copied()
-            .map(|actor| (actor, ActorCombatReport::new(actor)))
+            .map(|actor| {
+                let faction = world
+                    .entity(actor)
+                    .expect("roster entities were validated")
+                    .faction();
+                (actor, ActorCombatReport::new(actor, faction))
+            })
             .collect();
         self.completed = None;
         self.active = Some(ActiveCombatSession {

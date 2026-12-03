@@ -64,6 +64,13 @@
 - `game_demo.gd`の通常戦闘表示は`consume_combat_feedback`の単一bridge消費だけを使う。`combat_events`、`combat_rejections`、diagnostic APIから通常ログを作らない。日本語ログは投影済みfieldのみを最大150件保持し、同一player拒否の連続表示をまとめる。許可されたamountだけfloating numberにする（同時6件まで）。
 - 予兆MeshInstance3Dはopaque IDで保持・更新し、毎回破棄/再生成しない。終了、取消、KO、練習reset、scene終了で除去する。3 viewportのfield/hotbar配置を維持し、GUI目視/OS mouse eventの実施有無はroadmapへ別記する。
 
+## Phase 5E/F実装範囲
+
+- `docs/design/phase5ef-combat-report-ui-integration.md`と`docs/roadmap/phase5-combat-ui.md`の確定契約に従う。終了済みcore reportが集計正本で、actor ID/factionと戦闘時identity metadataで陣営・名前を保つ。専用report panelは日本語で勝敗/時間/self/味方/actor別集計を表示し、最新1戦を保持する。終了後だけ開き、休憩で更新せず、再戦/resetでclearする。集計分母0は「対象なし」、盾吸収は実吸収量を使う。
+- 通常HUDにFollow/Wait/Gather/Attack(target)/Retreat/Rest/Camp/MoveWithPlayerを置き、coreの受理状態/公開可能な拒否理由を表示する。生存中のparty選択は訓練敵fallbackを維持する。明示選択されたKO/不正IDはcoreへそのまま渡して拒否し、別対象へfallbackしない。練習リセットと通常再戦は別操作として保つ。
+- 5Fはlogの末尾追従/過去閲覧維持/150件eviction/最新復帰、event identityでの連続拒否まとめ、実投影fieldのみの日本語文言、tier低下時の旧表示消去、wheelのscroll/field zoom分離、Escapeのpanel close優先を対象にする。実main sceneのfinite-frame合成入力検証とWindows GUI目視/OS mouse受入を分けて記録し、人手確認を推定で済ませない。
+- Phase 5の自動受入と手動GUIチェックリストをREADME/roadmapへ記録する。Phase 6複数敵/world roster/spawn/狩場/ボス、Phase 7育成/感知習得/装備/saveは後続段階で扱い、5E/Fに先行追加しない。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

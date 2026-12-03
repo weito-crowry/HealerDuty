@@ -10,8 +10,8 @@ Phase 5はcoreの戦闘状態・観測境界を変えずに、Godot画面の戦�
 | 5B | content参照hotbar、cast/CD表示 | 実装・自動受入済み。GUI目視はNOT_RUN |
 | 5C | HP tierと独立した感知能力・観測拡張 | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5D | 戦闘演出、combat log | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
-| 5E | 戦闘後report、party操作UI | 将来設計。5A/Bでは現行reportへの簡潔なアクセスを保つ |
-| 5F | 統合操作性検証 | 将来設計 |
+| 5E | 戦闘後report、party操作UI | 実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
+| 5F | 統合操作性検証 | 実装・自動受入済み。viewport合成入力はPASS、Windows GUI目視/OS mouse eventはNOT_RUN |
 
 ## 5A/B確定範囲
 
@@ -52,8 +52,26 @@ skill slotは1〜0の10枠とU/M/T/R、Q alias。playerの既存14 demo skillを
 - 最新scene/scriptsで`scripts/export-windows.ps1`を再実行し、HealerDuty.exe 109,127,680 bytesを作成。exported EXEのheadless smokeはexit 0（export/smoke合計19.9秒）。`git diff --check`もPASS。
 - Windows GUI目視とOS mouse eventはNOT_RUN。Node.js環境は変更していない。headless結果は実画面の視認性を保証しない。
 
+## 5E/F実装契約・受入記録 — 2026-12-03
+
+- [Phase 5E/F実装契約](../design/phase5ef-combat-report-ui-integration.md)の範囲で実装した。`ActorCombatReport`はsession roster由来のfactionをIDと一緒に保持し、GDExtensionは終了reportにID/faction/display name/player識別を追加する。通常のlive PerceptionView、combat feedback、診断APIの境界は変えていない。
+- `combat_report_panel.tscn` / `combat_report_panel.gd`へ表示を分離し、終了済みcore reportから日本語のoutcome/時間/self概要/味方aggregate/actor詳細を描画する。味方aggregateは終了reportのally rowsだけを表示用に合算し、0分母は「対象なし」。有効回復とoverhealは同一尺度bar、盾は実吸収量。未知のuptimeや点数/順位は追加していない。最新reportは1戦分で、休憩では固定され、新session/resetでclearする。
+- 通常HUDにFollow/Wait/Gather/Rest、Camp/MoveWithPlayer、F5開始/F6撤退を置いた。受理後はcoreのorder/hunting mode/target名と公開状態、拒否はcore理由をfeedbackへ出す。生存party actor選択のF5は既存訓練敵fallbackを維持し、明示選択KO/不正IDを別敵へ置き換えない。勝利後spawnは未実装。人手の再戦練習は明示resetを使う。
+- 5Fはlog末尾付近の自動追従、過去行位置/150件eviction補正、新着から最新へ戻る操作、source/skill/target/reason event identityでの拒否集約を含む。MP消費/回復は投影eventのactor/target/amountを使う。tier低下時はlog・floating number・tooltip・tier依存の予兆表示を更新/clearする。ScrollContainerのrangeは`max_value-page`を使って位置を判定する。
+- 1024x640/1280x720/1920x1080のmain sceneでreport/log/練習dockのbounds・scroll・同時表示なしを確認した。`Viewport.push_input`合成eventでWait buttonクリック、log/report wheel、field zoom、Escapeのreport closeを検証した。OS mouseおよびGodot GUIの人手目視は`NOT_RUN`。手動確認項目はREADME「Godot GUI起動と操作」に記載。Node.js環境は変更していない。
+- Core report testは勝利/敗北/撤退/中断、roster、freeze、回復/overheal、盾吸収、浄化、MP、蘇生/KO等を維持し、faction検証を追加した。GDExtension verificationはlive境界、終了後ID/陣営/名前、撤退report、練習敵fallbackとinvalid target拒否を確認する。HUD verificationは実main sceneの撤退後report、終了前非公開、休憩後freeze、report開閉/reset/rebattle、KO選択F5拒否、0分母、ally totals、log、tier低下、dock入力/scrollを確認する。
+- 完了時の全workspace/CLI/Godot/export受入結果・時間、test件数、commit/push SHA、GUI未実施はcloseout追記に記録する。Phase 6への引継ぎは、複数敵/world roster/spawn/狩場/ボスと、despawnをまたぐreport identity/assignment維持。Phase 7は育成、正式感知習得、装備、save、report履歴を扱う。5E/Fではこれらを実装しない。
+
+### 5E/F自動受入closeout
+
+- `cargo fmt --all -- --check` PASS、`cargo check --workspace` PASS (12.25秒)、`cargo clippy --workspace --all-targets -- -D warnings` PASS (11.92秒)。`cargo test --workspace` は177件PASS/0 fail (163.29秒)。既存177件とCLI profile/支援比較fixtureを維持した。
+- CLI default、`--internal`、`--combat`、`--combat --internal`、`--combat-report`、`--autonomous-combat`の6 modeは全てexit 0 (合計9.80秒)。
+- `scripts/build-godot.ps1` release GDExtension build/copy PASS (13.73秒)、`verify-godot.ps1` extension PASS、`verify-field.ps1` PASS (19.68秒)、`verify-hud.ps1` PASS (3.20秒)、Godot実main scene finite-frame PASS (0.63秒)。report metadata、情報境界、Retreat、freeze/reset/rebattle、report/log/practice panel layout、GUI合成入力routingを確認した。
+- `scripts/export-windows.ps1` PASS (21.09秒)、HealerDuty.exe 109,127,680 bytes。exported EXE headless smoke PASS (3.55秒)。最終`git diff --check` PASS。
+- Windows実画面キャプチャをrepo外の一時領域`C:\Users\weito\AppData\Local\Temp\healer-duty-phase5ef-final-102da8b5a6184fce9ac6e185dc63f349.png`へ保存し、main sceneの描画を確認した。これは起動画面の記録でありGUI目視/人手操作/OS mouse acceptanceではない。Windows GUI目視とOS mouse eventは`NOT_RUN`。READMEに手動確認チェックリストあり。Node.js環境は変更していない。
+- 実装commit SHAはcloseout commitに記録する。Phase 6引継ぎ: 複数敵/world roster、spawn、狩場、ボス、despawnをまたぐreport identity/assignment管理。Phase 7引継ぎ: 育成、正式感知習得、装備、save、永続report履歴。これらはPhase 5E/Fに含めない。
+
 ## 後続段階
 
-- 5Eはreportとparty操作UIを拡張する。
-- 5Fは統合操作性を検証する。
+- Phase 5A〜5Fの実装・自動受入は完了。実機GUIとOS mouseの手動確認はREADMEのチェックリストに沿って後続実施する。
 - Phase 4の未参加敵assignment課題はPhase 6の複数敵移行へ維持する。Phase 5でworld rosterを追加しない。

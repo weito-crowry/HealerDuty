@@ -1,0 +1,54 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/combat_report_panel.gd" id="1_report"]
+
+[node name="ReportPanel" type="PanelContainer"]
+custom_minimum_size = Vector2(410, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -426.0
+offset_top = 218.0
+offset_right = -16.0
+offset_bottom = -270.0
+visible = false
+script = ExtResource("1_report")
+
+[node name="Content" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Header" type="HBoxContainer" parent="Content"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ResultTitle" type="Label" parent="Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+text = "戦闘結果"
+mouse_filter = 2
+
+[node name="CloseReportButton" type="Button" parent="Content/Header"]
+custom_minimum_size = Vector2(44, 28)
+layout_mode = 2
+focus_mode = 0
+text = "閉じる"
+
+[node name="OutcomeSummary" type="Label" parent="Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = ""
+mouse_filter = 2
+
+[node name="ReportScroll" type="ScrollContainer" parent="Content"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+
+[node name="Sections" type="VBoxContainer" parent="Content/ReportScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 5

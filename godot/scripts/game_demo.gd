@@ -125,17 +125,16 @@ func _physics_process(delta: float) -> void:
 	_refresh_telegraphs()
 
 
-func _input(event: InputEvent) -> void:
-	if event.is_action_pressed("zoom_in"):
+func _unhandled_input(event: InputEvent) -> void:
+	if hud.handle_scroll_wheel(event):
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("zoom_in"):
 		_adjust_camera_zoom(-CAMERA_ZOOM_STEP)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("zoom_out"):
 		_adjust_camera_zoom(CAMERA_ZOOM_STEP)
 		get_viewport().set_input_as_handled()
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		if _pick_entity_from_world(event.position):
 			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -225,7 +224,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_mobile_mode()
 				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
-				_cancel_cast()
+				if not hud.close_open_dock():
+					_cancel_cast()
 				get_viewport().set_input_as_handled()
 
 
@@ -910,13 +910,21 @@ func _reset_training() -> void:
 func _start_combat_session() -> void:
 	if core == null:
 		return
-	var selected_id := int(entity_ids_by_role.get("training_enemy", -1))
-	if _role_for_entity_id(selected_entity_id) == "training_enemy":
-		selected_id = selected_entity_id
+	var selected_id := selected_entity_id
+	if selected_id < 0:
+		selected_id = -1
+	else:
+		var selected_entity: Dictionary = {}
+		for entity in core.call("perception_view").get("entities", []):
+			if entity is Dictionary and int(entity.get("id", -1)) == selected_id:
+				selected_entity = entity
+				break
+		if not selected_entity.is_empty() and str(selected_entity.get("faction", "")) == "ally" and bool(selected_entity.get("alive", true)):
+			selected_id = int(entity_ids_by_role.get("training_enemy", -1))
 	if core.call("attack_selected_or_training", selected_id):
 		hud.set_feedback("戦闘を開始しました。")
 	else:
-		hud.set_feedback("戦闘を開始できませんでした。")
+		hud.set_feedback(_core_feedback("戦闘を開始できませんでした。"))
 	_refresh_hud()
 
 
@@ -927,8 +935,13 @@ func _retreat_combat_session() -> void:
 		hud.set_feedback("撤退を要求しました。")
 		_refresh_telegraphs()
 	else:
-		hud.set_feedback("撤退を受け付けられませんでした。")
+		hud.set_feedback(_core_feedback("撤退を受け付けられませんでした。"))
 	_refresh_hud()
+
+
+func _core_feedback(fallback: String) -> String:
+	var reason := str(core.call("last_error"))
+	return reason if not reason.is_empty() else fallback
 
 
 func _refresh_hud() -> void:
@@ -938,6 +951,8 @@ func _refresh_hud() -> void:
 	var current_tiers: Dictionary = view.get("perception_tiers", {})
 	if not last_perception_tiers.is_empty() and _perception_tiers_were_lowered(last_perception_tiers, current_tiers):
 		hud.clear_combat_log()
+		_clear_floating_numbers()
+		_refresh_telegraphs()
 	last_perception_tiers = current_tiers.duplicate(true)
 	var entities: Array = view.get("entities", [])
 	knocked_out_roles.clear()
@@ -994,7 +1009,7 @@ func _apply_party_order(order: String) -> void:
 		return
 	var target_id := int(entity_ids_by_role.get("training_enemy", -1))
 	if not core.call("set_party_order", order, target_id):
-		hud.set_feedback("戦闘中は休憩できません。" if order == "rest" else "その指示は現在受け付けられません。")
+		hud.set_feedback(_core_feedback("その指示は現在受け付けられません。"))
 	else:
 		hud.set_feedback("指示を%sにしました。" % _order_name(order))
 	_refresh_hud()
@@ -1020,7 +1035,7 @@ func _apply_hunting_mode(mode: String) -> void:
 	if core.call("set_party_hunting_mode", mode):
 		hud.set_feedback("狩りモードを%sにしました。" % ("定点" if mode == "camp" else "移動"))
 	else:
-		hud.set_feedback("狩りモードを変更できませんでした。")
+		hud.set_feedback(_core_feedback("狩りモードを変更できませんでした。"))
 	_refresh_hud()
 
 

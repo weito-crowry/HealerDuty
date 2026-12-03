@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="1_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/combat_report_panel.tscn" id="2_report"]
 
 [node name="HUD" type="CanvasLayer"]
 script = ExtResource("1_hud")
@@ -153,7 +154,7 @@ anchor_right = 1.0
 offset_left = -302.0
 offset_top = 16.0
 offset_right = -16.0
-offset_bottom = 272.0
+offset_bottom = 210.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/CommandPanel"]
 layout_mode = 2
@@ -242,22 +243,22 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="PracticeToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(130, 32)
+custom_minimum_size = Vector2(84, 32)
 layout_mode = 2
 focus_mode = 0
-text = "練習・開発"
+text = "練習"
 
 [node name="ReportToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(130, 32)
+custom_minimum_size = Vector2(108, 32)
 layout_mode = 2
 focus_mode = 0
 text = "戦闘結果"
 
-[node name="CombatLogToggle" type="Button" parent="Layout/CommandPanel/Content"]
-custom_minimum_size = Vector2(0, 28)
+[node name="CombatLogToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+custom_minimum_size = Vector2(68, 32)
 layout_mode = 2
 focus_mode = 0
-text = "戦闘ログ"
+text = "ログ"
 
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(980, 0)
@@ -375,15 +376,15 @@ text = ""
 mouse_filter = 2
 
 [node name="PracticePanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(286, 0)
+custom_minimum_size = Vector2(410, 0)
 anchors_preset = 0
 anchor_left = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -302.0
-offset_top = 284.0
+offset_left = -426.0
+offset_top = 218.0
 offset_right = -16.0
-offset_bottom = -262.0
+offset_bottom = -270.0
 visible = false
 
 [node name="Content" type="ScrollContainer" parent="Layout/PracticePanel"]
@@ -594,59 +595,18 @@ text = "NPC診断なし"
 autowrap_mode = 3
 mouse_filter = 2
 
-[node name="ReportPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(286, 0)
-anchors_preset = 0
-anchor_left = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -302.0
-offset_top = 284.0
-offset_right = -16.0
-offset_bottom = -262.0
-visible = false
-
-[node name="Content" type="VBoxContainer" parent="Layout/ReportPanel"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 5
-
-[node name="ResultTitle" type="Label" parent="Layout/ReportPanel/Content"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "戦闘結果"
-mouse_filter = 2
-
-[node name="ReportScroll" type="ScrollContainer" parent="Layout/ReportPanel/Content"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-vertical_scroll_mode = 1
-
-[node name="ReportText" type="Label" parent="Layout/ReportPanel/Content/ReportScroll"]
-custom_minimum_size = Vector2(260, 126)
-layout_mode = 2
-theme_override_font_sizes/font_size = 11
-text = ""
-autowrap_mode = 3
-mouse_filter = 2
-
-[node name="CloseReportButton" type="Button" parent="Layout/ReportPanel/Content"]
-custom_minimum_size = Vector2(0, 32)
-layout_mode = 2
-focus_mode = 0
-text = "閉じる"
+[node name="ReportPanel" parent="Layout" instance=ExtResource("2_report")]
 
 [node name="CombatLogPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(286, 0)
+custom_minimum_size = Vector2(410, 0)
 anchors_preset = 0
 anchor_left = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -302.0
-offset_top = 284.0
+offset_left = -426.0
+offset_top = 218.0
 offset_right = -16.0
-offset_bottom = -262.0
+offset_bottom = -270.0
 visible = false
 
 [node name="Content" type="VBoxContainer" parent="Layout/CombatLogPanel"]
@@ -657,6 +617,13 @@ theme_override_constants/separation = 4
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "戦闘ログ"
+
+[node name="LatestEntries" type="Button" parent="Layout/CombatLogPanel/Content"]
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+focus_mode = 0
+text = "新着を表示"
+visible = false
 
 [node name="LogScroll" type="ScrollContainer" parent="Layout/CombatLogPanel/Content"]
 layout_mode = 2

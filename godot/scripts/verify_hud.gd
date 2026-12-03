@@ -12,7 +12,8 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
 	"HUD/Layout/HotbarPanel/Content/PerceptionSummary",
-	"HUD/Layout/CommandPanel/Content/CombatLogToggle",
+	"HUD/Layout/CommandPanel/Content/UtilityRow/CombatLogToggle",
+	"HUD/Layout/CombatLogPanel/Content/LatestEntries",
 	"HUD/Layout/CombatLogPanel/Content/LogScroll/Rows",
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow/Tier",
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow/Tier",
@@ -44,6 +45,9 @@ func _watchdog() -> void:
 
 func _verify_main_scene() -> void:
 	print("HUD_VERIFY_BEGIN")
+	var window := get_root() as Window
+	window.size = Vector2i(1280, 720)
+	await process_frame
 	var packed_scene := load("res://scenes/main.tscn") as PackedScene
 	if packed_scene == null:
 		_fail("main.tscn could not be loaded")
@@ -62,6 +66,11 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
+	var report_panel := hud.get_node("Layout/ReportPanel") as Control
+	if report_panel.scene_file_path != "res://scenes/ui/combat_report_panel.tscn" or not report_panel.has_method("apply_report"):
+		_fail("combat report should use its own scene and receive completed report data through a dedicated script")
+		_finish(1)
+		return
 	var core_value: Variant = main.get("core")
 	var ids_value: Variant = main.get("entity_ids_by_role")
 	if core_value == null or not ids_value is Dictionary:
@@ -101,6 +110,49 @@ func _verify_main_scene() -> void:
 			return
 	if hud.call("is_practice_open"):
 		_fail("practice and developer controls should be collapsed on normal start")
+		_finish(1)
+		return
+	var report_data := {
+		"outcome": "victory",
+		"started_at_tick": 100,
+		"ended_at_tick": 350,
+		"duration_seconds": 12.5,
+		"actors": [
+			{"actor_id": 1, "faction": "ally", "display_name": "自分", "is_player": true, "damage_dealt": 12, "healing_effective": 80, "overheal": 20, "shield_absorbed": 2, "mana_spent": 8, "mana_restored": 3, "knockouts": 1, "revives": 1, "cleansed_status_count": 2, "beneficial_status_applications": 3},
+			{"actor_id": 2, "faction": "ally", "display_name": "Tank", "is_player": false, "damage_dealt": 40, "healing_effective": 15, "overheal": 25, "shield_absorbed": 10, "mana_spent": 4, "mana_restored": 0, "knockouts": 0, "revives": 0, "cleansed_status_count": 0, "beneficial_status_applications": 1},
+			{"actor_id": 5, "faction": "enemy", "display_name": "訓練敵", "is_player": false, "damage_dealt": 55, "healing_effective": 0, "overheal": 0, "shield_absorbed": 0, "mana_spent": 0, "mana_restored": 0, "knockouts": 0, "revives": 0, "cleansed_status_count": 0, "beneficial_status_applications": 0},
+		],
+	}
+	if not bool(report_panel.call("apply_report", report_data)):
+		_fail("a new ended report should populate the dedicated result panel")
+		_finish(1)
+		return
+	var report_self_metrics := report_panel.get_node("Content/ReportScroll/Sections/SelfMetrics") as Label
+	var report_party_metrics := report_panel.get_node("Content/ReportScroll/Sections/PartyMetrics") as Label
+	var report_self_heal := report_panel.get_node("Content/ReportScroll/Sections/SelfHealing") as HBoxContainer
+	if not str(report_panel.get_node("Content/OutcomeSummary").text).contains("勝利") or not str(report_panel.get_node("Content/OutcomeSummary").text).contains("12.5秒"):
+		_fail("the result panel should translate outcome and duration into Japanese")
+		_finish(1)
+		return
+	if float((report_self_heal.get_node("SelfHealingEffective/SelfHealingEffectiveBar") as ProgressBar).value) != 80.0 or float((report_self_heal.get_node("SelfHealingOverheal/SelfHealingOverhealBar") as ProgressBar).value) != 20.0 or not report_self_metrics.text.contains("80%"):
+		_fail("self healing and overheal should use a shared visual scale and a nonzero-denominator efficiency")
+		_finish(1)
+		return
+	if not report_party_metrics.text.contains("味方2人") or not report_party_metrics.text.contains("与ダメージ 52") or not report_party_metrics.text.contains("味方KO 1回") or not report_party_metrics.text.contains("68%"):
+		_fail("party totals should sum only ally report rows, include their damage, and preserve their KO count")
+		_finish(1)
+		return
+	var zero_heal_report := report_data.duplicate(true)
+	zero_heal_report["started_at_tick"] = 400
+	zero_heal_report["ended_at_tick"] = 401
+	zero_heal_report["actors"] = [{"actor_id": 1, "faction": "ally", "display_name": "自分", "is_player": true, "healing_effective": 0, "overheal": 0}]
+	if not bool(report_panel.call("apply_report", zero_heal_report)) or not report_self_metrics.text.contains("対象なし") or report_self_metrics.text.contains("0%"):
+		_fail("a zero healing denominator should be labeled as no targets instead of 0 percent")
+		_finish(1)
+		return
+	report_panel.call("apply_report", {})
+	if bool(report_panel.call("has_report")) or report_panel.visible:
+		_fail("clearing a report should remove the prior result from the display")
 		_finish(1)
 		return
 
@@ -402,6 +454,30 @@ func _verify_main_scene() -> void:
 		_fail("party row click signal should select its EntityId")
 		_finish(1)
 		return
+	var wait_button := hud.get_node("Layout/CommandPanel/Content/Orders/WaitButton") as Button
+	for pressed in [true, false]:
+		var order_click := InputEventMouseButton.new()
+		order_click.button_index = MOUSE_BUTTON_LEFT
+		order_click.pressed = pressed
+		order_click.position = wait_button.get_global_rect().get_center()
+		order_click.global_position = order_click.position
+		get_root().push_input(order_click)
+	await process_frame
+	if str(core.call("party_state").get("order", "")) != "wait" or int(main.get("selected_entity_id")) != tank_id:
+		_fail("a synthetic GUI click should issue Wait without reaching world selection")
+		_finish(1)
+		return
+	main.call("_set_camp_mode")
+	if not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("狩り: 定点"):
+		_fail("the accepted Camp mode should appear in the ordinary party status row")
+		_finish(1)
+		return
+	main.call("_set_mobile_mode")
+	if not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("狩り: 移動"):
+		_fail("the accepted MoveWithPlayer mode should appear in the ordinary party status row")
+		_finish(1)
+		return
+	main.call("_order_follow")
 	var practice_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/PracticeToggle") as Button
 	practice_toggle.pressed.emit()
 	if not hud.call("is_practice_open"):
@@ -468,7 +544,7 @@ func _verify_main_scene() -> void:
 		_fail("HUD buttons should not retain keyboard focus")
 		_finish(1)
 		return
-	var log_toggle := hud.get_node("Layout/CommandPanel/Content/CombatLogToggle") as Button
+	var log_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/CombatLogToggle") as Button
 	log_toggle.pressed.emit()
 	if not hud.call("combat_log_is_open") or hud.call("is_practice_open"):
 		_fail("the combat log should open on demand and replace the practice panel")
@@ -480,6 +556,20 @@ func _verify_main_scene() -> void:
 	hud.append_combat_feedback({"kind": "request_rejected", "rejection_reason": "cooldown"})
 	if hud.combat_log_messages().size() != 1 or not str(hud.combat_log_messages()[0]).contains("×2"):
 		_fail("repeated identical player rejections should coalesce in the combat log")
+		_finish(1)
+		return
+	hud.clear_combat_log()
+	hud.append_combat_feedback({"kind": "request_rejected", "source_id": player_id, "skill_id": "basic_heal", "target_id": tank_id, "rejection_reason": "cooldown"})
+	hud.append_combat_feedback({"kind": "request_rejected", "source_id": player_id, "skill_id": "quick_heal", "target_id": tank_id, "rejection_reason": "cooldown"})
+	if hud.combat_log_messages().size() != 2:
+		_fail("different rejected skills should not be merged by a common message prefix")
+		_finish(1)
+		return
+	hud.clear_combat_log()
+	var mana_spent_message := str(hud.append_combat_feedback({"kind": "mana_spent", "source_role": "player", "amount": 8}))
+	var mana_restored_message := str(hud.append_combat_feedback({"kind": "mana_restored", "source_role": "magic_dps", "target_role": "tank", "amount": 5}))
+	if not mana_spent_message.contains("自分") or not mana_spent_message.contains("8") or not mana_restored_message.contains("Mage") or not mana_restored_message.contains("Tank") or not mana_restored_message.contains("5"):
+		_fail("MP feedback should use the projected source/target and amount fields")
 		_finish(1)
 		return
 	hud.clear_combat_log()
@@ -507,13 +597,71 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	log_toggle.pressed.emit()
-	await process_frame
+	for _frame in range(5):
+		await process_frame
 	var log_scroll := hud.get_node("Layout/CombatLogPanel/Content/LogScroll") as ScrollContainer
 	if not hud.call("combat_log_is_open") or log_scroll.get_v_scroll_bar().max_value <= 0.0:
 		_fail("combat history should remain scrollable when it reaches the retention limit")
 		_finish(1)
 		return
+	await process_frame
+	var log_bar := log_scroll.get_v_scroll_bar()
+	var log_rows := hud.get_node("Layout/CombatLogPanel/Content/LogScroll/Rows") as VBoxContainer
+	var latest_entries := hud.get_node("Layout/CombatLogPanel/Content/LatestEntries") as Button
+	log_scroll.scroll_vertical = int(log_bar.max_value / 2.0)
+	for _frame in range(5):
+		await process_frame
+	var prior_log_scroll := float(log_scroll.scroll_vertical)
+	var removed_row := log_rows.get_child(0) as Control
+	var expected_removed_height := removed_row.get_combined_minimum_size().y + log_rows.get_theme_constant("separation")
+	hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 170})
+	for _frame in range(5):
+		await process_frame
+	if absf(float(log_scroll.scroll_vertical) - maxf(0.0, prior_log_scroll - expected_removed_height)) > 4.0 or not latest_entries.visible:
+		_fail("evicting the oldest log row should preserve history position and show a latest-entry affordance: prior=%s expectedRemoval=%s current=%s max=%s latest=%s" % [str(prior_log_scroll), str(expected_removed_height), str(log_scroll.scroll_vertical), str(log_bar.max_value), str(latest_entries.visible)])
+		_finish(1)
+		return
+	latest_entries.pressed.emit()
+	for _frame in range(5):
+		await process_frame
+	if log_bar.max_value - log_bar.page - log_scroll.scroll_vertical > 20.0 or latest_entries.visible:
+		_fail("the latest-entry action should return to the bottom and clear the new-entry count: max=%s scroll=%s latest=%s rect=%s" % [str(log_bar.max_value), str(log_scroll.scroll_vertical), str(latest_entries.visible), str(log_scroll.get_global_rect())])
+		_finish(1)
+		return
+	hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 171})
+	for _frame in range(5):
+		await process_frame
+	if log_bar.max_value - log_bar.page - log_scroll.scroll_vertical > 20.0 or latest_entries.visible:
+		_fail("new combat events should keep following the latest row while the reader is at the bottom")
+		_finish(1)
+		return
+	var zoom_before_log_wheel := (main.get("camera") as Camera3D).size
+	var log_scroll_before_wheel := float(log_scroll.scroll_vertical)
+	var log_wheel := InputEventMouseButton.new()
+	log_wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	log_wheel.pressed = true
+	log_wheel.position = log_scroll.get_global_rect().get_center()
+	log_wheel.global_position = log_wheel.position
+	get_root().push_input(log_wheel)
+	await process_frame
+	await process_frame
+	if (main.get("camera") as Camera3D).size != zoom_before_log_wheel or float(log_scroll.scroll_vertical) >= log_scroll_before_wheel:
+		_fail("wheel input over the combat log should scroll its history without changing camera zoom: zoom %s->%s, scroll %s->%s, rect=%s" % [str(zoom_before_log_wheel), str((main.get("camera") as Camera3D).size), str(log_scroll_before_wheel), str(log_scroll.scroll_vertical), str(log_scroll.get_global_rect())])
+		_finish(1)
+		return
 	log_toggle.pressed.emit()
+	var field_wheel := InputEventMouseButton.new()
+	field_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	field_wheel.pressed = true
+	field_wheel.position = Vector2(640.0, 360.0)
+	field_wheel.global_position = field_wheel.position
+	var zoom_before_field_wheel := (main.get("camera") as Camera3D).size
+	get_root().push_input(field_wheel)
+	await process_frame
+	if not is_equal_approx((main.get("camera") as Camera3D).size, zoom_before_field_wheel + 2.0):
+		_fail("wheel input over the open field should reach camera zoom after GUI controls consume their own events")
+		_finish(1)
+		return
 	var before_empty_consume: int = hud.combat_log_messages().size()
 	main.call("_consume_combat_feedback")
 	main.call("_consume_combat_feedback")
@@ -645,9 +793,17 @@ func _verify_main_scene() -> void:
 	detailed_warning["remaining_ticks"] = 9
 	detailed_warning["base_damage"] = 80
 	detailed_warning["skill_name"] = "扇形攻撃"
+	main.call("_set_perception_axis", "telegraph", "precise")
 	hud.apply_telegraphs([detailed_warning])
 	if not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.contains("基礎ダメージ80") or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.contains("対象の軽減等を適用する前"):
 		_fail("precise telegraph guidance should label its damage as a base estimate")
+		_finish(1)
+		return
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank", "amount": 80, "sequence": 1})
+	hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 80})
+	main.call("_set_perception_axis", "telegraph", "none")
+	if not main.get("floating_number_nodes").is_empty() or not hud.combat_log_messages().is_empty() or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.is_empty() or not main.get("telegraph_nodes").is_empty():
+		_fail("lowering perception should immediately clear prior floating numbers, projected history, and detailed telegraph display")
 		_finish(1)
 		return
 	main.call("_apply_telegraph_specs", [])
@@ -659,7 +815,7 @@ func _verify_main_scene() -> void:
 	print("HUD_VERIFY_PHASE5CD_OK axes=independent basic=rounded+qualitative precise=numeric-zero status-dedupe=true threat=rank+attention separate log-cap=150 downgrade-clear=true number-cap=6 telegraph-reuse=true")
 	practice_toggle.pressed.emit()
 
-	for _hit in range(12):
+	for _hit in range(30):
 		if not core.call("queue_practice_damage") or int(main.call("_advance_core_combat_tick")) < 0:
 			_fail("training damage should reach the core for KO selection coverage")
 			_finish(1)
@@ -668,7 +824,7 @@ func _verify_main_scene() -> void:
 	view = core.call("perception_view")
 	var knocked_out_tank := _entity_by_id(view, tank_id)
 	if knocked_out_tank.get("alive", true):
-		_fail("KO selection fixture should knock out Tank")
+		_fail("KO selection fixture should knock out Tank: hp=%s/%s session=%s party=%s" % [str(knocked_out_tank.get("current_hp", "hidden")), str(knocked_out_tank.get("maximum_hp", "hidden")), str(core.call("combat_session_summary")), str(core.call("party_state"))])
 		_finish(1)
 		return
 	tank_row.pressed.emit()
@@ -677,15 +833,101 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	print("HUD_VERIFY_SELECTION_OK entity_id=true invalid_fallback=true hotkeys=true world_pick=true terrain_occlusion=true empty_click=preserved ko_select=true ui_filters=ignore+consume")
+	main.call("_start_combat_session")
+	if not core.call("combat_session_summary").is_empty() or not str(hud.get_node("Layout/HotbarPanel/Content/Feedback").text).contains("生存中の敵"):
+		_fail("F5 on an explicitly selected KO ally should show the core reason without falling back to the training enemy")
+		_finish(1)
+		return
+	main.call("_reset_training")
+	main.call("_start_combat_session")
+	if not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("party_state").get("target_id", -1)) != enemy_id or not core.call("combat_report").is_empty() or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("戦闘中") or not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("訓練敵"):
+		_fail("F5 on a living party member should use the documented training enemy fallback and hide any prior report during combat")
+		_finish(1)
+		return
+	main.call("_order_rest")
+	if not str(hud.get_node("Layout/HotbarPanel/Content/Feedback").text).contains("戦闘中は休憩できません") or str(core.call("party_state").get("order", "")) != "attack":
+		_fail("a rejected Rest command should show the core reason and leave the accepted Attack order unchanged")
+		_finish(1)
+		return
+	main.call("_retreat_combat_session")
+	if not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("撤退中"):
+		_fail("F6 should expose the core-accepted Retreat order in the party state row")
+		_finish(1)
+		return
+	if not core.call("combat_report").is_empty():
+		_fail("an active combat should not expose its report before the retreat completes")
+		_finish(1)
+		return
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("the actual main scene should advance the retreat through its normal core tick")
+		_finish(1)
+		return
+	var completed_report: Dictionary = core.call("combat_report")
+	main.call("_refresh_hud")
+	var report_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/ReportToggle") as Button
+	if completed_report.is_empty() or not report_toggle.visible or report_toggle.text != "新着結果" or hud.call("report_is_open"):
+		_fail("an ended combat should expose one new-result affordance after the core report is available")
+		_finish(1)
+		return
+	report_toggle.pressed.emit()
+	var report_outcome := report_panel.get_node("Content/OutcomeSummary") as Label
+	var actor_rows := report_panel.get_node("Content/ReportScroll/Sections/ActorRows") as VBoxContainer
+	if not hud.call("report_is_open") or report_toggle.text != "閉じる" or not report_outcome.text.contains("撤退") or actor_rows.get_child_count() < 15:
+		_fail("the manually opened result panel should show the actual Retreat outcome and per-actor identity rows")
+		_finish(1)
+		return
+	for actor in completed_report.get("actors", []):
+		if not actor is Dictionary or not actor.has("actor_id") or not actor.has("faction") or not actor.has("display_name") or not actor.has("is_player"):
+			_fail("completed actor report rows should carry their end-of-session ID, faction, display name, and player identity")
+			_finish(1)
+			return
+	var frozen_report := completed_report.duplicate(true)
+	main.call("_order_rest")
+	for _rest_tick in range(10):
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("rest after combat should continue through the existing core tick")
+			_finish(1)
+			return
+	if core.call("combat_report") != frozen_report or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("戦闘終了"):
+		_fail("rest outside combat should not mutate the frozen report or replace the ended combat state")
+		_finish(1)
+		return
+	var escape_report := InputEventKey.new()
+	escape_report.pressed = true
+	escape_report.keycode = KEY_ESCAPE
+	get_root().push_input(escape_report)
+	await process_frame
+	if hud.call("report_is_open") or report_toggle.text != "結果を見る":
+		_fail("Escape should close the open result panel before it can cancel a cast")
+		_finish(1)
+		return
+	main.call("_start_combat_session")
+	if not core.call("combat_report").is_empty() or report_toggle.visible or hud.call("report_is_open"):
+		_fail("a second battle should clear the prior report and close its result panel")
+		_finish(1)
+		return
+	main.call("_reset_training")
+	if not core.call("combat_report").is_empty() or report_toggle.visible:
+		_fail("training reset should clear the latest report and its result affordance")
+		_finish(1)
+		return
+	print("HUD_VERIFY_PHASE5EF_OK report=ended-retreat-identity-freeze-rest-reset-rebattle=true invalid_f5_no_fallback=true input=gui-order-click-wheel-escape=true")
 
-	var window := get_root() as Window
 	var original_size := window.size
+	var layout_report := report_data.duplicate(true)
+	layout_report["started_at_tick"] = 900
+	layout_report["ended_at_tick"] = 980
+	for actor_index in range(6, 19):
+		layout_report["actors"].append({"actor_id": actor_index, "faction": "enemy", "display_name": "敵%d" % actor_index, "is_player": false, "damage_dealt": actor_index * 5, "healing_effective": 0, "overheal": 0, "shield_absorbed": 0, "mana_spent": 0, "mana_restored": 0, "knockouts": 0, "revives": 0, "cleansed_status_count": 0, "beneficial_status_applications": 0})
 	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
 		main.call("_set_perception_axis", axis, "precise")
 	main.call("_refresh_hud")
+	main.set_physics_process(false)
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = requested_size
 		await process_frame
+		var layout_view: Dictionary = core.call("perception_view")
+		hud.apply_view(layout_view, int(main.get("selected_entity_id")), core.call("combat_session_summary"), layout_report, core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 		var width := float(window.size.x)
 		var height := float(window.size.y)
 		var party_rect := (hud.get_node("Layout/PartyPanel") as Control).get_global_rect()
@@ -705,16 +947,50 @@ func _verify_main_scene() -> void:
 			_fail("report panel should preserve the hotbar clear area at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
+		report_toggle.pressed.emit()
+		var report_scroll := report_panel.get_node("Content/ReportScroll") as ScrollContainer
+		if not hud.call("report_is_open") or hud.call("is_practice_open") or hud.call("combat_log_is_open") or report_toggle.text != "閉じる" or not _inside_viewport(report_scroll.get_global_rect(), width, height) or report_scroll.get_v_scroll_bar().max_value <= report_scroll.get_v_scroll_bar().page:
+			_fail("the result dock should open alone and keep a scrollable report inside %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		if requested_size == Vector2i(1024, 640):
+			var report_scroll_bar := report_scroll.get_v_scroll_bar()
+			report_scroll.scroll_vertical = int(report_scroll_bar.max_value - report_scroll_bar.page)
+			await process_frame
+			var report_scroll_before_wheel := float(report_scroll.scroll_vertical)
+			var report_zoom_before_wheel := (main.get("camera") as Camera3D).size
+			var report_wheel := InputEventMouseButton.new()
+			report_wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+			report_wheel.pressed = true
+			report_wheel.position = report_scroll.get_global_rect().get_center()
+			report_wheel.global_position = report_wheel.position
+			var report_motion := InputEventMouseMotion.new()
+			report_motion.position = report_wheel.position
+			report_motion.global_position = report_wheel.position
+			main.get_viewport().push_input(report_motion, true)
+			await process_frame
+			main.get_viewport().push_input(report_wheel, true)
+			for _frame in range(2):
+				await process_frame
+			if report_scroll.scroll_vertical >= report_scroll_before_wheel or (main.get("camera") as Camera3D).size != report_zoom_before_wheel:
+				_fail("wheel input over the result report should scroll rows without zooming the field: scroll=%s->%s zoom=%s->%s" % [str(report_scroll_before_wheel), str(report_scroll.scroll_vertical), str(report_zoom_before_wheel), str((main.get("camera") as Camera3D).size)])
+				_finish(1)
+				return
+		main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+		if hud.call("report_is_open") or report_toggle.text != "結果を見る":
+			_fail("the result dock toggle should return to a consistent closed state at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
 		practice_toggle.pressed.emit()
 		var practice_rect := (hud.get_node("Layout/PracticePanel") as Control).get_global_rect()
-		if not _inside_viewport(practice_rect, width, height) or practice_rect.intersects(hotbar_rect):
+		if not hud.call("is_practice_open") or hud.call("report_is_open") or hud.call("combat_log_is_open") or practice_toggle.text != "閉じる" or not _inside_viewport(practice_rect, width, height) or practice_rect.intersects(hotbar_rect):
 			_fail("scrollable practice controls should fit above the hotbar at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
 		practice_toggle.pressed.emit()
 		log_toggle.pressed.emit()
 		var combat_log_rect := (hud.get_node("Layout/CombatLogPanel") as Control).get_global_rect()
-		if not _inside_viewport(combat_log_rect, width, height) or combat_log_rect.intersects(hotbar_rect):
+		if not hud.call("combat_log_is_open") or hud.call("is_practice_open") or hud.call("report_is_open") or not _inside_viewport(combat_log_rect, width, height) or combat_log_rect.intersects(hotbar_rect):
 			_fail("combat log should fit above the hotbar at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
@@ -731,6 +1007,7 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 	window.size = original_size
+	main.set_physics_process(true)
 
 	main.call("_reset_training")
 	if not hud.combat_log_messages().is_empty() or (main.get("floating_number_nodes") as Array).size() != 0 or not (main.get("telegraph_nodes") as Dictionary).is_empty():
@@ -751,6 +1028,13 @@ func _entity_by_id(view: Dictionary, entity_id: int) -> Dictionary:
 
 func _contains_digits(text: String) -> bool:
 	return RegEx.create_from_string("[0-9]").search(text) != null
+
+
+func _key_event(keycode: Key) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = keycode
+	return event
 
 
 func _inside_viewport(rect: Rect2, width: float, height: float) -> bool:

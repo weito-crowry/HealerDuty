@@ -163,7 +163,7 @@ func _verify_main_scene() -> void:
 	var wheel_event := InputEventMouseButton.new()
 	wheel_event.button_index = MOUSE_BUTTON_WHEEL_UP
 	wheel_event.pressed = true
-	main.call("_input", wheel_event)
+	main.call("_unhandled_input", wheel_event)
 	if not is_equal_approx(camera.size, original_zoom - 2.0):
 		_fail("mouse wheel should adjust orthographic zoom")
 		_finish(1)
