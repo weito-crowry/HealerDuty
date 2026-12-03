@@ -46,7 +46,7 @@
 
 - [x] `cargo fmt --all -- --check`、workspace check/clippy/test、CLI全mode、Godot build/verify/field/main scene/export/smoke、`git diff --check`を実行。
 - [x] 変更範囲とprofile情報境界をレビューし、Phase 4 closeoutを更新。
-- [ ] feature branchを通常pushし、remote SHAと`main...feature`差分を確認。4EFはmainへmergeしない。
+- [x] feature branchを通常pushし、remote SHA一致と`main...feature` ahead 1 / behind 0を確認。4EFはmainへmergeしていない。
 
 ## 受入実績
 
