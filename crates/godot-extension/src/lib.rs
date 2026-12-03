@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use godot::prelude::*;
 use healer_duty_core::{
     AreaTargetShape, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
     Health, HealthCondition, HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction,
-    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, PartyHuntingMode, PartyOrder,
-    PerceivedEvent, PerceivedEventKind, RejectedCombatRequest, SenseLevel, Simulation,
-    SimulationError, SpaceQuery, StatusClassification, TargetRule, TrainingCommand, WorldPosition,
+    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
+    PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind,
+    PerceptionAxis, PerceptionSettings, RejectedCombatRequest, SenseLevel, Simulation,
+    SimulationError, SpaceQuery, StatusClassification, TargetRule, TelegraphId, TrainingCommand,
+    WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -25,6 +27,9 @@ struct HealerCore {
     pending_requests: Vec<CombatRequest>,
     pending_training_commands: Vec<TrainingCommand>,
     observed_events: Vec<PerceivedEvent>,
+    combat_feedback: Vec<PerceivedCombatEvent>,
+    telegraph_ids: BTreeMap<TelegraphId, i64>,
+    next_telegraph_id: i64,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
     last_error: Option<String>,
@@ -299,9 +304,9 @@ impl HealerCore {
         self.simulation.reset_training_state();
         self.pending_requests.clear();
         self.pending_training_commands.clear();
-        self.observed_events.clear();
-        self.combat_events.clear();
-        self.combat_rejections.clear();
+        self.clear_observation_history();
+        self.telegraph_ids.clear();
+        self.next_telegraph_id = 0;
         self.last_error = None;
         self.configure_demo_npc_roster();
     }
@@ -694,6 +699,17 @@ impl HealerCore {
         self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
+        self.combat_feedback = match self
+            .simulation
+            .project_combat_feedback(observer, &result, content)
+        {
+            Ok(events) => events,
+            Err(error) => {
+                self.combat_feedback.clear();
+                self.last_error = Some(error.to_string());
+                return -2;
+            }
+        };
         self.observed_events = match self.simulation.project_events(observer, result.events()) {
             Ok(events) => events,
             Err(error) => {
@@ -716,8 +732,9 @@ impl HealerCore {
         };
         view_dictionary.set("observer", godot_id(observer));
         view_dictionary.set("sense_level", sense_level_name(view.sense_level()));
+        let settings = view.settings();
+        view_dictionary.set("perception_tiers", &perception_tiers_dictionary(settings));
         let mut entities = VarArray::new();
-        let target_enemy = self.training_enemy;
         for entity in view.entities() {
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", godot_id(entity.id()));
@@ -725,9 +742,9 @@ impl HealerCore {
             dictionary.set("alive", entity.is_alive());
             dictionary.set("faction", faction_name(entity.faction()));
             dictionary.set("status_present", entity.has_statuses());
-            if target_enemy.is_some_and(|enemy| enemy.id == entity.id())
-                && let Some(target) = self.simulation.threat_target(entity.id())
-            {
+            if let Some(target) = entity.attention_target() {
+                dictionary.set("attention_target_role", self.role_for(target));
+                // Retain the Phase 5A/B field used by existing target-ring code.
                 dictionary.set("threat_target_role", self.role_for(target));
             }
             match entity.health() {
@@ -752,6 +769,59 @@ impl HealerCore {
                 dictionary.set("current_mp", i64::from(mana.current_mp()));
                 dictionary.set("maximum_mp", i64::from(mana.maximum_mp()));
             }
+            if let Some(percentage) = entity.mana_percentage() {
+                dictionary.set("mana_percentage", i64::from(percentage));
+            }
+            if entity.id() == observer
+                || settings.tier(PerceptionAxis::Statuses) != ObservationTier::None
+            {
+                let mut statuses = VarArray::new();
+                for status in entity.statuses() {
+                    let mut status_dictionary = VarDictionary::new();
+                    status_dictionary.set("id", status.id());
+                    status_dictionary.set("display_name", status.display_name());
+                    status_dictionary.set(
+                        "classification",
+                        status_classification_name(status.classification()),
+                    );
+                    if let Some(description) = status.description() {
+                        status_dictionary.set("description", description);
+                    }
+                    if let Some(remaining_ticks) = status.remaining_ticks() {
+                        status_dictionary.set(
+                            "remaining_ticks",
+                            i64::try_from(remaining_ticks).unwrap_or(i64::MAX),
+                        );
+                    }
+                    if let Some(stacks) = status.stacks() {
+                        status_dictionary.set("stacks", i64::from(stacks));
+                    }
+                    if let Some(remaining_shield) = status.remaining_shield() {
+                        status_dictionary.set(
+                            "remaining_shield",
+                            i64::try_from(remaining_shield).unwrap_or(i64::MAX),
+                        );
+                    }
+                    statuses.push(&status_dictionary);
+                }
+                dictionary.set("statuses", &statuses);
+            }
+            if !entity.threat_ranks().is_empty()
+                || settings.tier(PerceptionAxis::Threat) != ObservationTier::None
+            {
+                let mut threat_ranks = VarArray::new();
+                for rank in entity.threat_ranks() {
+                    let mut rank_dictionary = VarDictionary::new();
+                    rank_dictionary.set("rank", i64::try_from(rank.rank()).unwrap_or(i64::MAX));
+                    rank_dictionary.set("target_id", godot_id(rank.target()));
+                    rank_dictionary.set("target_role", self.role_for(rank.target()));
+                    if let Some(threat) = rank.threat() {
+                        rank_dictionary.set("threat", i64::try_from(threat).unwrap_or(i64::MAX));
+                    }
+                    threat_ranks.push(&rank_dictionary);
+                }
+                dictionary.set("threat_ranks", &threat_ranks);
+            }
             entities.push(&dictionary);
         }
         view_dictionary.set("entities", &entities);
@@ -759,6 +829,10 @@ impl HealerCore {
         for status in view.self_statuses() {
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", status.id());
+            dictionary.set("display_name", status.display_name());
+            if let Some(description) = status.description() {
+                dictionary.set("description", description);
+            }
             dictionary.set(
                 "classification",
                 status_classification_name(status.classification()),
@@ -778,6 +852,124 @@ impl HealerCore {
         }
         view_dictionary.set("self_statuses", &self_statuses);
         view_dictionary
+    }
+
+    #[func]
+    fn perception_tiers(&self) -> VarDictionary {
+        self.player_id
+            .and_then(|observer| self.simulation.perception_settings(observer).ok())
+            .map_or_else(VarDictionary::new, perception_tiers_dictionary)
+    }
+
+    #[func]
+    fn set_perception_axis(&mut self, axis_name: GString, tier_name: GString) -> bool {
+        let axis_name = axis_name.to_string();
+        let tier_name = tier_name.to_string();
+        let Some(observer) = self.player_id else {
+            self.last_error = Some("demo observer is not initialized".to_owned());
+            return false;
+        };
+        let Ok(current) = self.simulation.perception_settings(observer) else {
+            self.last_error = Some("demo observer is not live".to_owned());
+            return false;
+        };
+        let changed_to_lower_tier = if axis_name == "hp" {
+            let Some(level) = parse_sense_level(&tier_name) else {
+                self.last_error =
+                    Some("HP tier must be untrained, life_sense, or precise".to_owned());
+                return false;
+            };
+            if self.simulation.set_sense_level(observer, level).is_err() {
+                self.last_error = Some("HP perception could not be updated".to_owned());
+                return false;
+            }
+            sense_level_rank(level) < sense_level_rank(current.sense_level())
+        } else {
+            let Some(axis) = parse_perception_axis(&axis_name) else {
+                self.last_error = Some(format!("unknown perception axis: {axis_name}"));
+                return false;
+            };
+            let Some(tier) = parse_observation_tier(&tier_name) else {
+                self.last_error = Some("tier must be none, basic, or precise".to_owned());
+                return false;
+            };
+            if self
+                .simulation
+                .set_observation_tier(observer, axis, tier)
+                .is_err()
+            {
+                self.last_error = Some("perception tier could not be updated".to_owned());
+                return false;
+            }
+            observation_tier_rank(tier) < observation_tier_rank(current.tier(axis))
+        };
+        if changed_to_lower_tier {
+            self.clear_observation_history();
+        }
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn advance_perception_axis(&mut self, axis_name: GString) -> GString {
+        let axis_name = axis_name.to_string();
+        if axis_name == "hp" {
+            return self.advance_sense_stage();
+        }
+        let Some(observer) = self.player_id else {
+            return GString::new();
+        };
+        let Some(axis) = parse_perception_axis(&axis_name) else {
+            self.last_error = Some(format!("unknown perception axis: {axis_name}"));
+            return GString::new();
+        };
+        let Ok(tier) = self.simulation.advance_observation_tier(observer, axis) else {
+            self.last_error = Some("perception tier could not be advanced".to_owned());
+            return GString::new();
+        };
+        self.last_error = None;
+        GString::from(observation_tier_name(tier))
+    }
+
+    #[func]
+    fn reset_perception_axis(&mut self, axis_name: GString) -> bool {
+        let axis_name = axis_name.to_string();
+        let baseline = if axis_name == "hp" {
+            "untrained"
+        } else {
+            "none"
+        };
+        let reset =
+            self.set_perception_axis(GString::from(axis_name.as_str()), GString::from(baseline));
+        if reset {
+            self.clear_observation_history();
+        }
+        reset
+    }
+
+    #[func]
+    fn reset_perception(&mut self) -> bool {
+        let Some(observer) = self.player_id else {
+            self.last_error = Some("demo observer is not initialized".to_owned());
+            return false;
+        };
+        if self.simulation.reset_perception(observer).is_err() {
+            self.last_error = Some("perception settings could not be reset".to_owned());
+            return false;
+        }
+        self.clear_observation_history();
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn consume_combat_feedback(&mut self) -> VarArray {
+        let mut events = VarArray::new();
+        let feedback = std::mem::take(&mut self.combat_feedback);
+        for event in feedback {
+            events.push(&combat_feedback_dictionary(self, &event));
+        }
+        events
     }
 
     #[func]
@@ -1050,6 +1242,74 @@ impl HealerCore {
     }
 
     #[func]
+    fn perceived_telegraphs(&mut self) -> VarArray {
+        let mut warnings = VarArray::new();
+        let (Some(observer), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.telegraph_ids.clear();
+            return warnings;
+        };
+        let Ok(perceived) = self.simulation.perceived_telegraphs(observer, content) else {
+            self.telegraph_ids.clear();
+            return warnings;
+        };
+        let mut active_ids = BTreeSet::new();
+        for warning in perceived {
+            let visual = warning.visual();
+            let core_id = visual.id();
+            active_ids.insert(core_id);
+            let opaque_id = if let Some(id) = self.telegraph_ids.get(&core_id) {
+                *id
+            } else {
+                self.next_telegraph_id = self.next_telegraph_id.saturating_add(1);
+                self.telegraph_ids.insert(core_id, self.next_telegraph_id);
+                self.next_telegraph_id
+            };
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("id", opaque_id);
+            dictionary.set("caster_id", godot_id(visual.caster()));
+            dictionary.set("caster_role", self.role_for(visual.caster()));
+            let center = visual.center();
+            dictionary.set("center", Vector3::new(center.x(), center.y(), center.z()));
+            let direction = visual.direction();
+            dictionary.set(
+                "direction",
+                Vector3::new(direction.x(), direction.y(), direction.z()),
+            );
+            match visual.shape() {
+                AreaTargetShape::Cone {
+                    range_m,
+                    half_angle_degrees,
+                } => {
+                    dictionary.set("shape", "cone");
+                    dictionary.set("range_m", i64::from(range_m));
+                    dictionary.set("half_angle_degrees", i64::from(half_angle_degrees));
+                }
+            }
+            if let Some(remaining_ticks) = warning.remaining_ticks() {
+                dictionary.set(
+                    "remaining_ticks",
+                    i64::try_from(remaining_ticks).unwrap_or(i64::MAX),
+                );
+            }
+            if let Some(impact_tick) = warning.impact_tick() {
+                dictionary.set(
+                    "impact_tick",
+                    i64::try_from(impact_tick).unwrap_or(i64::MAX),
+                );
+            }
+            if let Some(skill_name) = warning.skill_name() {
+                dictionary.set("skill_name", skill_name);
+            }
+            if let Some(base_damage) = warning.base_damage() {
+                dictionary.set("base_damage", i64::from(base_damage));
+            }
+            warnings.push(&dictionary);
+        }
+        self.telegraph_ids.retain(|id, _| active_ids.contains(id));
+        warnings
+    }
+
+    #[func]
     fn combat_status(&self, actor_raw: i64) -> VarDictionary {
         let mut dictionary = VarDictionary::new();
         let Ok(actor) = u64::try_from(actor_raw) else {
@@ -1119,6 +1379,13 @@ impl HealerCore {
 }
 
 impl HealerCore {
+    fn clear_observation_history(&mut self) {
+        self.observed_events.clear();
+        self.combat_feedback.clear();
+        self.combat_events.clear();
+        self.combat_rejections.clear();
+    }
+
     fn configure_demo_npc_roster(&mut self) -> bool {
         let Some(player) = self.player_id else {
             self.last_error = Some("player actor is not initialized".to_owned());
@@ -1234,6 +1501,146 @@ impl HealerCore {
 
 fn godot_id(id: EntityId) -> i64 {
     i64::try_from(id.as_u64()).unwrap_or(i64::MAX)
+}
+
+fn perception_tiers_dictionary(settings: PerceptionSettings) -> VarDictionary {
+    let mut tiers = VarDictionary::new();
+    tiers.set("hp", sense_level_name(settings.sense_level()));
+    tiers.set(
+        "mana",
+        observation_tier_name(settings.tier(PerceptionAxis::Mana)),
+    );
+    tiers.set(
+        "statuses",
+        observation_tier_name(settings.tier(PerceptionAxis::Statuses)),
+    );
+    tiers.set(
+        "threat",
+        observation_tier_name(settings.tier(PerceptionAxis::Threat)),
+    );
+    tiers.set(
+        "telegraph",
+        observation_tier_name(settings.tier(PerceptionAxis::Telegraph)),
+    );
+    tiers
+}
+
+fn combat_feedback_dictionary(core: &HealerCore, event: &PerceivedCombatEvent) -> VarDictionary {
+    let mut dictionary = VarDictionary::new();
+    dictionary.set("sequence", i64::from(event.sequence()));
+    dictionary.set("kind", event.kind().as_str());
+    if let Some(source) = event.source() {
+        dictionary.set("source_id", godot_id(source));
+        dictionary.set("source_role", core.role_for(source));
+    }
+    if let Some(target) = event.target() {
+        dictionary.set("target_id", godot_id(target));
+        dictionary.set("target_role", core.role_for(target));
+    }
+    if let Some(skill_id) = event.skill_id() {
+        dictionary.set("skill_id", skill_id);
+    }
+    if let Some(skill_name) = event.skill_name() {
+        dictionary.set("skill_name", skill_name);
+    }
+    if let Some(status_id) = event.status_id() {
+        dictionary.set("status_id", status_id);
+    }
+    if let Some(status_name) = event.status_name() {
+        dictionary.set("status_name", status_name);
+    }
+    if let Some(classification) = event.classification() {
+        dictionary.set("classification", status_classification_name(classification));
+    }
+    if let Some(amount) = event.amount() {
+        dictionary.set("amount", i64::from(amount));
+    }
+    if let Some(amount) = event.mana_amount() {
+        dictionary.set("mana_amount", i64::from(amount));
+    }
+    if let Some(overheal) = event.overheal() {
+        dictionary.set("overheal", i64::from(overheal));
+    }
+    if let Some(remaining_ticks) = event.remaining_ticks() {
+        dictionary.set(
+            "remaining_ticks",
+            i64::try_from(remaining_ticks).unwrap_or(i64::MAX),
+        );
+    }
+    if let Some(stacks) = event.stacks() {
+        dictionary.set("stacks", i64::from(stacks));
+    }
+    if let Some(remaining_shield) = event.remaining_shield() {
+        dictionary.set(
+            "remaining_shield",
+            i64::try_from(remaining_shield).unwrap_or(i64::MAX),
+        );
+    }
+    if let Some(threat) = event.threat_previous() {
+        dictionary.set("threat_previous", i64::try_from(threat).unwrap_or(i64::MAX));
+    }
+    if let Some(threat) = event.threat_current() {
+        dictionary.set("threat_current", i64::try_from(threat).unwrap_or(i64::MAX));
+    }
+    if let Some(reason) = event.cancel_reason() {
+        dictionary.set("cancel_reason", reason.to_string());
+    }
+    if let Some(reason) = event.rejection_reason() {
+        dictionary.set("rejection_reason", reason.to_string());
+    }
+    dictionary
+}
+
+fn parse_perception_axis(name: &str) -> Option<PerceptionAxis> {
+    match name {
+        "mana" => Some(PerceptionAxis::Mana),
+        "statuses" => Some(PerceptionAxis::Statuses),
+        "threat" => Some(PerceptionAxis::Threat),
+        "telegraph" => Some(PerceptionAxis::Telegraph),
+        _ => None,
+    }
+}
+
+fn parse_sense_level(name: &str) -> Option<SenseLevel> {
+    match name {
+        "untrained" => Some(SenseLevel::Untrained),
+        "life_sense" => Some(SenseLevel::LifeSense),
+        "precise" => Some(SenseLevel::Precise),
+        _ => None,
+    }
+}
+
+fn parse_observation_tier(name: &str) -> Option<ObservationTier> {
+    match name {
+        "none" => Some(ObservationTier::None),
+        "basic" => Some(ObservationTier::Basic),
+        "precise" => Some(ObservationTier::Precise),
+        _ => None,
+    }
+}
+
+const fn observation_tier_name(tier: ObservationTier) -> &'static str {
+    match tier {
+        ObservationTier::None => "none",
+        ObservationTier::Basic => "basic",
+        ObservationTier::Precise => "precise",
+    }
+}
+
+const fn observation_tier_rank(tier: ObservationTier) -> u8 {
+    match tier {
+        ObservationTier::None => 0,
+        ObservationTier::Basic => 1,
+        ObservationTier::Precise => 2,
+    }
+}
+
+const fn sense_level_rank(level: SenseLevel) -> u8 {
+    match level {
+        SenseLevel::Untrained => 0,
+        SenseLevel::LifeSense => 1,
+        SenseLevel::Precise => 2,
+    }
 }
 
 fn npc_action_dictionary(core: &HealerCore, action: &NpcAction) -> VarDictionary {

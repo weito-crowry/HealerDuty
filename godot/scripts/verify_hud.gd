@@ -143,6 +143,28 @@ func _verify_main_scene() -> void:
 
 	var view: Dictionary = core.call("perception_view")
 	var tank_view := _entity_by_id(view, tank_id)
+	var initial_tiers: Dictionary = core.call("perception_tiers")
+	if initial_tiers != {"hp": "untrained", "mana": "none", "statuses": "none", "threat": "none", "telegraph": "none"}:
+		_fail("main scene should start with independent perception tiers at their defaults")
+		_finish(1)
+		return
+	if not core.call("set_perception_axis", "mana", "basic"):
+		_fail("main scene bridge should set the mana tier for headless acceptance")
+		_finish(1)
+		return
+	view = core.call("perception_view")
+	tank_view = _entity_by_id(view, tank_id)
+	if tank_view.get("mana_percentage") != 100 or tank_view.has("current_mp") or tank_view.has("maximum_mp") or tank_view.get("health_mode") != "qualitative":
+		_fail("main scene basic mana projection should contain only the independent rounded bar")
+		_finish(1)
+		return
+	if not core.call("reset_perception"):
+		_fail("main scene bridge should reset training perception")
+		_finish(1)
+		return
+	view = core.call("perception_view")
+	tank_view = _entity_by_id(view, tank_id)
+	main.call("_refresh_hud")
 	if tank_view.get("health_mode") != "qualitative":
 		_fail("initial core observation should be untrained for other actors")
 		_finish(1)

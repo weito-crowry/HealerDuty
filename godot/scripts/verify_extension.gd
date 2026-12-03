@@ -21,7 +21,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -115,6 +115,58 @@ func _init() -> void:
 	if not enemy_view.get("alive", false) or enemy_view.get("faction") != "enemy":
 		_fail("training enemy should be a live hostile entity")
 		return
+	var initial_tiers: Dictionary = core.call("perception_tiers")
+	if initial_tiers != {"hp": "untrained", "mana": "none", "statuses": "none", "threat": "none", "telegraph": "none"}:
+		_fail("independent perception tiers should start at their separate defaults")
+		return
+	if not core.call("set_perception_axis", "mana", "basic"):
+		_fail("the bridge should set an individual mana observation tier")
+		return
+	var basic_mana_view: Dictionary = core.call("perception_view")
+	var basic_tank_view := _entity(basic_mana_view, "tank")
+	if basic_tank_view.get("mana_percentage") != 100 or basic_tank_view.has("current_mp") or basic_tank_view.has("maximum_mp") or basic_tank_view.get("health_mode") != "qualitative":
+		_fail("basic mana should expose only its rounded bar without changing HP permission")
+		return
+	if not core.call("set_perception_axis", "mana", "precise"):
+		_fail("the bridge should set precise mana independently")
+		return
+	var precise_mana_view := _entity(core.call("perception_view"), "tank")
+	if precise_mana_view.get("current_mp") != 100 or precise_mana_view.get("maximum_mp") != 100 or precise_mana_view.has("mana_percentage") or precise_mana_view.get("health_mode") != "qualitative":
+		_fail("precise mana must expose current/max MP without elevating HP")
+		return
+	if not core.call("set_perception_axis", "statuses", "basic") or not core.call("reset_perception_axis", "mana"):
+		_fail("the bridge should reset one independent axis")
+		return
+	var after_mana_reset: Dictionary = core.call("perception_tiers")
+	if after_mana_reset.get("mana") != "none" or after_mana_reset.get("statuses") != "basic":
+		_fail("resetting one axis must preserve the other axis")
+		return
+	if not core.call("reset_perception") or core.call("perception_tiers") != initial_tiers:
+		_fail("training reset should restore each axis independently to its default")
+		return
+	var history_core: Object = ClassDB.instantiate(&"HealerCore")
+	if history_core == null or not history_core.call("initialize_demo") or not history_core.call("set_perception_axis", "hp", "precise"):
+		_fail("a separate training core should prepare the history-revocation check")
+		return
+	var history_roster: Array = history_core.call("demo_entities")
+	var history_los := _clear_los(history_roster)
+	if not history_core.call("queue_practice_damage") or history_core.call("advance_combat_tick", history_los) < 0:
+		_fail("precise training feedback should be produced for the history-revocation check")
+		return
+	var precise_feedback: Array = history_core.call("consume_combat_feedback")
+	var exact_damage_found := false
+	for event in precise_feedback:
+		if event is Dictionary and event.get("kind") == "damage" and event.get("amount") == 15:
+			exact_damage_found = true
+	if not exact_damage_found:
+		_fail("precise HP feedback should expose the applied training damage")
+		return
+	if not history_core.call("queue_practice_damage") or history_core.call("advance_combat_tick", history_los) < 0:
+		_fail("second training tick should queue feedback before lowering permission")
+		return
+	if not history_core.call("set_perception_axis", "hp", "untrained") or not history_core.call("consume_combat_feedback").is_empty() or not history_core.call("observed_events").is_empty():
+		_fail("lowering a tier should clear pending projected history from both normal APIs")
+		return
 
 	var practice_damage_queued := true
 	for _hit in range(4):
@@ -122,6 +174,15 @@ func _init() -> void:
 	if not practice_damage_queued or core.call("advance_combat_tick", los) != 1:
 		_fail("explicit practice damage should be applied on the combat tick")
 		return
+	var feedback_events: Array = core.call("consume_combat_feedback")
+	if feedback_events.size() != 4 or not core.call("consume_combat_feedback").is_empty():
+		_fail("combat feedback should be available once at the bridge consumption boundary")
+		return
+	for index in range(feedback_events.size()):
+		var event: Dictionary = feedback_events[index]
+		if event.get("kind") != "damage" or event.has("amount") or event.has("requested") or event.has("effective") or event.has("tick") or event.get("sequence") != index:
+			_fail("basic feedback must omit hidden HP/tick values and keep tick-local sequence order")
+			return
 	tank_view = _entity(core.call("perception_view"), "tank")
 	var enemy_target_view := _entity(core.call("perception_view"), "training_enemy")
 	if tank_view.get("condition") != "wounded" or _has_numeric_hp(tank_view) or enemy_target_view.get("threat_target_role") != "tank":
@@ -215,6 +276,9 @@ func _init() -> void:
 		_fail("training positions should be restored before status/threat checks")
 		return
 	core.call("reset_training")
+	if not core.call("set_perception_axis", "hp", "precise"):
+		_fail("HP precision used by the following training checks should be set explicitly after reset")
+		return
 	if not core.call("queue_skill", source_id, source_id, "barrier") or not core.call("queue_skill", target_id, target_id, "barrier") or core.call("advance_combat_tick", los) != 25:
 		_fail("barrier should use the normal skill path for self and target")
 		return
@@ -242,6 +306,41 @@ func _init() -> void:
 	if not tank_view.get("status_present", false) or tank_view.has("status_id") or tank_view.has("remaining_ticks") or tank_view.has("remaining_shield") or tank_view.has("stacks"):
 		_fail("other entity status projection must expose presence only")
 		return
+	if tank_view.has("statuses"):
+		_fail("untrained status perception must omit status metadata fields entirely")
+		return
+	if not core.call("set_perception_axis", "statuses", "basic"):
+		_fail("status perception should be independently unlockable")
+		return
+	status_view = core.call("perception_view")
+	tank_view = _entity(status_view, "tank")
+	var basic_statuses: Array = tank_view.get("statuses", [])
+	if basic_statuses.size() != 1 or basic_statuses[0].get("id") != "poison" or basic_statuses[0].get("display_name") != "毒" or basic_statuses[0].get("classification") != "harmful" or basic_statuses[0].has("description") or basic_statuses[0].has("remaining_ticks") or basic_statuses[0].has("stacks") or basic_statuses[0].has("remaining_shield"):
+		_fail("basic status rows should contain only ID, short name, and classification")
+		return
+	if not core.call("set_perception_axis", "statuses", "precise"):
+		_fail("status perception should advance independently to precise")
+		return
+	var precise_statuses: Array = _entity(core.call("perception_view"), "tank").get("statuses", [])
+	if precise_statuses.size() != 1 or not precise_statuses[0].has("remaining_ticks") or precise_statuses[0].get("stacks") != 1:
+		_fail("precise status rows should expose current duration and stack details")
+		return
+	core.call("reset_perception_axis", "statuses")
+	if not core.call("set_perception_axis", "threat", "basic"):
+		_fail("threat perception should be independently unlockable")
+		return
+	var basic_ranks: Array = _entity(core.call("perception_view"), "training_enemy").get("threat_ranks", [])
+	if basic_ranks.is_empty() or basic_ranks[0].has("threat"):
+		_fail("basic threat perception should expose ranks without numeric values")
+		return
+	if not core.call("set_perception_axis", "threat", "precise"):
+		_fail("threat perception should advance independently to precise")
+		return
+	var precise_ranks: Array = _entity(core.call("perception_view"), "training_enemy").get("threat_ranks", [])
+	if precise_ranks.is_empty() or not precise_ranks[0].has("threat"):
+		_fail("precise threat perception should expose the authorized values")
+		return
+	core.call("reset_perception_axis", "threat")
 	if _entity(status_view, "training_enemy").get("threat_target_role") != "tank":
 		_fail("enemy target result should follow the threat engagement")
 		return
@@ -431,8 +530,37 @@ func _init() -> void:
 	if not npc_rejection_found or not core.call("combat_rejections").is_empty():
 		_fail("NPC rejection reason should remain diagnostic and be absent from player feedback")
 		return
+	core.call("reset_training")
+	if not core.call("queue_skill", enemy_id, source_id, "enemy_sweep") or core.call("advance_combat_tick", los) < 0:
+		_fail("the training enemy area cast should start through the normal request path")
+		return
+	var shape_telegraphs: Array = core.call("perceived_telegraphs")
+	if shape_telegraphs.size() != 1 or shape_telegraphs[0].get("shape") != "cone" or shape_telegraphs[0].has("remaining_ticks") or shape_telegraphs[0].has("impact_tick") or shape_telegraphs[0].has("skill_name") or shape_telegraphs[0].has("base_damage"):
+		_fail("untrained telegraph projection should include only the active shape")
+		return
+	var opaque_telegraph_id: int = shape_telegraphs[0].get("id", -1)
+	if opaque_telegraph_id < 0 or core.call("perceived_telegraphs")[0].get("id") != opaque_telegraph_id:
+		_fail("active telegraph IDs should remain stable across reads without exposing core ticks")
+		return
+	if not core.call("set_perception_axis", "telegraph", "basic"):
+		_fail("telegraph timing should be independently unlockable")
+		return
+	var timed_telegraphs: Array = core.call("perceived_telegraphs")
+	if timed_telegraphs.size() != 1 or timed_telegraphs[0].get("id") != opaque_telegraph_id or not timed_telegraphs[0].has("remaining_ticks") or not timed_telegraphs[0].has("impact_tick") or timed_telegraphs[0].has("skill_name") or timed_telegraphs[0].has("base_damage"):
+		_fail("basic telegraph projection should add timing without attack details")
+		return
+	if not core.call("set_perception_axis", "telegraph", "precise"):
+		_fail("telegraph perception should advance independently to precise")
+		return
+	var precise_telegraphs: Array = core.call("perceived_telegraphs")
+	if precise_telegraphs.size() != 1 or precise_telegraphs[0].get("id") != opaque_telegraph_id or precise_telegraphs[0].get("base_damage") != 24 or str(precise_telegraphs[0].get("skill_name", "")).is_empty():
+		_fail("precise telegraph projection should add the content-defined base attack details")
+		return
+	if not core.call("queue_cancel_cast", enemy_id) or core.call("advance_combat_tick", los) < 0 or not core.call("perceived_telegraphs").is_empty():
+		_fail("cancelled area casts should remove their active telegraph projection")
+		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 presentation=true projection=player-safe diagnostics=explicit cast+rejection=true logical_tick=20Hz status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
+	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 presentation=true projection=independent-tiers+events+telegraphs diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
 	quit(0)
 
 

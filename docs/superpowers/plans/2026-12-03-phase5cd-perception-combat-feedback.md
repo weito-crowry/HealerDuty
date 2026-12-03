@@ -65,10 +65,10 @@
 
 **Files:** `crates/godot-extension/src/lib.rs`, `godot/scripts/verify_extension.gd`, `godot/scripts/verify_hud.gd`
 
-- [ ] Add failing headless assertions for tier-specific field absence, per-axis set/reset, event projection and diagnostics isolation.
-- [ ] Run the main-scene verifier and confirm the new assertions fail first.
-- [ ] Expose core PerceptionView/feedback dictionaries, individual tier APIs, and event-time result capture; clear projected history on reset/lowered training permissions.
-- [ ] Run extension and main-scene verifiers.
+- [x] Add failing headless assertions for tier-specific field absence, per-axis set/reset, event projection and diagnostics isolation.
+- [x] Run the main-scene verifiers and confirm the new assertions fail first.
+- [x] Expose core PerceptionView/feedback dictionaries, individual tier APIs, and event-time result capture; clear projected history on reset/lowered training permissions.
+- [x] Run extension and main-scene verifiers.
 
 ### Task 5: HUD, combat log, actor feedback, and telegraph reuse
 
