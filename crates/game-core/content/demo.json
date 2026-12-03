@@ -22,11 +22,11 @@
     {"id": "resurrect", "kind": "revive", "hp_percent": 30, "mp_percent": 10}
   ],
   "statuses": [
-    {"id": "regeneration", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
-    {"id": "barrier", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "shield", "amount": 60}]},
-    {"id": "blessing", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_bonus", "basis_points": 1500}]},
-    {"id": "protection", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
-    {"id": "poison", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}, {"kind": "healing_received_reduction", "basis_points": 2000}]}
+    {"id": "regeneration", "short_name": "再生", "description": "一定間隔でHPを回復します。", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
+    {"id": "barrier", "short_name": "障壁", "description": "被ダメージを盾で吸収します。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "shield", "amount": 60}]},
+    {"id": "blessing", "short_name": "祝福", "description": "与えるダメージを高めます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_bonus", "basis_points": 1500}]},
+    {"id": "protection", "short_name": "守護", "description": "受けるダメージを抑えます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
+    {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}, {"kind": "healing_received_reduction", "basis_points": 2000}]}
   ],
   "skills": [
     {"id": "basic_heal", "display_name": "基本回復", "description": "味方1人のHPを回復します。", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},

@@ -54,6 +54,8 @@ struct StatusKey {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StatusInstance {
+    display_name: String,
+    description: Option<String>,
     classification: StatusClassification,
     expires_at_tick: u64,
     next_period_tick: Option<u64>,
@@ -102,6 +104,8 @@ impl StatusStore {
         let shield = shield_amount_per_stack(definition.modifiers());
 
         if let Some(existing) = self.entries.get_mut(&key) {
+            existing.display_name = definition.short_name().to_owned();
+            existing.description = definition.description().map(str::to_owned);
             existing.classification = definition.classification();
             match definition.stacking() {
                 StatusStacking::Refresh => {
@@ -126,6 +130,8 @@ impl StatusStore {
             self.entries.insert(
                 key,
                 StatusInstance {
+                    display_name: definition.short_name().to_owned(),
+                    description: definition.description().map(str::to_owned),
                     classification: definition.classification(),
                     expires_at_tick,
                     next_period_tick,
@@ -182,8 +188,8 @@ impl StatusStore {
             .filter(|(key, _)| key.target == target)
             .map(|(key, instance)| StatusObservation {
                 id: key.status_id.clone(),
-                display_name: key.status_id.clone(),
-                description: None,
+                display_name: instance.display_name.clone(),
+                description: instance.description.clone(),
                 classification: instance.classification,
                 remaining_ticks: instance
                     .expires_at_tick

@@ -186,7 +186,9 @@ impl PerceivedStatus {
         Self {
             id: observation.id().to_owned(),
             display_name: observation.display_name().to_owned(),
-            description: observation.description().map(str::to_owned),
+            description: precise
+                .then(|| observation.description().map(str::to_owned))
+                .flatten(),
             classification: observation.classification(),
             remaining_ticks: precise.then_some(observation.remaining_ticks()),
             stacks: precise.then_some(observation.stacks()),

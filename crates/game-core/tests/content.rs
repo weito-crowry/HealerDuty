@@ -136,6 +136,29 @@ fn typed_content_exposes_skill_timing_and_keeps_diagnostics_separate() {
 }
 
 #[test]
+fn localized_status_metadata_is_optional_and_defaults_to_the_status_id() {
+    let localized = ContentPack::load_json(
+        "status-metadata.json",
+        r#"{
+          "effects": [],
+          "statuses": [
+            {"id":"poison", "short_name":"毒", "description":"時間経過でHPを減らす", "classification":"harmful", "duration_ticks":20, "period_ticks":5, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"dot", "amount":1}]},
+            {"id":"guard", "classification":"beneficial", "duration_ticks":20, "dispellable":true, "stacking":"refresh", "modifiers":[{"kind":"shield", "amount":1}]}
+          ],
+          "skills": []
+        }"#,
+    )
+    .unwrap();
+
+    let poison = localized.status("poison").unwrap();
+    assert_eq!(poison.short_name(), "毒");
+    assert_eq!(poison.description(), Some("時間経過でHPを減らす"));
+    let legacy = localized.status("guard").unwrap();
+    assert_eq!(legacy.short_name(), "guard");
+    assert_eq!(legacy.description(), None);
+}
+
+#[test]
 fn skill_presentation_metadata_is_optional_and_typed() {
     let source = VALID_CONTENT.replace(
         "\"id\": \"basic_heal\"",

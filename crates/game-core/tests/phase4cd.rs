@@ -2,8 +2,8 @@ use healer_duty_core::{
     AreaTargetShape, CastCancelReason, CombatEvent, CombatOutcome, CombatRequest, ContentPack,
     DiagnosticCommand, EntityId, Faction, Health, LineOfSight, LineOfSightResults, Mana, NpcAction,
     NpcAiState, NpcAssignment, NpcMovementKind, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot,
-    PartyHuntingMode, PartyOrder, PartyOrderError, Simulation, SimulationEvent, TrainingCommand,
-    WorldPosition,
+    ObservationTier, PartyHuntingMode, PartyOrder, PartyOrderError, PerceptionAxis, Simulation,
+    SimulationEvent, TrainingCommand, WorldPosition,
 };
 
 fn clear_los(ids: &[EntityId]) -> LineOfSightResults {
@@ -655,6 +655,50 @@ fn telegraph_disappears_when_manually_cancelled_and_reset_clears_state() {
     assert_eq!(simulation.telegraph_visuals().len(), 1);
     simulation.reset_training_state();
     assert!(simulation.telegraph_visuals().is_empty());
+}
+
+#[test]
+fn telegraph_projection_always_keeps_shape_and_adds_timing_or_base_damage_by_tier() {
+    let (content, mut simulation, target, enemy, los) = active_area_cast();
+    let none = simulation.perceived_telegraphs(target, &content).unwrap();
+    assert_eq!(none.len(), 1);
+    assert_eq!(none[0].visual().id().caster(), enemy);
+    assert_eq!(none[0].remaining_ticks(), None);
+    assert_eq!(none[0].impact_tick(), None);
+    assert_eq!(none[0].skill_name(), None);
+    assert_eq!(none[0].base_damage(), None);
+
+    simulation
+        .set_observation_tier(target, PerceptionAxis::Telegraph, ObservationTier::Basic)
+        .unwrap();
+    let basic = simulation.perceived_telegraphs(target, &content).unwrap();
+    let stable_id = basic[0].visual().id();
+    assert_eq!(basic[0].remaining_ticks(), Some(20));
+    assert_eq!(basic[0].impact_tick(), Some(21));
+    assert_eq!(basic[0].skill_name(), None);
+    assert_eq!(basic[0].base_damage(), None);
+
+    simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    let next = simulation.perceived_telegraphs(target, &content).unwrap();
+    assert_eq!(next[0].visual().id(), stable_id);
+    assert_eq!(next[0].remaining_ticks(), Some(19));
+
+    simulation
+        .set_observation_tier(target, PerceptionAxis::Telegraph, ObservationTier::Precise)
+        .unwrap();
+    let precise = simulation.perceived_telegraphs(target, &content).unwrap();
+    assert_eq!(precise[0].skill_name(), Some("enemy_sweep"));
+    assert_eq!(precise[0].base_damage(), Some(24));
+
+    simulation
+        .advance_combat_tick(&content, &[CombatRequest::cancel_cast(enemy)], &los)
+        .unwrap();
+    assert!(
+        simulation
+            .perceived_telegraphs(target, &content)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::content::{AreaTargetShape, AreaTargeting, EffectDefinition};
 use crate::{
     CombatRejectionReason, EntityId, InternalEffectEvent, LineOfSight, LineOfSightResults,
-    SimulationEvent, WorldPosition,
+    ObservationTier, PerceptionAxis, PerceptionError, SimulationEvent, WorldPosition,
 };
 
 use super::{Simulation, combat::EffectAttribution};
@@ -54,6 +54,39 @@ impl TelegraphVisual {
     }
 }
 
+/// Telegraph geometry plus only the timing and attack details allowed for one observer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PerceivedTelegraph {
+    visual: TelegraphVisual,
+    remaining_ticks: Option<u64>,
+    impact_tick: Option<u64>,
+    skill_name: Option<String>,
+    base_damage: Option<u32>,
+}
+
+impl PerceivedTelegraph {
+    pub const fn visual(&self) -> TelegraphVisual {
+        self.visual
+    }
+
+    pub const fn remaining_ticks(&self) -> Option<u64> {
+        self.remaining_ticks
+    }
+
+    pub const fn impact_tick(&self) -> Option<u64> {
+        self.impact_tick
+    }
+
+    pub fn skill_name(&self) -> Option<&str> {
+        self.skill_name.as_deref()
+    }
+
+    /// Base content damage per target; this is not a final damage forecast.
+    pub const fn base_damage(&self) -> Option<u32> {
+        self.base_damage
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct AreaCastSnapshot {
     pub visual: TelegraphVisual,
@@ -66,6 +99,61 @@ impl Simulation {
             .values()
             .filter_map(|state| state.cast.as_ref()?.area.map(|area| area.visual))
             .collect()
+    }
+
+    /// Projects active area casts using this observer's event-facing perception tier.
+    pub fn perceived_telegraphs(
+        &self,
+        observer: EntityId,
+        content: &crate::ContentPack,
+    ) -> Result<Vec<PerceivedTelegraph>, PerceptionError> {
+        let tier = self
+            .perception_settings(observer)?
+            .tier(PerceptionAxis::Telegraph);
+        Ok(self
+            .combatants
+            .values()
+            .filter_map(|state| {
+                let cast = state.cast.as_ref()?;
+                let area = cast.area?;
+                let (remaining_ticks, impact_tick) = if tier == ObservationTier::None {
+                    (None, None)
+                } else {
+                    (
+                        Some(area.impact_tick.saturating_sub(self.tick)),
+                        Some(area.impact_tick),
+                    )
+                };
+                let skill = (tier == ObservationTier::Precise)
+                    .then(|| content.skill(&cast.skill_id))
+                    .flatten();
+                let base_damage = if tier == ObservationTier::Precise {
+                    content
+                        .effects_for_skill(&cast.skill_id)
+                        .and_then(|effects| {
+                            let mut found_damage = false;
+                            let amount = effects.into_iter().fold(0u32, |total, effect| {
+                                if let EffectDefinition::Damage { amount } = effect {
+                                    found_damage = true;
+                                    total.saturating_add(amount)
+                                } else {
+                                    total
+                                }
+                            });
+                            found_damage.then_some(amount)
+                        })
+                } else {
+                    None
+                };
+                Some(PerceivedTelegraph {
+                    visual: area.visual,
+                    remaining_ticks,
+                    impact_tick,
+                    skill_name: skill.map(|definition| definition.display_name().to_owned()),
+                    base_damage,
+                })
+            })
+            .collect())
     }
 
     pub(super) fn snapshot_area_cast(

@@ -11,7 +11,7 @@ mod status;
 mod threat;
 
 use combat::EffectAttribution;
-pub use hazards::{TelegraphId, TelegraphVisual};
+pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use report::CombatSessionState;
 pub use report::{

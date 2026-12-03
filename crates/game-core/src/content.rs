@@ -276,6 +276,8 @@ pub enum StatusModifier {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StatusDefinition {
     id: String,
+    short_name: String,
+    description: Option<String>,
     classification: StatusClassification,
     duration_ticks: u32,
     period_ticks: Option<u32>,
@@ -287,6 +289,12 @@ pub struct StatusDefinition {
 impl StatusDefinition {
     pub fn id(&self) -> &str {
         &self.id
+    }
+    pub fn short_name(&self) -> &str {
+        &self.short_name
+    }
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
     }
     pub const fn classification(&self) -> StatusClassification {
         self.classification
@@ -485,6 +493,10 @@ struct RawAreaTargeting {
 #[serde(deny_unknown_fields)]
 struct RawStatus {
     id: String,
+    #[serde(default)]
+    short_name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
     classification: String,
     duration_ticks: NonZeroU32,
     #[serde(default)]
@@ -1400,8 +1412,15 @@ fn parse_status(
         _ => {}
     }
 
+    let short_name = raw
+        .short_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| raw.id.clone());
+    let description = raw.description.filter(|value| !value.trim().is_empty());
     Ok(StatusDefinition {
         id: raw.id,
+        short_name,
+        description,
         classification,
         duration_ticks: raw.duration_ticks.get(),
         period_ticks,
