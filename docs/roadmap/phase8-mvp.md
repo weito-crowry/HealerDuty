@@ -65,7 +65,7 @@ Windows GUI目視/OS mouseは`NOT_RUN`。Computer Useのexport起動は`Computer
 
 fresh fieldはcontent `reward_seed=70401`、ascending spawn candidate order、practice無効、Base/Job 1、初期5技能、感知/装備なし、初期walletで開始。実際のforest fieldにいる各敵種1体/2体を通常CombatRequestで比較し、同じ16ケースを2回実行して出力の一致を確認した。繰り返しは決定性検証で、独立試行数や勝率ではない。表の報酬はplayerのBase XP / Job XP / currency。
 
-| 敵 / 数 | 支援 | 結果 / tick | party HP損失 / healer MP消費 | heal / overheal / shield / cleanse | KO / revive | player reward XP / job XP / currency |
+| 敵 / 数 | 支援 | 結果 / tick | 戦闘終了時party HP不足 / healer MP消費 | heal / overheal / shield / cleanse | KO / revive | player reward XP / job XP / currency |
 | --- | --- | --- | --- | --- | --- | --- |
 | slime 1 | なし | Victory / 322 | 392 / 0 | 0 / 0 / 0 / 0 | 4 / 0 | 105 / 65 / 18 |
 | slime 1 | 初期skill支援 | Victory / 246 | 229 / 61 | 85 / 0 / 0 / 0 | 3 / 0 | 105 / 65 / 18 |
@@ -84,13 +84,15 @@ fresh fieldはcontent `reward_seed=70401`、ascending spawn candidate order、pr
 | forest_caster 2 | なし | Victory / 314 | 180 / 0 | 0 / 0 / 0 / 0 | 4 / 0 | 160 / 110 / 28 |
 | forest_caster 2 | 初期skill支援 | Victory / 244 | 151 / 61 | 45 / 0 / 0 / 0 | 4 / 0 | 160 / 110 / 28 |
 
-進行後の同種solo比較は、上の8体を通常報酬で倒したsaveからforestの自然respawnを待ち、通常のparty role / Follow / CombatRequestで実行した。Base/Job 5、BarrierとHP/status/telegraph Basic、治癒杖装備、通常MP/HPから開始し、poison_spider 1体はRetreat / 268 tick、party HP損失118、healer MP消費87、heal/overheal/shield/cleanse 58/0/30/1、KO/revive 2/0、報酬0だった。初期basic soloの146 HP損失から118へ減り、防護・浄化も使ったが、このfixture policyでは勝利していない。結果を勝利へ読み替えず、固定seed再実行一致を確認した。
+ここでの「戦闘終了時party HP不足」は累積被ダメージではなく、終了時点のparty各actorの`max_hp - current_hp`合計。healやreviveを含む試合の最終残量指標として読み、累積damage takenとは扱わない。
+
+進行後の同種solo比較は、上の8体を通常報酬で倒したsaveからforestの自然respawnを待ち、通常のparty role / Follow / CombatRequestで実行した。Base/Job 5、BarrierとHP/status/telegraph Basic、治癒杖装備、通常MP/HPから開始し、poison_spider 1体はRetreat / 268 tick、戦闘終了時party HP不足118、healer MP消費87、heal/overheal/shield/cleanse 58/0/30/1、KO/revive 2/0、報酬0だった。初期basic soloの終了時party HP不足146から118へ減り、防護・浄化も使ったが、このfixture policyでは勝利していない。結果を勝利へ読み替えず、固定seed再実行一致を確認した。
 
 ### fresh progression と guardian
 
 - 通常開始から初期field 8/8を通常requestで撃破し、healer Base/Job 5/5、XP 290/190、BarrierとHP/status/telegraph Basicを習得。safe campでstaff/potion/charm購入、staff装備、fiber売却、通常item requestのpotion heal 62、wallet 7、stat/skill point 9/0を記録した。
 - RestはHP 56→86、MP 0→70。通常auto huntはCamp/MoveWithPlayerとspace adapterで1回実行され、Retreat / 387 tick / target EntityId 13 / recipients 0。停止・帰還・Rest・明示再開後のSearchを確認した。
-- 同じ通常progression状態からguardianを開始しVictory / 713 tick。phase「毒気」「激昂」、summon 2/2退役、cone/circle 2/1、player evade 2/1、party HP損失352、healer MP消費208、heal/overheal/shield/cleanse 32/0/176/8、KO/revive 5/0、reward recipients 4、player reward 500/400/100、最終Base/Job 8/8、wallet 107。Barrier・浄化・回復・範囲回避を通常requestで使用し、save schema v1 roundtripを確認した。
+- 同じ通常progression状態からguardianを開始しVictory / 713 tick。phase「毒気」「激昂」、summon 2/2退役、cone/circle 2/1、player evade 2/1、戦闘終了時party HP不足352、healer MP消費208、heal/overheal/shield/cleanse 32/0/176/8、KO/revive 5/0、reward recipients 4、player reward 500/400/100、最終Base/Job 8/8、wallet 107。Barrier・浄化・回復・範囲回避を通常requestで使用し、save schema v1 roundtripを確認した。
 - 既存`--boss-scenario`のpractice比較もCLI受入でsupported=Victory / unassisted=Defeat、OFF/ON replay一致を確認。過去記録の初回473 tick Defeat / 1065 tick VictoryはPhase 6/READMEの履歴のまま維持する。
 - 数値変更でしか解けない詰まりはこの自動試験から確定しなかったため、content戦闘値/XP/報酬/価格は変更していない。これは人間の操作感・面白さの証明ではない。
 
@@ -104,4 +106,6 @@ core `phase8cd` testでcamp救援を確認。敗北reportを保持し、成長/�
 
 Windows exportはGodot 4.7.2 Standard、Windows x86_64で作成。export成果物の実体はEXE/PCKと別置きGDExtension DLLで、EXE単体probeはexit 1。DLLのPE import tableで`VCRUNTIME140.dll`が追加依存、他のimportはOS system/API-set DLLだったため、local release候補にMSVC redistributableのx64 `VCRUNTIME140.dll`を同梱する。Godot app presetは`scripts/verify_*.gd`をrelease PCKから除外し、開発用verifierを配布物へ入れない。source projectのheadless verifierは維持する。
 
-配布先、実ファイルサイズ、SHA-256、source build commitはlocal package作成後に追記する。Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer UseによるGUI起動拒否は回避しない。人手確認はREADMEのchecklistへ引き継ぐ。Phase 9/10、本格Camp釣り戻し、クリック移動は後続。既存P0/8A性能履歴（3run p99 median 54.403→44.066ms、max median 90.498→104.093ms、別run max 73.656ms、過去最悪294.623ms）は保持し、8C/Dで追加最適化していない。
+ローカル候補は`D:\HealerDuty-MVP-8CD-2026-12-05`（47 files、非圧縮合計117,254,112 bytes）と`D:\HealerDuty-MVP-8CD-2026-12-05.zip`（41,721,881 bytes）。EXE 109,127,680 bytes / SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`、ZIP SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`。Game artifact source commitは`3492f04c4536a3294700f6f2d8417d2e6cf3e6fe`。同梱物はEXE/PCK/GDExtension DLL、依存するMSVC `VCRUNTIME140.dll`、日本語HOW_TO_PLAY、build SHAとSHA256SUMS、HealerDuty/Godot/Cargo dependency license notices。EXE単体probeはmissing PCKでexit 1、release PCK内のGodot verifier名は検出されず、展開ZIPからのheadless smokeはexit 0。隔離APPDATAにはGodot logのみが作成され、配布版自体のsave/loadは`NOT_RUN`（source main-scene `verify-save.ps1`はPASS）。ソース/projectファイルはZIPに含めていない。
+
+Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer UseによるGUI起動拒否は回避しない。人手確認はREADMEのchecklistへ引き継ぐ。Phase 9/10、本格Camp釣り戻し、クリック移動は後続。既存P0/8A性能履歴（3run p99 median 54.403→44.066ms、max median 90.498→104.093ms、別run max 73.656ms、過去最悪294.623ms）は保持し、8C/Dで追加最適化していない。

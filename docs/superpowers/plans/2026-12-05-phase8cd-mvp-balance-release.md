@@ -63,5 +63,5 @@
 
 - [x] Phase 0〜8 acceptance matrix、自動/headless/syntheticと人手GUI/OS mouse/render FPSの境界、初回プレイ手順、GUI手動check、既知課題/性能/Phase 9+引継ぎを記録した。
 - [x] fmt/check/clippy/workspace tests、CLI 11 existing mode + balance、既存7 verifier + balance、release extension/main scene、Windows export、隔離APPDATA headless smokeを実行した。save/loadは実main scene verifier PASS、export exe内のscript verifierは起動後終了しないため`NOT_RUN`とする。
-- [ ] repo外の`D:\HealerDuty-MVP-8CD-2026-12-05`と同名ZIPを作り、必要ファイル/license/SHA-256/sizeを確認する。巨大binaryをGitへ入れない。
-- [ ] `git diff --check`、全差分とacceptance matrixを確認後、feature branchへcommit/pushする。PR/main mergeをしない。
+- [x] repo外の`D:\HealerDuty-MVP-8CD-2026-12-05`（47 files / 117,254,112 bytes）と同名ZIP（41,721,881 bytes）を作成。EXE SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`、ZIP SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`。必要sidecar/license/source noticesを確認し、展開ZIP headless smoke/隔離APPDATAをPASS、巨大binaryはGitへ入れない。
+- [x] `git diff --check`と全差分/acceptance matrixを確認し、`codex/phase8cd-mvp-balance-release`へcommit・通常pushする。main merge/PR/release/tag公開は行わない。

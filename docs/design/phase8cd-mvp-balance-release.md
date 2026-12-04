@@ -34,7 +34,8 @@ README/roadmapに初回起動から終了・再開までの操作、各PhaseのC
 
 ## 実装・自動受入 closeout
 
-- 4種のsolo/pair・無支援/初期支援16 fixtureは同一seed/orderの再実行一致を確認した。通常progressionで初期field 8/8撃破、報酬によるBase/Job 5/5、Barrier・HP/status/telegraph感知、shop/equipment/potion/sale/rest/auto huntを行い、その実通常saveからguardianのphase/召喚/area回避/浄化を経てVictoryした。guardianは713 tick、party HP損失352、healer MP消費208。
-- poison spider soloは無支援RetreatでHP損失280、初期skill支援Retreatで146、通常報酬で育成したBarrier/感知/杖支援Retreatで118だった。結果は同じVictoryや独立勝率とみなさない。数値調整を必要とする再現問題はなかった。
+- 4種のsolo/pair・無支援/初期支援16 fixtureは同一seed/orderの再実行一致を確認した。通常progressionで初期field 8/8撃破、報酬によるBase/Job 5/5、Barrier・HP/status/telegraph感知、shop/equipment/potion/sale/rest/auto huntを行い、その実通常saveからguardianのphase/召喚/area回避/浄化を経てVictoryした。guardianは713 tick、戦闘終了時party HP不足352、healer MP消費208。HP不足は累積被ダメージではなく、終了時の各party actorの`max_hp - current_hp`合計。
+- poison spider soloは無支援Retreatで終了時party HP不足280、初期skill支援Retreatで146、通常報酬で育成したBarrier/感知/杖支援Retreatで118だった。結果は同じVictoryや独立勝率とみなさない。数値調整を必要とする再現問題はなかった。
 - camp救援はreport/成長/所持品を保持し、KO HP1/MP0、健在者HP/MP維持、Rest/auto hunt停止をcore/integration testで確認した。未処理CombatRequest/practice中とpostcommit空間同期復旧中は救援を拒否する。save/load API回帰は実main sceneの`verify-save.ps1`で確認し、save schema/content versionはv1/demo-v1を維持する。自動受入の範囲・件数・個別結果は[Phase 8 roadmap](../roadmap/phase8-mvp.md)に記録する。
 - Windows GUI/OS mouse/render FPSは`NOT_RUN`。Godotの進行/保存/再開/guardianは既存main-scene verifiersで分割検証し、1回のGUI連続プレイとは扱わない。配布版自身の保存/再読込を確認できない場合も`NOT_RUN`とし、source main-scene verifierのPASSで置き換えない。
+- local candidate `D:\HealerDuty-MVP-8CD-2026-12-05`は47 files、117,254,112 uncompressed bytes。ZIP `D:\HealerDuty-MVP-8CD-2026-12-05.zip`は41,721,881 bytes、SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`。EXEは109,127,680 bytes、SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`。build source SHAは`3492f04c4536a3294700f6f2d8417d2e6cf3e6fe`。PCK/GDExtension/runtime DLL、HOW_TO_PLAY/build/checksums、HealerDuty/Godot/Cargo licensesを同梱し、source/project filesは含めない。EXE単体はmissing PCKでexit 1、展開ZIPのheadless smokeはisolated APPDATAでexit 0、verifier scriptsはPCKに含まれず、APPDATAにsaveは作成されなかった。

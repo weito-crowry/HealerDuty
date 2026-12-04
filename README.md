@@ -154,6 +154,10 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 
+#### Phase 8D local Windows package
+
+MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-05.zip`です。ZIPは41,721,881 bytes、SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`。展開後は`HealerDuty.exe`、同梱の`HealerDuty.pck`、`healer_duty_gdextension.dll`、`vcruntime140.dll`を同じdirectoryに保って起動してください。EXEだけでは起動できません。`HOW_TO_PLAY.txt`、build SHA/checksum、HealerDuty/Godot/Rust dependencyのlicense noticeも含み、source/project filesやユーザーsave/logは含めていません。展開版のisolated-APPDATA headless起動はPASSしました。配布版自身のsave/load、Windows GUI/OS mouse/render FPSは`NOT_RUN`です。source main-sceneのsave/loadは`& .\scripts\verify-save.ps1`でPASSしています。チェック項目は以下のWindows GUI checklistを使います。
+
 - **練習リセット**: 明示的training fixtureでHP/MP、状態、脅威、cast、AI、report、actor位置とpath状態を初期化し、再戦可能にします。通常森林fieldの敵はKO表示、despawn、game tick後の新EntityId respawnで進みます。
 - **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。

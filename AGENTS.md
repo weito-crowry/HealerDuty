@@ -138,6 +138,8 @@
 - 通常fresh fieldのbalance scenarioは実content/通常request/rewardで実行し、4種のsolo/pair・無支援/初期支援16 fixtureを再実行一致で確認した。同一replayを独立勝率には数えず、数値調整は不要だった。通常8体の報酬から育成・装備・薬・感知を進め、実通常progressionからguardian Victoryまで確認した。
 - 敗北後camp救援はreport/成長/所持品を保持し、KOをHP1/MP0で帰還、健在者のHP/MP維持、Rest/auto hunt停止を行う。active combat/cast/request/practice中とpostcommit空間同期復旧中は救援を受け付けない。active combat中のload/backup/new game直接呼出拒否とbackup snapshot単一readは実main scene verifierで確認した。
 - workspace test 260件、CLI既存11 modeとbalance scenario、Godot 7既存verifierとbalance verifierを自動受入対象とする。全結果・配布物・Phase 0〜8受入対応表は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)へ記録する。
+- MVP local candidateは`D:\HealerDuty-MVP-8CD-2026-12-05`（47 files、117,254,112 bytes）と同名ZIP（41,721,881 bytes、SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`）。EXE SHA-256は`4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`。EXE/PCK/GDExtension/VCRUNTIME sidecar、HOW_TO_PLAY、build/checksum、HealerDuty/Godot/Cargo license noticesを含め、source/project fileは含めない。release build source SHAは`3492f04c4536a3294700f6f2d8417d2e6cf3e6fe`。
+- 展開ZIP headless smokeはisolated APPDATAでPASS、そこにはlogのみでsaveなし。EXE単体probeはPCK missingでexit 1。配布版のGUI保存/読込は`NOT_RUN`、source main-scene `verify-save.ps1`はPASS。
 - Windows GUI目視、OS mouse、描画FPSと人間の面白さ/操作感は自動受入に含めず`NOT_RUN`としてREADMEの手動checkへ引き継ぐ。MVPの自動受入は手動受入の完了を意味しない。
 
 ## 生成物

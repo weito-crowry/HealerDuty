@@ -300,13 +300,13 @@ pub fn run_balance_scenario() -> Result<String, String> {
     for trial in &matrix {
         writeln!(
             output,
-            "  {} x{} / {}: {:?}, ticks={}, party_HP_loss={}, healer_MP_spent={}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward_XP/jobXP/currency={}/{}/{}, player_skills={:?}",
+            "  {} x{} / {}: {:?}, ticks={}, party_HP_deficit_at_end={}, healer_MP_spent={}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward_XP/jobXP/currency={}/{}/{}, player_skills={:?}",
             trial.monster_id,
             trial.enemy_count,
             trial.support.as_str(),
             trial.outcome,
             trial.ticks,
-            trial.party_hp_loss,
+            trial.party_hp_deficit,
             trial.player_mana_spent,
             trial.healing,
             trial.overheal,
@@ -323,10 +323,10 @@ pub fn run_balance_scenario() -> Result<String, String> {
     }
     writeln!(
         output,
-        "progressed-support comparison: poison_spider x1 after ordinary 8-enemy field rewards, earned Barrier/Basic perception, purchased/equipped healing_staff, and natural respawn: {:?}, ticks={}, party_HP_loss={}, healer_MP_spent={}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward_XP/jobXP/currency={}/{}/{}, player_skills={:?}; same scenario replay=PASS",
+        "progressed-support comparison: poison_spider x1 after ordinary 8-enemy field rewards, earned Barrier/Basic perception, purchased/equipped healing_staff, and natural respawn: {:?}, ticks={}, party_HP_deficit_at_end={}, healer_MP_spent={}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward_XP/jobXP/currency={}/{}/{}, player_skills={:?}; same scenario replay=PASS",
         progressed_spider_solo.outcome,
         progressed_spider_solo.ticks,
-        progressed_spider_solo.party_hp_loss,
+        progressed_spider_solo.party_hp_deficit,
         progressed_spider_solo.player_mana_spent,
         progressed_spider_solo.healing,
         progressed_spider_solo.overheal,
@@ -372,7 +372,7 @@ pub fn run_balance_scenario() -> Result<String, String> {
     }
     writeln!(
         output,
-        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP loss/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v1 roundtrip=PASS",
+        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v1 roundtrip=PASS",
         boss.outcome,
         boss.ticks,
         boss.phases,
@@ -382,7 +382,7 @@ pub fn run_balance_scenario() -> Result<String, String> {
         boss.boss_circle_casts,
         boss.player_cone_evades,
         boss.player_circle_evades,
-        boss.party_hp_loss,
+        boss.party_hp_deficit,
         boss.player_mana_spent,
         boss.healing,
         boss.overheal,
@@ -432,7 +432,7 @@ struct NormalTrial {
     support: SupportLevel,
     outcome: CombatOutcome,
     ticks: u64,
-    party_hp_loss: u64,
+    party_hp_deficit: u64,
     player_mana_spent: u64,
     healing: u64,
     overheal: u64,
@@ -574,7 +574,7 @@ fn run_fresh_encounter_trial(
         .combat_report()
         .ok_or_else(|| format!("fresh {monster_id} fixture did not freeze a combat report"))?;
     let actors = report.actor_reports().collect::<Vec<_>>();
-    let party_hp_loss = party
+    let party_hp_deficit = party
         .iter()
         .filter_map(|actor| simulation.world().entity(*actor))
         .map(|entity| u64::from(entity.maximum_hp().saturating_sub(entity.current_hp())))
@@ -594,7 +594,7 @@ fn run_fresh_encounter_trial(
         support,
         outcome: report.outcome(),
         ticks,
-        party_hp_loss,
+        party_hp_deficit,
         player_mana_spent: player_report.map_or(0, |actor| actor.mana_spent()),
         healing: actors.iter().map(|actor| actor.healing_effective()).sum(),
         overheal: actors.iter().map(|actor| actor.overheal()).sum(),
@@ -753,7 +753,7 @@ fn run_progressed_spider_solo(
             .iter()
             .find(|recipient| recipient.actor() == player)
     });
-    let party_hp_loss = party
+    let party_hp_deficit = party
         .iter()
         .filter_map(|actor| simulation.world().entity(*actor))
         .map(|entity| u64::from(entity.maximum_hp().saturating_sub(entity.current_hp())))
@@ -764,7 +764,7 @@ fn run_progressed_spider_solo(
         support: SupportLevel::Progressed,
         outcome: report.outcome(),
         ticks,
-        party_hp_loss,
+        party_hp_deficit,
         player_mana_spent: player_report.map_or(0, |actor| actor.mana_spent()),
         healing: actor_reports
             .iter()
@@ -800,7 +800,7 @@ struct ProgressedBossTrial {
     player_cone_evades: u64,
     player_circle_evades: u64,
     player_mana_spent: u64,
-    party_hp_loss: u64,
+    party_hp_deficit: u64,
     healing: u64,
     overheal: u64,
     shield_absorbed: u64,
@@ -1050,7 +1050,7 @@ fn run_progressed_guardian(
     let growth = simulation
         .progression_character(player)
         .ok_or_else(|| "progression disappeared after normal guardian".to_owned())?;
-    let party_hp_loss = party
+    let party_hp_deficit = party
         .iter()
         .filter_map(|actor| simulation.world().entity(*actor))
         .map(|entity| u64::from(entity.maximum_hp().saturating_sub(entity.current_hp())))
@@ -1072,7 +1072,7 @@ fn run_progressed_guardian(
         player_cone_evades,
         player_circle_evades,
         player_mana_spent: player_report.map_or(0, |actor| actor.mana_spent()),
-        party_hp_loss,
+        party_hp_deficit,
         healing: actor_reports
             .iter()
             .map(|actor| actor.healing_effective())
@@ -2821,7 +2821,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP loss/healer MP spent=352/208"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=352/208"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }
