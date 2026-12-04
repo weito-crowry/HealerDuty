@@ -23,6 +23,10 @@ signal equipment_unequip_requested(slot: String)
 signal perception_axis_set(axis: String, tier: String)
 signal perception_axis_advance(axis: String)
 signal perception_axis_reset(axis: String)
+signal save_requested
+signal load_requested
+signal backup_restore_requested
+signal new_game_requested
 
 const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
@@ -124,6 +128,13 @@ var _log_pending_follow := false
 var _log_pending_restore := 0.0
 var _applying_log_scroll := false
 var _practice_fixture_mode := false
+var _save_button: Button
+var _load_button: Button
+var _backup_button: Button
+var _new_game_button: Button
+var _save_path_label: Label
+var _save_has_primary := false
+var _save_has_backup := false
 
 
 func _ready() -> void:
@@ -149,6 +160,7 @@ func _ready() -> void:
 	_apply_panel_style(report_panel)
 	_apply_panel_style(combat_log_panel)
 	_apply_panel_style(progression_panel)
+	_create_save_controls()
 	_connect_controls()
 	_configure_perception_controls()
 	_configure_progression_controls()
@@ -181,6 +193,70 @@ func _connect_controls() -> void:
 	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(_toggle_progression)
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
+	_save_button.pressed.connect(func(): save_requested.emit())
+	_load_button.pressed.connect(func(): load_requested.emit())
+	_backup_button.pressed.connect(func(): backup_restore_requested.emit())
+	_new_game_button.pressed.connect(func(): new_game_requested.emit())
+
+
+func _create_save_controls() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "SaveControls"
+	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	panel.offset_left = -190.0
+	panel.offset_top = 184.0
+	panel.offset_right = 190.0
+	panel.offset_bottom = 254.0
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_apply_panel_style(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 2)
+	panel.add_child(column)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	column.add_child(row)
+	_save_button = _save_control_button("保存", "非戦闘のtick境界で通常fieldを保存します。")
+	_load_button = _save_control_button("読込", "保存slotから通常fieldを復元します。")
+	_backup_button = _save_control_button("backup復元", "primaryが壊れている場合にだけ直前backupを明示復元します。")
+	_new_game_button = _save_control_button("新規開始", "新しい通常fieldを開始します。保存slotは変更しません。")
+	row.add_child(_save_button)
+	row.add_child(_load_button)
+	row.add_child(_backup_button)
+	row.add_child(_new_game_button)
+	_save_path_label = Label.new()
+	_save_path_label.add_theme_font_size_override("font_size", 9)
+	_save_path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_save_path_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	column.add_child(_save_path_label)
+	ui_root.add_child(panel)
+
+
+func _save_control_button(text_value: String, tooltip: String) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(78, 30)
+	button.text = text_value
+	button.tooltip_text = tooltip
+	button.focus_mode = Control.FOCUS_NONE
+	return button
+
+
+func set_save_slot_state(path: String, has_primary: bool, has_backup: bool, allowed: bool) -> void:
+	if _save_path_label == null:
+		return
+	_save_has_primary = has_primary
+	_save_has_backup = has_backup
+	_save_path_label.text = "保存先: " + path
+	_save_path_label.tooltip_text = path
+	set_save_availability(allowed)
+
+
+func set_save_availability(allowed: bool) -> void:
+	if _save_button == null:
+		return
+	_save_button.disabled = not allowed
+	_load_button.disabled = not allowed or not _save_has_primary
+	_backup_button.disabled = not allowed or not _save_has_backup
+	_new_game_button.disabled = not allowed
 
 
 func _configure_progression_controls() -> void:

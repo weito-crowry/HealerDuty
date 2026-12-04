@@ -762,7 +762,7 @@ mouse_filter = 2
 [node name="SaveNote" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 10
-text = "セーブ未対応です。アプリを終了すると成長と所持品は失われます。"
+text = "通常fieldは保存slotへ保存できます。戦闘中・未解決cast中は保存と読込ができません。"
 autowrap_mode = 3
 theme_override_colors/font_color = Color(0.74, 0.79, 0.81, 1)
 mouse_filter = 2

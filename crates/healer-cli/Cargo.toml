@@ -8,3 +8,4 @@ publish = false
 
 [dependencies]
 healer-duty-core = { path = "../game-core" }
+serde_json = "1.0"

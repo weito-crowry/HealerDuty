@@ -7,7 +7,7 @@
 - 追加worktreeを作成せず、サブエージェントへ委任しない。
 - ChatGPTで設計レビューを先に行い、合意した段階の範囲でCodexが実装・試験する。ロードマップの段階を飛ばして本番相当の全機能を一度に作らない。
 - 既に設計・合意された内容に、計画にない安全ゲートや承認段階を追加しない。実装上の矛盾や未決定点は該当段階の文書で明示する。
-- Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4Fは実装・自動受入済みで、各closeoutをロードマップに記録する。後続作業はロードマップのPhase 5以降を基に設計・合意し、対象段階の契約と受入条件に沿って進める。
+- Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F、Phase 5A/B〜5E/F、Phase 6A/B〜6E/F、Phase 7A/B〜7E/Fは実装・自動受入済みで、各closeoutをロードマップに記録する。後続作業はロードマップと対象段階の契約に沿って進める。
 
 ## 言語と設計の扱い
 
@@ -98,9 +98,9 @@
 - progressionはplayer/味方NPCに限る。初期Base/Job Level1、上限20/10、Base levelごとstat point+3、Job levelごとskill point+1。初期役割別HP/MPを維持し、VITは最大HP+12、INT/MNDは最大MP+8、役割に応じたSTR/INT攻撃とMND回復powerは1 statごと+200 basis points。damage/healを四捨五入でscaleし、その後既存status/reduction/shield/resource/threat/report経路を通す。HoT/DoTは各pulseでsource progressionを参照する。current resourceは最大値変更時に保持し、KOを自動蘇生しない。
 - 能力配分は非戦闘時のみcore要求で検証し、point不足・stat上限・不正値で状態を部分更新しない。NPC成長はactorごとに保持し、今回自律配分しない。Job skill pointは7Cまで貯める。training reset、休憩、KO/蘇生、field移動、再戦で成長をresetしない。
 - Victoryのみで、実戦session内の通常damage/heal/shield/revive/cleanse/有益status等の有効寄与を確認したら、参加party rosterへ個別XP/currency/dropをgrantする。敵definition/reward可否をsession開始/join時にfreezeし、normal retirement後も保持する。report読込で再grantしない。敗北/撤退/中断/training/diagnosticだけ/boss summonは無報酬。最小wallet/item stack超過はrecipient単位でatomic拒否する。
-- GUI育成dockは自己Base/Job XP/point/stat、partyの公開level、所持金/受領itemを表示し、配分拒否理由を投影する。reportは既存の戦闘統計と今回報酬を別区画に置く。14技能hotbar、感知tier、field/HUD入力を維持する。item使用/装備/shopとsave/loadは未実装で、アプリ終了により成長/所持品を失うことを表示する。
+- GUI育成dockは自己Base/Job XP/point/stat、partyの公開level、所持金/受領itemを表示し、配分拒否理由を投影する。reportは既存の戦闘統計と今回報酬を別区画に置く。14技能hotbar、感知tier、field/HUD入力を維持する。この7A/B当時のscope記録ではitem使用/装備/shop/save/loadを後続としていた。7C/Dと7E/Fで実装済み。
 - P0は`game_demo._collect_npc_spatial_results`等のquery候補をcoreの判断予定に合わせて絞り、combat LOSは毎tick fresh取得、位置変化後に古い候補/LOSを使わない。candidate数・tick分布・内訳はPhase 7契約とroadmapに記録し、headless CPU時間をGUI FPSとして扱わない。
-- 7C skill tree/正式感知習得、7D inventory/equipment/consumable、7E save/load、7F成長統合調整、Phase 9持続NPC社会/自律配分/商取引/並行world simulationは後続。既存Phase 0〜6の歴史証跡を書き換えない。
+- 7A/B時点で後続とした7C/D skill tree/正式感知習得/inventory/equipment/consumable、7E/F save/load/CharacterId/成長統合は完了済み。Phase 9持続NPC社会/自律配分/商取引/並行world simulationは後続。既存Phase 0〜6の歴史証跡を書き換えない。
 
 ## Phase 7C/D実装範囲
 
@@ -112,7 +112,16 @@
 - Safe-camp shopはcontent marker中心から半径6m内・非戦闘中のみcoreで利用可。Godotは投影とtyped requestだけを行い、skill tree/inventory/equipment/shopはscroll dockへ表示する。14slot hotbarと既存キー、3 viewport、Escape/scroll/world pickingを維持する。
 - 既存`--progression-scenario`を拡張し、CLI 10 modeを維持する。通常報酬→習得→次戦使用、shop/装備/薬、5軸tier、existing practice/field/boss/hunting受入を分けて確認する。試験用XP grantやdiagnosticは境界testに限定する。
 - 待機・休憩中でactive sessionがない場合は自然aggroの新規pullを停止する。Retreatは既存のgrace/clear-window後に自然aggroを再開する契約を維持し、active combat session内の既存戦闘とsocial joinも従来規則を使う。
-- 7E save/load/character ID、7F育成統合調整、Phase 8実機性能評価、Phase 9 NPC自律育成/社会、Phase 10動的市場/製作/精錬は対象外。P0候補削減後の追加最適化は行わず、5run中央値と最終max 294.623msをroadmapへ維持する。
+- 7C/D時点では7E save/load/character IDと7F育成統合を後続としていた。両段階は[7E/F契約](docs/design/phase7ef-save-load-progression-integration.md)に従って実装・自動受入済み。Phase 8実機性能評価、最終GUI/人手操作、最終バランス調整、Phase 9 NPC自律育成/社会、Phase 10動的市場/製作/精錬は後続。P0候補削減後の追加最適化は行わず、5run中央値と最終max 294.623msをroadmapへ維持する。
+
+## Phase 7E/F実装範囲
+
+- 確定契約は`docs/design/phase7ef-save-load-progression-integration.md`、証跡は`docs/roadmap/phase7-progression.md`。純Rust coreがversion付きJSON v1のSimulation snapshotを所有し、Godotは保存I/Oとbody/adapter再構築を担う。SQLiteは複数slot/検索/履歴が必要になった場合の将来候補で、MVPでは採用しない。
+- Windows user dataの`user://HealerDuty/save.json`と同directoryの直前backupを使う。既存primaryはWindows replace semanticsで置換し、先に削除しない。backup復元は明示操作。破損/未知version/content/referenceはtyped errorで拒否し、失敗時は現在Simulationを維持する。
+- 非戦闘の固定tick完了境界を保存対象とし、active combat・未解決cast・未処理request・practiceは拒否する。field status/pulse/shield/cooldown/respawn/corpse/KO・party/order/hunting/report/reward sequenceも保存し、停止中tick/HPMP/報酬は変えない。GUI一時cache・LOS/Nav候補は再構築する。
+- `CharacterId`はruntime `EntityId`と分離し、初期4人を含め一意・単調・非再利用とする。派生stat/装備補助/感知tierはcontentと進行から再計算する。通常HUDの保存/読込/backup復元/新規開始と表示先をREADMEに記録する。
+- CLI `--save-scenario`は実戦報酬から育成・購入・装備・薬、snapshot、新Simulation/new process読込、継続戦闘と次報酬までを検証する。Godot `scripts/verify-save.ps1`は実main sceneのfield/body/ID/HUD復元、backup/破損primary、非戦闘境界、通常戦闘再開を確認する。
+- 7A/B 5run性能履歴、最終max 294.623ms、P0 50ms超過は保持し、Phase 7E/Fで追加最適化しない。Node環境は変更しない。GUI実機性能/人手操作/最終バランスはPhase 8、Phase 9/10は後続。
 
 ## 生成物
 

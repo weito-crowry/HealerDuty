@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
@@ -63,7 +64,7 @@ impl std::fmt::Display for AutonomousSessionError {
 
 impl std::error::Error for AutonomousSessionError {}
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum NpcAiState {
     Follow,
     Idle,
@@ -90,7 +91,7 @@ impl NpcAiState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum NpcMovementKind {
     Follow,
     Approach,
@@ -111,7 +112,7 @@ impl NpcMovementKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum NpcAvoidanceKind {
     None,
     Telegraph,
@@ -126,7 +127,7 @@ impl NpcAvoidanceKind {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NpcAssignment {
     actor: EntityId,
     role: NpcRole,
@@ -171,7 +172,7 @@ impl NpcAssignment {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NpcMovementIntent {
     actor: EntityId,
     role: NpcRole,
@@ -222,7 +223,7 @@ impl NpcMovementIntent {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NpcAction {
     actor: EntityId,
     role: NpcRole,
@@ -288,26 +289,35 @@ pub(crate) struct NpcDecisionInput<'a> {
     pub party_order: PartyOrder,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct NpcRuntime {
     pub assignment: NpcAssignment,
     pub personality: NpcPersonalityProfile,
+    #[serde(skip)]
     pub telegraph_awareness: BTreeMap<crate::TelegraphId, TelegraphAwareness>,
     pub next_decision_tick: u64,
+    #[serde(skip)]
     pub last_target_los_target: Option<EntityId>,
+    #[serde(skip)]
     pub last_target_los: Option<LineOfSight>,
     pub focus_target: Option<EntityId>,
     pub opening_taunt_pending: bool,
     pub preferred_range_m: u16,
+    #[serde(skip, default = "default_loaded_npc_action")]
     pub action: NpcAction,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct TelegraphAwareness {
     pub first_observed_tick: u64,
     pub reaction_delay_ticks: u64,
     pub evade_requested: bool,
     pub escaped: bool,
+}
+
+fn default_loaded_npc_action() -> NpcAction {
+    let assignment = NpcAssignment::new(EntityId::from_raw(0), NpcRole::Enemy, None);
+    empty_action(&assignment, NpcAiState::Idle, "ロード後に判断待ち")
 }
 
 pub(crate) fn decide_npc_action(

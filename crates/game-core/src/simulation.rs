@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
@@ -11,6 +12,7 @@ mod hazards;
 mod inventory;
 mod party;
 mod report;
+mod save;
 mod status;
 mod threat;
 
@@ -28,6 +30,7 @@ pub use report::{
     ActorCombatReport, CombatOutcome, CombatReport, CombatRewardSummary, CombatSessionError,
     CombatSessionSummary, RewardFailure, RewardRecipientSummary, RewardedMonster,
 };
+pub use save::{CharacterIdError, MAX_SAVE_BYTES, SaveError, SaveValidationError};
 pub use status::StatusObservation;
 use status::StatusStore;
 use threat::ThreatStore;
@@ -36,19 +39,19 @@ use crate::content::{TargetRule, ThreatMode};
 use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
-    BaseStat, CharacterProgression, ContentPack, EntityId, EntityIdOverflow, EntitySnapshot,
-    Faction, Health, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot,
-    ObservationTier, PerceivedEntity, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
-    PerceptionError, PerceptionSettings, PerceptionView, PositionCommitError, ProgressionError,
-    ProgressionRole, SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult,
-    StatusClassification, WorldPosition, WorldState,
+    BaseStat, CharacterId, CharacterProgression, ContentPack, EntityId, EntityIdOverflow,
+    EntitySnapshot, Faction, Health, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcRole,
+    NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent, PerceivedEventKind,
+    PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView, PositionCommitError,
+    ProgressionError, ProgressionRole, SenseLevel, SpaceQuery, SpatialQueryError,
+    SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
 pub const COMBAT_TICK_MILLISECONDS: u32 = 1000 / COMBAT_TICK_HZ;
 pub const CAST_MOVEMENT_INTERRUPT_DISTANCE_M: f64 = 0.1;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum FieldActorKind {
     Player,
     PartyMember,
@@ -56,7 +59,7 @@ pub enum FieldActorKind {
     TrainingFixture,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FieldActorIdentity {
     kind: FieldActorKind,
     definition_id: String,
@@ -87,7 +90,7 @@ impl FieldActorIdentity {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FieldActorRegistration {
     identity: FieldActorIdentity,
     assignment: Option<NpcAssignment>,
@@ -254,7 +257,7 @@ impl DiagnosticCommand {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CombatRequest {
     UseSkill {
         actor: EntityId,
@@ -623,8 +626,10 @@ struct ActiveCast {
     area: Option<hazards::AreaCastSnapshot>,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 struct CombatantState {
+    #[serde(skip)]
     cast: Option<ActiveCast>,
     gcd_until_tick: u64,
     recovery_until_tick: u64,
@@ -694,12 +699,14 @@ impl std::fmt::Display for SimulationError {
 impl std::error::Error for SimulationError {}
 
 /// Owns canonical game state and advances it only at explicit logical ticks.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Simulation {
     world: WorldState,
     tick: u64,
+    #[serde(skip)]
     perception_settings: BTreeMap<EntityId, PerceptionSettings>,
     combatants: BTreeMap<EntityId, CombatantState>,
+    #[serde(skip)]
     pending_combat_events: Vec<CombatEvent>,
     statuses: StatusStore,
     threats: ThreatStore,
@@ -713,13 +720,17 @@ pub struct Simulation {
     party_roster: BTreeSet<EntityId>,
     field_spawns: BTreeMap<String, FieldSpawnRuntime>,
     boss_encounters: BTreeMap<String, BossEncounterRuntime>,
+    #[serde(skip)]
     field_lifecycle_events: Vec<FieldLifecycleEvent>,
     facings: BTreeMap<EntityId, WorldPosition>,
     party_state: PartyState,
     field_aggro_grace_until_tick: u64,
     field_aggro_requires_clear: bool,
+    #[serde(skip)]
     practice_access: bool,
     next_item_instance_id: Option<u64>,
+    character_ids: BTreeMap<EntityId, CharacterId>,
+    next_character_id: Option<u64>,
 }
 
 impl Simulation {
@@ -749,6 +760,8 @@ impl Simulation {
             field_aggro_requires_clear: false,
             practice_access: false,
             next_item_instance_id: Some(1),
+            character_ids: BTreeMap::new(),
+            next_character_id: Some(1),
         }
     }
 
@@ -1221,6 +1234,7 @@ impl Simulation {
         if !self.world.despawn(id) {
             return false;
         }
+        self.character_ids.remove(&id);
         record_field_actor_despawn(
             &mut self.field_spawns,
             &mut self.field_lifecycle_events,

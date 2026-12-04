@@ -1,9 +1,10 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::COMBAT_TICK_HZ;
 use crate::{EntityId, Faction, InternalEffectEvent, MonsterReward, ThreatMode, WorldState};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CombatOutcome {
     Victory,
     Defeat,
@@ -58,7 +59,7 @@ impl CombatSessionSummary {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ActorCombatReport {
     actor: EntityId,
     faction: Faction,
@@ -161,22 +162,26 @@ impl ActorCombatReport {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CombatReport {
     outcome: CombatOutcome,
     started_at_tick: u64,
     ended_at_tick: u64,
     actors: BTreeMap<EntityId, ActorCombatReport>,
     reward_session_id: Option<u64>,
+    #[serde(skip)]
     reward_candidates: BTreeMap<EntityId, MonsterRewardSnapshot>,
+    #[serde(skip)]
     reward_allies: Vec<EntityId>,
+    #[serde(skip)]
     contributing_allies: BTreeSet<EntityId>,
+    #[serde(skip)]
     diagnostic_effects_used: bool,
     reward_summary: Option<CombatRewardSummary>,
     rewards_finalized: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RewardedMonster {
     pub(super) actor: EntityId,
     pub(super) definition_id: String,
@@ -191,7 +196,7 @@ impl RewardedMonster {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RewardRecipientSummary {
     pub(super) actor: EntityId,
     pub(super) granted: bool,
@@ -234,7 +239,7 @@ impl RewardRecipientSummary {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum RewardFailure {
     NoEligibleContribution,
     DiagnosticEffectsUsed,
@@ -244,7 +249,7 @@ pub enum RewardFailure {
     ProgressionRecordMissing,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CombatRewardSummary {
     pub(super) session_id: u64,
     pub(super) defeated_monsters: Vec<RewardedMonster>,
@@ -284,6 +289,10 @@ pub(super) struct CombatRewardContext {
 }
 
 impl CombatReport {
+    pub(super) const fn rewards_finalized(&self) -> bool {
+        self.rewards_finalized
+    }
+
     pub const fn outcome(&self) -> CombatOutcome {
         self.outcome
     }
@@ -317,8 +326,9 @@ impl CombatReport {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct CombatSessionState {
+    #[serde(skip)]
     active: Option<ActiveCombatSession>,
     completed: Option<CombatReport>,
 }
@@ -339,6 +349,38 @@ struct ActiveCombatSession {
 }
 
 impl CombatSessionState {
+    pub(super) fn save_state_is_valid(&self, tick: u64, next_session_id: Option<u64>) -> bool {
+        if self.active.is_some() {
+            return false;
+        }
+        let Some(report) = &self.completed else {
+            return true;
+        };
+        !(report.started_at_tick > report.ended_at_tick
+            || report.ended_at_tick > tick
+            || report
+                .actors
+                .iter()
+                .any(|(id, actor)| *id != actor.actor || id.as_u64() == 0)
+            || report.reward_session_id.is_some_and(|id| {
+                id == 0
+                    || next_session_id.is_some_and(|next| next <= id)
+                    || (next_session_id.is_none() && id != u64::MAX)
+            })
+            || (report.reward_session_id.is_some() && !report.rewards_finalized)
+            || report.reward_summary.as_ref().is_some_and(|summary| {
+                Some(summary.session_id) != report.reward_session_id
+                    || summary
+                        .recipients
+                        .iter()
+                        .any(|recipient| !report.actors.contains_key(&recipient.actor))
+                    || summary
+                        .defeated_monsters
+                        .iter()
+                        .any(|monster| !report.actors.contains_key(&monster.actor))
+            }))
+    }
+
     pub fn start(
         &mut self,
         world: &WorldState,
@@ -446,6 +488,10 @@ impl CombatSessionState {
         {
             report.reward_summary = Some(summary);
             report.rewards_finalized = true;
+            report.reward_candidates.clear();
+            report.reward_allies.clear();
+            report.contributing_allies.clear();
+            report.diagnostic_effects_used = false;
         }
     }
 

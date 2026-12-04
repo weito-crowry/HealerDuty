@@ -32,7 +32,12 @@ Phase 0ではcoreの `Simulation` がHPとtickを所有し、extensionの `Heale
 - CLIとGDExtensionは同じ `crates/game-core/content/demo.json` を `include_str!` で組み込み、同じcore loaderを使う。Godotのexport実行時にJSONファイルの外部配置を要求しない。
 - JSON Schema基盤は追加しない。現在の対象は小さく閉じた実行時contentで、Serdeの型検査と意味検証が必要なエラーpathを返せるため。外部editorや複数実装間でschema共有が必要になった段階で再検討する。
 - CLIの通常出力はobserverごとのPerceptionViewと投影eventを表示する。`--internal` は検証者向けのraw snapshot/event診断であり、プレイヤー観測モードから明確に分ける。
-- 現段階で職業、一般DSL、未実行効果、hot reload、save用content版管理は実装しない。
+- Phase 1D〜F時点では職業、一般DSL、未実行効果、hot reload、save用content版管理は対象外だった。save用content互換性はPhase 7E/Fで実装した。
+
+### Phase 7E/Fで追加した保存境界
+
+- coreがSimulation全体のversion付きJSON snapshotをserialize/validateし、CLI/GDExtensionで同じ形式を使う。content versionはembedded ContentPackとの一致を確認する。v1以前のsaveデータがないため過去migrationは作らない。
+- Windows user dataへのfile I/Oとatomic replaceはGDExtension adapterに置く。1slotと直前backupを使い、DBや汎用schema frameworkは追加しない。SQLiteは複数slot・検索・履歴が必要になった場合の候補として[7E/F契約](phase7ef-save-load-progression-integration.md)に記録する。
 
 workspaceは当面、既存のcore、CLI、GDExtensionの最小crate構成を維持する。機能ごとにcrateを増やすことや、汎用エンジン層を先回りして作ることは要求しない。
 

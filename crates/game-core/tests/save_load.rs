@@ -1,0 +1,561 @@
+use healer_duty_core::{
+    CharacterId, CombatOutcome, CombatRequest, ContentPack, Faction, FieldActorIdentity,
+    FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
+    Simulation, WorldPosition,
+};
+
+const DEMO: &str = include_str!("../content/demo.json");
+
+fn ordinary_field() -> (ContentPack, Simulation, Vec<healer_duty_core::EntityId>) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let members = [
+        ("player", "プレイヤー", None),
+        ("tank", "タンク", Some(NpcRole::Tank)),
+        ("melee_dps", "近接", Some(NpcRole::Melee)),
+        ("magic_dps", "魔法", Some(NpcRole::Mage)),
+    ];
+    let mut actors = Vec::new();
+    for (index, (definition_id, display_name, role)) in members.into_iter().enumerate() {
+        let (maximum_hp, maximum_mp) =
+            [(100_u32, 100_u32), (180, 100), (110, 0), (120, 100)][index];
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(maximum_hp - 20, maximum_hp),
+                Mana::new(maximum_mp.saturating_sub(20), maximum_mp),
+                Faction::Ally,
+                WorldPosition::try_new(1000.0 + index as f32, 0.0, 1000.0).unwrap(),
+            )
+            .unwrap();
+        let identity = if role.is_some() {
+            FieldActorIdentity::new(FieldActorKind::PartyMember, definition_id, display_name)
+        } else {
+            FieldActorIdentity::new(FieldActorKind::Player, definition_id, display_name)
+        };
+        let assignment = role.map(|role| NpcAssignment::new(actor, role, actors.first().copied()));
+        simulation
+            .register_field_actor(&content, actor, identity, assignment)
+            .unwrap();
+        let character_id = simulation.allocate_character_id(actor).unwrap();
+        assert_eq!(character_id.as_u64(), (index + 1) as u64);
+        actors.push(actor);
+    }
+    simulation
+        .configure_field_spawns(&content, "forest")
+        .unwrap();
+    (content, simulation, actors)
+}
+
+fn spawn_slime(
+    content: &ContentPack,
+    simulation: &mut Simulation,
+    maximum_hp: u32,
+) -> healer_duty_core::EntityId {
+    let slime = simulation
+        .spawn_entity_with_state(
+            Health::new(maximum_hp, maximum_hp),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(1.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            content,
+            slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    slime
+}
+
+#[test]
+fn ordinary_field_snapshot_restores_persistent_party_ids_and_spawn_queue() {
+    let (content, simulation, actors) = ordinary_field();
+    let json = simulation.save_json(&content, "forest").unwrap();
+
+    let restored = Simulation::from_save_json(&content, "forest", &json).unwrap();
+    assert_eq!(restored.tick(), simulation.tick());
+    assert_eq!(restored.world(), simulation.world());
+    for (index, actor) in actors.iter().copied().enumerate() {
+        let character_id = restored.character_id(actor).unwrap();
+        assert_eq!(character_id, CharacterId::from_raw((index + 1) as u64));
+        assert_eq!(
+            restored.progression_character(actor),
+            simulation.progression_character(actor)
+        );
+    }
+    assert!(simulation.field_spawn_candidates_due("forest"));
+    assert!(restored.field_spawn_candidates_due("forest"));
+    let candidates =
+        (0..simulation.field_spawn_points("forest").unwrap().len()).collect::<Vec<_>>();
+    let mut expected = simulation;
+    let mut actual = restored;
+    expected
+        .set_field_spawn_candidates("forest", &candidates)
+        .unwrap();
+    actual
+        .set_field_spawn_candidates("forest", &candidates)
+        .unwrap();
+    expected
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .unwrap();
+    actual
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .unwrap();
+    assert_eq!(actual.world(), expected.world());
+    let active_monsters = actual
+        .field_actor_registrations()
+        .filter(|(_, registration)| registration.identity().kind() == FieldActorKind::Monster)
+        .count();
+    assert_eq!(active_monsters, 8);
+    let after_spawn_snapshot = actual.save_json(&content, "forest").unwrap();
+    let after_spawn_value: serde_json::Value = serde_json::from_str(&after_spawn_snapshot).unwrap();
+    assert_eq!(
+        after_spawn_value["simulation"]["field_spawns"]["forest"]["active"]
+            .as_object()
+            .unwrap()
+            .len(),
+        8
+    );
+    let after_spawn_restored =
+        Simulation::from_save_json(&content, "forest", &after_spawn_snapshot).unwrap();
+    let restored_field_value: serde_json::Value =
+        serde_json::from_str(&after_spawn_restored.save_json(&content, "forest").unwrap()).unwrap();
+    assert_eq!(after_spawn_restored.world(), actual.world());
+    assert_eq!(
+        restored_field_value["simulation"]["field_spawns"],
+        after_spawn_value["simulation"]["field_spawns"]
+    );
+
+    let corpse_id = after_spawn_value["simulation"]["field_spawns"]["forest"]["active"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    let saved_tick = after_spawn_value["saved_tick"].as_u64().unwrap();
+    let mut corpse_snapshot = after_spawn_value.clone();
+    corpse_snapshot["simulation"]["world"]["entities"][&corpse_id]["health"]["current_hp"] =
+        serde_json::json!(0);
+    corpse_snapshot["simulation"]["field_spawns"]["forest"]["active"][&corpse_id]["knocked_out_at"] =
+        serde_json::json!(saved_tick);
+    let corpse_restored =
+        Simulation::from_save_json(&content, "forest", &corpse_snapshot.to_string()).unwrap();
+    assert_eq!(
+        corpse_restored
+            .world()
+            .entity(healer_duty_core::EntityId::from_raw(
+                corpse_id.parse().unwrap()
+            ))
+            .unwrap()
+            .current_hp(),
+        0
+    );
+    let restored_corpse_value: serde_json::Value =
+        serde_json::from_str(&corpse_restored.save_json(&content, "forest").unwrap()).unwrap();
+    assert_eq!(
+        restored_corpse_value["simulation"]["field_spawns"]["forest"]["active"][&corpse_id]["knocked_out_at"],
+        serde_json::json!(saved_tick)
+    );
+
+    let original_monster_ids = actual
+        .field_actor_registrations()
+        .filter(|(_, registration)| registration.identity().kind() == FieldActorKind::Monster)
+        .map(|(actor, _)| actor)
+        .collect::<Vec<_>>();
+    let retiring_actor = healer_duty_core::EntityId::from_raw(corpse_id.parse().unwrap());
+    assert!(actual.despawn_entity(retiring_actor));
+    let pending_snapshot = actual.save_json(&content, "forest").unwrap();
+    let pending_value: serde_json::Value = serde_json::from_str(&pending_snapshot).unwrap();
+    assert_eq!(
+        pending_value["simulation"]["field_spawns"]["forest"]["pending_respawns"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut replay_source = actual;
+    let mut replay_restored =
+        Simulation::from_save_json(&content, "forest", &pending_snapshot).unwrap();
+    let mut replacement_actor = None;
+    for _ in 0..210 {
+        for replay in [&mut replay_source, &mut replay_restored] {
+            replay
+                .set_field_spawn_candidates("forest", &candidates)
+                .unwrap();
+            replay
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        replacement_actor = replay_restored
+            .field_actor_registrations()
+            .filter(|(_, registration)| registration.identity().kind() == FieldActorKind::Monster)
+            .map(|(actor, _)| actor)
+            .find(|actor| {
+                !original_monster_ids.contains(actor)
+                    && replay_restored.world().entity(*actor).is_some()
+            });
+        if replacement_actor.is_some() {
+            break;
+        }
+    }
+    assert!(replacement_actor.is_some());
+    assert!(replacement_actor.unwrap() > retiring_actor);
+    assert_eq!(replay_source.world(), replay_restored.world());
+}
+
+#[test]
+fn character_ids_are_not_reused_after_actor_retirement() {
+    let (content, mut simulation, actors) = ordinary_field();
+    assert!(simulation.despawn_entity(actors[0]));
+
+    let replacement = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            replacement,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "再加入プレイヤー"),
+            None,
+        )
+        .unwrap();
+    let replacement_character_id = simulation.allocate_character_id(replacement).unwrap();
+    assert_eq!(replacement_character_id.as_u64(), 5);
+    assert_ne!(replacement_character_id, CharacterId::from_raw(1));
+
+    let snapshot = simulation.save_json(&content, "forest").unwrap();
+    let restored = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+    assert_eq!(
+        restored.character_id(replacement),
+        Some(replacement_character_id)
+    );
+    assert_eq!(restored.persistent_characters().len(), 4);
+}
+
+#[test]
+fn noncombat_snapshot_keeps_active_status_and_cooldown() {
+    let (content, mut simulation, actors) = ordinary_field();
+    let player = actors[0];
+    let tank = actors[1];
+    let nearby = actors
+        .iter()
+        .enumerate()
+        .map(|(index, actor)| {
+            (
+                *actor,
+                WorldPosition::try_new(index as f32, 0.0, 0.0).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    simulation.commit_space_positions(&nearby).unwrap();
+    let mut los = LineOfSightResults::new();
+    for victim in 0..2 {
+        let slime = spawn_slime(&content, &mut simulation, 1);
+        for actor in actors.iter().copied() {
+            los.set(actor, slime, LineOfSight::Clear);
+        }
+        simulation
+            .start_combat_session_with_content(&content, &actors, &[slime])
+            .unwrap();
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+                &los,
+            )
+            .unwrap();
+        assert_eq!(
+            simulation.combat_report().unwrap().outcome(),
+            CombatOutcome::Victory,
+            "slime victory {victim} should earn normal progression"
+        );
+        for _ in 0..25 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+    }
+    simulation
+        .learn_skill_node(&content, player, "barrier")
+        .unwrap();
+
+    let slime = spawn_slime(&content, &mut simulation, 1);
+    los.set(player, tank, LineOfSight::Clear);
+    for actor in actors.iter().copied() {
+        los.set(actor, slime, LineOfSight::Clear);
+    }
+    simulation
+        .start_combat_session_with_content(&content, &actors, &[slime])
+        .unwrap();
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, tank, "barrier")],
+            &los,
+        )
+        .unwrap();
+    for _ in 0..110 {
+        if simulation.combat_report().is_some() {
+            break;
+        }
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+                &los,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        simulation.combat_report().unwrap().outcome(),
+        CombatOutcome::Victory
+    );
+    assert!(
+        simulation
+            .combat_status(player)
+            .unwrap()
+            .cooldown_remaining_ticks("barrier")
+            > 0
+    );
+
+    let snapshot = simulation.save_json(&content, "forest").unwrap();
+    let snapshot_value = serde_json::from_str::<serde_json::Value>(&snapshot).unwrap();
+    let status_entries = snapshot_value["simulation"]["statuses"]["entries"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert!(
+        status_entries > 0,
+        "the barrier status must be in the snapshot"
+    );
+    let original_status = snapshot_value["simulation"]["statuses"]["entries"][0].clone();
+    let mut duplicate_status = snapshot_value.clone();
+    duplicate_status["simulation"]["statuses"]["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(original_status.clone());
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &duplicate_status.to_string()),
+        Err(healer_duty_core::SaveError::InvalidJson)
+    );
+
+    let mut unknown_status: serde_json::Value = snapshot_value.clone();
+    unknown_status["simulation"]["statuses"]["entries"][0]["key"]["status_id"] =
+        serde_json::json!("unknown_status");
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &unknown_status.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidStatus
+        ))
+    ));
+    let saved_world = simulation.world().clone();
+    let saved_report = simulation.combat_report().cloned().unwrap();
+    let saved_player_status = simulation.combat_status(player).unwrap();
+    let restored = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+    let restored_value =
+        serde_json::from_str::<serde_json::Value>(&restored.save_json(&content, "forest").unwrap())
+            .unwrap();
+    assert_eq!(restored.tick(), simulation.tick());
+    assert_eq!(restored.world(), &saved_world);
+    assert_eq!(restored.combat_report(), Some(&saved_report));
+    assert_eq!(
+        restored_value["simulation"]["statuses"],
+        snapshot_value["simulation"]["statuses"]
+    );
+    assert_eq!(
+        restored
+            .combat_status(player)
+            .unwrap()
+            .cooldown_remaining_ticks("barrier"),
+        saved_player_status.cooldown_remaining_ticks("barrier")
+    );
+}
+
+#[test]
+fn snapshot_rejects_unknown_schema_content_and_map_without_replacing_current_state() {
+    let (content, source, _) = ordinary_field();
+    let (_, mut current, _) = ordinary_field();
+    let mut other_data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    other_data["content_version"] = serde_json::json!("different-demo-content-v1");
+    let other_content =
+        ContentPack::load_json("other-content.json", &other_data.to_string()).unwrap();
+    let before = current.clone();
+    let valid = source.save_json(&content, "forest").unwrap();
+
+    let mut future: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    future["schema_version"] = serde_json::json!(2);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &future.to_string()),
+        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(2))
+    ));
+    assert_eq!(
+        Simulation::from_save_json(&content, "other_map", &valid),
+        Err(healer_duty_core::SaveError::MapMismatch)
+    );
+    assert_eq!(
+        Simulation::from_save_json(&other_content, "forest", &valid),
+        Err(healer_duty_core::SaveError::ContentVersionMismatch)
+    );
+
+    assert!(
+        current
+            .load_save_json(&content, "forest", "{broken")
+            .is_err()
+    );
+    assert_eq!(current, before);
+}
+
+#[test]
+fn practice_and_active_combat_snapshots_are_refused() {
+    let (content, ordinary, actors) = ordinary_field();
+    let valid_snapshot = ordinary.save_json(&content, "forest").unwrap();
+    let mut practice = Simulation::new_practice();
+    assert!(practice.save_json(&content, "forest").is_err());
+    let practice_before = practice.clone();
+    assert_eq!(
+        practice.load_save_json(&content, "forest", &valid_snapshot),
+        Err(healer_duty_core::SaveError::PracticeAccess)
+    );
+    assert_eq!(practice, practice_before);
+
+    let mut simulation = ordinary;
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(50, 50),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            enemy,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(enemy, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation.start_combat_session(&actors, &[enemy]).unwrap();
+    assert!(simulation.save_json(&content, "forest").is_err());
+    let active_before = simulation.clone();
+    assert_eq!(
+        simulation.load_save_json(&content, "forest", &valid_snapshot),
+        Err(healer_duty_core::SaveError::ActiveCombat)
+    );
+    assert_eq!(simulation, active_before);
+}
+
+#[test]
+fn duplicate_json_keys_and_unknown_progression_content_are_rejected() {
+    let (content, simulation, _) = ordinary_field();
+    let valid = simulation.save_json(&content, "forest").unwrap();
+    let duplicate_key = valid.replacen(
+        "\"schema_version\":1",
+        "\"schema_version\":1,\"schema_version\":1",
+        1,
+    );
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &duplicate_key),
+        Err(healer_duty_core::SaveError::DuplicateJsonKey)
+    );
+
+    let mut invalid_progression: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    invalid_progression["simulation"]["progression"]["1"]["class_id"] =
+        serde_json::json!("unknown_character");
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &invalid_progression.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    ));
+
+    let progression_corruptions: [fn(&mut serde_json::Value); 4] = [
+        |value: &mut serde_json::Value| {
+            value["simulation"]["progression"]["1"]["unspent_stat_points"] = serde_json::json!(1);
+        },
+        |value: &mut serde_json::Value| {
+            value["simulation"]["progression"]["1"]["learned_nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!("unknown_node"));
+        },
+        |value: &mut serde_json::Value| {
+            value["simulation"]["progression"]["1"]["inventory"]["unknown_item"] =
+                serde_json::json!(1);
+        },
+        |value: &mut serde_json::Value| {
+            value["simulation"]["progression"]["1"]["equipment_items"]["1"] =
+                serde_json::json!({"instance_id":1,"item_id":"unknown_equipment"});
+        },
+    ];
+    for mutate in progression_corruptions {
+        let mut invalid: serde_json::Value = serde_json::from_str(&valid).unwrap();
+        mutate(&mut invalid);
+        assert!(matches!(
+            Simulation::from_save_json(&content, "forest", &invalid.to_string()),
+            Err(healer_duty_core::SaveError::InvalidSnapshot(
+                healer_duty_core::SaveValidationError::InvalidProgression
+            ))
+        ));
+    }
+}
+
+#[test]
+fn duplicate_character_ids_actor_references_and_sequences_are_rejected() {
+    let (content, simulation, _) = ordinary_field();
+    let valid = simulation.save_json(&content, "forest").unwrap();
+
+    let mut duplicate_character_id: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    duplicate_character_id["simulation"]["character_ids"]["2"] = serde_json::json!(1);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &duplicate_character_id.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidCharacterIds
+        ))
+    ));
+
+    let mut invalid_sequence: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    invalid_sequence["simulation"]["next_character_id"] = serde_json::json!(4);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &invalid_sequence.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidSequence
+        ))
+    ));
+
+    let mut unknown_actor_reference: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    unknown_actor_reference["simulation"]["field_actors"]["999"] =
+        unknown_actor_reference["simulation"]["field_actors"]["1"].clone();
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &unknown_actor_reference.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidActor
+        ))
+    ));
+}
+
+#[test]
+fn unresolved_cast_is_refused_and_practice_access_cannot_be_injected() {
+    let (content, simulation, _) = ordinary_field();
+    let valid = simulation.save_json(&content, "forest").unwrap();
+    let mut unresolved_cast: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    unresolved_cast["simulation"]["combatants"]["1"]["cast"] =
+        serde_json::json!({"skill_id":"magic_bolt"});
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &unresolved_cast.to_string()),
+        Err(healer_duty_core::SaveError::UnresolvedCast)
+    );
+
+    let mut forged_practice: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    forged_practice["simulation"]["practice_access"] = serde_json::json!(true);
+    let restored =
+        Simulation::from_save_json(&content, "forest", &forged_practice.to_string()).unwrap();
+    assert!(!restored.practice_access());
+}

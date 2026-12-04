@@ -93,6 +93,7 @@ name = "healer-duty-cli"
 version = "0.1.0"
 dependencies = [
  "healer-duty-core",
+ "serde_json",
 ]
 
 [[package]]

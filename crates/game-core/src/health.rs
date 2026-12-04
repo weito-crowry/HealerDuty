@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// A bounded HP value. The current value is always at most the maximum value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Health {
     current_hp: u32,
     maximum_hp: u32,
@@ -38,7 +40,7 @@ impl HealingOutcome {
 }
 
 /// A bounded MP value. The current value is always at most its maximum.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Mana {
     current_mp: u32,
     maximum_mp: u32,
@@ -58,6 +60,10 @@ impl Mana {
 
     pub const fn maximum_mp(self) -> u32 {
         self.maximum_mp
+    }
+
+    pub(crate) const fn is_valid(self) -> bool {
+        self.current_mp <= self.maximum_mp
     }
 
     pub fn consume(&mut self, amount: u32) -> bool {
@@ -116,6 +122,10 @@ impl Health {
 
     pub fn maximum_hp(self) -> u32 {
         self.maximum_hp
+    }
+
+    pub(crate) const fn is_valid(self) -> bool {
+        self.current_hp <= self.maximum_hp
     }
 
     /// Applies damage and returns the amount of HP actually lost.

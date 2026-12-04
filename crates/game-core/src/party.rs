@@ -1,8 +1,9 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::{AutonomousSessionError, EntityId, WorldPosition};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum PartyOrder {
     Follow,
     Wait,
@@ -32,13 +33,13 @@ impl PartyOrder {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum PartyHuntingMode {
     Camp,
     MoveWithPlayer,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum AutonomousHuntingState {
     Idle,
     Search,
@@ -111,7 +112,7 @@ impl std::fmt::Display for PartyOrderError {
 
 impl std::error::Error for PartyOrderError {}
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct PartyState {
     order: PartyOrder,
     hunting_mode: PartyHuntingMode,

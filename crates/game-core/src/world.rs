@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::{Health, Mana, WorldPosition};
@@ -6,12 +7,26 @@ use crate::{Health, Mana, WorldPosition};
 ///
 /// Entity IDs are monotonic handles, not persistent identifiers. They begin at
 /// one and are never reused after an entity is removed.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, Hash)]
 pub struct EntityId(u64);
 
 impl EntityId {
     /// Reconstructs a handle value. The value only refers to an entity if that
     /// ID was created in the same simulation and has not been removed.
+    pub const fn from_raw(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
+/// A stable character identity that is independent of a simulation's EntityId.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, Hash)]
+pub struct CharacterId(u64);
+
+impl CharacterId {
     pub const fn from_raw(value: u64) -> Self {
         Self(value)
     }
@@ -62,7 +77,7 @@ impl EntitySnapshot {
 }
 
 /// The two combat sides used by the initial skill rules.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Faction {
     Ally,
     Enemy,
@@ -92,7 +107,7 @@ impl std::fmt::Display for EntityIdOverflow {
 
 impl std::error::Error for EntityIdOverflow {}
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Entity {
     health: Health,
     mana: Mana,
@@ -101,7 +116,7 @@ struct Entity {
 }
 
 /// The canonical, engine-independent collection of live entities.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct WorldState {
     entities: BTreeMap<EntityId, Entity>,
     next_entity_id: u64,
@@ -151,6 +166,29 @@ impl WorldState {
 
     pub fn is_empty(&self) -> bool {
         self.entities.is_empty()
+    }
+
+    pub(crate) fn save_state_is_valid(&self) -> bool {
+        let Some(maximum_id) = self.entities.keys().map(|id| id.0).max() else {
+            return if self.ids_exhausted {
+                self.next_entity_id == u64::MAX
+            } else {
+                self.next_entity_id > 0
+            };
+        };
+        if self.entities.iter().any(|(id, entity)| {
+            id.0 == 0
+                || !entity.health.is_valid()
+                || !entity.mana.is_valid()
+                || !entity.position.is_finite()
+        }) {
+            return false;
+        }
+        if self.ids_exhausted {
+            self.next_entity_id == u64::MAX && maximum_id == u64::MAX
+        } else {
+            self.next_entity_id > maximum_id
+        }
     }
 
     pub(crate) fn spawn(

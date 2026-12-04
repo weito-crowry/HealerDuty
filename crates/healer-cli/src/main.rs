@@ -15,6 +15,18 @@ mod progression;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [flag, path] = args.as_slice()
+        && flag == "--read-save-smoke"
+    {
+        match progression::read_save_smoke(path) {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("save read smoke error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
     let mode = match args.as_slice() {
         [] => "observer",
         [flag] if flag == "--internal" => "internal",
@@ -25,10 +37,11 @@ fn main() {
         [flag] if flag == "--hunting-scenario" => "hunting_scenario",
         [flag] if flag == "--boss-scenario" => "boss_scenario",
         [flag] if flag == "--progression-scenario" => "progression_scenario",
+        [flag] if flag == "--save-scenario" => "save_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--save-scenario]"
             );
             process::exit(2);
         }
@@ -89,6 +102,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 7A/B progression scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "save_scenario" {
+        match progression::run_save_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 7E/F save scenario error: {error}");
                 process::exit(1);
             }
         }

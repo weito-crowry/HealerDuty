@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use std::{fmt::Write as _, fs, path::PathBuf, process::Command};
 
 use healer_duty_core::{
     BaseStat, CombatEvent, CombatOutcome, CombatRequest, CombatRewardSummary, ContentPack,
@@ -35,6 +35,20 @@ struct FieldRun {
     hp_tier_after_charm: ObservationTier,
     hp_tier_after_charm_removal: ObservationTier,
     late_field_reports: Vec<CombatRewardSummary>,
+    save_roundtrip: SaveRoundtrip,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SaveRoundtrip {
+    saved_tick: u64,
+    restored_tick: u64,
+    previous_reward_session_id: u64,
+    continued_reward_session_id: u64,
+    cross_process_read: bool,
+    status_entries: usize,
+    actors_with_remaining_cooldown: usize,
+    active_field_monsters: usize,
+    pending_respawns: usize,
 }
 
 pub fn run_scenario() -> Result<String, String> {
@@ -173,6 +187,42 @@ pub fn run_scenario() -> Result<String, String> {
         "identical field reports across repeat: PASS; guardian report: only forest_guardian reward candidate (summons excluded), recipients=4"
     )
     .unwrap();
+    writeln!(
+        output,
+        "save: noncombat tick {}→{}; status entries {}; actors with remaining cooldown {}; field active/pending respawn {}/{}; report session {} did not regrant; resumed victory session {}; new-process read={}",
+        first.save_roundtrip.saved_tick,
+        first.save_roundtrip.restored_tick,
+        first.save_roundtrip.status_entries,
+        first.save_roundtrip.actors_with_remaining_cooldown,
+        first.save_roundtrip.active_field_monsters,
+        first.save_roundtrip.pending_respawns,
+        first.save_roundtrip.previous_reward_session_id,
+        first.save_roundtrip.continued_reward_session_id,
+        if first.save_roundtrip.cross_process_read { "PASS" } else { "NOT_RUN" }
+    )
+    .unwrap();
+    Ok(output)
+}
+
+pub fn run_save_scenario() -> Result<String, String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let result = run_field_cycle(&content)?;
+    if !result.save_roundtrip.cross_process_read {
+        return Err(
+            "save scenario requires the CLI executable to verify a new-process read".to_owned(),
+        );
+    }
+    let save = result.save_roundtrip;
+    let mut output = String::new();
+    writeln!(
+        output,
+        "Phase 7E/F save and progression scenario (normal CombatRequest rewards)"
+    )
+    .unwrap();
+    writeln!(output, "field cycle: 8 initial monsters, XP/reward→stat allocation→Barrier/HP sensing→shop/equipment/potion/material sale→continued fight").unwrap();
+    writeln!(output, "snapshot: tick={} schema v1/content demo-v1/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
+    writeln!(output, "reward idempotence: previous report session {} unchanged on load; next victory granted as session {}", save.previous_reward_session_id, save.continued_reward_session_id).unwrap();
+    writeln!(output, "new-process JSON read smoke: PASS").unwrap();
     Ok(output)
 }
 
@@ -517,7 +567,20 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
     let hp_tier_after_charm_removal = simulation
         .observation_tier(player, PerceptionAxis::Hp)
         .map_err(|error| error.to_string())?;
+    let material_count = simulation
+        .progression_character(player)
+        .and_then(|growth| growth.inventory().get("forest_fiber"))
+        .copied()
+        .unwrap_or(0);
+    if material_count == 0 {
+        return Err("forest field cycle did not produce a forest_fiber to sell".to_owned());
+    }
+    simulation
+        .sell_stack_item(content, player, "safe_camp", "forest_fiber", 1)
+        .map_err(|error| format!("material sale failed: {error}"))?;
     let wallet_after_transactions = simulation.progression_character(player).unwrap().wallet();
+
+    let save_roundtrip = verify_save_roundtrip(content, &simulation, &party)?;
 
     let tank_base_xp = simulation
         .progression_character(tank)
@@ -551,7 +614,247 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
         hp_tier_after_charm,
         hp_tier_after_charm_removal,
         late_field_reports,
+        save_roundtrip,
     })
+}
+
+fn verify_save_roundtrip(
+    content: &ContentPack,
+    source: &Simulation,
+    party: &[EntityId],
+) -> Result<SaveRoundtrip, String> {
+    let saved_tick = source.tick();
+    let saved_world = source.world().clone();
+    let saved_report = source
+        .combat_report()
+        .cloned()
+        .ok_or_else(|| "save scenario requires the latest completed report".to_owned())?;
+    let previous_reward_session_id = saved_report
+        .reward_summary()
+        .ok_or_else(|| "latest report omitted its finalized reward summary".to_owned())?
+        .session_id();
+    let saved_growth = party
+        .iter()
+        .map(|actor| {
+            source
+                .progression_character(*actor)
+                .cloned()
+                .ok_or_else(|| format!("progression missing for actor {}", actor.as_u64()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let saved_status = party
+        .iter()
+        .map(|actor| source.combat_status(*actor))
+        .collect::<Vec<_>>();
+    let json = source
+        .save_json(content, "forest")
+        .map_err(|error| error.to_string())?;
+    let snapshot_value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|error| error.to_string())?;
+    let status_entries = snapshot_value["simulation"]["statuses"]["entries"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let field_runtime = &snapshot_value["simulation"]["field_spawns"]["forest"];
+    let active_field_monsters = field_runtime["active"]
+        .as_object()
+        .map_or(0, |active| active.len());
+    let pending_respawns = field_runtime["pending_respawns"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let actors_with_remaining_cooldown = saved_status
+        .iter()
+        .flatten()
+        .filter(|status| {
+            status.global_cooldown_remaining_ticks() > 0
+                || status.recovery_remaining_ticks() > 0
+                || status.cooldowns().values().any(|remaining| *remaining > 0)
+        })
+        .count();
+
+    let mut source_probe = source.clone();
+    let mut next_id_probe =
+        Simulation::from_save_json(content, "forest", &json).map_err(|error| error.to_string())?;
+    let source_next_id = source_probe
+        .spawn_entity(Health::new(1, 1))
+        .map_err(|error| error.to_string())?;
+    let restored_next_id = next_id_probe
+        .spawn_entity(Health::new(1, 1))
+        .map_err(|error| error.to_string())?;
+    if source_next_id != restored_next_id {
+        return Err("world EntityId sequence changed after save/load".to_owned());
+    }
+
+    let file_path = std::env::temp_dir().join(format!(
+        "healerduty-phase7ef-save-{}-{}.json",
+        std::process::id(),
+        source.tick()
+    ));
+    let _cleanup = TemporarySave(file_path.clone());
+    fs::write(&file_path, json.as_bytes()).map_err(|error| error.to_string())?;
+    let cross_process_read = if is_cli_executable()? {
+        let child = Command::new(std::env::current_exe().map_err(|error| error.to_string())?)
+            .arg("--read-save-smoke")
+            .arg(&file_path)
+            .output()
+            .map_err(|error| format!("new-process save read failed to start: {error}"))?;
+        if !child.status.success()
+            || !String::from_utf8_lossy(&child.stdout).contains("SAVE_READ_OK")
+        {
+            return Err(format!(
+                "new-process save read failed: {}",
+                String::from_utf8_lossy(&child.stderr)
+            ));
+        }
+        true
+    } else {
+        false
+    };
+
+    let read_back = fs::read_to_string(&file_path).map_err(|error| error.to_string())?;
+    let mut restored = Simulation::from_save_json(content, "forest", &read_back)
+        .map_err(|error| error.to_string())?;
+    let same_tick = restored.tick() == saved_tick;
+    let same_world = restored.world() == &saved_world;
+    let same_report = restored.combat_report() == Some(&saved_report);
+    let same_json = restored
+        .save_json(content, "forest")
+        .map_err(|error| error.to_string())?
+        == json;
+    let same_characters = !party.iter().enumerate().any(|(index, actor)| {
+        restored.character_id(*actor).map(|id| id.as_u64()) != Some((index + 1) as u64)
+            || restored.progression_character(*actor) != Some(&saved_growth[index])
+            || restored.combat_status(*actor) != saved_status[index]
+    });
+    let same_party_order = restored.party_order() == source.party_order();
+    let same_hunting_mode = restored.party_hunting_mode() == source.party_hunting_mode();
+    let same_hunting_enabled =
+        restored.autonomous_hunting_enabled() == source.autonomous_hunting_enabled();
+    let same_hunting_state =
+        restored.autonomous_hunting_state() == source.autonomous_hunting_state();
+    let same_boss_phase =
+        restored.boss_phase_index("forest_guardian") == source.boss_phase_index("forest_guardian");
+    let same_boss_rechallenge = restored.can_rechallenge_boss(content, "forest_guardian")
+        == source.can_rechallenge_boss(content, "forest_guardian");
+    if !(same_tick
+        && same_world
+        && same_report
+        && same_json
+        && same_characters
+        && same_party_order
+        && same_hunting_mode
+        && same_hunting_enabled
+        && same_hunting_state
+        && same_boss_phase
+        && same_boss_rechallenge)
+    {
+        return Err(format!(
+            "save roundtrip mismatch: tick={same_tick}, world={same_world}, report={same_report}, json={same_json}, characters={same_characters}, order={same_party_order}, hunting_mode={same_hunting_mode}, hunting_enabled={same_hunting_enabled}, hunting_state={same_hunting_state}, boss_phase={same_boss_phase}, boss_rechallenge={same_boss_rechallenge}"
+        ));
+    }
+
+    let region = content
+        .spawn_region("forest")
+        .ok_or_else(|| "forest field spawn region is missing".to_owned())?;
+    let candidates = (0..region.spawn_points().len()).collect::<Vec<_>>();
+    let player_xp_before = restored
+        .progression_character(party[0])
+        .ok_or_else(|| "player progression is missing after load".to_owned())?
+        .base_xp();
+    let mut resumed_enemy = None;
+    for _ in 0..240 {
+        restored
+            .set_field_spawn_candidates("forest", &candidates)
+            .map_err(|error| error.to_string())?;
+        restored
+            .advance_combat_tick(content, &[], &LineOfSightResults::new())
+            .map_err(|error| error.to_string())?;
+        resumed_enemy = first_live_field_monster(&restored);
+        if resumed_enemy.is_some() {
+            break;
+        }
+    }
+    let enemy =
+        resumed_enemy.ok_or_else(|| "no live monster was available after loading".to_owned())?;
+    wait_out_cooldowns(content, &mut restored, party)?;
+    let continued = fight_field_enemy(
+        content,
+        &mut restored,
+        party,
+        FieldFightPlan {
+            enemy,
+            enemy_skill: None,
+            open_with_heal: false,
+            followup_player_skill: Some("magic_bolt"),
+            opening_player_skill: Some(("barrier", party[1])),
+            player_item: None,
+            allied_strikes: true,
+        },
+    )?;
+    ensure_field_victory(&continued, "post-load forest fight")?;
+    let continued_reward_session_id = continued.summary.session_id();
+    let player_xp_after = restored
+        .progression_character(party[0])
+        .ok_or_else(|| "player progression is missing after resumed fight".to_owned())?
+        .base_xp();
+    if continued_reward_session_id <= previous_reward_session_id
+        || player_xp_after <= player_xp_before
+        || continued.summary.recipients().len() != party.len()
+    {
+        return Err("post-load fight did not grant exactly one new party reward".to_owned());
+    }
+
+    Ok(SaveRoundtrip {
+        saved_tick,
+        restored_tick: saved_tick,
+        previous_reward_session_id,
+        continued_reward_session_id,
+        cross_process_read,
+        status_entries,
+        actors_with_remaining_cooldown,
+        active_field_monsters,
+        pending_respawns,
+    })
+}
+
+fn first_live_field_monster(simulation: &Simulation) -> Option<EntityId> {
+    simulation
+        .field_actor_registrations()
+        .filter_map(|(actor, registration)| {
+            (registration.identity().kind() == FieldActorKind::Monster
+                && simulation
+                    .world()
+                    .entity(actor)
+                    .is_some_and(|entity| entity.is_alive()))
+            .then_some(actor)
+        })
+        .min()
+}
+
+fn is_cli_executable() -> Result<bool, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(executable
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem == "healer-duty-cli"))
+}
+
+struct TemporarySave(PathBuf);
+
+impl Drop for TemporarySave {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub fn read_save_smoke(path: &str) -> Result<String, String> {
+    let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    let json = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let simulation =
+        Simulation::from_save_json(&content, "forest", &json).map_err(|error| error.to_string())?;
+    if simulation.persistent_characters().len() != 4 || simulation.tick() == 0 {
+        return Err("saved state is missing the initial party or tick".to_owned());
+    }
+    Ok(format!("SAVE_READ_OK tick={} party=4\n", simulation.tick()))
 }
 
 #[derive(Clone, Debug)]
@@ -828,6 +1131,25 @@ fn run_guardian_reward(content: &ContentPack) -> Result<CombatRewardSummary, Str
             }) {
                 return Err("guardian report did not grant the configured boss rewards".to_owned());
             }
+            let saved_boss_actor = simulation.boss_actor("forest_guardian");
+            let saved_phase = simulation.boss_phase_index("forest_guardian");
+            let saved_rechallenge = simulation.can_rechallenge_boss(content, "forest_guardian");
+            let snapshot = simulation
+                .save_json(content, "forest")
+                .map_err(|error| format!("completed guardian state could not be saved: {error}"))?;
+            let restored = Simulation::from_save_json(content, "forest", &snapshot)
+                .map_err(|error| format!("guardian state could not be loaded: {error}"))?;
+            if restored.combat_report() != simulation.combat_report()
+                || restored.boss_actor("forest_guardian") != saved_boss_actor
+                || restored.boss_phase_index("forest_guardian") != saved_phase
+                || restored.can_rechallenge_boss(content, "forest_guardian") != saved_rechallenge
+                || restored
+                    .save_json(content, "forest")
+                    .map_err(|error| error.to_string())?
+                    != snapshot
+            {
+                return Err("guardian phase, retirement, rechallenge state, or report changed across save/load".to_owned());
+            }
             return Ok(summary);
         }
     }
@@ -884,6 +1206,11 @@ fn create_party(
             .map_err(|error| error.to_string())?;
         party.push(actor);
         assignments.push(assignment);
+    }
+    for actor in &party {
+        simulation
+            .allocate_character_id(*actor)
+            .map_err(|error| error.to_string())?;
     }
     Ok((simulation, party, assignments))
 }

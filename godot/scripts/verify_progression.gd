@@ -67,8 +67,8 @@ func _verify_progression() -> void:
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
 	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
-	if save_note == null or not save_note.text.contains("アプリを終了すると成長と所持品は失われます"):
-		_fail("growth panel must state that progress is lost on application exit")
+	if save_note == null or not save_note.text.contains("保存slotへ保存できます") or not save_note.text.contains("戦闘中"):
+		_fail("growth panel must explain field saves and their combat boundary")
 		_finish(1)
 		return
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))

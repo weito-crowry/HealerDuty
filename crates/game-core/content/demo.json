@@ -1,4 +1,5 @@
 {
+  "content_version": "demo-v1",
   "progression": {
     "base_level_cap": 20,
     "job_level_cap": 20,
@@ -17,10 +18,10 @@
     "inventory_stack_cap": 999,
     "reward_seed": 70401,
     "classes": [
-      {"id":"healer", "display_name":"治癒師", "role":"player", "damage_stat":"intelligence", "healing_stat":"mind", "initial_stats":{"str":10,"vit":10,"agi":10,"int":10,"mnd":14,"dex":10,"luk":10}},
-      {"id":"guardian", "display_name":"守護騎士", "role":"tank", "damage_stat":"strength", "healing_stat":"mind", "initial_stats":{"str":12,"vit":16,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
-      {"id":"striker", "display_name":"前衛", "role":"melee", "damage_stat":"strength", "healing_stat":"mind", "initial_stats":{"str":14,"vit":12,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
-      {"id":"mage", "display_name":"魔術師", "role":"mage", "damage_stat":"intelligence", "healing_stat":"mind", "initial_stats":{"str":10,"vit":10,"agi":10,"int":14,"mnd":12,"dex":10,"luk":10}}
+      {"id":"healer", "display_name":"治癒師", "role":"player", "damage_stat":"intelligence", "healing_stat":"mind", "initial_max_hp":100, "initial_max_mp":100, "initial_stats":{"str":10,"vit":10,"agi":10,"int":10,"mnd":14,"dex":10,"luk":10}},
+      {"id":"guardian", "display_name":"守護騎士", "role":"tank", "damage_stat":"strength", "healing_stat":"mind", "initial_max_hp":180, "initial_max_mp":100, "initial_stats":{"str":12,"vit":16,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
+      {"id":"striker", "display_name":"前衛", "role":"melee", "damage_stat":"strength", "healing_stat":"mind", "initial_max_hp":110, "initial_max_mp":0, "initial_stats":{"str":14,"vit":12,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
+      {"id":"mage", "display_name":"魔術師", "role":"mage", "damage_stat":"intelligence", "healing_stat":"mind", "initial_max_hp":120, "initial_max_mp":100, "initial_stats":{"str":10,"vit":10,"agi":10,"int":14,"mnd":12,"dex":10,"luk":10}}
     ]
   },
   "items": [

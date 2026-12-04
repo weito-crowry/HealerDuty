@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::{
@@ -45,10 +46,11 @@ impl std::fmt::Display for BossEncounterError {
 
 impl std::error::Error for BossEncounterError {}
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct BossEncounterRuntime {
     boss_actor: Option<EntityId>,
     spawn_confirmed: bool,
+    #[serde(skip)]
     summon_candidates: Vec<usize>,
     phase_index: usize,
     summoned_total: u8,
@@ -59,13 +61,13 @@ pub(super) struct BossEncounterRuntime {
     completed: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct BossSummonActor {
     monster_id: String,
     knocked_out_at: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct PendingSummon {
     entered_at: u64,
     next_attempt_at: u64,
@@ -97,6 +99,62 @@ impl BossEncounterRuntime {
         self.pending_summons.clear();
         self.boss_knocked_out_at = None;
         self.completed = false;
+    }
+
+    pub(super) fn clear_adapter_candidates(&mut self) {
+        self.summon_candidates.clear();
+    }
+
+    pub(super) fn save_state_is_valid(
+        &self,
+        definition: &BossEncounterDefinition,
+        world: &crate::WorldState,
+        actors: &BTreeMap<EntityId, crate::FieldActorRegistration>,
+    ) -> bool {
+        let maximum_summons = definition
+            .summon()
+            .map_or(0, |summon| usize::from(summon.maximum_count()));
+        if self.phase_index > definition.phases().len()
+            || usize::from(self.summoned_total) > maximum_summons
+            || self.summons.len() > maximum_summons
+            || self.summons.len() + usize::from(self.summoned_total) < self.summons.len()
+            || self.summons.values().any(|summon| {
+                definition
+                    .summon()
+                    .is_none_or(|config| config.monster_id() != summon.monster_id)
+            })
+            || self.pending_summons.iter().any(|pending| {
+                pending.entered_at > pending.next_attempt_at
+                    || pending.next_attempt_at > pending.expires_at
+            })
+        {
+            return false;
+        }
+        if let Some(boss) = self.boss_actor {
+            if let Some(entity) = world.entity(boss) {
+                if entity.faction() != Faction::Enemy
+                    || actors.get(&boss).is_none_or(|registration| {
+                        registration.identity().kind() != FieldActorKind::Monster
+                            || registration.identity().definition_id() != definition.monster_id()
+                    })
+                {
+                    return false;
+                }
+            } else if !self.completed {
+                return false;
+            }
+        }
+        self.summons.keys().all(|actor| {
+            world
+                .entity(*actor)
+                .is_some_and(|entity| entity.faction() == Faction::Enemy)
+                && actors.get(actor).is_some_and(|registration| {
+                    registration.identity().kind() == FieldActorKind::Monster
+                        && definition.summon().is_some_and(|config| {
+                            registration.identity().definition_id() == config.monster_id()
+                        })
+                })
+        })
     }
 }
 

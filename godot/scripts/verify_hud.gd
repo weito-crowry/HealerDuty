@@ -80,8 +80,8 @@ func _verify_main_scene() -> void:
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
 	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
-	if progression_panel.visible or save_note == null or not save_note.text.contains("アプリを終了すると成長と所持品は失われます"):
-		_fail("progression should start in its own closed dock and disclose that progress is not saved")
+	if progression_panel.visible or save_note == null or not save_note.text.contains("保存slotへ保存できます") or not save_note.text.contains("戦闘中"):
+		_fail("progression should start in its own closed dock and disclose the save boundary")
 		_finish(1)
 		return
 	if report_panel.scene_file_path != "res://scenes/ui/combat_report_panel.tscn" or not report_panel.has_method("apply_report"):

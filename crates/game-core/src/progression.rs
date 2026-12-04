@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::content::EquipmentSlot;
-use serde::Deserialize;
+use crate::content::{ContentPack, EquipmentSlot, ItemKind, SkillTreeGrant};
+use serde::{Deserialize, Serialize};
 
 /// The initial player/NPC classes whose progression is stored by the core.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressionRole {
     Player,
@@ -14,7 +14,7 @@ pub enum ProgressionRole {
 }
 
 /// The seven allocatable base attributes in Phase 7A.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BaseStat {
     Strength,
@@ -45,7 +45,7 @@ impl BaseStat {
 }
 
 /// Typed initial attributes shared by content parsing, runtime and views.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct BaseStats {
     strength: u16,
     vitality: u16,
@@ -137,6 +137,8 @@ pub struct ProgressionClass {
     role: ProgressionRole,
     damage_stat: BaseStat,
     healing_stat: BaseStat,
+    initial_max_hp: u32,
+    initial_max_mp: u32,
     initial_stats: BaseStats,
 }
 
@@ -147,14 +149,18 @@ impl ProgressionClass {
         role: ProgressionRole,
         damage_stat: BaseStat,
         healing_stat: BaseStat,
+        initial_resources: (u32, u32),
         initial_stats: BaseStats,
     ) -> Self {
+        let (initial_max_hp, initial_max_mp) = initial_resources;
         Self {
             id,
             display_name,
             role,
             damage_stat,
             healing_stat,
+            initial_max_hp,
+            initial_max_mp,
             initial_stats,
         }
     }
@@ -177,6 +183,14 @@ impl ProgressionClass {
 
     pub const fn healing_stat(&self) -> BaseStat {
         self.healing_stat
+    }
+
+    pub const fn initial_max_hp(&self) -> u32 {
+        self.initial_max_hp
+    }
+
+    pub const fn initial_max_mp(&self) -> u32 {
+        self.initial_max_mp
     }
 
     pub const fn initial_stats(&self) -> BaseStats {
@@ -205,7 +219,7 @@ pub struct ProgressionRules {
 }
 
 /// One player or allied NPC's in-memory progression record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CharacterProgression {
     class_id: String,
     role: ProgressionRole,
@@ -228,7 +242,7 @@ pub struct CharacterProgression {
     equipped_items: BTreeMap<EquipmentSlot, u64>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct EquipmentInstance {
     instance_id: u64,
     item_id: String,
@@ -580,6 +594,206 @@ impl CharacterProgression {
     }
     pub fn knows_skill(&self, skill_id: &str) -> bool {
         self.learned_skills.contains(skill_id)
+    }
+
+    pub(crate) fn save_state_is_valid(&self, content: &ContentPack) -> bool {
+        let Some(rules) = content.progression() else {
+            return false;
+        };
+        let Some(class) = rules.class_for_role(self.role) else {
+            return false;
+        };
+        if self.class_id != class.id()
+            || self.baseline_stats != class.initial_stats()
+            || self.baseline_max_hp != class.initial_max_hp()
+            || self.baseline_max_mp != class.initial_max_mp()
+            || self.base_level == 0
+            || self.base_level > rules.base_level_cap()
+            || self.job_level == 0
+            || self.job_level > rules.job_level_cap()
+            || self.base_xp > *rules.base_xp_thresholds().last().unwrap_or(&0)
+            || self.job_xp > *rules.job_xp_thresholds().last().unwrap_or(&0)
+            || level_for_xp(rules.base_xp_thresholds(), self.base_xp) != self.base_level
+            || level_for_xp(rules.job_xp_thresholds(), self.job_xp) != self.job_level
+            || self.wallet > rules.wallet_cap()
+        {
+            return false;
+        }
+
+        let mut spent_stats = 0_u32;
+        for stat in [
+            BaseStat::Strength,
+            BaseStat::Vitality,
+            BaseStat::Agility,
+            BaseStat::Intelligence,
+            BaseStat::Mind,
+            BaseStat::Dexterity,
+            BaseStat::Luck,
+        ] {
+            let value = self.base_stats.get(stat);
+            let baseline = self.baseline_stats.get(stat);
+            if value < baseline || value > rules.maximum_base_stat() {
+                return false;
+            }
+            spent_stats = spent_stats.saturating_add(u32::from(value - baseline));
+        }
+        let Some(earned_stats) = u32::from(self.base_level - 1)
+            .checked_mul(u32::from(rules.base_stat_points_per_level()))
+        else {
+            return false;
+        };
+        if earned_stats.checked_sub(spent_stats) != Some(self.unspent_stat_points) {
+            return false;
+        }
+
+        let mut spent_skill_points = 0_u32;
+        let mut expected_skills = BTreeSet::new();
+        match self.role {
+            ProgressionRole::Player => {
+                let Some(tree) = content.skill_tree(&self.class_id) else {
+                    return false;
+                };
+                if tree
+                    .nodes()
+                    .any(|node| node.initial() && !self.learned_nodes.contains(node.id()))
+                {
+                    return false;
+                }
+                for node_id in &self.learned_nodes {
+                    let Some(node) = tree.node(node_id) else {
+                        return false;
+                    };
+                    if node.required_job_level() > self.job_level
+                        || node
+                            .prerequisites()
+                            .iter()
+                            .any(|required| !self.learned_nodes.contains(required))
+                    {
+                        return false;
+                    }
+                    let Some(next_spent) =
+                        spent_skill_points.checked_add(u32::from(node.point_cost()))
+                    else {
+                        return false;
+                    };
+                    spent_skill_points = next_spent;
+                    if let SkillTreeGrant::Skill { skill_id } = node.grant() {
+                        expected_skills.insert(skill_id.clone());
+                    }
+                }
+                if expected_skills != self.learned_skills {
+                    return false;
+                }
+            }
+            role => {
+                if !self.learned_nodes.is_empty() {
+                    return false;
+                }
+                let npc_role = match role {
+                    ProgressionRole::Tank => crate::NpcRole::Tank,
+                    ProgressionRole::Melee => crate::NpcRole::Melee,
+                    ProgressionRole::Mage => crate::NpcRole::Mage,
+                    ProgressionRole::Player => unreachable!(),
+                };
+                let Some(definition) = content.npc_role(npc_role) else {
+                    return false;
+                };
+                for skill_id in std::iter::once(definition.attack_skill())
+                    .chain(definition.taunt_skill())
+                    .chain(definition.defense_skill())
+                    .chain(definition.mana_restore_skill())
+                    .chain(definition.area_skill())
+                    .chain(definition.fade_skill())
+                {
+                    expected_skills.insert(skill_id.to_owned());
+                }
+                if expected_skills != self.learned_skills {
+                    return false;
+                }
+            }
+        }
+        if self
+            .learned_skills
+            .iter()
+            .any(|skill_id| content.skill(skill_id).is_none())
+        {
+            return false;
+        }
+        let Some(earned_skill_points) = u32::from(self.job_level - 1)
+            .checked_mul(u32::from(rules.job_skill_points_per_level()))
+        else {
+            return false;
+        };
+        if earned_skill_points.checked_sub(spent_skill_points) != Some(self.unspent_skill_points) {
+            return false;
+        }
+
+        if self.inventory.iter().any(|(item_id, count)| {
+            let Some(item) = content.item(item_id) else {
+                return true;
+            };
+            *count == 0
+                || item.stack_cap().is_none_or(|cap| *count > cap)
+                || matches!(item.kind(), ItemKind::Equipment { .. })
+        }) || self.equipment_items.iter().any(|(instance_id, instance)| {
+            *instance_id == 0
+                || *instance_id != instance.instance_id
+                || content
+                    .item(instance.item_id())
+                    .is_none_or(|item| !matches!(item.kind(), ItemKind::Equipment { .. }))
+        }) || self.equipment_items.len() > rules.inventory_stack_cap() as usize
+        {
+            return false;
+        }
+        let mut equipped_instances = BTreeSet::new();
+        for (&slot, &instance_id) in &self.equipped_items {
+            let Some(instance) = self.equipment_items.get(&instance_id) else {
+                return false;
+            };
+            let Some(item) = content.item(instance.item_id()) else {
+                return false;
+            };
+            if !equipped_instances.insert(instance_id)
+                || !matches!(item.kind(), ItemKind::Equipment { slot: item_slot, .. } if *item_slot == slot)
+            {
+                return false;
+            }
+        }
+        self.computed_equipment_bonuses(content).is_some()
+    }
+
+    pub(crate) fn computed_equipment_bonuses(&self, content: &ContentPack) -> Option<BaseStats> {
+        let mut values = [0_u32; 7];
+        for &instance_id in self.equipped_items.values() {
+            let instance = self.equipment_items.get(&instance_id)?;
+            let item = content.item(instance.item_id())?;
+            let ItemKind::Equipment { stat_bonuses, .. } = item.kind() else {
+                return None;
+            };
+            for (index, stat) in [
+                BaseStat::Strength,
+                BaseStat::Vitality,
+                BaseStat::Agility,
+                BaseStat::Intelligence,
+                BaseStat::Mind,
+                BaseStat::Dexterity,
+                BaseStat::Luck,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                values[index] = values[index].saturating_add(u32::from(stat_bonuses.get(stat)));
+            }
+        }
+        Some(BaseStats::new(
+            values[0].min(u32::from(u16::MAX)) as u16,
+            values[1].min(u32::from(u16::MAX)) as u16,
+            values[2].min(u32::from(u16::MAX)) as u16,
+            values[3].min(u32::from(u16::MAX)) as u16,
+            values[4].min(u32::from(u16::MAX)) as u16,
+            values[5].min(u32::from(u16::MAX)) as u16,
+            values[6].min(u32::from(u16::MAX)) as u16,
+        ))
     }
 
     pub(crate) fn learn_initial_node(

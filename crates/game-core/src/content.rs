@@ -3,7 +3,7 @@ use std::{
     num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     BaseStat, BaseStats, DiagnosticCommand, EntityId, ObservationTier, PerceptionAxis,
@@ -13,6 +13,7 @@ use crate::{
 /// Validated skill, effect, status and diagnostic definitions shared by all adapters.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContentPack {
+    content_version: String,
     skills: BTreeMap<String, SkillDefinition>,
     effects: BTreeMap<String, EffectDefinition>,
     statuses: BTreeMap<String, StatusDefinition>,
@@ -29,7 +30,7 @@ pub struct ContentPack {
     shops: BTreeMap<String, ShopDefinition>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NpcRole {
     Tank,
@@ -135,7 +136,7 @@ pub enum ItemKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EquipmentSlot {
     Weapon,
@@ -632,7 +633,7 @@ impl SpawnRegion {
 }
 
 /// Deterministic actor-level decision preferences, independent from combat role.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct NpcPersonalityProfile {
     id: String,
     mastery: u8,
@@ -835,7 +836,7 @@ impl SkillDefinition {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum StatusClassification {
     Beneficial,
     Harmful,
@@ -847,7 +848,7 @@ impl StatusClassification {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum StatusStacking {
     Refresh,
     Stack { maximum_stacks: u8 },
@@ -978,6 +979,8 @@ impl std::error::Error for ContentError {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawContentPack {
+    #[serde(default)]
+    content_version: Option<String>,
     effects: Vec<RawEffect>,
     skills: Vec<RawSkill>,
     #[serde(default)]
@@ -1040,6 +1043,8 @@ struct RawProgressionClass {
     role: ProgressionRole,
     damage_stat: BaseStat,
     healing_stat: BaseStat,
+    initial_max_hp: NonZeroU32,
+    initial_max_mp: u32,
     initial_stats: RawBaseStats,
 }
 
@@ -1565,6 +1570,7 @@ fn parse_progression_rules(
             raw_class.role,
             raw_class.damage_stat,
             raw_class.healing_stat,
+            (raw_class.initial_max_hp.get(), raw_class.initial_max_mp),
             initial_stats,
         );
         if classes.insert(class.role(), class).is_some() {
@@ -2246,6 +2252,18 @@ impl ContentPack {
         deserializer
             .end()
             .map_err(|error| from_json_error(&file, "$", error))?;
+
+        let content_version = raw.content_version.unwrap_or_default();
+        if !content_version.is_empty()
+            && (content_version.len() > 64 || content_version.trim() != content_version)
+        {
+            return Err(ContentError::semantic(
+                &file,
+                "$.content_version".to_owned(),
+                "content version must be at most 64 characters without surrounding whitespace"
+                    .to_owned(),
+            ));
+        }
 
         let progression = raw
             .progression
@@ -3246,6 +3264,7 @@ impl ContentPack {
         let shops = parse_shops(&file, raw.shops, &items)?;
 
         Ok(Self {
+            content_version,
             skills,
             effects,
             statuses,
@@ -3269,6 +3288,11 @@ impl ContentPack {
             "crates/game-core/content/demo.json",
             include_str!("../content/demo.json"),
         )
+    }
+
+    /// Explicit compatibility identifier used by versioned save snapshots.
+    pub fn content_version(&self) -> &str {
+        &self.content_version
     }
 
     pub fn skill(&self, skill_id: &str) -> Option<&SkillDefinition> {

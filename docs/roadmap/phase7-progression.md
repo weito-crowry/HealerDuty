@@ -12,10 +12,10 @@
 | 7B | 勝利報酬、enemy reward/drop定義、wallet、最小item stack、報酬report | 実装・自動受入済み |
 | 7C | Job skill tree、skill point消費、正式感知能力の習得 | 実装・自動受入済み |
 | 7D | inventory UI、equipment、consumable使用、item instance、safe-camp shop | 実装・自動受入済み |
-| 7E | character ID、save/load、content version移行 | 後続 |
-| 7F | 育成loop、報酬/敵強度/成長量の統合調整 | 後続 |
+| 7E | character ID、version付きsave/load、content互換性確認 | 実装・自動受入済み |
+| 7F | 育成loop、報酬/敵強度/成長量の統合調整 | 実装・自動受入済み。最終バランスはPhase 8 |
 
-Phase 9の持続NPC社会、自律配分、商取引、他party world simulationはPhase 7A/Bに含めない。セーブは未実装で、アプリを終了すると進行/所持品が失われる。training resetは成長を保持する。
+Phase 7A/B当時の対象外だったPhase 9の持続NPC社会、自律配分、商取引、他party world simulationは引き続き後続段階で扱う。Phase 7E/Fでは通常fieldの永続進行をJSON snapshotで保存する。training resetは成長を保持する。
 
 ## P0 性能改善
 
@@ -89,4 +89,28 @@ Phase 7A/BとP0はcloseout済み。提出branchは`codex/phase7ab-progression-re
 
 ## Phase 7C/D Closeout
 
-skill tree、正式感知、消耗品、装備instance、safe-camp shopを確定契約の範囲で実装し、自動受入済み。7C/D feature branchで記録し、mainへの統合・PRは対象外。GUI目視/OS mouseは`NOT_RUN`。7E save/load/永続character ID、7F成長統合、Phase 8実機性能評価、Phase 9 NPC自律育成/社会、Phase 10動的市場/製作/精錬は後続。
+skill tree、正式感知、消耗品、装備instance、safe-camp shopを確定契約の範囲で実装し、自動受入済み。7C/D時点では後続だった7E/Fは下記closeoutで完了した。GUI目視/OS mouseは`NOT_RUN`。Phase 8実機性能評価、Phase 9 NPC自律育成/社会、Phase 10動的市場/製作/精錬は後続。
+
+## Phase 7E/F Closeout
+
+確定契約は[Phase 7E/F save/load・成長統合契約](../design/phase7ef-save-load-progression-integration.md)。pure Rust coreをSimulation状態の正本にし、Serde JSON v1 snapshotを採用した。SQLiteはMVPの1slot全状態snapshotには不要なため採用せず、複数slot・検索・履歴要件が出た段階の候補とした。v1以前の実データがないのでmigrationは作らず、将来version dispatchを残した。
+
+保存先はWindows user dataの`user://HealerDuty/save.json`、同directoryに直前backupを持つ。保存・読込は通常fieldのtick完了境界だけで、active combat、未解決cast、未処理request、practice状態は理由を出して拒否する。停止中にtickは進まない。field内の状態効果/pulse/盾、HP/MP/KO、cooldown、respawn/corpse、party/order/hunting、boss lifecycle、最新reportと報酬/採番状態は保持する。runtime EntityIdから独立するCharacterIdを初期4人に付与し、ID対応と非再利用sequenceを保存する。派生stat、装備補正、感知tierはcontentとprogressionから再構築する。
+
+Storage adapterは同directory tempへwrite/flush/syncし、readback検証後にWindows `ReplaceFileW` semanticsでprimaryを置換する。既存primaryを先に削除しない。失敗注入では以前のprimary/backupを維持し、壊れたprimaryからのbackup復元も明示操作にした。Rust testはtempdirだけを使う。Godot main sceneの「保存」「読込」「backup復元」「新規開始」は保存先を表示し、新規開始時にslotを消さない。失敗読込時はSimulation/worldを維持し、load直後はbody/NavigationAgent/selection/HUD/field rosterを同期しfresh spatial queryまでtickを進めない。practiceから通常進行へ状態を移さない。
+
+7Fの統合scenarioでは通常CombatRequestの勝利報酬からBase/Job level、stat allocation、Barrier/HP sensing習得、素材取引、装備/薬使用、継続戦闘、保存、新Simulation/new processへのload、次戦と新しいsession reward/IDを確認した。save/load前のreport session 8は再grantされず、再読込後の勝利はsession 9として新規付与された。CLI read smokeはPASS。出力はtick 1182、CharacterId 1〜4、active cooldown actor 1、field live/pending respawn 6/2で、status=0はscenarioの保存時点でactive statusがないことを示す。active status/pulse/shieldの保存はcore統合testで別途確認した。
+
+Windows native最終検証:
+
+- `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`成功。
+- `cargo test --workspace`: 255件成功（今回追加はcore save/load 8件、Windows storage 4件を含む）、最終run 43.94秒。
+- 既存CLI 10 modeと`--save-scenario`の11 modeすべて成功。
+- `verify-godot.ps1`、`verify-field.ps1`、`verify-hud.ps1`、`verify-field-roster.ps1`、`verify-boss.ps1`、`verify-progression.ps1`、`verify-save.ps1`すべて成功。HUD viewport 1024x640/1280x720/1920x1080を維持した。
+- `verify-save.ps1`: tick 1、party 4、field actor 13、backup restore、失敗読込時world維持、復元後battle、3 viewportがPASS。
+- Windows release GDExtension build成功（最終修正後58.64秒）。Windows exportは109,127,680 bytes、専用APPDATA一時rootを使ったexport exe headless smokeはexit 0。テストuser-dataは削除し、利用者slotは使っていない。
+- Windows GUI目視/OS mouse eventは`NOT_RUN`。Node環境の変更なし。
+
+`verify-boss.ps1`の最終修正後headless受入診断はVictory/582 tick、平均14.331ms、median 12.664ms、p95 26.937ms、p99 38.341ms、max 73.532ms（50ms超1 sample）だった。この1runは7A/Bの5run履歴に加えず、最適化判断にも使っていない。既存5run中央値max 58.539ms、最終run max 294.623msおよび50ms超過は残件として保持し、追加最適化をしていない。
+
+Phase 7E/F feature branchは`codex/phase7ef-save-load-progression-integration`。mainへの7E/F統合・PRは対象外。Phase 8でWindows実機性能、GUI/OS mouseによる人手操作、最終バランス、50ms超過/P0、Camp釣り戻し/leash、クリック移動を引き継ぐ。Phase 9の複数party・NPC社会とPhase 10の動的経済も後続。

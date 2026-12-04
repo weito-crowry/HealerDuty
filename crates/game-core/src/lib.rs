@@ -39,17 +39,18 @@ pub use progression::{
 };
 pub use simulation::{
     ActorCombatReport, BossEncounterError, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
-    COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatFeedbackKind,
-    CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatRewardSummary,
-    CombatSessionError, CombatSessionSummary, CombatStatus, DiagnosticCommand, FieldActorIdentity,
-    FieldActorKind, FieldActorRegistration, FieldActorRegistrationError, FieldLifecycleEvent,
-    FieldSpawnError, InternalEffectEvent, PerceivedCombatEvent, PerceivedTelegraph,
-    RejectedCombatRequest, RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary,
-    RewardedMonster, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
+    COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CharacterIdError, CombatEvent,
+    CombatFeedbackKind, CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest,
+    CombatRewardSummary, CombatSessionError, CombatSessionSummary, CombatStatus, DiagnosticCommand,
+    FieldActorIdentity, FieldActorKind, FieldActorRegistration, FieldActorRegistrationError,
+    FieldLifecycleEvent, FieldSpawnError, InternalEffectEvent, MAX_SAVE_BYTES,
+    PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest, RejectedCommand,
+    RejectionReason, RewardFailure, RewardRecipientSummary, RewardedMonster, SaveError,
+    SaveValidationError, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
     StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
     SpaceQuery, SpatialQueryError, SpatialQueryResult,
 };
-pub use world::{EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState};
+pub use world::{CharacterId, EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState};

@@ -5,6 +5,7 @@ const FieldBuilder = preload("res://scripts/field_builder.gd")
 const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
+const SAVE_SLOT_URI := "user://HealerDuty/save.json"
 const PLAYER_SPEED := 4.5
 const GRAVITY := 24.0
 const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
@@ -52,9 +53,12 @@ var field_mode := false
 var training_fixture_mode := false
 var performance_diagnostics_enabled := false
 var last_performance_metrics: Dictionary = {}
+var _save_slot_path := ""
+var _load_sync_pending := false
 
 
 func _ready() -> void:
+	_save_slot_path = ProjectSettings.globalize_path(SAVE_SLOT_URI)
 	navigation_region = FieldBuilder.build(self)
 	_create_demo_entities()
 	_create_selection_rings()
@@ -75,6 +79,7 @@ func _ready() -> void:
 		_refresh_field_spawn_candidates()
 		_refresh_hud()
 		_refresh_telegraphs()
+		_update_save_controls()
 	else:
 		hud.set_feedback("Rust GDExtensionを読み込めません。先に build-godot.ps1 を実行してください。")
 
@@ -103,6 +108,165 @@ func _connect_hud() -> void:
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
+	hud.save_requested.connect(_save_game)
+	hud.load_requested.connect(_load_game)
+	hud.backup_restore_requested.connect(_restore_backup)
+	hud.new_game_requested.connect(_start_new_game)
+
+
+func _update_save_controls() -> void:
+	if core == null or not is_instance_valid(hud):
+		return
+	var allowed := bool(core.call("save_allowed")) and not _load_sync_pending
+	hud.set_save_slot_state(
+		_save_slot_path,
+		bool(core.call("save_file_exists", _save_slot_path)),
+		bool(core.call("save_backup_exists", _save_slot_path)),
+		allowed
+	)
+
+
+func _save_game() -> void:
+	if core == null:
+		return
+	if not _commit_demo_positions():
+		return
+	if bool(core.call("save_to_path", _save_slot_path, FIELD_REGION_ID)):
+		hud.set_feedback("通常fieldを保存しました。現在のtick %d" % int(core.call("current_tick")))
+	else:
+		hud.set_feedback(_core_feedback("セーブに失敗しました。"))
+	_update_save_controls()
+
+
+func _load_game() -> void:
+	_load_from_slot(false)
+
+
+func _restore_backup() -> void:
+	_load_from_slot(true)
+
+
+func _load_from_slot(restore_backup: bool) -> void:
+	if core == null:
+		return
+	if not bool(core.call("load_from_path", _save_slot_path, FIELD_REGION_ID, restore_backup)):
+		hud.set_feedback(_core_feedback("セーブを読み込めませんでした。現在のfieldを維持しています。"))
+		_update_save_controls()
+		return
+	if not _rebuild_loaded_field_scene():
+		hud.set_feedback("セーブはcoreで検証されましたが、Godot body再構築に失敗しました。")
+		return
+	hud.set_feedback("tick %d からfieldを復元しました。" % int(core.call("current_tick")))
+	_update_save_controls()
+
+
+func _rebuild_loaded_field_scene() -> bool:
+	_clear_telegraphs()
+	_clear_floating_numbers()
+	hud.clear_combat_log()
+	for body_value in party_nodes.values():
+		var body := body_value as CharacterBody3D
+		if not is_instance_valid(body):
+			continue
+		body.velocity = Vector3.ZERO
+		var agent := body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+		if agent != null:
+			agent.target_position = body.global_position
+	for ring_value in selection_ring_nodes.values():
+		var ring := ring_value as MeshInstance3D
+		if is_instance_valid(ring):
+			ring.visible = false
+			ring.queue_free()
+	var party_body_ids: Dictionary = {}
+	for body_value in party_nodes.values():
+		var body := body_value as CharacterBody3D
+		if is_instance_valid(body):
+			party_body_ids[body.get_instance_id()] = true
+	for actor_id in actor_nodes_by_id:
+		var old_body := actor_nodes_by_id[actor_id] as CharacterBody3D
+		if is_instance_valid(old_body) and not party_body_ids.has(old_body.get_instance_id()):
+			old_body.queue_free()
+	actor_nodes_by_id.clear()
+	actor_roles_by_id.clear()
+	entity_ids_by_role.clear()
+	selection_ring_nodes.clear()
+	_create_selection_rings()
+	if not _sync_core_roster(true):
+		return false
+	for value in core.call("field_actor_projections"):
+		if not value is Dictionary or str(value.get("kind", "")) != "monster":
+			continue
+		var actor_id := int(value.get("id", -1))
+		var body := FieldBuilder.create_monster(
+			self,
+			actor_id,
+			str(value.get("appearance_key", "")),
+			str(value.get("display_name", "敵")),
+			value.get("position", Vector3.ZERO),
+			float(value.get("movement_speed", 3.0))
+		)
+		actor_nodes_by_id[actor_id] = body
+		actor_roles_by_id[actor_id] = "enemy"
+		_create_actor_selection_ring(body, actor_id)
+	field_mode = true
+	training_fixture_mode = false
+	hud.set_practice_fixture_mode(false)
+	selected_entity_id = int(entity_ids_by_role.get("player", -1))
+	last_perception_tiers.clear()
+	last_follow_targets.clear()
+	last_follow_target_frames.clear()
+	combat_frame_accumulator = 0
+	_load_sync_pending = true
+	_refresh_hud()
+	_refresh_telegraphs()
+	return true
+
+
+func _start_new_game() -> void:
+	if core == null or not bool(core.call("save_allowed")):
+		hud.set_feedback("戦闘終了後、未処理requestがないときに新規開始できます。")
+		return
+	_clear_telegraphs()
+	_clear_floating_numbers()
+	var old_bodies: Dictionary = {}
+	for body_value in party_nodes.values():
+		var body := body_value as CharacterBody3D
+		if is_instance_valid(body):
+			old_bodies[body.get_instance_id()] = body
+	for body_value in actor_nodes_by_id.values():
+		var body := body_value as CharacterBody3D
+		if is_instance_valid(body):
+			old_bodies[body.get_instance_id()] = body
+	for body_value in old_bodies.values():
+		(body_value as Node).queue_free()
+	party_nodes.clear()
+	actor_nodes_by_id.clear()
+	actor_roles_by_id.clear()
+	entity_ids_by_role.clear()
+	selection_ring_nodes.clear()
+	_create_demo_entities()
+	_create_selection_rings()
+	player = party_nodes["player"] as CharacterBody3D
+	core = ClassDB.instantiate(&"HealerCore")
+	if core == null or not bool(core.call("initialize_field")):
+		hud.set_feedback("新規fieldを開始できませんでした: %s" % core.call("last_error"))
+		return
+	field_mode = true
+	training_fixture_mode = false
+	hud.set_practice_fixture_mode(false)
+	if not _sync_core_roster() or not hud.configure_skills(core.call("skill_presentations")):
+		return
+	selected_entity_id = int(entity_ids_by_role.get("tank", -1))
+	last_perception_tiers.clear()
+	last_follow_targets.clear()
+	last_follow_target_frames.clear()
+	combat_frame_accumulator = 0
+	_load_sync_pending = false
+	_refresh_field_spawn_candidates(true)
+	_refresh_hud()
+	_refresh_telegraphs()
+	hud.set_feedback("新しいfieldを開始しました。保存slotはそのまま保持しています。")
+	_update_save_controls()
 
 
 func _exit_tree() -> void:
@@ -128,6 +292,16 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if core == null or player == null:
+		return
+	if _load_sync_pending:
+		var navigation_map: RID = navigation_region.get_navigation_map()
+		if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
+			return
+		if not _commit_demo_positions() or not _refresh_field_spawn_candidates(true):
+			return
+		_load_sync_pending = false
+		combat_frame_accumulator = 0
+		_update_save_controls()
 		return
 	_move_player(delta)
 	_move_followers(delta)
@@ -471,7 +645,7 @@ func _create_selection_rings() -> void:
 		selection_ring_nodes[role] = ring
 
 
-func _sync_core_roster() -> bool:
+func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 	var roster: Array = core.call("party_entities")
 	if roster.size() != PARTY_ROLES.size():
 		hud.set_feedback("core party entityとGodot bodyの人数が一致しません。")
@@ -499,6 +673,15 @@ func _sync_core_roster() -> bool:
 		if not entity_ids_by_role.has(role):
 			hud.set_feedback("core mappingにroleがありません: %s" % role)
 			return false
+	if restore_core_positions:
+		var stored_party_positions: PackedVector3Array = core.call("party_positions")
+		if stored_party_positions.size() != PARTY_ROLES.size():
+			return false
+		for index in PARTY_ROLES.size():
+			var body := party_nodes.get(PARTY_ROLES[index]) as CharacterBody3D
+			if not is_instance_valid(body):
+				return false
+			body.global_position = stored_party_positions[index]
 	var rings_by_entity_id: Dictionary = {}
 	for role in PARTY_ROLES:
 		rings_by_entity_id[int(entity_ids_by_role[role])] = selection_ring_nodes[role]
@@ -1483,6 +1666,7 @@ func _refresh_hud() -> void:
 	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)
 	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
+	hud.set_save_availability(bool(core.call("save_allowed")) and not _load_sync_pending)
 	_refresh_npc_ai()
 
 

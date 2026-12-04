@@ -1,8 +1,9 @@
 use crate::EntityId;
+use serde::{Deserialize, Serialize};
 
 /// Coordinates in metres, with Godot's X-right/Y-up/-Z-forward axes and a
 /// character-foot origin.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WorldPosition {
     x: f32,
     y: f32,
@@ -71,6 +72,10 @@ impl WorldPosition {
         y: 0.0,
         z: 0.0,
     };
+
+    pub(crate) fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
 
     pub fn try_new(x: f32, y: f32, z: f32) -> Result<Self, WorldPositionError> {
         for (axis, value) in [

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::{
@@ -74,21 +75,27 @@ impl std::fmt::Display for FieldSpawnError {
 
 impl std::error::Error for FieldSpawnError {}
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct FieldSpawnRuntime {
+    #[serde(skip)]
     maximum_count: usize,
+    #[serde(skip)]
     corpse_ticks: u32,
+    #[serde(skip)]
     respawn_ticks: u32,
+    #[serde(skip)]
     spawn_points: Vec<SpawnPoint>,
+    #[serde(skip)]
     available_points: Vec<usize>,
     initial_monsters: Vec<String>,
+    #[serde(skip)]
     monster_cycle: Vec<String>,
     next_monster: usize,
     pub(super) active: BTreeMap<EntityId, ActiveFieldMonster>,
     pending_respawns: Vec<PendingFieldRespawn>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct ActiveFieldMonster {
     pub(super) monster_id: String,
     pub(super) knocked_out_at: Option<u64>,
@@ -98,7 +105,7 @@ pub(super) struct ActiveFieldMonster {
     pub(super) returning_home: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct PendingFieldRespawn {
     due_tick: u64,
 }
@@ -118,6 +125,51 @@ impl FieldSpawnRuntime {
             active: BTreeMap::new(),
             pending_respawns: Vec::new(),
         }
+    }
+
+    pub(super) fn clear_adapter_candidates(&mut self) {
+        self.available_points.clear();
+    }
+
+    pub(super) fn save_state_matches_content(&self, region: &crate::SpawnRegion) -> bool {
+        self.maximum_count == usize::from(region.maximum_count())
+            && self.corpse_ticks == region.corpse_ticks()
+            && self.respawn_ticks == region.respawn_ticks()
+            && self.spawn_points == region.spawn_points()
+            && self.monster_cycle == region.monster_cycle()
+            && self.initial_monsters.len() <= region.initial_monsters().len()
+            && region.initial_monsters().ends_with(&self.initial_monsters)
+            && self.active.len() <= self.maximum_count
+            && self.active.values().all(|active| {
+                active.home_position.is_finite()
+                    && self
+                        .spawn_points
+                        .iter()
+                        .any(|point| point.position() == active.home_position)
+            })
+    }
+
+    pub(super) fn restore_content_config(&mut self, region: &crate::SpawnRegion) -> bool {
+        if self.initial_monsters.len() > region.initial_monsters().len()
+            || !region.initial_monsters().ends_with(&self.initial_monsters)
+            || self.active.len() > usize::from(region.maximum_count())
+            || self.active.values().any(|active| {
+                !active.home_position.is_finite()
+                    || !region
+                        .spawn_points()
+                        .iter()
+                        .any(|point| point.position() == active.home_position)
+            })
+        {
+            return false;
+        }
+        self.maximum_count = usize::from(region.maximum_count());
+        self.corpse_ticks = region.corpse_ticks();
+        self.respawn_ticks = region.respawn_ticks();
+        self.spawn_points = region.spawn_points().to_vec();
+        self.monster_cycle = region.monster_cycle().to_vec();
+        self.available_points.clear();
+        true
     }
 }
 

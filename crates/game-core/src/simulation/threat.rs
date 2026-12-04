@@ -1,13 +1,23 @@
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::{EntityId, WorldState};
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct ThreatStore {
     tables: BTreeMap<EntityId, BTreeMap<EntityId, u64>>,
 }
 
 impl ThreatStore {
+    pub(super) fn save_state_is_valid(&self, world: &WorldState) -> bool {
+        self.tables.iter().all(|(owner, table)| {
+            world.entity(*owner).is_some()
+                && table.iter().all(|(target, amount)| {
+                    owner != target && *amount > 0 && world.entity(*target).is_some()
+                })
+        })
+    }
+
     pub fn owners(&self) -> Vec<EntityId> {
         self.tables.keys().copied().collect()
     }

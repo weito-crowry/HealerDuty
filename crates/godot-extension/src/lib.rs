@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use godot::prelude::*;
+mod save_storage;
 use healer_duty_core::{
     AreaTargetShape, BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,
     EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health,
@@ -239,6 +241,12 @@ impl HealerCore {
                 return false;
             }
         }
+        for member in &party {
+            if let Err(error) = self.simulation.allocate_character_id(member.id) {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        }
         let assignments = [
             NpcAssignment::new(party[1].id, NpcRole::Tank, Some(player))
                 .with_personality_profile_id("steadfast_veteran"),
@@ -267,6 +275,186 @@ impl HealerCore {
         self.content = Some(content);
         self.last_error = None;
         true
+    }
+
+    #[func]
+    fn save_allowed(&self) -> bool {
+        self.field_mode
+            && !self.practice_fixture_mode
+            && self.pending_requests.is_empty()
+            && self.pending_training_commands.is_empty()
+            && self.simulation.combat_session_summary().is_none()
+            && self.simulation.world().entities().iter().all(|entity| {
+                self.simulation
+                    .combat_status(entity.id())
+                    .is_none_or(|status| status.cast().is_none())
+            })
+    }
+
+    #[func]
+    fn save_file_exists(&self, path: GString) -> bool {
+        save_storage::save_exists(&PathBuf::from(path.to_string()))
+    }
+
+    #[func]
+    fn save_backup_exists(&self, path: GString) -> bool {
+        save_storage::backup_exists(&PathBuf::from(path.to_string()))
+    }
+
+    #[func]
+    fn save_to_path(&mut self, path: GString, map_id: GString) -> bool {
+        if !self.save_allowed() {
+            self.last_error =
+                Some("非戦闘のtick境界で、未処理requestがない場合に保存できます。".to_owned());
+            return false;
+        }
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("contentが読み込まれていません。".to_owned());
+            return false;
+        };
+        let json = match self
+            .simulation
+            .save_json(content, map_id.to_string().as_str())
+        {
+            Ok(json) => json,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let path = PathBuf::from(path.to_string());
+        let content_version = content.content_version().to_owned();
+        let map_id = map_id.to_string();
+        let result = save_storage::write_save(&path, json.as_bytes(), |bytes| {
+            std::str::from_utf8(bytes).is_ok_and(|candidate| {
+                ContentPack::embedded_demo().is_ok_and(|content| {
+                    content.content_version() == content_version
+                        && Simulation::from_save_json(&content, &map_id, candidate).is_ok()
+                })
+            })
+        });
+        match result {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn load_from_path(&mut self, path: GString, map_id: GString, restore_backup: bool) -> bool {
+        if !self.save_allowed() {
+            self.last_error =
+                Some("非戦闘のtick境界で、未処理requestがない場合にロードできます。".to_owned());
+            return false;
+        }
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("contentが読み込まれていません。".to_owned());
+            return false;
+        };
+        let path = PathBuf::from(path.to_string());
+        let map_id = map_id.to_string();
+        let validate = |bytes: &[u8]| {
+            std::str::from_utf8(bytes).is_ok_and(|candidate| {
+                Simulation::from_save_json(content, &map_id, candidate).is_ok()
+            })
+        };
+        if restore_backup && let Err(error) = save_storage::restore_backup(&path, validate) {
+            self.last_error = Some(error.to_string());
+            return false;
+        }
+        let bytes = match save_storage::read_save(&path, false) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let json = match std::str::from_utf8(&bytes) {
+            Ok(json) => json,
+            Err(_) => {
+                self.last_error = Some("セーブデータがUTF-8ではありません。".to_owned());
+                return false;
+            }
+        };
+        let candidate = match Simulation::from_save_json(content, &map_id, json) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let Some((player, party)) = party_from_simulation(&candidate) else {
+            self.last_error = Some("セーブのparty構成を現在のfieldへ復元できません。".to_owned());
+            return false;
+        };
+        let metadata = report_metadata_from_simulation(&candidate);
+        self.simulation = candidate;
+        self.player_id = Some(player);
+        self.party = party;
+        self.training_enemy = None;
+        self.field_mode = true;
+        self.practice_fixture_mode = false;
+        self.pending_requests.clear();
+        self.pending_training_commands.clear();
+        self.observed_events.clear();
+        self.combat_feedback.clear();
+        self.telegraph_ids.clear();
+        self.next_telegraph_id = 1;
+        self.report_actor_metadata = metadata;
+        self.combat_events.clear();
+        self.combat_rejections.clear();
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn field_actor_projections(&self) -> VarArray {
+        let mut actors = VarArray::new();
+        for (actor, registration) in self.simulation.field_actor_registrations() {
+            let Some(entity) = self.simulation.world().entity(actor) else {
+                continue;
+            };
+            let position = entity.position();
+            let mut dictionary = VarDictionary::new();
+            dictionary.set("id", godot_id(actor));
+            if let Some(character_id) = self.simulation.character_id(actor) {
+                dictionary.set(
+                    "character_id",
+                    i64::try_from(character_id.as_u64()).unwrap_or(i64::MAX),
+                );
+            }
+            dictionary.set(
+                "kind",
+                field_actor_kind_name(registration.identity().kind()),
+            );
+            dictionary.set("role", self.role_for(actor));
+            dictionary.set("faction", faction_name(entity.faction()));
+            dictionary.set("definition_id", registration.identity().definition_id());
+            dictionary.set("display_name", registration.identity().display_name());
+            dictionary.set(
+                "position",
+                Vector3::new(position.x(), position.y(), position.z()),
+            );
+            if registration.identity().kind() == FieldActorKind::Monster
+                && let Some(monster) = self
+                    .content
+                    .as_ref()
+                    .and_then(|content| content.monster(registration.identity().definition_id()))
+            {
+                dictionary.set("appearance_key", monster.appearance_key());
+                dictionary.set(
+                    "movement_speed",
+                    f64::from(monster.movement_speed_milli_mps()) / 1000.0,
+                );
+            }
+            actors.push(&dictionary);
+        }
+        actors
     }
 
     /// Enables explicit verifier/training access on an initialized field fixture.
@@ -2830,6 +3018,12 @@ impl HealerCore {
             let mut dictionary = VarDictionary::new();
             dictionary.set("role", member.role);
             dictionary.set("id", godot_id(member.id));
+            if let Some(character_id) = self.simulation.character_id(member.id) {
+                dictionary.set(
+                    "character_id",
+                    i64::try_from(character_id.as_u64()).unwrap_or(i64::MAX),
+                );
+            }
             if let Some(growth) = self.simulation.progression_character(member.id) {
                 dictionary.set("progression_class", growth.class_id());
                 dictionary.set("base_level", i64::from(growth.base_level()));
@@ -2902,6 +3096,72 @@ impl HealerCore {
         } else {
             "entity"
         }
+    }
+}
+
+fn party_from_simulation(simulation: &Simulation) -> Option<(EntityId, Vec<PartyEntity>)> {
+    let mut roles = BTreeMap::<&'static str, PartyEntity>::new();
+    for (_, actor) in simulation.persistent_characters() {
+        let registration = simulation.field_actor_registration(actor)?;
+        let role = match registration.identity().kind() {
+            FieldActorKind::Player => "player",
+            FieldActorKind::PartyMember => match registration.assignment()?.role() {
+                NpcRole::Tank => "tank",
+                NpcRole::Melee => "melee_dps",
+                NpcRole::Mage => "magic_dps",
+                NpcRole::Enemy => return None,
+            },
+            FieldActorKind::Monster | FieldActorKind::TrainingFixture => return None,
+        };
+        if roles
+            .insert(role, PartyEntity { role, id: actor })
+            .is_some()
+        {
+            return None;
+        }
+    }
+    let party = ["player", "tank", "melee_dps", "magic_dps"]
+        .into_iter()
+        .map(|role| roles.get(role).copied())
+        .collect::<Option<Vec<_>>>()?;
+    let player = party.first()?.id;
+    Some((player, party))
+}
+
+fn report_metadata_from_simulation(
+    simulation: &Simulation,
+) -> BTreeMap<EntityId, ReportActorMetadata> {
+    simulation
+        .field_actor_registrations()
+        .map(|(actor, registration)| {
+            let kind = registration.identity().kind();
+            let display_name = match kind {
+                FieldActorKind::Player => "自分".to_owned(),
+                FieldActorKind::Monster => format!(
+                    "{} (#{})",
+                    registration.identity().display_name(),
+                    actor.as_u64()
+                ),
+                FieldActorKind::PartyMember => registration.identity().display_name().to_owned(),
+                FieldActorKind::TrainingFixture => "訓練敵".to_owned(),
+            };
+            (
+                actor,
+                ReportActorMetadata {
+                    display_name,
+                    is_player: kind == FieldActorKind::Player,
+                },
+            )
+        })
+        .collect()
+}
+
+const fn field_actor_kind_name(kind: FieldActorKind) -> &'static str {
+    match kind {
+        FieldActorKind::Player => "player",
+        FieldActorKind::PartyMember => "party_member",
+        FieldActorKind::Monster => "monster",
+        FieldActorKind::TrainingFixture => "training_fixture",
     }
 }
 

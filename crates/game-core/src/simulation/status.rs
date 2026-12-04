@@ -1,3 +1,5 @@
+use serde::de::Error as DeError;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::combat::EffectAttribution;
@@ -45,14 +47,16 @@ impl StatusObservation {
     }
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 struct StatusKey {
     target: EntityId,
     status_id: String,
     source: EntityId,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 struct StatusInstance {
     display_name: String,
     description: Option<String>,
@@ -66,6 +70,62 @@ struct StatusInstance {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct StatusStore {
     entries: BTreeMap<StatusKey, StatusInstance>,
+}
+
+#[derive(Serialize)]
+struct StatusEntryRef<'a> {
+    key: &'a StatusKey,
+    instance: &'a StatusInstance,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusEntryOwned {
+    key: StatusKey,
+    instance: StatusInstance,
+}
+
+#[derive(Serialize)]
+struct StatusStoreRef<'a> {
+    entries: Vec<StatusEntryRef<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusStoreOwned {
+    entries: Vec<StatusEntryOwned>,
+}
+
+impl Serialize for StatusStore {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        StatusStoreRef {
+            entries: self
+                .entries
+                .iter()
+                .map(|(key, instance)| StatusEntryRef { key, instance })
+                .collect(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StatusStore {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let snapshot = StatusStoreOwned::deserialize(deserializer)?;
+        let mut entries = BTreeMap::new();
+        for entry in snapshot.entries {
+            if entries.insert(entry.key, entry.instance).is_some() {
+                return Err(D::Error::custom("duplicate status entry"));
+            }
+        }
+        Ok(Self { entries })
+    }
 }
 
 pub(super) struct ShieldAbsorption {
@@ -85,6 +145,48 @@ pub(super) struct StatusPulse {
 }
 
 impl StatusStore {
+    pub(super) fn save_state_is_valid(
+        &self,
+        world: &crate::WorldState,
+        tick: u64,
+        content: &crate::ContentPack,
+    ) -> bool {
+        self.entries.iter().all(|(key, instance)| {
+            let Some(definition) = content.status(key.status_id.as_str()) else {
+                return false;
+            };
+            if world.entity(key.target).is_none()
+                || world.entity(key.source).is_none()
+                || instance.classification != definition.classification()
+                || instance.display_name != definition.short_name()
+                || instance.description.as_deref() != definition.description()
+                || instance.stacks == 0
+                || instance.stacks > definition.stacking().maximum_stacks()
+                || instance.expires_at_tick <= tick
+            {
+                return false;
+            }
+            match (definition.period_ticks(), instance.next_period_tick) {
+                (Some(_), Some(next)) if next > tick => {}
+                (None, None) => {}
+                _ => return false,
+            }
+            let maximum_shield = definition
+                .modifiers()
+                .iter()
+                .filter_map(|modifier| match modifier {
+                    crate::StatusModifier::Shield { amount } => Some(u64::from(*amount)),
+                    _ => None,
+                })
+                .fold(0_u64, u64::saturating_add)
+                .saturating_mul(u64::from(instance.stacks));
+            match instance.remaining_shield {
+                Some(remaining) => maximum_shield > 0 && remaining <= maximum_shield,
+                None => maximum_shield == 0,
+            }
+        })
+    }
+
     pub fn apply(
         &mut self,
         definition: &StatusDefinition,

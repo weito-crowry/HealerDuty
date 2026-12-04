@@ -1,0 +1,730 @@
+use std::collections::BTreeSet;
+use std::fmt;
+
+use serde::de::{Error as DeError, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, ProgressionRole};
+
+use super::Simulation;
+
+const SAVE_SCHEMA_VERSION: u32 = 1;
+pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaveValidationError {
+    InvalidWorld,
+    InvalidActor,
+    InvalidProgression,
+    InvalidCharacterIds,
+    InvalidFieldState,
+    InvalidBossState,
+    InvalidStatus,
+    InvalidThreat,
+    InvalidParty,
+    InvalidSequence,
+    UnfinalizedReport,
+}
+
+impl fmt::Display for SaveValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidWorld => "worldの状態が整合しません",
+            Self::InvalidActor => "actorが不正なentityを参照しています",
+            Self::InvalidProgression => "キャラクター成長データが整合しません",
+            Self::InvalidCharacterIds => "永続CharacterIdが整合しません",
+            Self::InvalidFieldState => "field spawn状態が整合しません",
+            Self::InvalidBossState => "boss状態が整合しません",
+            Self::InvalidStatus => "状態効果データが整合しません",
+            Self::InvalidThreat => "敵意データが整合しません",
+            Self::InvalidParty => "party状態が整合しません",
+            Self::InvalidSequence => "次のID採番値が整合しません",
+            Self::UnfinalizedReport => "戦闘報酬の確定処理が完了していません",
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SaveError {
+    InvalidJson,
+    DuplicateJsonKey,
+    SnapshotTooLarge,
+    UnsupportedSchemaVersion(u32),
+    UnversionedContent,
+    ContentVersionMismatch,
+    MapMismatch,
+    PracticeAccess,
+    ActiveCombat,
+    UnresolvedCast,
+    InvalidMapId,
+    SerializationFailure,
+    InvalidSnapshot(SaveValidationError),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidJson => formatter.write_str("セーブデータを読み取れません"),
+            Self::DuplicateJsonKey => formatter.write_str("セーブデータに重複キーがあります"),
+            Self::SnapshotTooLarge => {
+                formatter.write_str("セーブデータのサイズが上限を超えています")
+            }
+            Self::UnsupportedSchemaVersion(version) => {
+                write!(formatter, "未対応のセーブ形式です (version {version})")
+            }
+            Self::UnversionedContent => {
+                formatter.write_str("現在のcontentに互換versionがありません")
+            }
+            Self::ContentVersionMismatch => {
+                formatter.write_str("セーブデータと現在のcontent versionが一致しません")
+            }
+            Self::MapMismatch => {
+                formatter.write_str("セーブデータのfieldが現在のfieldと異なります")
+            }
+            Self::PracticeAccess => formatter.write_str("practice状態は通常セーブへ保存できません"),
+            Self::ActiveCombat => formatter.write_str("戦闘中はセーブ・ロードできません"),
+            Self::UnresolvedCast => formatter.write_str("未解決のcastがあるため保存できません"),
+            Self::InvalidMapId => formatter.write_str("field IDが不正です"),
+            Self::SerializationFailure => formatter.write_str("セーブデータを作成できません"),
+            Self::InvalidSnapshot(reason) => {
+                write!(formatter, "セーブデータの状態が不正です: {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CharacterIdError {
+    UnknownActor,
+    NotPersistentCharacter,
+    AlreadyAssigned,
+    Exhausted,
+}
+
+impl fmt::Display for CharacterIdError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::UnknownActor => "actorが存在しません",
+            Self::NotPersistentCharacter => {
+                "playerまたは味方NPC以外にはCharacterIdを割り当てられません"
+            }
+            Self::AlreadyAssigned => "actorにはすでにCharacterIdがあります",
+            Self::Exhausted => "CharacterIdを採番できません",
+        })
+    }
+}
+
+impl std::error::Error for CharacterIdError {}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SaveEnvelope {
+    schema_version: u32,
+    content_version: String,
+    map_id: String,
+    saved_tick: u64,
+    simulation: Simulation,
+}
+
+impl Simulation {
+    /// Assigns the next stable character ID to a registered player or party member.
+    pub fn allocate_character_id(
+        &mut self,
+        actor: EntityId,
+    ) -> Result<CharacterId, CharacterIdError> {
+        let entity = self
+            .world
+            .entity(actor)
+            .ok_or(CharacterIdError::UnknownActor)?;
+        let kind = self
+            .field_actors
+            .get(&actor)
+            .map(|registration| registration.identity().kind());
+        if entity.faction() != Faction::Ally
+            || !matches!(
+                kind,
+                Some(FieldActorKind::Player | FieldActorKind::PartyMember)
+            )
+            || !self.progression.contains_key(&actor)
+        {
+            return Err(CharacterIdError::NotPersistentCharacter);
+        }
+        if self.character_ids.contains_key(&actor) {
+            return Err(CharacterIdError::AlreadyAssigned);
+        }
+        let raw_id = self.next_character_id.ok_or(CharacterIdError::Exhausted)?;
+        if raw_id == 0 {
+            return Err(CharacterIdError::Exhausted);
+        }
+        let next_id = raw_id.checked_add(1);
+        let id = CharacterId::from_raw(raw_id);
+        self.character_ids.insert(actor, id);
+        self.next_character_id = next_id;
+        Ok(id)
+    }
+
+    pub fn character_id(&self, actor: EntityId) -> Option<CharacterId> {
+        self.character_ids.get(&actor).copied()
+    }
+
+    /// Returns stable player and party member IDs in CharacterId order.
+    pub fn persistent_characters(&self) -> Vec<(CharacterId, EntityId)> {
+        let mut characters: Vec<_> = self
+            .character_ids
+            .iter()
+            .map(|(&actor, &character_id)| (character_id, actor))
+            .collect();
+        characters.sort_unstable_by_key(|(character_id, _)| *character_id);
+        characters
+    }
+
+    pub fn save_json(&self, content: &ContentPack, map_id: &str) -> Result<String, SaveError> {
+        if map_id.trim().is_empty() {
+            return Err(SaveError::InvalidMapId);
+        }
+        if self.practice_access {
+            return Err(SaveError::PracticeAccess);
+        }
+        if self.combat_session.rosters().is_some() {
+            return Err(SaveError::ActiveCombat);
+        }
+        if self.combatants.values().any(|state| state.cast.is_some()) {
+            return Err(SaveError::UnresolvedCast);
+        }
+        if content.content_version().is_empty() {
+            return Err(SaveError::UnversionedContent);
+        }
+        self.validate_save_state(content)?;
+        let envelope = SaveEnvelope {
+            schema_version: SAVE_SCHEMA_VERSION,
+            content_version: content.content_version().to_owned(),
+            map_id: map_id.to_owned(),
+            saved_tick: self.tick,
+            simulation: self.clone(),
+        };
+        let json = serde_json::to_string(&envelope).map_err(|_| SaveError::SerializationFailure)?;
+        if json.len() > MAX_SAVE_BYTES {
+            return Err(SaveError::SnapshotTooLarge);
+        }
+        Ok(json)
+    }
+
+    pub fn from_save_json(
+        content: &ContentPack,
+        map_id: &str,
+        json: &str,
+    ) -> Result<Self, SaveError> {
+        if json.len() > MAX_SAVE_BYTES {
+            return Err(SaveError::SnapshotTooLarge);
+        }
+        if content.content_version().is_empty() {
+            return Err(SaveError::UnversionedContent);
+        }
+        let value = serde_json::from_str::<UniqueJsonValue>(json)
+            .map_err(|error| {
+                if error.to_string().contains("duplicate JSON object key") {
+                    SaveError::DuplicateJsonKey
+                } else {
+                    SaveError::InvalidJson
+                }
+            })?
+            .0;
+        let version = value
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(SaveError::InvalidJson)?;
+        if version != SAVE_SCHEMA_VERSION {
+            return Err(SaveError::UnsupportedSchemaVersion(version));
+        }
+        let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
+        if simulation_value
+            .get("combat_session")
+            .and_then(|session| session.get("active"))
+            .is_some_and(|active| !active.is_null())
+        {
+            return Err(SaveError::ActiveCombat);
+        }
+        if simulation_value
+            .get("combatants")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|combatants| {
+                combatants
+                    .values()
+                    .any(|state| state.get("cast").is_some_and(|cast| !cast.is_null()))
+            })
+        {
+            return Err(SaveError::UnresolvedCast);
+        }
+        let envelope: SaveEnvelope =
+            serde_json::from_value(value).map_err(|_| SaveError::InvalidJson)?;
+        if envelope.content_version != content.content_version() {
+            return Err(SaveError::ContentVersionMismatch);
+        }
+        if envelope.map_id != map_id {
+            return Err(SaveError::MapMismatch);
+        }
+        if envelope.simulation.tick != envelope.saved_tick {
+            return Err(SaveError::InvalidSnapshot(
+                SaveValidationError::InvalidWorld,
+            ));
+        }
+        let mut simulation = envelope.simulation;
+        if simulation.combat_session.rosters().is_some() {
+            return Err(SaveError::ActiveCombat);
+        }
+        if simulation
+            .combatants
+            .values()
+            .any(|state| state.cast.is_some())
+        {
+            return Err(SaveError::UnresolvedCast);
+        }
+        for (region_id, runtime) in &mut simulation.field_spawns {
+            let Some(region) = content.spawn_region(region_id) else {
+                return Err(SaveError::InvalidSnapshot(
+                    SaveValidationError::InvalidFieldState,
+                ));
+            };
+            if !runtime.restore_content_config(region) {
+                return Err(SaveError::InvalidSnapshot(
+                    SaveValidationError::InvalidFieldState,
+                ));
+            }
+        }
+        simulation.validate_save_state(content)?;
+        simulation.rebuild_derived_state(content);
+        Ok(simulation)
+    }
+
+    /// Replaces this simulation only after the entire candidate has decoded and validated.
+    pub fn load_save_json(
+        &mut self,
+        content: &ContentPack,
+        map_id: &str,
+        json: &str,
+    ) -> Result<(), SaveError> {
+        if self.practice_access {
+            return Err(SaveError::PracticeAccess);
+        }
+        if self.combat_session.rosters().is_some() {
+            return Err(SaveError::ActiveCombat);
+        }
+        if self.combatants.values().any(|state| state.cast.is_some()) {
+            return Err(SaveError::UnresolvedCast);
+        }
+        let candidate = Self::from_save_json(content, map_id, json)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn validate_save_state(&self, content: &ContentPack) -> Result<(), SaveError> {
+        let invalid = |reason| SaveError::InvalidSnapshot(reason);
+        if !self.world.save_state_is_valid() {
+            return Err(invalid(SaveValidationError::InvalidWorld));
+        }
+        if self.practice_access {
+            return Err(SaveError::PracticeAccess);
+        }
+        if self.combat_session.rosters().is_some() {
+            return Err(SaveError::ActiveCombat);
+        }
+        if self
+            .combatants
+            .keys()
+            .any(|actor| self.world.entity(*actor).is_none())
+        {
+            return Err(invalid(SaveValidationError::InvalidActor));
+        }
+        if self.field_actors.iter().any(|(actor, registration)| {
+            let Some(entity) = self.world.entity(*actor) else {
+                return true;
+            };
+            match registration.identity().kind() {
+                FieldActorKind::Player | FieldActorKind::PartyMember => {
+                    entity.faction() != Faction::Ally
+                        || progression_role_for_kind(
+                            registration.identity().kind(),
+                            registration
+                                .assignment()
+                                .map(|assignment| assignment.role()),
+                        )
+                        .is_none_or(|role| {
+                            !content
+                                .progression()
+                                .is_some_and(|rules| rules.class_for_role(role).is_some())
+                        })
+                }
+                FieldActorKind::Monster | FieldActorKind::TrainingFixture => {
+                    registration.identity().kind() == FieldActorKind::TrainingFixture
+                        || entity.faction() != Faction::Enemy
+                        || content
+                            .monster(registration.identity().definition_id())
+                            .is_none()
+                }
+            }
+        }) {
+            return Err(invalid(SaveValidationError::InvalidActor));
+        }
+        if self.progression.len() != self.character_ids.len()
+            || self.progression.keys().any(|actor| {
+                !self.character_ids.contains_key(actor)
+                    || self.field_actors.get(actor).is_none_or(|registration| {
+                        !matches!(
+                            registration.identity().kind(),
+                            FieldActorKind::Player | FieldActorKind::PartyMember
+                        )
+                    })
+            })
+        {
+            return Err(invalid(SaveValidationError::InvalidCharacterIds));
+        }
+        let mut seen_character_ids = BTreeSet::new();
+        let mut maximum_character_id = 0;
+        for (&actor, &character_id) in &self.character_ids {
+            let value = character_id.as_u64();
+            if value == 0
+                || self.world.entity(actor).is_none()
+                || !self.progression.contains_key(&actor)
+                || !seen_character_ids.insert(character_id)
+            {
+                return Err(invalid(SaveValidationError::InvalidCharacterIds));
+            }
+            maximum_character_id = maximum_character_id.max(value);
+        }
+        if self
+            .next_character_id
+            .is_some_and(|next| next == 0 || next <= maximum_character_id)
+            || (self.next_character_id.is_none() && maximum_character_id != u64::MAX)
+        {
+            return Err(invalid(SaveValidationError::InvalidSequence));
+        }
+        for (actor, record) in &self.progression {
+            let Some(registration) = self.field_actors.get(actor) else {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            };
+            let Some(role) = progression_role_for_kind(
+                registration.identity().kind(),
+                registration
+                    .assignment()
+                    .map(|assignment| assignment.role()),
+            ) else {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            };
+            if record.role() != role
+                || !record.save_state_is_valid(content)
+                || content
+                    .progression()
+                    .and_then(|rules| rules.class_for_role(role))
+                    .is_none_or(|class| class.id() != record.class_id())
+            {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            }
+            let Some(bonuses) = record.computed_equipment_bonuses(content) else {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            };
+            let mut derived = record.clone();
+            derived.set_equipment_stat_bonuses(bonuses);
+            let Some(entity) = self.world.entity(*actor) else {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            };
+            let Some(rules) = content.progression() else {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            };
+            if entity.current_hp() > derived.maximum_hp(rules)
+                || entity.mana().current_mp() > derived.maximum_mp(rules)
+            {
+                return Err(invalid(SaveValidationError::InvalidProgression));
+            }
+        }
+        let mut field_monsters = BTreeSet::new();
+        for (region_id, runtime) in &self.field_spawns {
+            let Some(region) = content.spawn_region(region_id) else {
+                return Err(invalid(SaveValidationError::InvalidFieldState));
+            };
+            if !runtime.save_state_matches_content(region)
+                || runtime.active.len() > usize::from(region.maximum_count())
+                || runtime.active.iter().any(|(actor, active)| {
+                    !field_monsters.insert(*actor)
+                        || active.knocked_out_at.is_some_and(|tick| tick > self.tick)
+                        || self.world.entity(*actor).is_none_or(|entity| {
+                            entity.faction() != Faction::Enemy
+                                || (active.knocked_out_at.is_some() && entity.is_alive())
+                        })
+                        || self.field_actors.get(actor).is_none_or(|registration| {
+                            registration.identity().kind() != FieldActorKind::Monster
+                                || registration.identity().definition_id() != active.monster_id
+                                || content.monster(&active.monster_id).is_none()
+                        })
+                })
+            {
+                return Err(invalid(SaveValidationError::InvalidFieldState));
+            }
+        }
+        for (id, runtime) in &self.boss_encounters {
+            let Some(definition) = content.boss_encounter(id) else {
+                return Err(invalid(SaveValidationError::InvalidBossState));
+            };
+            if !runtime.save_state_is_valid(definition, &self.world, &self.field_actors) {
+                return Err(invalid(SaveValidationError::InvalidBossState));
+            }
+        }
+        if !self
+            .statuses
+            .save_state_is_valid(&self.world, self.tick, content)
+        {
+            return Err(invalid(SaveValidationError::InvalidStatus));
+        }
+        if !self.threats.save_state_is_valid(&self.world)
+            || self.threat_targets.iter().any(|(actor, target)| {
+                self.world.entity(*actor).is_none() || self.world.entity(*target).is_none()
+            })
+        {
+            return Err(invalid(SaveValidationError::InvalidThreat));
+        }
+        if self.npc_actors.iter().any(|(actor, runtime)| {
+            let Some(registration) = self.field_actors.get(actor) else {
+                return true;
+            };
+            let Some(assignment) = registration.assignment() else {
+                return true;
+            };
+            let Some(role) = content.npc_role(assignment.role()) else {
+                return true;
+            };
+            let profile_id = assignment
+                .personality_profile_id()
+                .unwrap_or(role.personality_profile_id());
+            self.world.entity(*actor).is_none()
+                || runtime.assignment.actor() != *actor
+                || &runtime.assignment != assignment
+                || content.npc_personality_profile(profile_id) != Some(&runtime.personality)
+                || runtime.preferred_range_m != role.preferred_range_m()
+                || runtime
+                    .focus_target
+                    .is_some_and(|target| self.world.entity(target).is_none())
+                || runtime
+                    .assignment
+                    .follow_target()
+                    .is_some_and(|target| self.world.entity(target).is_none())
+        }) || self.party_roster.iter().any(|actor| {
+            self.world.entity(*actor).is_none()
+                || self.field_actors.get(actor).is_none_or(|registration| {
+                    registration.identity().kind() != FieldActorKind::PartyMember
+                })
+        }) || self.field_actors.iter().any(|(actor, registration)| {
+            registration.assignment().is_some_and(|assignment| {
+                assignment.actor() != *actor
+                    || assignment
+                        .follow_target()
+                        .is_some_and(|target| self.world.entity(target).is_none())
+            })
+        }) || self
+            .facings
+            .iter()
+            .any(|(actor, facing)| self.world.entity(*actor).is_none() || !facing.is_finite())
+        {
+            return Err(invalid(SaveValidationError::InvalidActor));
+        }
+        if self
+            .party_state
+            .autonomous_hunting_target()
+            .is_some_and(|target| self.world.entity(target).is_none())
+            || self
+                .party_state
+                .order()
+                .target()
+                .is_some_and(|target| self.world.entity(target).is_none())
+            || self
+                .party_state
+                .camp_anchor()
+                .is_some_and(|position| !position.is_finite())
+        {
+            return Err(invalid(SaveValidationError::InvalidParty));
+        }
+        let mut equipment_instance_ids = BTreeSet::new();
+        if self.progression.values().any(|record| {
+            record
+                .equipment_instances()
+                .any(|instance| !equipment_instance_ids.insert(instance.instance_id()))
+        }) {
+            return Err(invalid(SaveValidationError::InvalidProgression));
+        }
+        let maximum_instance_id = equipment_instance_ids.iter().copied().max().unwrap_or(0);
+        if self
+            .next_item_instance_id
+            .is_some_and(|next| next == 0 || next <= maximum_instance_id)
+            || (self.next_item_instance_id.is_none() && maximum_instance_id != u64::MAX)
+        {
+            return Err(invalid(SaveValidationError::InvalidSequence));
+        }
+        if self
+            .combat_session
+            .report()
+            .is_some_and(|report| !report.rewards_finalized())
+        {
+            return Err(invalid(SaveValidationError::UnfinalizedReport));
+        }
+        if !self
+            .combat_session
+            .save_state_is_valid(self.tick, self.next_reward_session_id)
+        {
+            return Err(invalid(SaveValidationError::InvalidSequence));
+        }
+        Ok(())
+    }
+
+    fn rebuild_derived_state(&mut self, content: &ContentPack) {
+        self.perception_settings.clear();
+        for entity in self.world.entities() {
+            let mut settings = crate::PerceptionSettings::default();
+            if self
+                .field_actors
+                .get(&entity.id())
+                .is_some_and(|registration| {
+                    registration.identity().kind() == FieldActorKind::Monster
+                })
+            {
+                settings = settings.with_tier(
+                    crate::PerceptionAxis::Statuses,
+                    crate::ObservationTier::Precise,
+                );
+            }
+            self.perception_settings.insert(entity.id(), settings);
+        }
+        for (&actor, record) in &mut self.progression {
+            if let Some(bonuses) = record.computed_equipment_bonuses(content) {
+                record.set_equipment_stat_bonuses(bonuses);
+            }
+            if let Some(rules) = content.progression() {
+                self.world.set_maximum_resources(
+                    actor,
+                    record.maximum_hp(rules),
+                    record.maximum_mp(rules),
+                );
+            }
+        }
+        let actors: Vec<_> = self.progression.keys().copied().collect();
+        for actor in actors {
+            self.refresh_learned_perception(content, actor);
+        }
+        for runtime in self.npc_actors.values_mut() {
+            runtime.telegraph_awareness.clear();
+            runtime.last_target_los_target = None;
+            runtime.last_target_los = None;
+            runtime.action = super::empty_action(
+                &runtime.assignment,
+                crate::NpcAiState::Idle,
+                "ロード後にadapter情報を待機",
+            );
+        }
+        for runtime in self.field_spawns.values_mut() {
+            runtime.clear_adapter_candidates();
+        }
+        for runtime in self.boss_encounters.values_mut() {
+            runtime.clear_adapter_candidates();
+        }
+        self.pending_combat_events.clear();
+        self.field_lifecycle_events.clear();
+    }
+}
+
+fn progression_role_for_kind(
+    kind: FieldActorKind,
+    role: Option<crate::NpcRole>,
+) -> Option<ProgressionRole> {
+    match (kind, role) {
+        (FieldActorKind::Player, None) => Some(ProgressionRole::Player),
+        (FieldActorKind::PartyMember, Some(crate::NpcRole::Tank)) => Some(ProgressionRole::Tank),
+        (FieldActorKind::PartyMember, Some(crate::NpcRole::Melee)) => Some(ProgressionRole::Melee),
+        (FieldActorKind::PartyMember, Some(crate::NpcRole::Mage)) => Some(ProgressionRole::Mage),
+        _ => None,
+    }
+}
+
+struct UniqueJsonValue(serde_json::Value);
+
+impl<'de> Deserialize<'de> for UniqueJsonValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct UniqueVisitor;
+
+        impl<'de> Visitor<'de> for UniqueVisitor {
+            type Value = serde_json::Value;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON value with unique object keys")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::Bool(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::Number(value.into()))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::Number(value.into()))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+            where
+                E: DeError,
+            {
+                serde_json::Number::from_f64(value)
+                    .map(serde_json::Value::Number)
+                    .ok_or_else(|| E::custom("non-finite JSON number"))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::String(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::String(value))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::Null)
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(serde_json::Value::Null)
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut values = Vec::new();
+                while let Some(value) = sequence.next_element::<UniqueJsonValue>()? {
+                    values.push(value.0);
+                }
+                Ok(serde_json::Value::Array(values))
+            }
+
+            fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut values = serde_json::Map::new();
+                let mut keys = BTreeSet::new();
+                while let Some(key) = object.next_key::<String>()? {
+                    if !keys.insert(key.clone()) {
+                        return Err(A::Error::custom("duplicate JSON object key"));
+                    }
+                    let value = object.next_value::<UniqueJsonValue>()?;
+                    values.insert(key, value.0);
+                }
+                Ok(serde_json::Value::Object(values))
+            }
+        }
+
+        deserializer.deserialize_any(UniqueVisitor).map(Self)
+    }
+}
