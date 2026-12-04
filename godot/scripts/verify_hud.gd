@@ -77,6 +77,26 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
+	var first_run_help := hud.get_node_or_null("Layout/FirstRunHelp") as Control
+	var first_run_help_text := hud.get_node_or_null("Layout/FirstRunHelp/Content/HelpScroll/HelpText") as Label
+	if first_run_help == null or not first_run_help.visible or first_run_help_text == null:
+		_fail("normal field start should show a closable first-run controls guide")
+		_finish(1)
+		return
+	for topic in ["WASD", "F5", "F6", "自律狩り", "14", "感知", "所持品", "save", "load"]:
+		if not first_run_help_text.text.contains(topic):
+			_fail("first-run guide is missing %s" % topic)
+			_finish(1)
+			return
+	if not hud.has_method("show_first_run_help") or not hud.has_method("is_help_open") or not bool(hud.call("is_help_open")):
+		_fail("help guide should stay available and take Escape before cast cancellation")
+		_finish(1)
+		return
+	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+	if bool(hud.call("is_help_open")):
+		_fail("Escape should close the startup guide before sending gameplay input")
+		_finish(1)
+		return
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
 	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
@@ -84,6 +104,24 @@ func _verify_main_scene() -> void:
 		_fail("progression should start in its own closed dock and disclose the save boundary")
 		_finish(1)
 		return
+	main.call("_refresh_hud")
+	var hud_refresh_closed_usec: Array[int] = []
+	for _sample in range(20):
+		var refresh_started_usec := Time.get_ticks_usec()
+		main.call("_refresh_hud")
+		hud_refresh_closed_usec.append(Time.get_ticks_usec() - refresh_started_usec)
+	hud.call("_set_open_dock", "progression")
+	if not progression_panel.visible:
+		_fail("progression dock could not be opened for the performance sample")
+		_finish(1)
+		return
+	var hud_refresh_open_usec: Array[int] = []
+	for _sample in range(20):
+		var refresh_started_usec := Time.get_ticks_usec()
+		main.call("_refresh_hud")
+		hud_refresh_open_usec.append(Time.get_ticks_usec() - refresh_started_usec)
+	hud.close_open_dock()
+	print("HUD_VERIFY_PERF scope=main_scene_refresh_hud_headless samples=%d closed_p50_us=%d closed_p95_us=%d open_progression_p50_us=%d open_progression_p95_us=%d" % [hud_refresh_closed_usec.size(), _percentile_usec(hud_refresh_closed_usec, 0.50), _percentile_usec(hud_refresh_closed_usec, 0.95), _percentile_usec(hud_refresh_open_usec, 0.50), _percentile_usec(hud_refresh_open_usec, 0.95)])
 	if report_panel.scene_file_path != "res://scenes/ui/combat_report_panel.tscn" or not report_panel.has_method("apply_report"):
 		_fail("combat report should use its own scene and receive completed report data through a dedicated script")
 		_finish(1)
@@ -950,6 +988,18 @@ func _verify_main_scene() -> void:
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = requested_size
 		await process_frame
+		hud.call("show_first_run_help")
+		await process_frame
+		var help_rect := first_run_help.get_global_rect()
+		if not _inside_viewport(help_rect, float(requested_size.x), float(requested_size.y)):
+			_fail("first-run guide should stay inside %dx%d viewport bounds" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+		if bool(hud.call("is_help_open")):
+			_fail("Escape should close first-run guide at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
 		var layout_view: Dictionary = core.call("perception_view")
 		hud.apply_view(layout_view, int(main.get("selected_entity_id")), core.call("combat_session_summary"), layout_report, core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 		var width := float(window.size.x)
@@ -1103,6 +1153,15 @@ func _inside_viewport(rect: Rect2, width: float, height: float) -> bool:
 func _wait_physics_frames(count: int) -> void:
 	for _frame in range(count):
 		await physics_frame
+
+
+func _percentile_usec(samples: Array[int], percentile: float) -> int:
+	if samples.is_empty():
+		return 0
+	var ordered := samples.duplicate()
+	ordered.sort()
+	var index := clampi(int(ceil(float(ordered.size()) * percentile)) - 1, 0, ordered.size() - 1)
+	return ordered[index]
 
 
 func _finish(exit_code: int) -> void:

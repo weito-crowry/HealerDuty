@@ -15,6 +15,7 @@ var measured_combat_ticks := 0
 var measured_tick_usec_total := 0
 var measured_tick_usec_max := 0
 var measured_tick_usec_samples: Array[int] = []
+var measured_physics_callback_usec_samples: Array[int] = []
 var measured_npc_query_pairs := 0
 var measured_spatial_candidates := 0
 var measured_los_rays := 0
@@ -172,6 +173,7 @@ func _verify_boss() -> void:
 		var tick_started_usec := Time.get_ticks_usec()
 		main.call("_physics_process", 1.0 / 60.0)
 		var tick_elapsed_usec := Time.get_ticks_usec() - tick_started_usec
+		measured_physics_callback_usec_samples.append(tick_elapsed_usec)
 		if int(core.call("current_tick")) <= previous_tick:
 			continue
 		ticks += 1
@@ -180,6 +182,14 @@ func _verify_boss() -> void:
 		measured_tick_usec_max = maxi(measured_tick_usec_max, tick_elapsed_usec)
 		measured_tick_usec_samples.append(tick_elapsed_usec)
 		var performance_metrics: Dictionary = main.get("last_performance_metrics")
+		if not performance_metrics.has("candidate_nav_closest_point_request_count") or not performance_metrics.has("candidate_nav_closest_point_cache_hit_count"):
+			_fail("performance sampling must report candidate closest-point cache requests and hits")
+			_finish(1)
+			return
+		if int(performance_metrics.get("candidate_nav_closest_point_cache_hit_count", 0)) <= 0:
+			_fail("static navigation candidate checks should reuse closest-point results for repeated positions")
+			_finish(1)
+			return
 		_record_performance_sample(performance_metrics)
 		measured_npc_query_pairs += int(performance_metrics.get("core_los_replan_count", 0))
 		measured_spatial_candidates += int(performance_metrics.get("candidate_query_count", 0))
@@ -284,9 +294,10 @@ func _verify_boss() -> void:
 		return
 	print("BOSS_VERIFY_RESULT fixture=explicit-practice rewards=none outcome=victory ticks=%d phases=%s summons=%d poison=%s cleanse=%d retreat=PASS fresh_rechallenge=PASS" % [ticks, str(observed_phases), summoned_ids.size(), str(poison_seen), int(player_report.get("cleansed_status_count", 0))])
 	print("BOSS_VERIFY_FRAME_RATE physics=60Hz combat=20Hz; visual_nodes=%d" % (main.get("telegraph_nodes") as Dictionary).size())
+	print("BOSS_VERIFY_PHYSICS_CALLBACK sampled_callbacks=%d scope=headless_manual_main_physics_process avg_ms=%.3f median_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over_16_7ms=%d over_50ms=%d" % [measured_physics_callback_usec_samples.size(), float(_mean_usec(measured_physics_callback_usec_samples)) / 1000.0, float(_percentile_usec(measured_physics_callback_usec_samples, 0.50)) / 1000.0, float(_percentile_usec(measured_physics_callback_usec_samples, 0.95)) / 1000.0, float(_percentile_usec(measured_physics_callback_usec_samples, 0.99)) / 1000.0, float(_max_usec(measured_physics_callback_usec_samples)) / 1000.0, _count_over_budget(measured_physics_callback_usec_samples, 16700), _count_over_budget(measured_physics_callback_usec_samples, 50000)])
 	var average_tick_ms := float(measured_tick_usec_total) / float(maxi(1, measured_combat_ticks)) / 1000.0
 	print("BOSS_VERIFY_PERF sampled_ticks=%d scope=headless_game_demo_physics_process avg_ms=%.3f median_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over_50ms=%d over_16_7ms=%d" % [measured_combat_ticks, average_tick_ms, float(_percentile_usec(measured_tick_usec_samples, 0.50)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.95)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.99)) / 1000.0, float(measured_tick_usec_max) / 1000.0, _count_over_budget(measured_tick_usec_samples, 50000), _count_over_budget(measured_tick_usec_samples, 16700)])
-	print("BOSS_VERIFY_QUERY_LOAD sampled_ticks=%d actor_nodes_max=%d npc_pairs=%d candidates=%d combat_los_rays=%d candidate_los_rays=%d nav_closest_points=%d nav_paths=%d spawn_points=%d" % [measured_combat_ticks, measured_actor_nodes_max, measured_npc_query_pairs, measured_spatial_candidates, measured_los_rays, measured_candidate_los_rays, int(measured_operation_counts.get("nav_closest_point", 0)), int(measured_operation_counts.get("nav_path", 0)), int(measured_operation_counts.get("spawn_query", 0))])
+	print("BOSS_VERIFY_QUERY_LOAD sampled_ticks=%d actor_nodes_max=%d npc_pairs=%d candidates=%d combat_los_rays=%d candidate_los_rays=%d candidate_nav_requests=%d candidate_nav_calls=%d candidate_nav_cache_hits=%d spawn_nav_requests=%d spawn_nav_calls=%d spawn_nav_cache_hits=%d nav_paths=%d spawn_points=%d" % [measured_combat_ticks, measured_actor_nodes_max, measured_npc_query_pairs, measured_spatial_candidates, measured_los_rays, measured_candidate_los_rays, int(measured_operation_counts.get("candidate_nav_closest_point_request", 0)), int(measured_operation_counts.get("nav_closest_point", 0)), int(measured_operation_counts.get("candidate_nav_closest_point_cache_hit", 0)), int(measured_operation_counts.get("spawn_nav_closest_point_request", 0)), int(measured_operation_counts.get("spawn_nav_closest_point", 0)), int(measured_operation_counts.get("spawn_nav_closest_point_cache_hit", 0)), int(measured_operation_counts.get("nav_path", 0)), int(measured_operation_counts.get("spawn_query", 0))])
 	_print_performance_stages()
 	_finish(0)
 
@@ -311,6 +322,20 @@ func _percentile_usec(samples: Array[int], percentile: float) -> int:
 	ordered.sort()
 	var index := clampi(int(ceil(float(ordered.size()) * percentile)) - 1, 0, ordered.size() - 1)
 	return ordered[index]
+
+
+func _mean_usec(samples: Array[int]) -> int:
+	var total := 0
+	for sample in samples:
+		total += sample
+	return int(round(float(total) / float(maxi(1, samples.size()))))
+
+
+func _max_usec(samples: Array[int]) -> int:
+	var result := 0
+	for sample in samples:
+		result = maxi(result, sample)
+	return result
 
 
 func _count_over_budget(samples: Array[int], budget_usec: int) -> int:

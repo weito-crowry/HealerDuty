@@ -1038,7 +1038,10 @@ fn wait_out_cooldowns(
 
 fn run_guardian_reward(content: &ContentPack) -> Result<CombatRewardSummary, String> {
     let origin = WorldPosition::ZERO;
-    let (mut simulation, party, _assignments) = create_party(content, origin)?;
+    let (mut simulation, party, assignments) = create_party(content, origin)?;
+    simulation
+        .configure_npc_roster(content, &assignments)
+        .map_err(|error| error.to_string())?;
     simulation
         .configure_boss_encounter(content, "forest_guardian")
         .map_err(|error| error.to_string())?;

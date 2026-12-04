@@ -46,10 +46,12 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
+	hud.close_open_dock()
 	var save_controls := hud.get_node("Layout/SaveControls") as Control
 	var save_button := save_controls.get_child(0).get_child(0).get_child(0) as Button
 	var load_button := save_controls.get_child(0).get_child(0).get_child(1) as Button
 	var backup_button := save_controls.get_child(0).get_child(0).get_child(2) as Button
+	var save_actions := save_controls.get_child(0).get_child(0) as HBoxContainer
 	var save_path_label := save_controls.get_child(0).get_child(1) as Label
 	if save_button == null or load_button == null or backup_button == null:
 		_fail("main scene save controls are missing")
@@ -86,6 +88,17 @@ func _verify_save() -> void:
 		_fail("noncombat Rest field did not reach a saveable boundary")
 		_finish(1)
 		return
+	main.set("performance_diagnostics_enabled", true)
+	var idle_callback_usec: Array[int] = []
+	for _frame in range(90):
+		var callback_started_usec := Time.get_ticks_usec()
+		main.call("_physics_process", 1.0 / 60.0)
+		idle_callback_usec.append(Time.get_ticks_usec() - callback_started_usec)
+	if bool(core.call("combat_session_summary").get("active", false)):
+		_fail("field idle timing unexpectedly started a combat session")
+		_finish(1)
+		return
+	print("SAVE_VERIFY_PERF scope=headless_manual_main_physics_process mode=field_idle samples=%d p50_us=%d p95_us=%d max_us=%d over_16_7ms=%d" % [idle_callback_usec.size(), _percentile_usec(idle_callback_usec, 0.50), _percentile_usec(idle_callback_usec, 0.95), _max_usec(idle_callback_usec), _count_over_budget(idle_callback_usec, 16700)])
 
 	var saved_tick := int(core.call("current_tick"))
 	var saved_party: Array = core.call("party_entities")
@@ -104,11 +117,23 @@ func _verify_save() -> void:
 			_finish(1)
 			return
 	# Drive the same signals as the visible HUD buttons. The verifier uses a separate slot.
+	var save_started_usec := Time.get_ticks_usec()
 	hud.save_requested.emit()
+	var save_elapsed_usec := Time.get_ticks_usec() - save_started_usec
+	print("SAVE_VERIFY_PERF scope=test_slot_sync_io operation=save elapsed_us=%d bytes=%d" % [save_elapsed_usec, FileAccess.get_file_as_bytes(test_save_path).size()])
 	if not FileAccess.file_exists(test_save_path) or not bool(core.call("save_file_exists", test_save_path)):
 		_fail("HUD Save action did not create the test slot: %s" % str(core.call("last_error")))
 		_finish(1)
 		return
+	var confirmation := hud.get_node("SaveActionConfirmation") as ConfirmationDialog
+	var primary_before_load_confirmation := FileAccess.get_file_as_string(test_save_path)
+	var positions_before_load_confirmation: PackedVector3Array = core.call("party_positions")
+	(save_actions.get_node("LoadButton") as Button).pressed.emit()
+	if not confirmation.visible or not confirmation.dialog_text.contains("未保存進捗") or core.call("party_positions") != positions_before_load_confirmation or FileAccess.get_file_as_string(test_save_path) != primary_before_load_confirmation:
+		_fail("Load should explain unsaved progress and wait for confirmation without changing the current world/slot")
+		_finish(1)
+		return
+	confirmation.hide()
 	if int(core.call("current_tick")) != saved_tick:
 		_fail("saving advanced world time")
 		_finish(1)
@@ -129,6 +154,36 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 
+	# A late Godot scene rebuild failure must not replace the current core or its visible actor map.
+	player_body.global_position = Vector3(8.0, 0.0, 8.0)
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("test could not create unsaved world state before injected rebuild failure")
+		_finish(1)
+		return
+	var dirty_positions: PackedVector3Array = core.call("party_positions")
+	var dirty_tick := int(core.call("current_tick"))
+	var dirty_core_id := core.get_instance_id()
+	var dirty_actor_nodes: Dictionary = (main.get("actor_nodes_by_id") as Dictionary).duplicate()
+	var dirty_actor_roles: Dictionary = (main.get("actor_roles_by_id") as Dictionary).duplicate()
+	var dirty_selection := int(main.get("selected_entity_id"))
+	var live_nav_cache: Dictionary = main.get("_nav_closest_point_cache")
+	live_nav_cache[Vector3(777.0, 0.0, 777.0)] = Vector3(777.0, 0.0, 777.0)
+	var dirty_nav_cache := live_nav_cache.duplicate(true)
+	var primary_before_rebuild_failure := FileAccess.get_file_as_string(test_save_path)
+	var backup_before_rebuild_failure := FileAccess.get_file_as_string(test_save_path + ".bak")
+	main.set("_load_failure_injection", "scene_precommit")
+	main.call("_load_from_slot", false)
+	var after_injected_failure: Object = main.get("core")
+	if after_injected_failure == null or after_injected_failure.get_instance_id() != dirty_core_id or int(after_injected_failure.call("current_tick")) != dirty_tick or after_injected_failure.call("party_positions") != dirty_positions or (main.get("actor_nodes_by_id") as Dictionary) != dirty_actor_nodes or (main.get("actor_roles_by_id") as Dictionary) != dirty_actor_roles or int(main.get("selected_entity_id")) != dirty_selection or bool(main.get("_load_sync_pending")) or live_nav_cache != dirty_nav_cache:
+		_fail("injected scene rebuild failure changed the live core, bodies, selection, or tick state")
+		_finish(1)
+		return
+	if FileAccess.get_file_as_string(test_save_path) != primary_before_rebuild_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_rebuild_failure:
+		_fail("injected scene rebuild failure changed the save files")
+		_finish(1)
+		return
+
 	# Corrupt primary explicitly; a failed ordinary load must leave the current simulation intact.
 	var corrupt_file := FileAccess.open(test_save_path, FileAccess.WRITE)
 	if corrupt_file == null:
@@ -145,11 +200,25 @@ func _verify_save() -> void:
 		_fail("corrupt primary load changed the current core simulation")
 		_finish(1)
 		return
+	var corrupt_primary_before_restore := FileAccess.get_file_as_string(test_save_path)
+	var before_failed_restore: PackedVector3Array = core.call("party_positions")
+	main.set("_load_failure_injection", "scene_precommit")
+	main.call("_load_from_slot", true)
+	if core.call("party_positions") != before_failed_restore or FileAccess.get_file_as_string(test_save_path) != corrupt_primary_before_restore or not bool(core.call("save_backup_exists", test_save_path)):
+		_fail("failed backup restore changed the live world or primary before scene commit")
+		_finish(1)
+		return
 
-	# Explicit backup restore returns the earlier snapshot without advancing time.
-	hud.backup_restore_requested.emit()
-	if not bool(main.get("_load_sync_pending")):
-		_fail("backup restore did not enter the field adapter synchronization step")
+	# Explicit backup restore invalidates cached Nav results before its fresh adapter sync.
+	live_nav_cache[Vector3(778.0, 0.0, 778.0)] = Vector3(778.0, 0.0, 778.0)
+	backup_button.pressed.emit()
+	if not confirmation.visible or not confirmation.dialog_text.contains("未保存進捗") or not confirmation.dialog_text.contains("primaryもbackup内容へ復元"):
+		_fail("Backup Restore should explain the primary replacement and require confirmation")
+		_finish(1)
+		return
+	confirmation.confirmed.emit()
+	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
+		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
 		_finish(1)
 		return
 	for _frame in range(8):
@@ -161,6 +230,7 @@ func _verify_save() -> void:
 		_fail("restored party and NavigationAgent positions did not synchronize")
 		_finish(1)
 		return
+	core = main.get("core") as Object
 
 	var restored_positions: PackedVector3Array = core.call("party_positions")
 	var restored_party: Array = core.call("party_entities")
@@ -195,6 +265,120 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 
+	var old_player := main.get("player") as CharacterBody3D
+	var restored_actor_nodes: Dictionary = (main.get("actor_nodes_by_id") as Dictionary).duplicate()
+	var primary_before_new_game := FileAccess.get_file_as_string(test_save_path)
+	var backup_before_new_game := FileAccess.get_file_as_string(test_save_path + ".bak")
+	(save_actions.get_node("NewGameButton") as Button).pressed.emit()
+	if not confirmation.visible or not confirmation.dialog_text.contains("save slotとbackupは変更しません"):
+		_fail("New Game should explain that the slot is preserved and require confirmation")
+		_finish(1)
+		return
+	live_nav_cache[Vector3(779.0, 0.0, 779.0)] = Vector3(779.0, 0.0, 779.0)
+	confirmation.confirmed.emit()
+	var fresh_core: Object = main.get("core")
+	var fresh_player := main.get("player") as CharacterBody3D
+	if fresh_core == null or fresh_core.get_instance_id() == core.get_instance_id() or fresh_player == null or fresh_player == old_player or int(main.get("selected_entity_id")) != int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)) or int(main.get("combat_frame_accumulator")) != 0 or not (main.get("last_follow_targets") as Dictionary).is_empty() or not live_nav_cache.is_empty():
+		_fail("New Game did not atomically replace the live actors, reset camera/selection caches, and select the tank")
+		_finish(1)
+		return
+	if old_player.collision_layer != 0:
+		_fail("a body queued for removal retained its collision in the New Game frame")
+		_finish(1)
+		return
+	var fresh_camera := main.get("camera") as Camera3D
+	var expected_camera_position := fresh_player.global_position + Vector3(0.0, 0.75, 0.0) + Vector3(0.0, 24.0, 24.0)
+	if fresh_camera == null or fresh_camera.global_position.distance_to(expected_camera_position) > 0.01 or FileAccess.get_file_as_string(test_save_path) != primary_before_new_game or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_new_game:
+		_fail("New Game did not sync the camera immediately or changed the existing save slot/backup")
+		_finish(1)
+		return
+	for _frame in range(8):
+		await physics_frame
+		main.call("_physics_process", 1.0 / 60.0)
+		if not bool(main.get("_load_sync_pending")):
+			break
+	if bool(main.get("_load_sync_pending")) or int(fresh_core.call("current_tick")) != 0:
+		_fail("New Game did not finish its fresh Navigation/spawn sync at tick zero")
+		_finish(1)
+		return
+	live_nav_cache[Vector3(780.0, 0.0, 780.0)] = Vector3(780.0, 0.0, 780.0)
+	var load_stage_started_usec := Time.get_ticks_usec()
+	main.call("_load_from_slot", false)
+	var load_stage_elapsed_usec := Time.get_ticks_usec() - load_stage_started_usec
+	if not live_nav_cache.is_empty():
+		_fail("primary load did not invalidate cached Nav closest points")
+		_finish(1)
+		return
+	var load_sync_started_usec := Time.get_ticks_usec()
+	var load_sync_frames := 0
+	for _frame in range(8):
+		await physics_frame
+		load_sync_frames += 1
+		main.call("_physics_process", 1.0 / 60.0)
+		if not bool(main.get("_load_sync_pending")):
+			break
+	var load_sync_elapsed_usec := Time.get_ticks_usec() - load_sync_started_usec
+	if bool(main.get("_load_sync_pending")):
+		_fail("saved field did not reload after the New Game transition")
+		_finish(1)
+		return
+	print("SAVE_VERIFY_PERF scope=normal_main_scene_load stage_ms=%.3f adapter_sync_ms=%.3f adapter_sync_frames=%d" % [float(load_stage_elapsed_usec) / 1000.0, float(load_sync_elapsed_usec) / 1000.0, load_sync_frames])
+	core = main.get("core") as Object
+	if core == null or core.call("party_positions") != saved_positions or (main.get("actor_nodes_by_id") as Dictionary).size() != restored_actor_nodes.size():
+		_fail("primary reload after New Game did not reconstruct the saved actors and positions")
+		_finish(1)
+		return
+	var primary_before_sync_failure := FileAccess.get_file_as_string(test_save_path)
+	var backup_before_sync_failure := FileAccess.get_file_as_string(test_save_path + ".bak")
+	main.set("_load_failure_injection", "sync_position")
+	main.call("_load_from_slot", false)
+	var staged_failure_core: Object = main.get("core")
+	var staged_failure_tick := int(staged_failure_core.call("current_tick"))
+	await physics_frame
+	main.call("_physics_process", 1.0 / 60.0)
+	if not bool(main.get("_load_sync_pending")) or str(main.get("_load_sync_error")).is_empty() or int(staged_failure_core.call("current_tick")) != staged_failure_tick:
+		_fail("post-commit sync failure should pause the staged world at its saved tick")
+		_finish(1)
+		return
+	for _frame in range(3):
+		await physics_frame
+		main.call("_physics_process", 1.0 / 60.0)
+	if int(staged_failure_core.call("current_tick")) != staged_failure_tick or not save_button.disabled or load_button.disabled or (save_actions.get_node("NewGameButton") as Button).disabled:
+		_fail("post-commit sync failure should stay paused while exposing load/new-game recovery")
+		_finish(1)
+		return
+	if FileAccess.get_file_as_string(test_save_path) != primary_before_sync_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_sync_failure:
+		_fail("post-commit sync failure should not rewrite the current save or backup")
+		_finish(1)
+		return
+	(save_actions.get_node("NewGameButton") as Button).pressed.emit()
+	if not confirmation.visible or not confirmation.dialog_text.contains("現在の未保存進捗は失われます"):
+		_fail("sync-failure recovery New Game should show its normal confirmation")
+		_finish(1)
+		return
+	confirmation.confirmed.emit()
+	var recovered_core: Object = main.get("core")
+	for _frame in range(8):
+		await physics_frame
+		main.call("_physics_process", 1.0 / 60.0)
+		if not bool(main.get("_load_sync_pending")):
+			break
+	if recovered_core == null or bool(main.get("_load_sync_pending")) or not str(main.get("_load_sync_error")).is_empty() or int(recovered_core.call("current_tick")) != 0 or FileAccess.get_file_as_string(test_save_path) != primary_before_sync_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_sync_failure:
+		_fail("New Game recovery should restore a running tick-zero field and preserve both saved files")
+		_finish(1)
+		return
+	main.call("_load_from_slot", false)
+	for _frame in range(8):
+		await physics_frame
+		main.call("_physics_process", 1.0 / 60.0)
+		if not bool(main.get("_load_sync_pending")):
+			break
+	if bool(main.get("_load_sync_pending")):
+		_fail("saved field did not reload after sync-failure recovery")
+		_finish(1)
+		return
+	core = main.get("core") as Object
+
 	# The restored visible enemy can immediately enter the ordinary selected-target flow.
 	var target_id := _first_live_monster(core)
 	if target_id < 0:
@@ -211,6 +395,15 @@ func _verify_save() -> void:
 		_fail("save and load controls did not disable while combat was active")
 		_finish(1)
 		return
+	var field_combat_callback_usec: Array[int] = []
+	for _frame in range(90):
+		await physics_frame
+		var callback_started_usec := Time.get_ticks_usec()
+		main.call("_physics_process", 1.0 / 60.0)
+		field_combat_callback_usec.append(Time.get_ticks_usec() - callback_started_usec)
+		if not core.call("combat_report").is_empty():
+			break
+	print("SAVE_VERIFY_PERF scope=headless_manual_main_physics_process mode=ordinary_field_combat outcome=%s callbacks=%d p50_us=%d p95_us=%d max_us=%d over_16_7ms=%d" % [str(core.call("combat_report").get("outcome", "active")), field_combat_callback_usec.size(), _percentile_usec(field_combat_callback_usec, 0.50), _percentile_usec(field_combat_callback_usec, 0.95), _max_usec(field_combat_callback_usec), _count_over_budget(field_combat_callback_usec, 16700)])
 
 	for viewport_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = viewport_size
@@ -284,6 +477,30 @@ func _remove_test_save_files() -> void:
 	for path in [test_save_path, test_save_path + ".bak"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
+
+
+func _percentile_usec(samples: Array[int], percentile: float) -> int:
+	if samples.is_empty():
+		return 0
+	var ordered := samples.duplicate()
+	ordered.sort()
+	var index := clampi(int(ceil(float(ordered.size()) * percentile)) - 1, 0, ordered.size() - 1)
+	return ordered[index]
+
+
+func _max_usec(samples: Array[int]) -> int:
+	var result := 0
+	for sample in samples:
+		result = maxi(result, sample)
+	return result
+
+
+func _count_over_budget(samples: Array[int], budget_usec: int) -> int:
+	var count := 0
+	for sample in samples:
+		if sample > budget_usec:
+			count += 1
+	return count
 
 
 func _fail(message: String) -> void:

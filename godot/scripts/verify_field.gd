@@ -33,6 +33,7 @@ func _verify_main_scene() -> void:
 	root.add_child(main)
 	for _frame in range(4):
 		await physics_frame
+	(main.get_node("HUD") as CanvasLayer).close_open_dock()
 	if not main.call("_enable_training_fixture_for_verification"):
 		_fail("explicit training fixture could not be activated for the legacy combat checks")
 		_finish(1)

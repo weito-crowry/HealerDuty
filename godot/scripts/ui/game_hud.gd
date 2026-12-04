@@ -132,9 +132,14 @@ var _save_button: Button
 var _load_button: Button
 var _backup_button: Button
 var _new_game_button: Button
+var _help_button: Button
 var _save_path_label: Label
 var _save_has_primary := false
 var _save_has_backup := false
+var _help_panel: PanelContainer
+var _help_scroll: ScrollContainer
+var _save_action_dialog: ConfirmationDialog
+var _pending_save_action := ""
 
 
 func _ready() -> void:
@@ -161,11 +166,14 @@ func _ready() -> void:
 	_apply_panel_style(combat_log_panel)
 	_apply_panel_style(progression_panel)
 	_create_save_controls()
+	_create_help_controls()
+	_create_save_action_dialog()
 	_connect_controls()
 	_configure_perception_controls()
 	_configure_progression_controls()
 	_create_progression_extra_views()
 	set_practice_fixture_mode(false)
+	show_first_run_help()
 
 
 func _connect_controls() -> void:
@@ -194,9 +202,10 @@ func _connect_controls() -> void:
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 	_save_button.pressed.connect(func(): save_requested.emit())
-	_load_button.pressed.connect(func(): load_requested.emit())
-	_backup_button.pressed.connect(func(): backup_restore_requested.emit())
-	_new_game_button.pressed.connect(func(): new_game_requested.emit())
+	_load_button.pressed.connect(_request_save_action_confirmation.bind("load"))
+	_backup_button.pressed.connect(_request_save_action_confirmation.bind("backup"))
+	_new_game_button.pressed.connect(_request_save_action_confirmation.bind("new_game"))
+	_help_button.pressed.connect(_toggle_help)
 
 
 func _create_save_controls() -> void:
@@ -213,22 +222,130 @@ func _create_save_controls() -> void:
 	column.add_theme_constant_override("separation", 2)
 	panel.add_child(column)
 	var row := HBoxContainer.new()
+	row.name = "Actions"
 	row.add_theme_constant_override("separation", 3)
 	column.add_child(row)
 	_save_button = _save_control_button("保存", "非戦闘のtick境界で通常fieldを保存します。")
+	_save_button.name = "SaveButton"
 	_load_button = _save_control_button("読込", "保存slotから通常fieldを復元します。")
+	_load_button.name = "LoadButton"
 	_backup_button = _save_control_button("backup復元", "primaryが壊れている場合にだけ直前backupを明示復元します。")
+	_backup_button.name = "BackupButton"
 	_new_game_button = _save_control_button("新規開始", "新しい通常fieldを開始します。保存slotは変更しません。")
+	_new_game_button.name = "NewGameButton"
+	_help_button = _save_control_button("案内", "ゲームの目的、操作、育成、感知、save/loadの案内を開きます。")
+	_help_button.name = "HelpButton"
+	_help_button.custom_minimum_size = Vector2(46, 30)
 	row.add_child(_save_button)
 	row.add_child(_load_button)
 	row.add_child(_backup_button)
 	row.add_child(_new_game_button)
+	row.add_child(_help_button)
 	_save_path_label = Label.new()
 	_save_path_label.add_theme_font_size_override("font_size", 9)
 	_save_path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_save_path_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	column.add_child(_save_path_label)
 	ui_root.add_child(panel)
+
+
+func _create_help_controls() -> void:
+	var backdrop := ColorRect.new()
+	backdrop.name = "HelpBackdrop"
+	backdrop.color = Color(0.0, 0.0, 0.0, 0.48)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.visible = false
+	ui_root.add_child(backdrop)
+
+	_help_panel = PanelContainer.new()
+	_help_panel.name = "FirstRunHelp"
+	_help_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_help_panel.offset_left = -300.0
+	_help_panel.offset_top = -230.0
+	_help_panel.offset_right = 300.0
+	_help_panel.offset_bottom = 230.0
+	_help_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_help_panel.visible = false
+	_apply_panel_style(_help_panel)
+	ui_root.add_child(_help_panel)
+	var content := VBoxContainer.new()
+	content.name = "Content"
+	content.add_theme_constant_override("separation", 8)
+	_help_panel.add_child(content)
+	var title := Label.new()
+	title.name = "Title"
+	title.text = "HealerDuty — パーティーを支える冒険"
+	title.add_theme_font_size_override("font_size", 19)
+	content.add_child(title)
+	_help_scroll = ScrollContainer.new()
+	_help_scroll.name = "HelpScroll"
+	_help_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_help_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(_help_scroll)
+	var guide := Label.new()
+	guide.name = "HelpText"
+	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: hotbarは14枠です。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。\\n\\n成長と感知: 勝利後に「育成」を開いて能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: 育成dockの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: 「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。終了中はgame tickが進みません。\\n\\n戦闘外はBの休憩で回復できます。結果・戦闘ログ・育成は右上の各dockから開きます。練習/診断は明示的な練習操作に限られます。"
+	_help_scroll.add_child(guide)
+	var close_button := Button.new()
+	close_button.name = "CloseButton"
+	close_button.text = "案内を閉じる"
+	close_button.custom_minimum_size = Vector2(0, 34)
+	close_button.focus_mode = Control.FOCUS_NONE
+	close_button.pressed.connect(_toggle_help)
+	content.add_child(close_button)
+	_help_panel.set_meta("backdrop", backdrop)
+
+
+func _create_save_action_dialog() -> void:
+	_save_action_dialog = ConfirmationDialog.new()
+	_save_action_dialog.name = "SaveActionConfirmation"
+	_save_action_dialog.title = "fieldの切り替え"
+	_save_action_dialog.confirmed.connect(_accept_save_action)
+	add_child(_save_action_dialog)
+
+
+func _request_save_action_confirmation(action: String) -> void:
+	_pending_save_action = action
+	_save_action_dialog.title = "fieldの切り替え確認"
+	match action:
+		"load":
+			_save_action_dialog.dialog_text = "保存slotのfieldへ切り替えます。現在の未保存進捗は失われます。保存slot自体は変更しません。読み込みますか？"
+		"backup":
+			_save_action_dialog.dialog_text = "直前backupのfieldへ切り替えます。現在の未保存進捗は失われます。成功時はprimaryもbackup内容へ復元します。続けますか？"
+		"new_game":
+			_save_action_dialog.dialog_text = "新しいfieldへ切り替えます。現在の未保存進捗は失われます。既存save slotとbackupは変更しません。開始しますか？"
+		_:
+			_pending_save_action = ""
+			return
+	_save_action_dialog.get_ok_button().text = "続ける"
+	var cancel_button := _save_action_dialog.get_cancel_button()
+	if cancel_button != null:
+		cancel_button.text = "戻る"
+	_save_action_dialog.popup_centered(Vector2i(520, 190))
+
+
+func _accept_save_action() -> void:
+	var action := _pending_save_action
+	_pending_save_action = ""
+	match action:
+		"load": load_requested.emit()
+		"backup": backup_restore_requested.emit()
+		"new_game": new_game_requested.emit()
+
+
+func show_first_run_help() -> void:
+	_set_open_dock("help")
+
+
+func is_help_open() -> bool:
+	return _active_dock == "help"
+
+
+func _toggle_help() -> void:
+	_toggle_dock("help")
 
 
 func _save_control_button(text_value: String, tooltip: String) -> Button:
@@ -240,23 +357,23 @@ func _save_control_button(text_value: String, tooltip: String) -> Button:
 	return button
 
 
-func set_save_slot_state(path: String, has_primary: bool, has_backup: bool, allowed: bool) -> void:
+func set_save_slot_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool = false) -> void:
 	if _save_path_label == null:
 		return
 	_save_has_primary = has_primary
 	_save_has_backup = has_backup
 	_save_path_label.text = "保存先: " + path
 	_save_path_label.tooltip_text = path
-	set_save_availability(allowed)
+	set_save_availability(allowed, recovery_available)
 
 
-func set_save_availability(allowed: bool) -> void:
+func set_save_availability(allowed: bool, recovery_available: bool = false) -> void:
 	if _save_button == null:
 		return
 	_save_button.disabled = not allowed
-	_load_button.disabled = not allowed or not _save_has_primary
-	_backup_button.disabled = not allowed or not _save_has_backup
-	_new_game_button.disabled = not allowed
+	_load_button.disabled = not (allowed or recovery_available) or not _save_has_primary
+	_backup_button.disabled = not (allowed or recovery_available) or not _save_has_backup
+	_new_game_button.disabled = not (allowed or recovery_available)
 
 
 func _configure_progression_controls() -> void:
@@ -736,16 +853,12 @@ func _perception_tier_name(axis: String, tier: String) -> String:
 
 
 func configure_skills(presentations: Array) -> bool:
+	if not skill_presentations_are_valid(presentations):
+		set_feedback("スキル表示定義に不足、重複、または不正な対象規則があります。")
+		return false
 	var by_id: Dictionary = {}
 	for value in presentations:
-		if not value is Dictionary:
-			set_feedback("スキル表示定義の形式が不正です。")
-			return false
 		var skill_id := str(value.get("id", ""))
-		var target_rule := str(value.get("target_rule", ""))
-		if skill_id.is_empty() or by_id.has(skill_id) or target_rule not in ["self_only", "friendly", "friendly_knocked_out", "hostile"]:
-			set_feedback("スキル表示定義にID重複または不正な対象規則があります。")
-			return false
 		by_id[skill_id] = value.duplicate(true)
 	var groups: Array = [
 		[$Layout/HotbarPanel/Content/SkillSlots, NUMBERED_SKILLS],
@@ -766,6 +879,22 @@ func configure_skills(presentations: Array) -> bool:
 			slot.skill_requested.connect(_emit_skill_request)
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
+	return true
+
+
+func skill_presentations_are_valid(presentations: Array) -> bool:
+	var by_id: Dictionary = {}
+	for value in presentations:
+		if not value is Dictionary:
+			return false
+		var skill_id := str(value.get("id", ""))
+		var target_rule := str(value.get("target_rule", ""))
+		if skill_id.is_empty() or by_id.has(skill_id) or target_rule not in ["self_only", "friendly", "friendly_knocked_out", "hostile"]:
+			return false
+		by_id[skill_id] = true
+	for assignment in NUMBERED_SKILLS + AUXILIARY_SKILLS:
+		if not by_id.has(str(assignment[1])):
+			return false
 	return true
 
 
@@ -1430,6 +1559,10 @@ func _set_open_dock(name: String) -> void:
 	report_panel.visible = name == "report"
 	combat_log_panel.visible = name == "log"
 	progression_panel.visible = name == "progression"
+	_help_panel.visible = name == "help"
+	var help_backdrop := _help_panel.get_meta("backdrop") as ColorRect
+	if help_backdrop != null:
+		help_backdrop.visible = name == "help"
 	if name == "report":
 		_report_seen_key = str(report_panel.call("report_key"))
 	if name == "log":
@@ -1457,6 +1590,7 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 		report_panel.get_node("Content/ReportScroll"),
 		combat_log_scroll,
 		progression_scroll,
+		_help_scroll,
 	]
 	for scroll in scroll_controls:
 		if not scroll.is_visible_in_tree() or not scroll.get_global_rect().has_point(event.position):
@@ -1470,6 +1604,7 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 
 
 func _refresh_dock_buttons() -> void:
+	_help_button.text = "閉じる" if _active_dock == "help" else "案内"
 	practice_toggle.text = "閉じる" if _active_dock == "practice" else "練習"
 	progression_toggle.text = "閉じる" if _active_dock == "progression" else "育成"
 	var current_report_key := str(report_panel.call("report_key"))

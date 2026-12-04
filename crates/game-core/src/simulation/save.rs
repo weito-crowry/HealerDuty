@@ -394,6 +394,43 @@ impl Simulation {
             }
             maximum_character_id = maximum_character_id.max(value);
         }
+        // Phase 8's current Godot scene has one fixed starter party. Optional recruited NPCs
+        // belong to a later world/party model and must not make this adapter contract implicit.
+        let mut starter_roles = [false; 4];
+        let mut starter_party_members = BTreeSet::new();
+        for actor in self.character_ids.keys() {
+            let Some(registration) = self.field_actors.get(actor) else {
+                return Err(invalid(SaveValidationError::InvalidParty));
+            };
+            let Some(role) = progression_role_for_kind(
+                registration.identity().kind(),
+                registration
+                    .assignment()
+                    .map(|assignment| assignment.role()),
+            ) else {
+                return Err(invalid(SaveValidationError::InvalidParty));
+            };
+            let role_index = match role {
+                ProgressionRole::Player => 0,
+                ProgressionRole::Tank => 1,
+                ProgressionRole::Melee => 2,
+                ProgressionRole::Mage => 3,
+            };
+            if starter_roles[role_index] {
+                return Err(invalid(SaveValidationError::InvalidParty));
+            }
+            starter_roles[role_index] = true;
+            if role != ProgressionRole::Player {
+                starter_party_members.insert(*actor);
+            }
+        }
+        if self.character_ids.len() != 4
+            || starter_roles != [true; 4]
+            || starter_party_members != self.party_roster
+            || self.party_roster.len() != 3
+        {
+            return Err(invalid(SaveValidationError::InvalidParty));
+        }
         if self
             .next_character_id
             .is_some_and(|next| next == 0 || next <= maximum_character_id)

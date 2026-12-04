@@ -14,6 +14,7 @@ const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
 const CAMERA_ZOOM_MAX := 36.0
 const COMBAT_FRAMES_PER_TICK := 3
+const NAV_CLOSEST_POINT_CACHE_CAPACITY := 8192
 const FOLLOW_STOP_DISTANCE := 0.9
 const FOLLOW_TARGET_UPDATE_DISTANCE := 0.8
 const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 12
@@ -55,6 +56,13 @@ var performance_diagnostics_enabled := false
 var last_performance_metrics: Dictionary = {}
 var _save_slot_path := ""
 var _load_sync_pending := false
+var _load_sync_error := ""
+var _load_failure_injection := ""
+var _pending_loaded_stage_root: Node3D
+var _pending_loaded_bodies: Array[CharacterBody3D] = []
+var _nav_closest_point_cache: Dictionary = {}
+var _nav_closest_point_cache_map := RID()
+var _nav_closest_point_cache_iteration_id := 0
 
 
 func _ready() -> void:
@@ -118,11 +126,13 @@ func _update_save_controls() -> void:
 	if core == null or not is_instance_valid(hud):
 		return
 	var allowed := bool(core.call("save_allowed")) and not _load_sync_pending
+	var recovery_available := _load_sync_pending and not _load_sync_error.is_empty()
 	hud.set_save_slot_state(
 		_save_slot_path,
 		bool(core.call("save_file_exists", _save_slot_path)),
 		bool(core.call("save_backup_exists", _save_slot_path)),
-		allowed
+		allowed,
+		recovery_available
 	)
 
 
@@ -149,122 +159,252 @@ func _restore_backup() -> void:
 func _load_from_slot(restore_backup: bool) -> void:
 	if core == null:
 		return
-	if not bool(core.call("load_from_path", _save_slot_path, FIELD_REGION_ID, restore_backup)):
-		hud.set_feedback(_core_feedback("セーブを読み込めませんでした。現在のfieldを維持しています。"))
+	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
+	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
+		hud.set_feedback("ロード候補を初期化できませんでした。現在のfieldを維持しています。")
 		_update_save_controls()
 		return
-	if not _rebuild_loaded_field_scene():
-		hud.set_feedback("セーブはcoreで検証されましたが、Godot body再構築に失敗しました。")
+	var candidate_path := _save_slot_path + ".bak" if restore_backup else _save_slot_path
+	if not bool(candidate_core.call("load_from_path", candidate_path, FIELD_REGION_ID, false)):
+		hud.set_feedback("セーブを検証できませんでした。現在のfieldを維持しています。%s" % str(candidate_core.call("last_error")))
+		_update_save_controls()
 		return
-	hud.set_feedback("tick %d からfieldを復元しました。" % int(core.call("current_tick")))
+	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
+	if not bool(staged_scene.get("ok", false)):
+		hud.set_feedback("field再構築の事前確認に失敗しました。現在のfieldとsaveを維持しています。%s" % str(staged_scene.get("error", "")))
+		_update_save_controls()
+		return
+	if restore_backup and not bool(candidate_core.call("load_from_path", _save_slot_path, FIELD_REGION_ID, true)):
+		_discard_staged_field_scene(staged_scene)
+		hud.set_feedback("backupをprimaryへ復元できませんでした。現在のfieldを維持しています。%s" % str(candidate_core.call("last_error")))
+		_update_save_controls()
+		return
+	_commit_loaded_field_scene(candidate_core, staged_scene, "player")
+	hud.set_feedback("tick %d からfieldを復元しています。空間同期が終わるまで時間を止めています。" % int(core.call("current_tick")))
 	_update_save_controls()
 
 
-func _rebuild_loaded_field_scene() -> bool:
+func _stage_loaded_field_scene(candidate_core: Object) -> Dictionary:
+	var roster: Array = candidate_core.call("party_entities")
+	var positions: PackedVector3Array = candidate_core.call("party_positions")
+	var projections: Array = candidate_core.call("field_actor_projections")
+	var presentations: Array = candidate_core.call("skill_presentations")
+	if roster.size() != PARTY_ROLES.size() or positions.size() != PARTY_ROLES.size():
+		return {"ok": false, "error": "MVPの4 roleと位置が揃っていません。"}
+	if not bool(hud.call("skill_presentations_are_valid", presentations)):
+		return {"ok": false, "error": "skill presentationが現在のHUDと互換ではありません。"}
+	var positions_by_role: Dictionary = {}
+	var ids_by_role: Dictionary = {}
+	var actor_nodes: Dictionary = {}
+	var actor_roles: Dictionary = {}
+	var rings_by_id: Dictionary = {}
+	var seen_ids: Dictionary = {}
+	var seen_character_ids: Dictionary = {}
+	for index in PARTY_ROLES.size():
+		var member: Variant = roster[index]
+		var position: Vector3 = positions[index]
+		if not member is Dictionary or not position.is_finite():
+			return {"ok": false, "error": "partyのrole/位置が不正です。"}
+		var role := str(member.get("role", ""))
+		var actor_id := int(member.get("id", -1))
+		var character_id := int(member.get("character_id", -1))
+		if role not in PARTY_ROLES or ids_by_role.has(role) or actor_id < 0 or character_id <= 0 or seen_ids.has(actor_id) or seen_character_ids.has(character_id):
+			return {"ok": false, "error": "MVP partyのEntityId/CharacterId/roleが一意ではありません。"}
+		positions_by_role[role] = position
+		ids_by_role[role] = actor_id
+		seen_ids[actor_id] = true
+		seen_character_ids[character_id] = true
+	for role in PARTY_ROLES:
+		if not ids_by_role.has(role):
+			return {"ok": false, "error": "必須roleがありません: %s" % role}
+	var projection_by_id: Dictionary = {}
+	for projection in projections:
+		if not projection is Dictionary:
+			return {"ok": false, "error": "field actor projectionが辞書ではありません。"}
+		var actor_id := int(projection.get("id", -1))
+		var position_value: Variant = projection.get("position", null)
+		var kind := str(projection.get("kind", ""))
+		if actor_id < 0 or projection_by_id.has(actor_id) or not position_value is Vector3 or not position_value.is_finite():
+			return {"ok": false, "error": "world actorの登録・ID・位置が整合しません。"}
+		if kind in ["player", "party_member"]:
+			var role := str(projection.get("role", ""))
+			if str(projection.get("faction", "")) != "ally" or not ids_by_role.has(role) or int(ids_by_role[role]) != actor_id:
+				return {"ok": false, "error": "world actorとMVP party roleが対応しません。"}
+		elif kind != "monster" or str(projection.get("faction", "")) != "enemy":
+			return {"ok": false, "error": "field actor kind/factionを現在のGodot sceneで復元できません。"}
+		projection_by_id[actor_id] = projection
+	for role in PARTY_ROLES:
+		var actor_id := int(ids_by_role[role])
+		if not projection_by_id.has(actor_id):
+			return {"ok": false, "error": "party actorのfield登録がありません: %s" % role}
+	if projection_by_id.size() < PARTY_ROLES.size():
+		return {"ok": false, "error": "field actor登録数がMVP party未満です。"}
+	var staging_root := Node3D.new()
+	staging_root.name = "LoadedFieldStage"
+	staging_root.visible = false
+	add_child(staging_root)
+	for role in PARTY_ROLES:
+		var body := FieldBuilder.create_party_member(staging_root, role, positions_by_role[role])
+		if body == null:
+			staging_root.queue_free()
+			return {"ok": false, "error": "party bodyを準備できません: %s" % role}
+		body.set_meta("entity_id", int(ids_by_role[role]))
+		body.set_meta("role", role)
+		body.set_meta("faction", "ally")
+		_disable_actor_collisions(body, true)
+		actor_nodes[int(ids_by_role[role])] = body
+		actor_roles[int(ids_by_role[role])] = role
+		rings_by_id[int(ids_by_role[role])] = _build_actor_selection_ring(body, int(ids_by_role[role]))
+	for actor_id_value in projection_by_id.keys():
+		var actor_id := int(actor_id_value)
+		if ids_by_role.values().has(actor_id):
+			continue
+		var projection: Dictionary = projection_by_id[actor_id]
+		var body := FieldBuilder.create_monster(
+			staging_root,
+			actor_id,
+			str(projection.get("appearance_key", "")),
+			str(projection.get("display_name", "敵")),
+			projection.get("position", Vector3.ZERO),
+			float(projection.get("movement_speed", 3.0))
+		)
+		if body == null:
+			staging_root.queue_free()
+			return {"ok": false, "error": "monster bodyを準備できません: %d" % actor_id}
+		_disable_actor_collisions(body, true)
+		actor_nodes[actor_id] = body
+		actor_roles[actor_id] = "enemy"
+		rings_by_id[actor_id] = _build_actor_selection_ring(body, actor_id)
+	if _load_failure_injection == "scene_precommit":
+		_load_failure_injection = ""
+		staging_root.queue_free()
+		return {"ok": false, "error": "検証用scene再構築故障注入"}
+	var staged_bodies: Array[CharacterBody3D] = []
+	for body_value in actor_nodes.values():
+		staged_bodies.append(body_value as CharacterBody3D)
+	return {
+		"ok": true,
+		"root": staging_root,
+		"party_nodes": _party_nodes_from_stage(ids_by_role, actor_nodes),
+		"actor_nodes": actor_nodes,
+		"actor_roles": actor_roles,
+		"entity_ids_by_role": ids_by_role,
+		"selection_rings": rings_by_id,
+		"bodies": staged_bodies,
+	}
+
+
+func _party_nodes_from_stage(ids_by_role: Dictionary, actor_nodes: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	for role in PARTY_ROLES:
+		result[role] = actor_nodes[int(ids_by_role[role])]
+	return result
+
+
+func _discard_staged_field_scene(staged_scene: Dictionary) -> void:
+	var root_value: Variant = staged_scene.get("root", null)
+	if root_value is Node3D and is_instance_valid(root_value):
+		root_value.queue_free()
+
+
+func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary, selected_role: String) -> void:
 	_clear_telegraphs()
 	_clear_floating_numbers()
 	hud.clear_combat_log()
-	for body_value in party_nodes.values():
-		var body := body_value as CharacterBody3D
-		if not is_instance_valid(body):
-			continue
-		body.velocity = Vector3.ZERO
-		var agent := body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
-		if agent != null:
-			agent.target_position = body.global_position
-	for ring_value in selection_ring_nodes.values():
-		var ring := ring_value as MeshInstance3D
-		if is_instance_valid(ring):
-			ring.visible = false
-			ring.queue_free()
-	var party_body_ids: Dictionary = {}
-	for body_value in party_nodes.values():
+	var old_bodies: Dictionary = {}
+	for body_value in party_nodes.values() + actor_nodes_by_id.values():
 		var body := body_value as CharacterBody3D
 		if is_instance_valid(body):
-			party_body_ids[body.get_instance_id()] = true
-	for actor_id in actor_nodes_by_id:
-		var old_body := actor_nodes_by_id[actor_id] as CharacterBody3D
-		if is_instance_valid(old_body) and not party_body_ids.has(old_body.get_instance_id()):
-			old_body.queue_free()
-	actor_nodes_by_id.clear()
-	actor_roles_by_id.clear()
-	entity_ids_by_role.clear()
-	selection_ring_nodes.clear()
-	_create_selection_rings()
-	if not _sync_core_roster(true):
-		return false
-	for value in core.call("field_actor_projections"):
-		if not value is Dictionary or str(value.get("kind", "")) != "monster":
-			continue
-		var actor_id := int(value.get("id", -1))
-		var body := FieldBuilder.create_monster(
-			self,
-			actor_id,
-			str(value.get("appearance_key", "")),
-			str(value.get("display_name", "敵")),
-			value.get("position", Vector3.ZERO),
-			float(value.get("movement_speed", 3.0))
-		)
-		actor_nodes_by_id[actor_id] = body
-		actor_roles_by_id[actor_id] = "enemy"
-		_create_actor_selection_ring(body, actor_id)
+			old_bodies[body.get_instance_id()] = body
+	for body_value in old_bodies.values():
+		var old_body := body_value as CharacterBody3D
+		_disable_actor_collisions(old_body, false)
+		old_body.queue_free()
+	if is_instance_valid(_pending_loaded_stage_root):
+		_pending_loaded_stage_root.queue_free()
+	core = candidate_core
+	party_nodes = staged_scene["party_nodes"]
+	actor_nodes_by_id = staged_scene["actor_nodes"]
+	actor_roles_by_id = staged_scene["actor_roles"]
+	entity_ids_by_role = staged_scene["entity_ids_by_role"]
+	selection_ring_nodes = staged_scene["selection_rings"]
+	player = party_nodes["player"] as CharacterBody3D
+	_pending_loaded_stage_root = staged_scene["root"] as Node3D
+	_pending_loaded_bodies.clear()
+	for body_value in staged_scene["bodies"]:
+		_pending_loaded_bodies.append(body_value as CharacterBody3D)
 	field_mode = true
 	training_fixture_mode = false
 	hud.set_practice_fixture_mode(false)
-	selected_entity_id = int(entity_ids_by_role.get("player", -1))
+	selected_entity_id = int(entity_ids_by_role.get(selected_role, entity_ids_by_role.get("player", -1)))
 	last_perception_tiers.clear()
 	last_follow_targets.clear()
 	last_follow_target_frames.clear()
+	target_update_counts.clear()
+	follower_status.clear()
 	combat_frame_accumulator = 0
+	last_performance_metrics.clear()
+	_clear_nav_closest_point_cache()
 	_load_sync_pending = true
+	_load_sync_error = ""
+	_sync_camera_to_player()
 	_refresh_hud()
 	_refresh_telegraphs()
-	return true
+
+
+func _sync_camera_to_player() -> void:
+	if player == null or camera == null:
+		return
+	var target := player.global_position + Vector3(0.0, 0.75, 0.0)
+	camera.global_position = target + CAMERA_OFFSET
+	camera.look_at(target, Vector3.UP)
+
+
+func _disable_actor_collisions(body: CharacterBody3D, staged: bool) -> void:
+	if body == null or not is_instance_valid(body):
+		return
+	if staged:
+		body.set_meta("_staged_collision_layer", body.collision_layer)
+		body.set_meta("_staged_collision_mask", body.collision_mask)
+	for shape_node in body.find_children("*", "CollisionShape3D", true, false):
+		(shape_node as CollisionShape3D).disabled = true
+	body.collision_layer = 0
+	body.collision_mask = 0
+	body.velocity = Vector3.ZERO
+
+
+func _enable_staged_actor_collisions(body: CharacterBody3D) -> void:
+	if body == null or not is_instance_valid(body):
+		return
+	body.collision_layer = int(body.get_meta("_staged_collision_layer", 2))
+	body.collision_mask = int(body.get_meta("_staged_collision_mask", 1))
+	for shape_node in body.find_children("*", "CollisionShape3D", true, false):
+		(shape_node as CollisionShape3D).disabled = false
+	body.remove_meta("_staged_collision_layer")
+	body.remove_meta("_staged_collision_mask")
+
+
+func _load_sync_failed(reason: String) -> void:
+	if _load_sync_error == reason:
+		return
+	_load_sync_error = reason
+	hud.set_feedback("fieldは空間同期に失敗したため停止中です。読込を再試行するか、新規開始で復旧できます。%s" % reason)
+	_update_save_controls()
 
 
 func _start_new_game() -> void:
 	if core == null or not bool(core.call("save_allowed")):
 		hud.set_feedback("戦闘終了後、未処理requestがないときに新規開始できます。")
 		return
-	_clear_telegraphs()
-	_clear_floating_numbers()
-	var old_bodies: Dictionary = {}
-	for body_value in party_nodes.values():
-		var body := body_value as CharacterBody3D
-		if is_instance_valid(body):
-			old_bodies[body.get_instance_id()] = body
-	for body_value in actor_nodes_by_id.values():
-		var body := body_value as CharacterBody3D
-		if is_instance_valid(body):
-			old_bodies[body.get_instance_id()] = body
-	for body_value in old_bodies.values():
-		(body_value as Node).queue_free()
-	party_nodes.clear()
-	actor_nodes_by_id.clear()
-	actor_roles_by_id.clear()
-	entity_ids_by_role.clear()
-	selection_ring_nodes.clear()
-	_create_demo_entities()
-	_create_selection_rings()
-	player = party_nodes["player"] as CharacterBody3D
-	core = ClassDB.instantiate(&"HealerCore")
-	if core == null or not bool(core.call("initialize_field")):
-		hud.set_feedback("新規fieldを開始できませんでした: %s" % core.call("last_error"))
+	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
+	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
+		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
-	field_mode = true
-	training_fixture_mode = false
-	hud.set_practice_fixture_mode(false)
-	if not _sync_core_roster() or not hud.configure_skills(core.call("skill_presentations")):
+	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
+	if not bool(staged_scene.get("ok", false)):
+		hud.set_feedback("新規fieldの事前確認に失敗しました。現在のfieldとsave slotを維持しています。%s" % str(staged_scene.get("error", "")))
 		return
-	selected_entity_id = int(entity_ids_by_role.get("tank", -1))
-	last_perception_tiers.clear()
-	last_follow_targets.clear()
-	last_follow_target_frames.clear()
-	combat_frame_accumulator = 0
-	_load_sync_pending = false
-	_refresh_field_spawn_candidates(true)
-	_refresh_hud()
-	_refresh_telegraphs()
+	_commit_loaded_field_scene(candidate_core, staged_scene, "tank")
 	hud.set_feedback("新しいfieldを開始しました。保存slotはそのまま保持しています。")
 	_update_save_controls()
 
@@ -294,12 +434,29 @@ func _physics_process(delta: float) -> void:
 	if core == null or player == null:
 		return
 	if _load_sync_pending:
+		if not _load_sync_error.is_empty():
+			return
 		var navigation_map: RID = navigation_region.get_navigation_map()
 		if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
 			return
-		if not _commit_demo_positions() or not _refresh_field_spawn_candidates(true):
+		if _load_failure_injection == "sync_position":
+			_load_failure_injection = ""
+			_load_sync_failed("検証用position同期故障注入")
 			return
+		if not _commit_demo_positions():
+			_load_sync_failed("position同期: " + str(core.call("last_error")))
+			return
+		if not _refresh_field_spawn_candidates(true):
+			_load_sync_failed("Nav/LOS/spawn同期に失敗しました。")
+			return
+		for body in _pending_loaded_bodies:
+			_enable_staged_actor_collisions(body)
+		_pending_loaded_bodies.clear()
+		if is_instance_valid(_pending_loaded_stage_root):
+			_pending_loaded_stage_root.visible = true
+		_pending_loaded_stage_root = null
 		_load_sync_pending = false
+		_load_sync_error = ""
 		combat_frame_accumulator = 0
 		_update_save_controls()
 		return
@@ -315,11 +472,20 @@ func _physics_process(delta: float) -> void:
 	if tick_result < 0:
 		hud.set_feedback("core combat tickに失敗しました: %s" % core.call("last_error"))
 		return
+	var hud_projection_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	_refresh_hud()
+	_record_performance_since("hud_projection", hud_projection_started_usec, 1)
+	var telegraph_update_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	_refresh_telegraphs()
+	_record_performance_since("telegraph_update", telegraph_update_started_usec, 1)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if hud.is_help_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			hud.close_open_dock()
+		get_viewport().set_input_as_handled()
+		return
 	if hud.handle_scroll_wheel(event):
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("zoom_in"):
@@ -427,7 +593,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _movement_input_direction() -> Vector3:
-	if camera == null or get_viewport().gui_get_focus_owner() != null:
+	if camera == null or hud.is_help_open() or get_viewport().gui_get_focus_owner() != null:
 		return Vector3.ZERO
 	var input_vector := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var forward := -camera.global_basis.z
@@ -736,6 +902,12 @@ func _enable_training_fixture_for_verification() -> bool:
 
 
 func _create_actor_selection_ring(body: CharacterBody3D, actor_id: int) -> MeshInstance3D:
+	var ring := _build_actor_selection_ring(body, actor_id)
+	selection_ring_nodes[actor_id] = ring
+	return ring
+
+
+func _build_actor_selection_ring(body: CharacterBody3D, actor_id: int) -> MeshInstance3D:
 	var ring := MeshInstance3D.new()
 	ring.name = "SelectionRing"
 	var mesh := TorusMesh.new()
@@ -753,7 +925,6 @@ func _create_actor_selection_ring(body: CharacterBody3D, actor_id: int) -> MeshI
 	ring.position = Vector3(0.0, 0.045, 0.0)
 	ring.visible = actor_id == selected_entity_id
 	body.add_child(ring)
-	selection_ring_nodes[actor_id] = ring
 	return ring
 
 
@@ -807,19 +978,29 @@ func _refresh_field_spawn_candidates(force_boss: bool = false) -> bool:
 func _confirmed_spawn_indices(points: PackedVector3Array, navigation_map: RID, space: PhysicsDirectSpaceState3D, body_size: Vector3, center_y: float) -> PackedInt64Array:
 	var candidates := PackedInt64Array()
 	var closest_point_usec := 0
+	var closest_point_cache_lookup_usec := 0
 	var path_usec := 0
 	var shape_query_usec := 0
 	var closest_point_count := 0
+	var closest_point_request_count := 0
+	var closest_point_cache_hit_count := 0
 	var path_count := 0
 	var shape_query_count := 0
 	var shape := BoxShape3D.new()
 	shape.size = body_size
+	var cacheable_nav_map := _update_nav_closest_point_cache_context(navigation_map)
 	for index in range(points.size()):
 		var point := points[index]
 		var query_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
-		var nav_point := NavigationServer3D.map_get_closest_point(navigation_map, point)
-		closest_point_count += 1
-		closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
+		var closest_result := _cached_nav_closest_point(navigation_map, point, cacheable_nav_map)
+		var nav_point: Vector3 = closest_result["point"]
+		closest_point_request_count += 1
+		if bool(closest_result["cache_hit"]):
+			closest_point_cache_hit_count += 1
+			closest_point_cache_lookup_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
+		else:
+			closest_point_count += 1
+			closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 		if nav_point.distance_to(point) > 0.8:
 			continue
 		query_started_usec = Time.get_ticks_usec() if performance_diagnostics_enabled else 0
@@ -840,6 +1021,11 @@ func _confirmed_spawn_indices(points: PackedVector3Array, navigation_map: RID, s
 		shape_query_count += 1
 		shape_query_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 	_record_performance("spawn_nav_closest_point", closest_point_usec, closest_point_count)
+	_record_performance("spawn_nav_closest_point_cache_lookup", closest_point_cache_lookup_usec, closest_point_cache_hit_count)
+	_record_performance("spawn_nav_closest_point_request", 0, closest_point_request_count)
+	_record_performance("spawn_nav_closest_point_cache_hit", 0, closest_point_cache_hit_count)
+	_record_performance("nav_closest_point_request", 0, closest_point_request_count)
+	_record_performance("nav_closest_point_cache_hit", 0, closest_point_cache_hit_count)
 	_record_performance("spawn_nav_path", path_usec, path_count)
 	_record_performance("spawn_shape_query", shape_query_usec, shape_query_count)
 	return candidates
@@ -986,6 +1172,10 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 	var path_count := 0
 	var candidate_los_count := 0
 	var candidate_count := 0
+	var closest_point_request_count := 0
+	var closest_point_cache_hit_count := 0
+	var closest_point_cache_lookup_usec := 0
+	var cacheable_nav_map := _update_nav_closest_point_cache_context(navigation_map)
 	for query in queries:
 		if not query is Dictionary:
 			continue
@@ -1012,9 +1202,15 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 			continue
 		for raw_candidate in candidate_positions:
 			var query_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
-			var candidate := NavigationServer3D.map_get_closest_point(navigation_map, raw_candidate)
-			closest_point_count += 1
-			closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
+			var closest_result := _cached_nav_closest_point(navigation_map, raw_candidate, cacheable_nav_map)
+			var candidate: Vector3 = closest_result["point"]
+			closest_point_request_count += 1
+			if bool(closest_result["cache_hit"]):
+				closest_point_cache_hit_count += 1
+				closest_point_cache_lookup_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
+			else:
+				closest_point_count += 1
+				closest_point_usec += Time.get_ticks_usec() - query_started_usec if performance_diagnostics_enabled else 0
 			var reachable := candidate.distance_to(raw_candidate) <= 0.8
 			var route_length := 0.0
 			if reachable:
@@ -1049,9 +1245,40 @@ func _collect_npc_spatial_results(queries: Array = []) -> Dictionary:
 			packed_values.append(route_length)
 	_record_performance_since("candidate_query", started_usec, candidate_count)
 	_record_performance("nav_closest_point", closest_point_usec, closest_point_count)
+	_record_performance("nav_closest_point_cache_lookup", closest_point_cache_lookup_usec, closest_point_cache_hit_count)
+	_record_performance("candidate_nav_closest_point_request", 0, closest_point_request_count)
+	_record_performance("candidate_nav_closest_point_cache_hit", 0, closest_point_cache_hit_count)
+	_record_performance("nav_closest_point_request", 0, closest_point_request_count)
+	_record_performance("nav_closest_point_cache_hit", 0, closest_point_cache_hit_count)
 	_record_performance("nav_path", path_usec, path_count)
 	_record_performance("candidate_los", candidate_los_usec, candidate_los_count)
 	return {"ids": packed_ids, "values": packed_values}
+
+
+func _clear_nav_closest_point_cache() -> void:
+	_nav_closest_point_cache.clear()
+	_nav_closest_point_cache_map = RID()
+	_nav_closest_point_cache_iteration_id = 0
+
+
+func _update_nav_closest_point_cache_context(navigation_map: RID) -> bool:
+	var iteration_id := NavigationServer3D.map_get_iteration_id(navigation_map)
+	if _nav_closest_point_cache_map != navigation_map or _nav_closest_point_cache_iteration_id != iteration_id:
+		_nav_closest_point_cache.clear()
+		_nav_closest_point_cache_map = navigation_map
+		_nav_closest_point_cache_iteration_id = iteration_id
+	return iteration_id > 0
+
+
+func _cached_nav_closest_point(navigation_map: RID, raw_candidate: Vector3, cacheable_nav_map: bool) -> Dictionary:
+	if cacheable_nav_map and _nav_closest_point_cache.has(raw_candidate):
+		return {"point": _nav_closest_point_cache[raw_candidate], "cache_hit": true}
+	var closest_point := NavigationServer3D.map_get_closest_point(navigation_map, raw_candidate)
+	if cacheable_nav_map:
+		if _nav_closest_point_cache.size() >= NAV_CLOSEST_POINT_CACHE_CAPACITY:
+			_nav_closest_point_cache.clear()
+		_nav_closest_point_cache[raw_candidate] = closest_point
+	return {"point": closest_point, "cache_hit": false}
 
 
 func _refresh_telegraphs() -> void:
@@ -1666,7 +1893,10 @@ func _refresh_hud() -> void:
 	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)
 	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
-	hud.set_save_availability(bool(core.call("save_allowed")) and not _load_sync_pending)
+	hud.set_save_availability(
+		bool(core.call("save_allowed")) and not _load_sync_pending,
+		_load_sync_pending and not _load_sync_error.is_empty()
+	)
 	_refresh_npc_ai()
 
 

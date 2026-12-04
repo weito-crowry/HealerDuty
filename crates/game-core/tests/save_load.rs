@@ -40,6 +40,17 @@ fn ordinary_field() -> (ContentPack, Simulation, Vec<healer_duty_core::EntityId>
         assert_eq!(character_id.as_u64(), (index + 1) as u64);
         actors.push(actor);
     }
+    let assignments = [
+        (actors[1], NpcRole::Tank),
+        (actors[2], NpcRole::Melee),
+        (actors[3], NpcRole::Mage),
+    ]
+    .into_iter()
+    .map(|(actor, role)| NpcAssignment::new(actor, role, Some(actors[0])))
+    .collect::<Vec<_>>();
+    simulation
+        .configure_npc_roster(&content, &assignments)
+        .unwrap();
     simulation
         .configure_field_spawns(&content, "forest")
         .unwrap();
@@ -537,6 +548,39 @@ fn duplicate_character_ids_actor_references_and_sequences_are_rejected() {
         Simulation::from_save_json(&content, "forest", &unknown_actor_reference.to_string()),
         Err(healer_duty_core::SaveError::InvalidSnapshot(
             healer_duty_core::SaveValidationError::InvalidActor
+        ))
+    ));
+}
+
+#[test]
+fn mvp_save_rejects_missing_or_duplicate_starter_party_roles() {
+    let (content, simulation, _) = ordinary_field();
+    let valid = simulation.save_json(&content, "forest").unwrap();
+
+    let mut missing_member: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    missing_member["simulation"]["party_roster"] = serde_json::json!([]);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &missing_member.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidParty
+        ))
+    ));
+
+    let mut duplicate_role: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    let tank_assignment = duplicate_role["simulation"]["field_actors"]["2"]["assignment"].clone();
+    let tank_record = duplicate_role["simulation"]["progression"]["2"].clone();
+    let tank_npc = duplicate_role["simulation"]["npc_actors"]["2"].clone();
+    duplicate_role["simulation"]["field_actors"]["3"]["assignment"] = tank_assignment.clone();
+    duplicate_role["simulation"]["field_actors"]["3"]["assignment"]["actor"] = serde_json::json!(3);
+    duplicate_role["simulation"]["progression"]["3"] = tank_record;
+    duplicate_role["simulation"]["npc_actors"]["3"] = tank_npc;
+    duplicate_role["simulation"]["npc_actors"]["3"]["assignment"]["actor"] = serde_json::json!(3);
+    duplicate_role["simulation"]["npc_actors"]["3"]["runtime"]["assignment"]["actor"] =
+        serde_json::json!(3);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &duplicate_role.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidParty
         ))
     ));
 }
