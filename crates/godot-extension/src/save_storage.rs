@@ -146,7 +146,28 @@ pub fn restore_backup(
         ReadError::TooLarge => StorageError::TooLarge,
         ReadError::Io => StorageError::Io,
     })?;
-    if !validate(&bytes) {
+    restore_snapshot_locked(primary, &bytes, &validate)
+}
+
+/// Promotes an already-read snapshot without reading its source file again.
+pub fn restore_snapshot(
+    primary: &Path,
+    bytes: &[u8],
+    validate: impl Fn(&[u8]) -> bool,
+) -> Result<(), StorageError> {
+    let _lock = WriterLock::acquire()?;
+    restore_snapshot_locked(primary, bytes, &validate)
+}
+
+fn restore_snapshot_locked(
+    primary: &Path,
+    bytes: &[u8],
+    validate: &impl Fn(&[u8]) -> bool,
+) -> Result<(), StorageError> {
+    if bytes.len() > MAX_SAVE_BYTES {
+        return Err(StorageError::TooLarge);
+    }
+    if !validate(bytes) {
         return Err(StorageError::InvalidSaveData);
     }
     if primary.exists() && read_bounded(primary).is_ok_and(|existing| validate(&existing)) {
@@ -157,8 +178,8 @@ pub fn restore_backup(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(|_| StorageError::Io)?;
-    let temp = write_temp(primary, &bytes)?;
-    if let Err(error) = verify_temp(&temp, &bytes, &validate) {
+    let temp = write_temp(primary, bytes)?;
+    if let Err(error) = verify_temp(&temp, bytes, validate) {
         let _ = fs::remove_file(&temp);
         return Err(error);
     }
@@ -169,7 +190,7 @@ pub fn restore_backup(
     Ok(())
 }
 
-fn backup_path(primary: &Path) -> PathBuf {
+pub fn backup_path(primary: &Path) -> PathBuf {
     let mut value = primary.as_os_str().to_owned();
     value.push(".bak");
     PathBuf::from(value)
@@ -477,6 +498,24 @@ mod tests {
         assert_eq!(error, StorageError::InvalidSaveData);
         assert_eq!(read_save(&primary, false).unwrap(), b"valid-second");
         assert_eq!(read_save(&primary, true).unwrap(), backup_before);
+    }
+
+    #[test]
+    fn restore_snapshot_uses_captured_bytes_and_preserves_backup() {
+        let directory = TestDirectory::new();
+        let primary = directory.0.join("save.json");
+        let validate = |bytes: &[u8]| bytes.starts_with(b"valid-");
+        write_save(&primary, b"valid-first", validate).unwrap();
+        write_save(&primary, b"valid-second", validate).unwrap();
+
+        let staged_snapshot = read_save(&primary, true).unwrap();
+        fs::write(backup_path(&primary), b"valid-source-changed").unwrap();
+        fs::write(&primary, b"corrupt-primary").unwrap();
+
+        restore_snapshot(&primary, &staged_snapshot, validate).unwrap();
+
+        assert_eq!(read_save(&primary, false).unwrap(), b"valid-first");
+        assert_eq!(read_save(&primary, true).unwrap(), b"valid-source-changed");
     }
 
     #[cfg(windows)]

@@ -216,9 +216,26 @@ func _verify_save() -> void:
 		_fail("Backup Restore should explain the primary replacement and require confirmation")
 		_finish(1)
 		return
+	var staged_backup_snapshot := FileAccess.get_file_as_bytes(test_save_path + ".bak")
+	main.set("_load_failure_injection", "remove_backup_after_stage")
 	confirmation.confirmed.emit()
 	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
 		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
+		_finish(1)
+		return
+	if FileAccess.get_file_as_bytes(test_save_path) != staged_backup_snapshot:
+		_fail("backup restore did not promote the exact snapshot staged before its source changed")
+		_finish(1)
+		return
+	var backup_fixture := FileAccess.open(test_save_path + ".bak", FileAccess.WRITE)
+	if backup_fixture == null:
+		_fail("could not restore the verifier backup after its single-read fixture")
+		_finish(1)
+		return
+	backup_fixture.store_buffer(staged_backup_snapshot)
+	backup_fixture.close()
+	if FileAccess.get_file_as_bytes(test_save_path + ".bak") != staged_backup_snapshot:
+		_fail("backup restore changed the existing backup bytes")
 		_finish(1)
 		return
 	for _frame in range(8):
@@ -395,6 +412,39 @@ func _verify_save() -> void:
 		_fail("save and load controls did not disable while combat was active")
 		_finish(1)
 		return
+	var active_core_id := core.get_instance_id()
+	var active_combat_tick := int(core.call("current_tick"))
+	var active_combat_positions: PackedVector3Array = core.call("party_positions")
+	var active_primary_before := FileAccess.get_file_as_bytes(test_save_path)
+	var active_backup_before := FileAccess.get_file_as_bytes(test_save_path + ".bak")
+	main.call("_load_from_slot", false)
+	if (main.get("core") as Object).get_instance_id() != active_core_id or not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("current_tick")) != active_combat_tick or core.call("party_positions") != active_combat_positions or FileAccess.get_file_as_bytes(test_save_path) != active_primary_before or FileAccess.get_file_as_bytes(test_save_path + ".bak") != active_backup_before:
+		_fail("direct primary-load API replaced or advanced the active combat world")
+		_finish(1)
+		return
+	hud.load_requested.emit()
+	if (main.get("core") as Object).get_instance_id() != active_core_id or not bool(core.call("combat_session_summary").get("active", false)) or FileAccess.get_file_as_bytes(test_save_path) != active_primary_before or FileAccess.get_file_as_bytes(test_save_path + ".bak") != active_backup_before:
+		_fail("direct Load signal bypassed the active-combat save boundary")
+		_finish(1)
+		return
+	main.call("_start_new_game")
+	if (main.get("core") as Object).get_instance_id() != active_core_id or not bool(core.call("combat_session_summary").get("active", false)) or FileAccess.get_file_as_bytes(test_save_path) != active_primary_before or FileAccess.get_file_as_bytes(test_save_path + ".bak") != active_backup_before:
+		_fail("direct New Game API bypassed the active-combat save boundary")
+		_finish(1)
+		return
+	var active_corrupt_primary := FileAccess.open(test_save_path, FileAccess.WRITE)
+	if active_corrupt_primary == null:
+		_fail("could not create active-combat backup-restore regression fixture")
+		_finish(1)
+		return
+	active_corrupt_primary.store_string("{active-combat-corrupt-primary")
+	active_corrupt_primary.close()
+	hud.backup_restore_requested.emit()
+	main.call("_load_from_slot", true)
+	if (main.get("core") as Object).get_instance_id() != active_core_id or not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("current_tick")) != active_combat_tick or core.call("party_positions") != active_combat_positions or FileAccess.get_file_as_bytes(test_save_path) != "{active-combat-corrupt-primary".to_utf8_buffer() or FileAccess.get_file_as_bytes(test_save_path + ".bak") != active_backup_before:
+		_fail("backup signal/API changed the active combat world or save files")
+		_finish(1)
+		return
 	var field_combat_callback_usec: Array[int] = []
 	for _frame in range(90):
 		await physics_frame
@@ -414,7 +464,7 @@ func _verify_save() -> void:
 			_finish(1)
 			return
 
-	print("SAVE_VERIFY_PASS tick=%d party=%d field_actors=%d backup_restore=true failed_load_kept_world=true next_battle=true viewports=3" % [saved_tick, restored_party.size(), restored_actors.size()])
+	print("SAVE_VERIFY_PASS tick=%d party=%d field_actors=%d backup_restore=true backup_snapshot_single_read=true active_load_guard=true failed_load_kept_world=true next_battle=true viewports=3" % [saved_tick, restored_party.size(), restored_actors.size()])
 	_finish(0)
 
 

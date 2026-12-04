@@ -5,7 +5,8 @@ use crate::ai::{
     idle_or_follow_action,
 };
 use crate::party::{
-    AutonomousHuntingState, PartyHuntingMode, PartyOrder, PartyOrderError, PartyState,
+    AutonomousHuntingState, CampRecoveryError, CampRecoverySummary, PartyHuntingMode, PartyOrder,
+    PartyOrderError, PartyState,
 };
 use crate::{
     ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind, HealthObservation,
@@ -15,6 +16,126 @@ use crate::{
 use super::{FieldActorRegistration, Simulation};
 
 impl Simulation {
+    pub fn can_return_party_to_camp(&self, content: &ContentPack) -> bool {
+        !self.practice_access
+            && self.combat_session.rosters().is_none()
+            && !self.combatants.values().any(|state| state.cast.is_some())
+            && !self.party_roster.is_empty()
+            && content.shop("safe_camp").is_some()
+            && self.camp_recovery_member_ids().iter().any(|actor| {
+                self.world
+                    .entity(*actor)
+                    .is_some_and(|entity| !entity.is_alive())
+            })
+    }
+
+    /// Moves a defeated party to safe camp. KO actors return at 1 HP and 0 MP;
+    /// living actors keep their HP/MP. Harmful dispellable statuses are cleared,
+    /// and the party rests with autonomous hunting disabled.
+    pub fn return_party_to_camp(
+        &mut self,
+        content: &ContentPack,
+    ) -> Result<CampRecoverySummary, CampRecoveryError> {
+        if self.practice_access {
+            return Err(CampRecoveryError::PracticeAccess);
+        }
+        if self.combat_session.rosters().is_some() {
+            return Err(CampRecoveryError::ActiveCombat);
+        }
+        if self.combatants.values().any(|state| state.cast.is_some()) {
+            return Err(CampRecoveryError::UnresolvedCast);
+        }
+        if self.party_roster.is_empty() {
+            return Err(CampRecoveryError::NoConfiguredRoster);
+        }
+        let camp = content
+            .shop("safe_camp")
+            .map(crate::ShopDefinition::position)
+            .ok_or(CampRecoveryError::MissingSafeCamp)?;
+        let members = self.camp_recovery_member_ids();
+        if members.is_empty() {
+            return Err(CampRecoveryError::NoConfiguredRoster);
+        }
+        if !members.iter().any(|actor| {
+            self.world
+                .entity(*actor)
+                .is_some_and(|entity| !entity.is_alive())
+        }) {
+            return Err(CampRecoveryError::NoKnockedOutMember);
+        }
+
+        let mut revived_members = 0_u8;
+        let mut cleansed_statuses = 0_u16;
+        let count = members.len();
+        for (index, actor) in members.iter().copied().enumerate() {
+            let Some(entity) = self.world.entity(actor) else {
+                continue;
+            };
+            if !entity.is_alive()
+                && self
+                    .world
+                    .health_mut(actor)
+                    .is_some_and(|health| health.revive(1))
+            {
+                if let Some(mana) = self.world.mana_mut(actor) {
+                    mana.set_for_revive(0);
+                }
+                revived_members = revived_members.saturating_add(1);
+            }
+            let mut internal_effects = Vec::new();
+            self.cleanse_statuses(content, actor, actor, u16::MAX, None, &mut internal_effects);
+            cleansed_statuses = cleansed_statuses.saturating_add(
+                u16::try_from(
+                    internal_effects
+                        .iter()
+                        .filter(|event| {
+                            matches!(event, crate::InternalEffectEvent::Cleansed { .. })
+                        })
+                        .count(),
+                )
+                .unwrap_or(u16::MAX),
+            );
+            let column = (index % 3) as f32;
+            let row = (index / 3) as f32;
+            let x = camp.x() + (column - ((count.min(3) as f32 - 1.0) / 2.0)) * 0.9;
+            let z = camp.z() + 1.0 + row * 0.9;
+            let position = WorldPosition::try_new(x, camp.y(), z)
+                .expect("validated safe-camp position remains finite");
+            self.world.set_position(actor, position);
+        }
+        self.party_state.set_order(PartyOrder::Rest);
+        self.party_state
+            .set_hunting_mode(PartyHuntingMode::Camp, Some(camp));
+        self.party_state.set_autonomous_hunting(
+            false,
+            AutonomousHuntingState::Idle,
+            "camp救援後はRest。明示的な再開指示を待機",
+            self.tick,
+        );
+        self.field_aggro_grace_until_tick = self.tick.saturating_add(80);
+        self.field_aggro_requires_clear = true;
+        self.refresh_noncombat_party_actions();
+        Ok(CampRecoverySummary {
+            moved_members: u8::try_from(members.len()).unwrap_or(u8::MAX),
+            revived_members,
+            cleansed_statuses,
+        })
+    }
+
+    fn camp_recovery_member_ids(&self) -> BTreeSet<EntityId> {
+        let mut members = self.party_roster.clone();
+        for actor in &self.party_roster {
+            if let Some(target) = self
+                .npc_actors
+                .get(actor)
+                .and_then(|runtime| runtime.assignment.follow_target())
+            {
+                members.insert(target);
+            }
+        }
+        members
+    }
+
     pub fn configure_npc_roster(
         &mut self,
         content: &ContentPack,

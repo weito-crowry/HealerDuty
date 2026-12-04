@@ -37,8 +37,71 @@ save異常系では壊れたprimaryの非破壊拒否、backup復元確認、pre
 
 自動受入はworkspace 256 test、CLI 11 mode、Godot 7 verifierすべて成功。release GDExtension build、main scene finite-frame smoke、Windows export `godot/export/HealerDuty.exe`（109,127,680 bytes）とheadless smokeも成功。各コマンドと数値は契約書に記載。
 
-Windows GUI目視/OS mouseは`NOT_RUN`。Computer Useのexport起動は`Computer Use was not approved to use healerduty`で拒否された。GUI render FPS、viewportの実機描画、人手操作、実OS mouseは未確認で、キャプチャもない。手動確認はVisual Studio x64 Native Tools PowerShellからrepository rootで`& .\godot\export\HealerDuty.exe`を実行し、README記載のGUI checklistを使う。headless finite-frame/合成入力の成功は手動確認の代わりにしない。
+Windows GUI目視/OS mouseは`NOT_RUN`。Computer Useのexport起動は`Computer Use was not approved to use healerduty`で拒否された。GUI render FPS、viewportの実機描画、人手操作、実OS mouseは未確認で、キャプチャもない。8C/D最終コードで再実行したboss headless verifierの単一runはVictory/582 tick、p50 14.112ms、p95 26.669ms、p99 44.992ms、max 96.389msだった。これは8Aの3run履歴を置換せず、GUI FPSとも扱わない。手動確認はVisual Studio x64 Native Tools PowerShellからrepository rootで`& .\godot\export\HealerDuty.exe`を実行し、README記載のGUI checklistを使う。headless finite-frame/合成入力の成功は手動確認の代わりにしない。
 
 ## Closeout
 
 8A/Bの実装と自動受入は完了。GUI/OS mouse手動受入は上記のとおり`NOT_RUN`で、通常exportのGUI起動とrender FPSは未確認のまま8B手動checkへ引き継ぐ。専用3runのrun中央値maxは104.093ms、個別maxは87.656〜114.138ms。最終verifierの追加boss runはp95 35.509ms/p99 56.977ms/max 73.656msで、run間の幅が出た。原因を未特定のまま残し、単発spikeに追随した最適化は追加しない。8Cでは戦闘難易度・育成・報酬バランス、8DではMVP統合受入と配布を扱う。Phase 9/10、本格Camp leash、クリック移動は対象外。Phase 7の歴史・計測記録は上書きしていない。
+
+## 8C/D自動受入マトリクス
+
+以下はPhase 0〜7の各closeoutを保ったまま、現在のcheckoutで再確認した自動受入の対応表。今回の人手確認列は8C/D中に実施した範囲のみを表し、過去段階の手動記録を上書きしない。
+
+| Phase | 自動受入の主な証拠 | 今回の人手GUI / OS mouse / render FPS |
+| --- | --- | --- |
+| 0 | Rust core / CLI / GDExtension技術接続の既存closeout。workspace test/buildで維持 | NOT_RUN（このcloseoutでは再確認なし） |
+| 1 | typed content / observer projection / CLIの既存closeoutとworkspace tests | NOT_RUN（このcloseoutでは再確認なし） |
+| 2 | field/nav/LOSの既存closeout。`verify-field.ps1`とmain scene headless | NOT_RUN（このcloseoutでは再確認なし） |
+| 3 | combat/status/threat/KO/reportの既存closeout。combat系CLIとcore tests | NOT_RUN（このcloseoutでは再確認なし） |
+| 4 | AI / party order / hazardの既存closeout。`--autonomous-combat`、`verify-field.ps1` | NOT_RUN（このcloseoutでは再確認なし） |
+| 5 | HUD/privacy/input/reportの既存closeout。`verify-hud.ps1`有限frame・合成入力 | NOT_RUN（このcloseoutでは再確認なし） |
+| 6 | roster/spawn/hunt/bossの既存closeout。field/hunting/boss CLI、roster/boss verifiers | NOT_RUN（このcloseoutでは再確認なし） |
+| 7 | progression/shop/equipment/saveの既存closeout。progression/save CLIとverifiers | NOT_RUN（このcloseoutでは再確認なし） |
+| 8 | 8A/B履歴を維持。8C balance / rescue / save API、8D release export/package headlessを本書に記録 | NOT_RUN（GUI起動、OS mouse、描画FPS） |
+
+実行した総合セットは`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（260 passed / 0 failed）、CLI既存11 mode、既存Godot 7 verifier、Phase 8 balance verifier。pending request救援拒否の回帰testを追加し、request追加前に失敗・境界check追加後にPASSした。GDExtension debug/release build、実main sceneの8-frame headless、Windows release export、APPDATAを隔離したexport版main-scene smokeも実行した。Godot headless / syntheticのPASSを人手GUIのPASSとは扱わない。
+
+## 8C balance比較
+
+fresh fieldはcontent `reward_seed=70401`、ascending spawn candidate order、practice無効、Base/Job 1、初期5技能、感知/装備なし、初期walletで開始。実際のforest fieldにいる各敵種1体/2体を通常CombatRequestで比較し、同じ16ケースを2回実行して出力の一致を確認した。繰り返しは決定性検証で、独立試行数や勝率ではない。表の報酬はplayerのBase XP / Job XP / currency。
+
+| 敵 / 数 | 支援 | 結果 / tick | party HP損失 / healer MP消費 | heal / overheal / shield / cleanse | KO / revive | player reward XP / job XP / currency |
+| --- | --- | --- | --- | --- | --- | --- |
+| slime 1 | なし | Victory / 322 | 392 / 0 | 0 / 0 / 0 / 0 | 4 / 0 | 105 / 65 / 18 |
+| slime 1 | 初期skill支援 | Victory / 246 | 229 / 61 | 85 / 0 / 0 / 0 | 3 / 0 | 105 / 65 / 18 |
+| slime 2 | なし | Defeat / 329 | 510 / 0 | 0 / 0 / 0 / 0 | 5 / 0 | 0 / 0 / 0 |
+| slime 2 | 初期skill支援 | Victory / 279 | 222 / 76 | 85 / 0 / 0 / 0 | 4 / 0 | 130 / 80 / 22 |
+| forest_wolf 1 | なし | Victory / 194 | 243 / 0 | 0 / 0 / 0 / 0 | 2 / 0 | 80 / 50 / 14 |
+| forest_wolf 1 | 初期skill支援 | Victory / 193 | 198 / 22 | 15 / 0 / 0 / 0 | 2 / 0 | 80 / 50 / 14 |
+| forest_wolf 2 | なし | Victory / 206 | 153 / 0 | 0 / 0 / 0 / 0 | 2 / 0 | 80 / 50 / 14 |
+| forest_wolf 2 | 初期skill支援 | Victory / 165 | 108 / 32 | 15 / 0 / 0 / 0 | 2 / 0 | 80 / 50 / 14 |
+| poison_spider 1 | なし | Retreat / 294 | 280 / 0 | 0 / 0 / 0 / 0 | 2 / 0 | 0 / 0 / 0 |
+| poison_spider 1 | 初期skill支援 | Retreat / 293 | 146 / 74 | 110 / 0 / 0 / 0 | 2 / 0 | 0 / 0 / 0 |
+| poison_spider 2 | なし | Retreat / 292 | 240 / 0 | 0 / 0 / 0 / 0 | 2 / 0 | 0 / 0 / 0 |
+| poison_spider 2 | 初期skill支援 | Retreat / 266 | 140 / 63 | 60 / 0 / 0 / 0 | 2 / 0 | 0 / 0 / 0 |
+| forest_caster 1 | なし | Retreat / 351 | 228 / 0 | 0 / 0 / 0 / 0 | 4 / 0 | 0 / 0 / 0 |
+| forest_caster 1 | 初期skill支援 | Retreat / 326 | 147 / 37 | 55 / 0 / 0 / 0 | 3 / 0 | 0 / 0 / 0 |
+| forest_caster 2 | なし | Victory / 314 | 180 / 0 | 0 / 0 / 0 / 0 | 4 / 0 | 160 / 110 / 28 |
+| forest_caster 2 | 初期skill支援 | Victory / 244 | 151 / 61 | 45 / 0 / 0 / 0 | 4 / 0 | 160 / 110 / 28 |
+
+進行後の同種solo比較は、上の8体を通常報酬で倒したsaveからforestの自然respawnを待ち、通常のparty role / Follow / CombatRequestで実行した。Base/Job 5、BarrierとHP/status/telegraph Basic、治癒杖装備、通常MP/HPから開始し、poison_spider 1体はRetreat / 268 tick、party HP損失118、healer MP消費87、heal/overheal/shield/cleanse 58/0/30/1、KO/revive 2/0、報酬0だった。初期basic soloの146 HP損失から118へ減り、防護・浄化も使ったが、このfixture policyでは勝利していない。結果を勝利へ読み替えず、固定seed再実行一致を確認した。
+
+### fresh progression と guardian
+
+- 通常開始から初期field 8/8を通常requestで撃破し、healer Base/Job 5/5、XP 290/190、BarrierとHP/status/telegraph Basicを習得。safe campでstaff/potion/charm購入、staff装備、fiber売却、通常item requestのpotion heal 62、wallet 7、stat/skill point 9/0を記録した。
+- RestはHP 56→86、MP 0→70。通常auto huntはCamp/MoveWithPlayerとspace adapterで1回実行され、Retreat / 387 tick / target EntityId 13 / recipients 0。停止・帰還・Rest・明示再開後のSearchを確認した。
+- 同じ通常progression状態からguardianを開始しVictory / 713 tick。phase「毒気」「激昂」、summon 2/2退役、cone/circle 2/1、player evade 2/1、party HP損失352、healer MP消費208、heal/overheal/shield/cleanse 32/0/176/8、KO/revive 5/0、reward recipients 4、player reward 500/400/100、最終Base/Job 8/8、wallet 107。Barrier・浄化・回復・範囲回避を通常requestで使用し、save schema v1 roundtripを確認した。
+- 既存`--boss-scenario`のpractice比較もCLI受入でsupported=Victory / unassisted=Defeat、OFF/ON replay一致を確認。過去記録の初回473 tick Defeat / 1065 tick VictoryはPhase 6/READMEの履歴のまま維持する。
+- 数値変更でしか解けない詰まりはこの自動試験から確定しなかったため、content戦闘値/XP/報酬/価格は変更していない。これは人間の操作感・面白さの証明ではない。
+
+### 敗北復帰・save/load境界
+
+core `phase8cd` testでcamp救援を確認。敗北reportを保持し、成長/所持品を変えず、救援自体は報酬を付与しない。KO memberを1 HP/0 MPでsafe campへ移動、健在者のHP/MPは保持、dispellable harmful statusをclearし、Restにしてauto hunt停止。combat/cast/practice中は要求を拒否する。
+
+`verify-save.ps1`の最終結果は`SAVE_VERIFY_PASS tick=31 party=4 field_actors=13 backup_restore=true backup_snapshot_single_read=true active_load_guard=true failed_load_kept_world=true next_battle=true viewports=3`。current coreのsave可否をload/backup/new game入口で検証し、直接signal/APIによるcombat中load拒否、precommit失敗時のworld保持、backup restoreのstage済みsnapshot単一readを確認した。postcommit spatial sync failureのtick停止/復旧経路は維持した。save schema/content versionはv1/demo-v1のまま。
+
+## 8C/D配布候補と残件
+
+Windows exportはGodot 4.7.2 Standard、Windows x86_64で作成。export成果物の実体はEXE/PCKと別置きGDExtension DLLで、EXE単体probeはexit 1。DLLのPE import tableで`VCRUNTIME140.dll`が追加依存、他のimportはOS system/API-set DLLだったため、local release候補にMSVC redistributableのx64 `VCRUNTIME140.dll`を同梱する。Godot app presetは`scripts/verify_*.gd`をrelease PCKから除外し、開発用verifierを配布物へ入れない。source projectのheadless verifierは維持する。
+
+配布先、実ファイルサイズ、SHA-256、source build commitはlocal package作成後に追記する。Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer UseによるGUI起動拒否は回避しない。人手確認はREADMEのchecklistへ引き継ぐ。Phase 9/10、本格Camp釣り戻し、クリック移動は後続。既存P0/8A性能履歴（3run p99 median 54.403→44.066ms、max median 90.498→104.093ms、別run max 73.656ms、過去最悪294.623ms）は保持し、8C/Dで追加最適化していない。

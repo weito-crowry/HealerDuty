@@ -114,6 +114,7 @@ func _connect_hud() -> void:
 	hud.equipment_equip_requested.connect(_equip_item)
 	hud.equipment_unequip_requested.connect(_unequip_item)
 	hud.party_order_requested.connect(_apply_party_order)
+	hud.camp_rescue_requested.connect(_return_party_to_camp)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
 	hud.save_requested.connect(_save_game)
@@ -159,6 +160,10 @@ func _restore_backup() -> void:
 func _load_from_slot(restore_backup: bool) -> void:
 	if core == null:
 		return
+	if not bool(core.call("save_allowed")):
+		hud.set_feedback("戦闘終了後、未処理request・詠唱・練習操作がないときに読込できます。")
+		_update_save_controls()
+		return
 	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
 	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
 		hud.set_feedback("ロード候補を初期化できませんでした。現在のfieldを維持しています。")
@@ -174,7 +179,10 @@ func _load_from_slot(restore_backup: bool) -> void:
 		hud.set_feedback("field再構築の事前確認に失敗しました。現在のfieldとsaveを維持しています。%s" % str(staged_scene.get("error", "")))
 		_update_save_controls()
 		return
-	if restore_backup and not bool(candidate_core.call("load_from_path", _save_slot_path, FIELD_REGION_ID, true)):
+	if restore_backup and _load_failure_injection == "remove_backup_after_stage":
+		_load_failure_injection = ""
+		DirAccess.remove_absolute(_save_slot_path + ".bak")
+	if restore_backup and not bool(candidate_core.call("restore_loaded_backup_snapshot_to_path", _save_slot_path, FIELD_REGION_ID)):
 		_discard_staged_field_scene(staged_scene)
 		hud.set_feedback("backupをprimaryへ復元できませんでした。現在のfieldを維持しています。%s" % str(candidate_core.call("last_error")))
 		_update_save_controls()
@@ -1893,6 +1901,9 @@ func _refresh_hud() -> void:
 	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)
 	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
+	hud.set_camp_recovery_available(
+		not _load_sync_pending and bool(core.call("camp_recovery_available"))
+	)
 	hud.set_save_availability(
 		bool(core.call("save_allowed")) and not _load_sync_pending,
 		_load_sync_pending and not _load_sync_error.is_empty()
@@ -1941,6 +1952,32 @@ func _order_follow() -> void: _apply_party_order("follow")
 func _order_wait() -> void: _apply_party_order("wait")
 func _order_gather() -> void: _apply_party_order("gather")
 func _order_rest() -> void: _apply_party_order("rest")
+
+
+func _return_party_to_camp() -> void:
+	if core == null:
+		return
+	if _load_sync_pending:
+		hud.set_feedback("空間同期の復旧中です。保存済みfieldの読込または新規開始から復旧してください。")
+		_update_save_controls()
+		return
+	var recovery: Dictionary = core.call("return_party_to_camp")
+	if recovery.is_empty():
+		hud.set_feedback(_core_feedback("camp救援を受け付けられませんでした。"))
+		_refresh_hud()
+		return
+	if not _sync_core_roster(true):
+		_load_sync_pending = true
+		_load_sync_error = "camp救援後のactor同期に失敗しました。読込または新規開始で復旧できます。"
+		hud.set_feedback("camp救援後の空間同期に失敗したため停止中です。")
+		_update_save_controls()
+		return
+	_clear_telegraphs()
+	hud.set_feedback(
+		"安全なcampへ帰還しました。KO %d人をHP1/MP0で復帰し、所持品と成長を保持しました。Rest Bで回復できます。"
+		% int(recovery.get("revived_members", 0))
+	)
+	_refresh_hud()
 
 
 func _set_camp_mode() -> void:

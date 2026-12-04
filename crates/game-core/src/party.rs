@@ -83,6 +83,54 @@ pub enum PartyOrderError {
     CombatStart(AutonomousSessionError),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CampRecoveryError {
+    PracticeAccess,
+    ActiveCombat,
+    UnresolvedCast,
+    NoConfiguredRoster,
+    MissingSafeCamp,
+    NoKnockedOutMember,
+}
+
+impl std::fmt::Display for CampRecoveryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PracticeAccess => formatter.write_str("練習fixtureではcamp救援を使えません"),
+            Self::ActiveCombat => formatter.write_str("戦闘中はcamp救援を使えません"),
+            Self::UnresolvedCast => formatter.write_str("未解決cast中はcamp救援を使えません"),
+            Self::NoConfiguredRoster => formatter.write_str("party rosterが設定されていません"),
+            Self::MissingSafeCamp => formatter.write_str("safe_campの位置が見つかりません"),
+            Self::NoKnockedOutMember => {
+                formatter.write_str("救援対象の戦闘不能party memberがいません")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CampRecoveryError {}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CampRecoverySummary {
+    pub(crate) moved_members: u8,
+    pub(crate) revived_members: u8,
+    pub(crate) cleansed_statuses: u16,
+}
+
+impl CampRecoverySummary {
+    pub const fn moved_members(self) -> u8 {
+        self.moved_members
+    }
+
+    pub const fn revived_members(self) -> u8 {
+        self.revived_members
+    }
+
+    pub const fn cleansed_statuses(self) -> u16 {
+        self.cleansed_statuses
+    }
+}
+
 impl std::fmt::Display for PartyOrderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

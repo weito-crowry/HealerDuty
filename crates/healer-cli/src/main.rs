@@ -37,11 +37,12 @@ fn main() {
         [flag] if flag == "--hunting-scenario" => "hunting_scenario",
         [flag] if flag == "--boss-scenario" => "boss_scenario",
         [flag] if flag == "--progression-scenario" => "progression_scenario",
+        [flag] if flag == "--balance-scenario" => "balance_scenario",
         [flag] if flag == "--save-scenario" => "save_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--save-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario]"
             );
             process::exit(2);
         }
@@ -112,6 +113,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 7E/F save scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "balance_scenario" {
+        match progression::run_balance_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 8C balance scenario error: {error}");
                 process::exit(1);
             }
         }

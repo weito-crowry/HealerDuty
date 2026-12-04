@@ -30,6 +30,8 @@ struct HealerCore {
     field_mode: bool,
     practice_fixture_mode: bool,
     content: Option<ContentPack>,
+    loaded_save_path: Option<PathBuf>,
+    loaded_save_snapshot: Option<Vec<u8>>,
     pending_requests: Vec<CombatRequest>,
     pending_training_commands: Vec<TrainingCommand>,
     observed_events: Vec<PerceivedEvent>,
@@ -140,6 +142,8 @@ impl HealerCore {
         };
 
         self.player_id = party.first().map(|member| member.id);
+        self.loaded_save_path = None;
+        self.loaded_save_snapshot = None;
         self.party = party;
         self.training_enemy = Some(enemy);
         self.content = Some(content);
@@ -268,6 +272,8 @@ impl HealerCore {
             return false;
         }
         self.player_id = Some(player);
+        self.loaded_save_path = None;
+        self.loaded_save_snapshot = None;
         self.party = party;
         self.training_enemy = None;
         self.field_mode = true;
@@ -408,8 +414,53 @@ impl HealerCore {
         self.report_actor_metadata = metadata;
         self.combat_events.clear();
         self.combat_rejections.clear();
+        self.loaded_save_path = Some(path);
+        self.loaded_save_snapshot = Some(bytes);
         self.last_error = None;
         true
+    }
+
+    #[func]
+    fn restore_loaded_backup_snapshot_to_path(&mut self, path: GString, map_id: GString) -> bool {
+        if !self.save_allowed() {
+            self.last_error = Some(
+                "非戦闘のtick境界で、未処理requestがない場合にbackupを復元できます。".to_owned(),
+            );
+            return false;
+        }
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("contentが読み込まれていません。".to_owned());
+            return false;
+        };
+        let path = PathBuf::from(path.to_string());
+        let backup = save_storage::backup_path(&path);
+        if self.loaded_save_path.as_ref() != Some(&backup) {
+            self.last_error =
+                Some("復元候補として読み込んだbackup snapshotがありません。".to_owned());
+            return false;
+        }
+        let Some(snapshot) = self.loaded_save_snapshot.as_deref() else {
+            self.last_error = Some("復元候補のsnapshot bytesがありません。".to_owned());
+            return false;
+        };
+        let map_id = map_id.to_string();
+        let validate = |bytes: &[u8]| {
+            std::str::from_utf8(bytes).is_ok_and(|candidate| {
+                Simulation::from_save_json(content, &map_id, candidate).is_ok()
+            })
+        };
+        match save_storage::restore_snapshot(&path, snapshot, validate) {
+            Ok(()) => {
+                self.loaded_save_path = None;
+                self.loaded_save_snapshot = None;
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
     }
 
     #[func]
@@ -1732,6 +1783,43 @@ impl HealerCore {
     }
 
     #[func]
+    fn camp_recovery_available(&self) -> bool {
+        self.camp_recovery_boundary_open()
+            && self
+                .content
+                .as_ref()
+                .is_some_and(|content| self.simulation.can_return_party_to_camp(content))
+    }
+
+    #[func]
+    fn return_party_to_camp(&mut self) -> VarDictionary {
+        if !self.camp_recovery_boundary_open() {
+            self.last_error = Some(
+                "戦闘・詠唱・未処理request・練習操作がないtick境界で救援帰還できます。".to_owned(),
+            );
+            return VarDictionary::new();
+        }
+        let Some(content) = self.content.clone() else {
+            self.last_error = Some("demo content is not initialized".to_owned());
+            return VarDictionary::new();
+        };
+        match self.simulation.return_party_to_camp(&content) {
+            Ok(summary) => {
+                let mut result = VarDictionary::new();
+                result.set("moved_members", i64::from(summary.moved_members()));
+                result.set("revived_members", i64::from(summary.revived_members()));
+                result.set("cleansed_statuses", i64::from(summary.cleansed_statuses()));
+                self.last_error = None;
+                result
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                VarDictionary::new()
+            }
+        }
+    }
+
+    #[func]
     fn set_autonomous_hunting(&mut self, enabled: bool) -> bool {
         match self.simulation.set_autonomous_hunting_enabled(enabled) {
             Ok(()) => {
@@ -2887,6 +2975,10 @@ impl HealerCore {
 }
 
 impl HealerCore {
+    fn camp_recovery_boundary_open(&self) -> bool {
+        self.save_allowed()
+    }
+
     fn clear_observation_history(&mut self) {
         self.observed_events.clear();
         self.combat_feedback.clear();
@@ -3580,5 +3672,65 @@ const fn line_of_sight_name(line_of_sight: LineOfSight) -> &'static str {
         LineOfSight::Clear => "clear",
         LineOfSight::Blocked => "blocked",
         LineOfSight::NotQueried => "not_queried",
+    }
+}
+
+#[cfg(test)]
+mod phase8cd_tests {
+    use super::*;
+
+    #[test]
+    fn camp_recovery_is_unavailable_while_a_combat_request_is_pending() {
+        let content = ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new();
+        let tank = simulation
+            .spawn_entity_with_state(
+                Health::new(0, 100),
+                Mana::new(0, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        let assignment = NpcAssignment::new(tank, NpcRole::Tank, None);
+        simulation
+            .register_field_actor(
+                &content,
+                tank,
+                FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+                Some(assignment.clone()),
+            )
+            .unwrap();
+        simulation
+            .configure_npc_roster(&content, &[assignment])
+            .unwrap();
+        let mut core = HealerCore {
+            simulation,
+            player_id: Some(tank),
+            party: vec![PartyEntity {
+                role: "tank",
+                id: tank,
+            }],
+            training_enemy: None,
+            field_mode: true,
+            practice_fixture_mode: false,
+            content: Some(content),
+            loaded_save_path: None,
+            loaded_save_snapshot: None,
+            pending_requests: Vec::new(),
+            pending_training_commands: Vec::new(),
+            observed_events: Vec::new(),
+            combat_feedback: Vec::new(),
+            telegraph_ids: BTreeMap::new(),
+            next_telegraph_id: 1,
+            report_actor_metadata: BTreeMap::new(),
+            combat_events: Vec::new(),
+            combat_rejections: Vec::new(),
+            last_error: None,
+        };
+
+        assert!(core.camp_recovery_available());
+        core.pending_requests
+            .push(CombatRequest::use_skill(tank, tank, "basic_heal"));
+        assert!(!core.camp_recovery_available());
     }
 }

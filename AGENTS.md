@@ -123,6 +123,23 @@
 - CLI `--save-scenario`は実戦報酬から育成・購入・装備・薬、snapshot、新Simulation/new process読込、継続戦闘と次報酬までを検証する。Godot `scripts/verify-save.ps1`は実main sceneのfield/body/ID/HUD復元、backup/破損primary、非戦闘境界、通常戦闘再開を確認する。
 - 7A/B 5run性能履歴、最終max 294.623ms、P0 50ms超過は保持し、Phase 7E/Fで追加最適化しない。Node環境は変更しない。GUI実機性能/人手操作/最終バランスはPhase 8、Phase 9/10は後続。
 
+## Phase 8C/D実装範囲
+
+- 確定契約は`docs/design/phase8cd-mvp-balance-release.md`、履歴と受入表は`docs/roadmap/phase8-mvp.md`に記録する。8Cは通常fresh fieldからの戦闘/報酬/成長/装備/回復/guardian到達を検証し、8DはMVP候補の自動受入とWindows local配布をまとめる。
+- balance scenarioは`practice_access=false`、初期5技能、Base/Job 1、感知/装備なし、通常walletから開始する。通常field enemy 4種とguardianのHP/数を試験用に変更せず、HP/XP直書き、無限MP、強制skill/tier、production auto healerを使わない。試験用request policyはCLI内に閉じ、PerceptionView/公開telegraph/自己状態を使う。
+- 通常敗北で進行不能にならないよう、KO memberがいる戦闘外・cast/request解決後に限りHUDの「救援帰還」を使える。現在のreport/成長/所持品を維持し、敗北報酬は与えない。KOは1 HP/0 MP、健在者のHP/MPは維持し、partyをsafe campへ移動してRest、auto huntは停止する。戦闘中/練習中の救援は拒否する。
+- save schema v1を維持する。通常load/backup restore/new gameは現在Simulationがsave可能な境界でのみ受け付け、active combat/cast/pending request/practiceからの直接API呼び出しも拒否する。backup restoreはstage検証済みsnapshotと同じbytesを反映する。postcommit空間同期失敗の停止/復旧動線は維持する。
+- release候補はrepo外の`D:\HealerDuty-MVP-8CD-2026-12-05`とZIPへ作成する。実測した依存ファイル、必要license/notice、README/build SHA/checksumを含め、ソース、開発ツール、ユーザーsave、ログ、secret、巨大binaryをGitへ含めない。GitHub release/tagや公開は対象外。
+- `docs/roadmap/phase8-mvp.md`の受入表にCLI/core/Godot headless/syntheticと人手GUI/OS mouse/render FPSを分けて記録する。未実施は`NOT_RUN`とし、headless成功から人手受入を推定しない。過去P0/8A性能記録を維持し、追加最適化を行わない。
+- Phase 9/10、本格Camp釣り戻し、クリック移動は後続段階とする。
+
+### Phase 8C/D closeout
+
+- 通常fresh fieldのbalance scenarioは実content/通常request/rewardで実行し、4種のsolo/pair・無支援/初期支援16 fixtureを再実行一致で確認した。同一replayを独立勝率には数えず、数値調整は不要だった。通常8体の報酬から育成・装備・薬・感知を進め、実通常progressionからguardian Victoryまで確認した。
+- 敗北後camp救援はreport/成長/所持品を保持し、KOをHP1/MP0で帰還、健在者のHP/MP維持、Rest/auto hunt停止を行う。active combat/cast/request/practice中とpostcommit空間同期復旧中は救援を受け付けない。active combat中のload/backup/new game直接呼出拒否とbackup snapshot単一readは実main scene verifierで確認した。
+- workspace test 260件、CLI既存11 modeとbalance scenario、Godot 7既存verifierとbalance verifierを自動受入対象とする。全結果・配布物・Phase 0〜8受入対応表は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)へ記録する。
+- Windows GUI目視、OS mouse、描画FPSと人間の面白さ/操作感は自動受入に含めず`NOT_RUN`としてREADMEの手動checkへ引き継ぐ。MVPの自動受入は手動受入の完了を意味しない。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

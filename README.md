@@ -26,6 +26,7 @@
 | Phase 7C/D | Job skill tree、5軸感知習得、消耗品、equipment、safe-camp shopを実装・自動受入済み。GUI目視/OS mouseはNOT_RUN |
 | Phase 7E/F | version付きsave/load、永続CharacterId、成長から継続戦闘までの統合自動受入済み。GUI目視/OS mouseはNOT_RUN |
 | Phase 8A/B | 性能・初回案内・save/load操作性の実装と自動受入済み。Windows GUI目視/OS mouseはNOT_RUN |
+| Phase 8C/D | 通常progressionのbalance自動受入、敗北復帰、MVP Windows local配布を完了。実機GUI/OS mouse/render FPSはNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -94,6 +95,7 @@ cargo run -p healer-duty-cli -- --hunting-scenario
 cargo run -p healer-duty-cli -- --boss-scenario
 cargo run -p healer-duty-cli -- --progression-scenario
 cargo run -p healer-duty-cli -- --save-scenario
+cargo run -p healer-duty-cli -- --balance-scenario
 cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
@@ -102,6 +104,8 @@ cargo tree -p healer-duty-cli
 & .\scripts\verify-field-roster.ps1
 & .\scripts\verify-boss.ps1
 & .\scripts\verify-progression.ps1
+& .\scripts\verify-save.ps1
+& .\scripts\verify-balance.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 8
 .\scripts\export-windows.ps1
 & .\godot\export\HealerDuty.exe --headless --quit-after 8
@@ -137,6 +141,19 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **HUD入力**: 開いている結果/ログ/練習panel上のホイールは内容のscroll、フィールド上のホイールはcamera zoomです。Escapeは開いたpanelを閉じ、panelが閉じているときは詠唱を中断します。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
 - **Windows GUI手動チェック**: 実機で起動し、初回案内の表示/閉じる/再表示、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、結果panel・休憩・撤退・再戦、育成dockのscroll/Escape/配分・skill習得・locked表示・tier変化・薬/装備/中央shop、load/new gameの確認dialogと失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
 - **Phase 8手動GUI起動**: Visual Studio x64 Native Tools PowerShellでrepository rootへ移動し、`& .\godot\export\HealerDuty.exe`を実行します。exportを作り直す場合は`& .\scripts\export-windows.ps1`を実行します。現在のexport path/sizeと未実施の手動確認は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
+
+### Phase 8 MVP 初回プレイと敗北復帰
+
+1. repository rootから`& .\godot\export\HealerDuty.exe`で起動します。初回案内は閉じても「案内」から再表示できます。
+2. WASDで移動し、fieldのactorをクリックするか`E`で敵を選びます。初期のスライム1体を選び、`F5`で戦闘、HP/MPを見ながらhotbarまたは`1`/`2`で回復します。`F6`は撤退です。
+3. 戦闘後は`B`またはHUDのRestでcamp休憩します。勝利報酬でlevel/pointが得られたら「育成」dockから回復・防護・浄化・感知などのnodeを習得します。初期skillでも序盤を開始でき、報酬後の技能は通常CombatRequestで使用できます。
+4. safe campの中央商店付近で薬・杖・護符等を購入し、必要なら素材を売却します。「所持品」から薬を使い、weapon/armor/accessoryを装備します。装備でcurrent HP/MPは回復しません。
+5. partyを整えて狼/毒蜘蛛/術師へ挑戦し、公開telegraphから移動して範囲攻撃を避け、毒は`0`（浄化）などで解除します。感知の習得で味方の許可情報が増えます。guardianは北の守護者エリアで選択して`F5`、3phaseと召喚に対応しながら勝利を目指します。
+6. 戦闘外のtick完了時に「保存」を使います。次回起動時に「読込」または明示的な「backup復元」で再開できます。save schemaはv1で、停止中の時間/HP/MP/報酬は進みません。
+7. Defeat後、KOした味方がいる戦闘外ならHUDの「救援帰還」を選べます。敗北report/現成長/所持品は維持し、KO memberは1 HP/0 MP、健在memberのHP/MPは維持してcampへ戻り、Restに入ります。戦闘中・未解決cast中には使えません。`H`で自律狩りを明示的に再開できます。Save/load後も進行を続け、終了はwindowを閉じます。
+
+8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
+
 - **練習リセット**: 明示的training fixtureでHP/MP、状態、脅威、cast、AI、report、actor位置とpath状態を初期化し、再戦可能にします。通常森林fieldの敵はKO表示、despawn、game tick後の新EntityId respawnで進みます。
 - **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。
@@ -145,11 +162,13 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **CLI `--boss-scenario`**: forest guardianを同条件で2回ずつ実行し、phase/毒/浄化/増援/円形と扇形/回避/盾/回復/MP/threat/reportを比較します。手動支援ON fixtureは通常skill requestだけを送信し、勝利用のHP直書きやkill操作を行いません。初回の実測は支援OFFが473 tickでDefeat、支援ONが1065 tickでVictoryでした。
 - **CLI `--progression-scenario`**: 既存10 modeを保ったまま通常森林field 8体の報酬でBarrierとHP感知を習得し、Barrierを次戦で使用、safe-campで杖/薬/護符を購入、薬の戦闘使用、感知の装備補助と解除、INT配分、magic bolt 20→21、同条件drop再現、boss本体/召喚報酬境界を検証します。
 - **CLI `--save-scenario`**: 通常報酬→成長/技能/装備/薬→保存→別Simulation/新process読込→次戦・新報酬/IDを実行し、過去reportの報酬再付与がないことを確認します。
+- **CLI `--balance-scenario`**: 通常fresh stateから4種各単独/複数敵を支援なし/初期支援で比較し、通常報酬で育成・装備後の自然respawn毒蜘蛛soloも比較してからguardianへ進みます。seed/replay、結果と集計境界は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
 - Phase 6 field roster/spawn/respawnと自律狩りの受入確認: & .\scripts\verify-field-roster.ps1（実main sceneで複数body、raycast選択、同じEntityIdのtarget ring/skill/telegraph/feedback/report、未参加敵、KO/despawn/respawn、Camp passive pull、H停止/再開、Retreatを有限frame検証）
 - Phase 6 guardian bossの受入確認: & .\scripts\verify-boss.ps1（実main sceneで明示交戦、phase/毒浄化/増援/circle mesh、勝利report freeze、撤退cleanup、40tick退役後の再戦を有限frame検証）
 - Phase 7成長/報酬/skill tree/inventory/equipment/shopの受入確認: & .\scripts\verify-progression.ps1（実main sceneで通常field報酬、locked拒否→技能習得→通常skill使用、5軸感知tier、装備補助/解除、薬使用、safe-camp購入、INT配分、report/休憩/複数sessionを有限physics frameで検証）
 - Phase 7 save/loadの受入確認: & .\scripts\verify-save.ps1（実main sceneで通常field保存、直前backup、破損primary時の非破壊拒否/backup復元、party/monster body・ID・HUD再構築、停止中tick維持、復元後の通常戦闘を検証）
+- Phase 8C/D balance/救援帰還の受入確認: & .\scripts\verify-balance.ps1（通常progression、4種のsolo/pair比較、実報酬によるguardian勝利、決定的replay、敗北後Rest/Search再開をCLIで検証）。& .\scripts\verify-save.ps1はactive combat中の直接load/backup/new-game拒否とbackup snapshot単一readも確認します。
 - Phase 8A/Bの性能・初回案内・操作導線・save failure recoveryのheadless受入は`& .\scripts\verify-boss.ps1`、`& .\scripts\verify-hud.ps1`、`& .\scripts\verify-save.ps1`を使います。測定は手動physics callback、core tick、HUD projection、Nav/LOS/query、save/load stageを区別し、Windowsの描画FPSやGUI目視とは扱いません。
 - Windows GUI手動チェックでは、guardianの選択/F5、phase表示、円形/扇形予兆、partyの防護/回復/毒浄化/範囲回避、終了report、F6撤退と再挑戦buttonも確認してください。実施記録がない場合は`NOT_RUN`のままです。
 

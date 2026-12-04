@@ -9,6 +9,7 @@ signal combat_start_requested
 signal combat_retreat_requested
 signal boss_rechallenge_requested
 signal party_order_requested(order: String)
+signal camp_rescue_requested
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
@@ -183,6 +184,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/Orders/WaitButton.pressed.connect(_emit_order.bind("wait"))
 	$Layout/CommandPanel/Content/Orders/GatherButton.pressed.connect(_emit_order.bind("gather"))
 	$Layout/CommandPanel/Content/Orders/RestButton.pressed.connect(_emit_order.bind("rest"))
+	$Layout/CommandPanel/Content/Orders/CampRescueButton.pressed.connect(func(): camp_rescue_requested.emit())
 	$Layout/CommandPanel/Content/HuntingModes/CampButton.pressed.connect(_emit_hunting_mode.bind("camp"))
 	$Layout/CommandPanel/Content/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
 	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
@@ -1019,6 +1021,10 @@ func set_feedback(message: String) -> void:
 
 func set_boss_rechallenge_available(available: bool) -> void:
 	boss_rechallenge_button.visible = available
+
+
+func set_camp_recovery_available(available: bool) -> void:
+	$Layout/CommandPanel/Content/Orders/CampRescueButton.visible = available
 
 
 func append_combat_feedback(event: Dictionary) -> String:

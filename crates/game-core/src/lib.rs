@@ -26,7 +26,10 @@ pub use content::{
     StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
-pub use party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder, PartyOrderError};
+pub use party::{
+    AutonomousHuntingState, CampRecoveryError, CampRecoverySummary, PartyHuntingMode, PartyOrder,
+    PartyOrderError,
+};
 pub use perception::{
     HealthCondition, HealthObservation, ManaObservation, ObservationTier, PerceivedEntity,
     PerceivedEvent, PerceivedEventKind, PerceivedStatus, PerceptionAxis, PerceptionError,
