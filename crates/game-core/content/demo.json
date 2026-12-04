@@ -1,4 +1,41 @@
 {
+  "progression": {
+    "base_level_cap": 20,
+    "job_level_cap": 10,
+    "base_xp_thresholds": [0, 40, 100, 180, 280, 400, 540, 700, 880, 1080, 1300, 1540, 1800, 2080, 2380, 2700, 3040, 3400, 3780, 4180],
+    "job_xp_thresholds": [0, 25, 65, 120, 190, 275, 375, 490, 620, 765],
+    "base_stat_points_per_level": 3,
+    "job_skill_points_per_level": 1,
+    "maximum_base_stat": 99,
+    "stat_coefficients": {
+      "hp_per_vitality": 12,
+      "mp_per_intelligence": 8,
+      "mp_per_mind": 8,
+      "power_basis_points_per_point": 200
+    },
+    "wallet_cap": 999999,
+    "inventory_stack_cap": 999,
+    "reward_seed": 70401,
+    "classes": [
+      {"id":"healer", "display_name":"治癒師", "role":"player", "damage_stat":"intelligence", "healing_stat":"mind", "initial_stats":{"str":10,"vit":10,"agi":10,"int":10,"mnd":14,"dex":10,"luk":10}},
+      {"id":"guardian", "display_name":"守護騎士", "role":"tank", "damage_stat":"strength", "healing_stat":"mind", "initial_stats":{"str":12,"vit":16,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
+      {"id":"striker", "display_name":"前衛", "role":"melee", "damage_stat":"strength", "healing_stat":"mind", "initial_stats":{"str":14,"vit":12,"agi":10,"int":10,"mnd":10,"dex":10,"luk":10}},
+      {"id":"mage", "display_name":"魔術師", "role":"mage", "damage_stat":"intelligence", "healing_stat":"mind", "initial_stats":{"str":10,"vit":10,"agi":10,"int":14,"mnd":12,"dex":10,"luk":10}}
+    ]
+  },
+  "items": [
+    {"id":"minor_healing_potion", "display_name":"小回復薬", "stack_cap":99},
+    {"id":"minor_mana_potion", "display_name":"小魔力薬", "stack_cap":99},
+    {"id":"forest_fiber", "display_name":"森の繊維"},
+    {"id":"guardian_core", "display_name":"守護者の核", "stack_cap":10}
+  ],
+  "loot_tables": [
+    {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500}]},
+    {"id":"wolf_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":2500},{"item_id":"forest_fiber", "count":1, "chance_basis_points":6500}]},
+    {"id":"spider_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":3000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5500}]},
+    {"id":"caster_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":4000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5000}]},
+    {"id":"guardian_drops", "entries":[{"item_id":"guardian_core", "count":1, "chance_basis_points":10000},{"item_id":"minor_healing_potion", "count":2, "chance_basis_points":5000}]}
+  ],
   "effects": [
     {"id": "heal_small", "kind": "heal", "amount": 25},
     {"id": "heal_quick", "kind": "heal", "amount": 15},
@@ -105,19 +142,19 @@
   "monsters": [
     {"id": "slime", "display_name": "スライム", "max_hp": 100, "max_mp": 0, "role": "enemy", "personality_profile_id": "careful_novice", "appearance_key": "slime", "movement_speed_milli_mps": 2500,
       "combat_loadout": {"attack_skill_id":"slime_slam", "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
-      "behavior": {"aggro_policy":"passive", "sight_range_m":6, "social_link_range_m":0, "leash_range_m":12, "patrol_radius_m":2, "patrol_interval_ticks":60}},
+      "behavior": {"aggro_policy":"passive", "sight_range_m":6, "social_link_range_m":0, "leash_range_m":12, "patrol_radius_m":2, "patrol_interval_ticks":60}, "reward":{"base_xp":25,"job_xp":15,"currency":4,"loot_table_id":"slime_drops"}},
     {"id": "forest_wolf", "display_name": "森林狼", "max_hp": 150, "max_mp": 0, "role": "enemy", "personality_profile_id": "aggressive_striker", "appearance_key": "forest_wolf", "movement_speed_milli_mps": 4000,
       "combat_loadout": {"attack_skill_id":"wolf_bite", "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
-      "behavior": {"aggro_policy":"proactive", "sight_range_m":10, "social_link_range_m":10, "leash_range_m":18, "patrol_radius_m":3, "patrol_interval_ticks":50}},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":10, "social_link_range_m":10, "leash_range_m":18, "patrol_radius_m":3, "patrol_interval_ticks":50}, "reward":{"base_xp":40,"job_xp":25,"currency":7,"loot_table_id":"wolf_drops"}},
     {"id": "poison_spider", "display_name": "毒蜘蛛", "max_hp": 120, "max_mp": 20, "role": "enemy", "personality_profile_id": "cautious_guard", "appearance_key": "poison_spider", "movement_speed_milli_mps": 3200,
       "combat_loadout": {"attack_skill_id":"spider_bite", "secondary_skill":{"skill_id":"spider_venom", "priority":80, "condition":{"kind":"target_missing_status", "status_id":"poison"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
-      "behavior": {"aggro_policy":"proactive", "sight_range_m":8, "social_link_range_m":0, "leash_range_m":14, "patrol_radius_m":2, "patrol_interval_ticks":40}},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":8, "social_link_range_m":0, "leash_range_m":14, "patrol_radius_m":2, "patrol_interval_ticks":40}, "reward":{"base_xp":35,"job_xp":25,"currency":6,"loot_table_id":"spider_drops"}},
     {"id": "forest_caster", "display_name": "森の術師", "max_hp": 100, "max_mp": 60, "role": "enemy", "personality_profile_id": "disciplined_mage", "appearance_key": "forest_caster", "movement_speed_milli_mps": 2800,
       "combat_loadout": {"attack_skill_id":"caster_bolt", "secondary_skill":{"skill_id":"caster_staff", "priority":80, "condition":{"kind":"self_mana_below_attack_cost"}}, "minimum_range_m":6, "preferred_range_m":8, "maximum_range_m":10},
-      "behavior": {"aggro_policy":"proactive", "sight_range_m":12, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":2, "patrol_interval_ticks":60}},
+      "behavior": {"aggro_policy":"proactive", "sight_range_m":12, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":2, "patrol_interval_ticks":60}, "reward":{"base_xp":45,"job_xp":30,"currency":8,"loot_table_id":"caster_drops"}},
     {"id": "forest_guardian", "display_name": "森の守護者", "max_hp": 600, "max_mp": 80, "role": "enemy", "personality_profile_id": "steadfast_veteran", "appearance_key": "forest_guardian", "movement_speed_milli_mps": 3000,
       "combat_loadout": {"attack_skill_id":"guardian_strike", "secondary_skill":{"skill_id":"guardian_crush", "priority":60, "condition":{"kind":"always"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2},
-      "behavior": {"aggro_policy":"passive", "sight_range_m":1, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":0, "patrol_interval_ticks":60}}
+      "behavior": {"aggro_policy":"passive", "sight_range_m":1, "social_link_range_m":0, "leash_range_m":20, "patrol_radius_m":0, "patrol_interval_ticks":60}, "reward":{"base_xp":500,"job_xp":400,"currency":100,"loot_table_id":"guardian_drops"}}
   ],
   "spawn_regions": [
     {

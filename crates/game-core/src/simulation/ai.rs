@@ -112,6 +112,15 @@ impl Simulation {
                     identity,
                     assignment: Some(assignment.clone()),
                 });
+            let progression_role = match role {
+                NpcRole::Tank => Some(crate::ProgressionRole::Tank),
+                NpcRole::Melee => Some(crate::ProgressionRole::Melee),
+                NpcRole::Mage => Some(crate::ProgressionRole::Mage),
+                NpcRole::Enemy => None,
+            };
+            if let Some(progression_role) = progression_role {
+                self.initialize_progression_actor(content, assignment.actor(), progression_role);
+            }
             let preferred_range_m = content
                 .npc_role(role)
                 .expect("NPC role was validated")
@@ -166,6 +175,7 @@ impl Simulation {
                 .min()
                 .expect("combat session requires a non-empty enemy roster"),
         ));
+        self.attach_combat_content(content, allies, enemies);
         Ok(())
     }
 

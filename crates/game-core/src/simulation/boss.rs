@@ -625,7 +625,12 @@ impl Simulation {
         position: WorldPosition,
     ) -> Result<EntityId, BossEncounterError> {
         let actor = self.spawn_monster_field_actor(content, monster_id, position, encounter_id)?;
-        let joined = match self.combat_session.join_enemy(&self.world, actor) {
+        let joined = match self.combat_session.join_enemy_with_reward(
+            &self.world,
+            actor,
+            Some(monster_id),
+            None,
+        ) {
             Ok(joined) => joined,
             Err(error) => {
                 self.despawn_boss_actor(encounter_id, actor);

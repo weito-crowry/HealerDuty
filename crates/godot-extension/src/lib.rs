@@ -2,13 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use godot::prelude::*;
 use healer_duty_core::{
-    AreaTargetShape, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
-    FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health, HealthCondition,
+    AreaTargetShape, BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,
+    Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health, HealthCondition,
     HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole,
     NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode,
     PartyOrder, PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
-    PerceptionSettings, RejectedCombatRequest, SenseLevel, Simulation, SimulationError, SpaceQuery,
-    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
+    PerceptionSettings, RejectedCombatRequest, RewardFailure, SenseLevel, Simulation,
+    SimulationError, SpaceQuery, StatusClassification, TargetRule, TelegraphId, TrainingCommand,
+    WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -265,6 +266,155 @@ impl HealerCore {
     #[func]
     fn party_entities(&self) -> VarArray {
         self.entities_array(&self.party)
+    }
+
+    #[func]
+    fn player_progression(&self) -> VarDictionary {
+        let mut dictionary = VarDictionary::new();
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            return dictionary;
+        };
+        let (Some(character), Some(rules)) = (
+            self.simulation.progression_character(player),
+            content.progression(),
+        ) else {
+            return dictionary;
+        };
+        let class_name = rules
+            .class_for_role(character.role())
+            .map_or(character.class_id(), |class| class.display_name());
+        dictionary.set("enabled", true);
+        dictionary.set(
+            "allocation_available",
+            self.simulation.combat_session_summary().is_none(),
+        );
+        dictionary.set("class_id", character.class_id());
+        dictionary.set("class_name", class_name);
+        dictionary.set("base_level", i64::from(character.base_level()));
+        dictionary.set("job_level", i64::from(character.job_level()));
+        dictionary.set(
+            "base_xp",
+            i64::try_from(character.base_xp()).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "job_xp",
+            i64::try_from(character.job_xp()).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "base_xp_to_next",
+            character
+                .base_xp_to_next_level(rules)
+                .map_or(-1, |value| i64::try_from(value).unwrap_or(i64::MAX)),
+        );
+        dictionary.set(
+            "job_xp_to_next",
+            character
+                .job_xp_to_next_level(rules)
+                .map_or(-1, |value| i64::try_from(value).unwrap_or(i64::MAX)),
+        );
+        let (base_progress, base_total) = progression_xp_progress(
+            character.base_xp(),
+            character.base_level(),
+            rules.base_xp_thresholds(),
+        );
+        let (job_progress, job_total) = progression_xp_progress(
+            character.job_xp(),
+            character.job_level(),
+            rules.job_xp_thresholds(),
+        );
+        dictionary.set(
+            "base_xp_progress",
+            i64::try_from(base_progress).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "base_xp_level_total",
+            i64::try_from(base_total).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "job_xp_progress",
+            i64::try_from(job_progress).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "job_xp_level_total",
+            i64::try_from(job_total).unwrap_or(i64::MAX),
+        );
+        dictionary.set(
+            "unspent_stat_points",
+            i64::from(character.unspent_stat_points()),
+        );
+        dictionary.set(
+            "unspent_skill_points",
+            i64::from(character.unspent_skill_points()),
+        );
+        dictionary.set(
+            "wallet",
+            i64::try_from(character.wallet()).unwrap_or(i64::MAX),
+        );
+        let stats = character.base_stats();
+        let mut stat_values = VarDictionary::new();
+        for stat in [
+            BaseStat::Strength,
+            BaseStat::Vitality,
+            BaseStat::Agility,
+            BaseStat::Intelligence,
+            BaseStat::Mind,
+            BaseStat::Dexterity,
+            BaseStat::Luck,
+        ] {
+            stat_values.set(stat.key(), i64::from(stats.get(stat)));
+        }
+        dictionary.set("stats", &stat_values);
+        let mut items = VarArray::new();
+        for (item_id, count) in character.inventory() {
+            let mut item = VarDictionary::new();
+            item.set("id", item_id.as_str());
+            item.set("count", i64::from(*count));
+            if let Some(definition) = content.item(item_id) {
+                item.set("display_name", definition.display_name());
+            }
+            items.push(&item);
+        }
+        dictionary.set("items", &items);
+        dictionary
+    }
+
+    #[func]
+    fn allocate_progression_stat(&mut self, stat_name: GString, count: i64) -> bool {
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.last_error = Some("成長データを読み込めません。".to_owned());
+            return false;
+        };
+        let stat_name = stat_name.to_string();
+        let stat = match stat_name.as_str() {
+            "str" | "力" => BaseStat::Strength,
+            "vit" | "体力" => BaseStat::Vitality,
+            "agi" | "敏捷" => BaseStat::Agility,
+            "int" | "知力" => BaseStat::Intelligence,
+            "mnd" | "精神" => BaseStat::Mind,
+            "dex" | "器用" => BaseStat::Dexterity,
+            "luk" | "運" => BaseStat::Luck,
+            _ => {
+                self.last_error = Some("配分する能力を選択してください。".to_owned());
+                return false;
+            }
+        };
+        let Ok(count) = u16::try_from(count) else {
+            self.last_error = Some("配分ポイント数が正しくありません。".to_owned());
+            return false;
+        };
+        match self
+            .simulation
+            .allocate_base_stat(content, player, stat, count)
+        {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                false
+            }
+        }
     }
 
     #[func]
@@ -1055,6 +1205,9 @@ impl HealerCore {
             let mut details = VarDictionary::new();
             details.set("actor_id", godot_id(actor.actor()));
             details.set("faction", faction_name(actor.faction()));
+            if let Some(definition_id) = actor.definition_id() {
+                details.set("definition_id", definition_id);
+            }
             let metadata = self.report_actor_metadata.get(&actor.actor());
             let display_name = metadata
                 .map(|identity| identity.display_name.clone())
@@ -1108,6 +1261,85 @@ impl HealerCore {
             actors.push(&details);
         }
         dictionary.set("actors", &actors);
+        if let Some(rewards) = report.reward_summary() {
+            let mut reward_view = VarDictionary::new();
+            reward_view.set(
+                "session_id",
+                i64::try_from(rewards.session_id()).unwrap_or(i64::MAX),
+            );
+            if let Some(failure) = rewards.failure() {
+                reward_view.set("failure", reward_failure_name(failure));
+            }
+            let mut defeated = VarArray::new();
+            for monster in rewards.defeated_monsters() {
+                let mut entry = VarDictionary::new();
+                entry.set("actor_id", godot_id(monster.actor()));
+                entry.set("definition_id", monster.definition_id());
+                defeated.push(&entry);
+            }
+            reward_view.set("defeated_monsters", &defeated);
+            let mut recipients = VarArray::new();
+            for recipient in rewards.recipients() {
+                let mut entry = VarDictionary::new();
+                entry.set("actor_id", godot_id(recipient.actor()));
+                entry.set(
+                    "display_name",
+                    self.report_actor_metadata
+                        .get(&recipient.actor())
+                        .map_or_else(
+                            || {
+                                report_actor_name(
+                                    self.role_for(recipient.actor()),
+                                    recipient.actor(),
+                                )
+                            },
+                            |identity| identity.display_name.clone(),
+                        ),
+                );
+                entry.set("granted", recipient.granted());
+                entry.set(
+                    "base_xp",
+                    i64::try_from(recipient.base_xp()).unwrap_or(i64::MAX),
+                );
+                entry.set(
+                    "job_xp",
+                    i64::try_from(recipient.job_xp()).unwrap_or(i64::MAX),
+                );
+                entry.set(
+                    "currency",
+                    i64::try_from(recipient.currency()).unwrap_or(i64::MAX),
+                );
+                entry.set(
+                    "base_levels_gained",
+                    i64::from(recipient.base_levels_gained()),
+                );
+                entry.set(
+                    "job_levels_gained",
+                    i64::from(recipient.job_levels_gained()),
+                );
+                if let Some(failure) = recipient.failure() {
+                    entry.set("failure", reward_failure_name(failure));
+                }
+                let mut items = VarArray::new();
+                for (item_id, count) in recipient.items() {
+                    let mut item = VarDictionary::new();
+                    item.set("id", item_id.as_str());
+                    item.set("count", i64::from(*count));
+                    if let Some(definition) = self
+                        .content
+                        .as_ref()
+                        .and_then(|content| content.item(item_id))
+                    {
+                        item.set("display_name", definition.display_name());
+                    }
+                    items.push(&item);
+                }
+                entry.set("items", &items);
+                recipients.push(&entry);
+            }
+            reward_view.set("recipients", &recipients);
+            dictionary.set("rewards", &reward_view);
+        }
         dictionary
     }
 
@@ -1317,6 +1549,11 @@ impl HealerCore {
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", godot_id(entity.id()));
             dictionary.set("role", self.role_for(entity.id()));
+            if let Some(growth) = self.simulation.progression_character(entity.id()) {
+                dictionary.set("progression_class", growth.class_id());
+                dictionary.set("base_level", i64::from(growth.base_level()));
+                dictionary.set("job_level", i64::from(growth.job_level()));
+            }
             if let Some(registration) = self.simulation.field_actor_registration(entity.id()) {
                 let display_name = if registration.identity().kind()
                     == FieldActorKind::TrainingFixture
@@ -1814,7 +2051,7 @@ impl HealerCore {
 
     #[func]
     fn npc_spatial_queries_with_los(&mut self, packed_los: PackedInt64Array) -> VarArray {
-        if packed_los.len() % 3 != 0 {
+        if !packed_los.len().is_multiple_of(3) {
             self.last_error = Some("line-of-sight results must contain triples".to_owned());
             return VarArray::new();
         }
@@ -2155,6 +2392,11 @@ impl HealerCore {
             let mut dictionary = VarDictionary::new();
             dictionary.set("role", member.role);
             dictionary.set("id", godot_id(member.id));
+            if let Some(growth) = self.simulation.progression_character(member.id) {
+                dictionary.set("progression_class", growth.class_id());
+                dictionary.set("base_level", i64::from(growth.base_level()));
+                dictionary.set("job_level", i64::from(growth.job_level()));
+            }
             entities.push(&dictionary);
         }
         entities
@@ -2227,6 +2469,30 @@ impl HealerCore {
 
 fn godot_id(id: EntityId) -> i64 {
     i64::try_from(id.as_u64()).unwrap_or(i64::MAX)
+}
+
+fn progression_xp_progress(total_xp: u64, level: u8, thresholds: &[u64]) -> (u64, u64) {
+    let Some(next_threshold) = thresholds.get(usize::from(level)) else {
+        return (0, 0);
+    };
+    let current_threshold = thresholds
+        .get(usize::from(level.saturating_sub(1)))
+        .copied()
+        .unwrap_or(0);
+    (
+        total_xp.saturating_sub(current_threshold),
+        next_threshold.saturating_sub(current_threshold),
+    )
+}
+
+const fn reward_failure_name(failure: RewardFailure) -> &'static str {
+    match failure {
+        RewardFailure::NoEligibleContribution => "実戦で有効な貢献がありません",
+        RewardFailure::DiagnosticEffectsUsed => "診断または練習操作を含むため対象外です",
+        RewardFailure::CapacityExceeded => "所持上限を超えるため報酬を受け取れません",
+        RewardFailure::SessionNotVictory => "勝利以外の戦闘は報酬対象外です",
+        RewardFailure::ProgressionRecordMissing => "成長記録が見つからないため対象外です",
+    }
 }
 
 fn perception_tiers_dictionary(settings: PerceptionSettings) -> VarDictionary {

@@ -22,8 +22,10 @@ use field::{FieldSpawnRuntime, record_field_actor_despawn};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use report::CombatSessionState;
+use report::MonsterRewardSnapshot;
 pub use report::{
-    ActorCombatReport, CombatOutcome, CombatReport, CombatSessionError, CombatSessionSummary,
+    ActorCombatReport, CombatOutcome, CombatReport, CombatRewardSummary, CombatSessionError,
+    CombatSessionSummary, RewardFailure, RewardRecipientSummary, RewardedMonster,
 };
 pub use status::StatusObservation;
 use status::StatusStore;
@@ -33,11 +35,12 @@ use crate::content::{TargetRule, ThreatMode};
 use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
-    ContentPack, EntityId, EntityIdOverflow, EntitySnapshot, Faction, Health, LineOfSight,
-    LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot, ObservationTier, PerceivedEntity,
-    PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings,
-    PerceptionView, PositionCommitError, SenseLevel, SpaceQuery, SpatialQueryError,
-    SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
+    BaseStat, CharacterProgression, ContentPack, EntityId, EntityIdOverflow, EntitySnapshot,
+    Faction, Health, LineOfSight, LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot,
+    ObservationTier, PerceivedEntity, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
+    PerceptionError, PerceptionSettings, PerceptionView, PositionCommitError, ProgressionError,
+    ProgressionRole, SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult,
+    StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -173,6 +176,40 @@ fn facing_from_motion(from: WorldPosition, to: WorldPosition) -> Option<WorldPos
 
 fn direction_between(from: WorldPosition, to: WorldPosition) -> Option<WorldPosition> {
     facing_from_motion(from, to)
+}
+
+fn progression_role_for_registration(
+    registration: Option<&FieldActorRegistration>,
+) -> Option<ProgressionRole> {
+    let registration = registration?;
+    match registration.identity.kind() {
+        FieldActorKind::Player => Some(ProgressionRole::Player),
+        FieldActorKind::PartyMember => match registration.assignment.as_ref()?.role() {
+            NpcRole::Tank => Some(ProgressionRole::Tank),
+            NpcRole::Melee => Some(ProgressionRole::Melee),
+            NpcRole::Mage => Some(ProgressionRole::Mage),
+            NpcRole::Enemy => None,
+        },
+        FieldActorKind::Monster | FieldActorKind::TrainingFixture => None,
+    }
+}
+
+fn stable_reward_roll(
+    seed: u64,
+    session_id: u64,
+    defeated_enemy: EntityId,
+    recipient: EntityId,
+    drop_index: u64,
+) -> u64 {
+    let mut value = seed
+        ^ session_id.rotate_left(11)
+        ^ defeated_enemy.as_u64().rotate_left(23)
+        ^ recipient.as_u64().rotate_left(37)
+        ^ drop_index.rotate_left(49);
+    value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
 }
 
 /// Raw HP mutation reserved for diagnostics and the historical Phase 1 CLI.
@@ -646,8 +683,10 @@ pub struct Simulation {
     threats: ThreatStore,
     threat_targets: BTreeMap<EntityId, EntityId>,
     combat_session: CombatSessionState,
+    next_reward_session_id: Option<u64>,
     npc_actors: BTreeMap<EntityId, NpcRuntime>,
     field_actors: BTreeMap<EntityId, FieldActorRegistration>,
+    progression: BTreeMap<EntityId, CharacterProgression>,
     active_npc_session_actors: BTreeSet<EntityId>,
     party_roster: BTreeSet<EntityId>,
     field_spawns: BTreeMap<String, FieldSpawnRuntime>,
@@ -671,8 +710,10 @@ impl Simulation {
             threats: ThreatStore::default(),
             threat_targets: BTreeMap::new(),
             combat_session: CombatSessionState::default(),
+            next_reward_session_id: Some(1),
             npc_actors: BTreeMap::new(),
             field_actors: BTreeMap::new(),
+            progression: BTreeMap::new(),
             active_npc_session_actors: BTreeSet::new(),
             party_roster: BTreeSet::new(),
             field_spawns: BTreeMap::new(),
@@ -801,6 +842,9 @@ impl Simulation {
                 .with_tier(PerceptionAxis::Statuses, ObservationTier::Precise);
             self.perception_settings.insert(actor, settings);
         }
+        if let Some(role) = progression_role_for_registration(self.field_actors.get(&actor)) {
+            self.initialize_progression_actor(content, actor, role);
+        }
         Ok(())
     }
 
@@ -814,6 +858,132 @@ impl Simulation {
         self.field_actors
             .iter()
             .map(|(&actor, registration)| (actor, registration))
+    }
+
+    pub fn progression_character(&self, actor: EntityId) -> Option<&CharacterProgression> {
+        self.progression.get(&actor)
+    }
+
+    pub fn progression_characters(
+        &self,
+    ) -> impl Iterator<Item = (EntityId, &CharacterProgression)> + '_ {
+        self.progression
+            .iter()
+            .map(|(&actor, record)| (actor, record))
+    }
+
+    pub fn allocate_base_stat(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        stat: BaseStat,
+        count: u16,
+    ) -> Result<(), ProgressionError> {
+        if self.combat_session.rosters().is_some() {
+            return Err(ProgressionError::CombatActive);
+        }
+        let rules = content
+            .progression()
+            .ok_or(ProgressionError::UnknownCharacter)?;
+        let record = self
+            .progression
+            .get_mut(&actor)
+            .ok_or(ProgressionError::UnknownCharacter)?;
+        record.allocate_base_stat(rules, stat, count)?;
+        self.world
+            .set_maximum_resources(actor, record.maximum_hp(rules), record.maximum_mp(rules));
+        Ok(())
+    }
+
+    fn initialize_progression_actor(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        role: ProgressionRole,
+    ) {
+        let Some(rules) = content.progression() else {
+            return;
+        };
+        let Some(class) = rules.class_for_role(role) else {
+            return;
+        };
+        let Some(entity) = self.world.entity(actor) else {
+            return;
+        };
+        self.progression.entry(actor).or_insert_with(|| {
+            CharacterProgression::new(class, entity.maximum_hp(), entity.mana().maximum_mp())
+        });
+    }
+
+    pub(super) fn scale_progression_effect(
+        &self,
+        source: EntityId,
+        amount: u32,
+        content: &ContentPack,
+        healing: bool,
+    ) -> u32 {
+        let (Some(character), Some(rules)) = (self.progression.get(&source), content.progression())
+        else {
+            return amount;
+        };
+        let Some(class) = rules.class_for_role(character.role()) else {
+            return amount;
+        };
+        let multiplier = character.power_multiplier_basis_points(class, rules, healing);
+        (u128::from(amount)
+            .saturating_mul(multiplier)
+            .saturating_add(5_000)
+            .checked_div(10_000)
+            .unwrap_or(0))
+        .min(u128::from(u32::MAX)) as u32
+    }
+
+    pub(super) fn attach_combat_content(
+        &mut self,
+        content: &ContentPack,
+        allies: &[EntityId],
+        enemies: &[EntityId],
+    ) {
+        for &actor in allies.iter().chain(enemies) {
+            if let Some(registration) = self.field_actors.get(&actor) {
+                self.combat_session
+                    .set_definition_id(actor, registration.identity.definition_id());
+            }
+        }
+        if content.progression().is_none() {
+            return;
+        }
+        let candidates = enemies
+            .iter()
+            .filter_map(|actor| self.reward_snapshot_for_actor(content, *actor))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return;
+        }
+        let Some(session_id) = self.next_reward_session_id else {
+            return;
+        };
+        self.next_reward_session_id = session_id.checked_add(1);
+        self.combat_session
+            .set_reward_context(session_id, candidates);
+    }
+
+    pub(in crate::simulation) fn reward_snapshot_for_actor(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> Option<MonsterRewardSnapshot> {
+        let registration = self.field_actors.get(&actor)?;
+        if registration.identity.kind() != FieldActorKind::Monster {
+            return None;
+        }
+        let definition_id = registration.identity.definition_id();
+        let reward = content.monster(definition_id)?.reward()?.clone();
+        Some(MonsterRewardSnapshot {
+            actor,
+            definition_id: definition_id.to_owned(),
+            reward,
+        })
     }
 
     pub fn unregister_field_actor(&mut self, actor: EntityId) -> bool {
@@ -932,6 +1102,7 @@ impl Simulation {
         self.refresh_threat_targets();
         self.npc_actors.remove(&id);
         self.field_actors.remove(&id);
+        self.progression.remove(&id);
         self.active_npc_session_actors.remove(&id);
         self.party_roster.remove(&id);
         self.party_state.discard_rest_remainders(id);
@@ -1203,6 +1374,22 @@ impl Simulation {
         Ok(())
     }
 
+    pub fn start_combat_session_with_content(
+        &mut self,
+        content: &ContentPack,
+        allies: &[EntityId],
+        enemies: &[EntityId],
+    ) -> Result<(), CombatSessionError> {
+        self.start_combat_session(allies, enemies)?;
+        for &actor in allies {
+            if let Some(role) = progression_role_for_registration(self.field_actors.get(&actor)) {
+                self.initialize_progression_actor(content, actor, role);
+            }
+        }
+        self.attach_combat_content(content, allies, enemies);
+        Ok(())
+    }
+
     /// Returns generic role-distance samples for the navigation adapter to inspect.
     pub fn combat_session_summary(&self) -> Option<CombatSessionSummary> {
         self.combat_session.summary(self.tick)
@@ -1211,6 +1398,153 @@ impl Simulation {
     /// Detailed actor statistics become available only after the session ends.
     pub fn combat_report(&self) -> Option<&CombatReport> {
         self.combat_session.report()
+    }
+
+    fn finalize_finished_session_rewards(&mut self, content: &ContentPack) {
+        let Some(context) = self.combat_session.reward_context() else {
+            return;
+        };
+        let Some(report) = self.combat_session.report() else {
+            return;
+        };
+        let defeated_monsters = if report.outcome() == CombatOutcome::Victory {
+            context
+                .candidates
+                .iter()
+                .map(|candidate| RewardedMonster {
+                    actor: candidate.actor,
+                    definition_id: candidate.definition_id.clone(),
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let mut summary = CombatRewardSummary {
+            session_id: context.session_id,
+            defeated_monsters,
+            recipients: Vec::new(),
+            failure: None,
+        };
+        let skipped = if report.outcome() != CombatOutcome::Victory {
+            Some(RewardFailure::SessionNotVictory)
+        } else if context.diagnostic_effects_used {
+            Some(RewardFailure::DiagnosticEffectsUsed)
+        } else if context.contributing_allies.is_empty() {
+            Some(RewardFailure::NoEligibleContribution)
+        } else {
+            None
+        };
+        if let Some(failure) = skipped {
+            summary.failure = Some(failure);
+            self.combat_session.finalize_rewards(summary);
+            return;
+        }
+        let Some(rules) = content.progression() else {
+            summary.failure = Some(RewardFailure::ProgressionRecordMissing);
+            self.combat_session.finalize_rewards(summary);
+            return;
+        };
+        let mut allies = context.allies;
+        allies.sort_unstable();
+        if allies
+            .iter()
+            .any(|actor| !self.progression.contains_key(actor))
+        {
+            summary.failure = Some(RewardFailure::ProgressionRecordMissing);
+            self.combat_session.finalize_rewards(summary);
+            return;
+        }
+        let item_caps = content
+            .items()
+            .map(|(id, definition)| (id.to_owned(), definition.stack_cap()))
+            .collect::<BTreeMap<_, _>>();
+        let mut session_capacity_failure = false;
+        for actor in allies {
+            let mut base_xp = 0_u64;
+            let mut job_xp = 0_u64;
+            let mut currency = 0_u64;
+            let mut items = BTreeMap::<String, u32>::new();
+            let mut overflow = false;
+            for candidate in &context.candidates {
+                base_xp = base_xp.saturating_add(candidate.reward.base_xp());
+                job_xp = job_xp.saturating_add(candidate.reward.job_xp());
+                let Some(total_currency) = currency.checked_add(candidate.reward.currency()) else {
+                    overflow = true;
+                    break;
+                };
+                currency = total_currency;
+                let Some(table_id) = candidate.reward.loot_table_id() else {
+                    continue;
+                };
+                let Some(table) = content.loot_table(table_id) else {
+                    overflow = true;
+                    break;
+                };
+                for (drop_index, entry) in table.entries().iter().enumerate() {
+                    if stable_reward_roll(
+                        rules.reward_seed(),
+                        context.session_id,
+                        candidate.actor,
+                        actor,
+                        drop_index as u64,
+                    ) % 10_000
+                        >= u64::from(entry.chance_basis_points())
+                    {
+                        continue;
+                    }
+                    let count = items.entry(entry.item_id().to_owned()).or_default();
+                    let Some(total_count) = count.checked_add(entry.count()) else {
+                        overflow = true;
+                        break;
+                    };
+                    *count = total_count;
+                }
+                if overflow {
+                    break;
+                }
+            }
+            let can_receive = !overflow
+                && self
+                    .progression
+                    .get(&actor)
+                    .is_some_and(|record| record.can_receive(rules, currency, &items, &item_caps));
+            if !can_receive {
+                session_capacity_failure = true;
+                summary.recipients.push(RewardRecipientSummary {
+                    actor,
+                    granted: false,
+                    base_xp: 0,
+                    job_xp: 0,
+                    currency: 0,
+                    items: BTreeMap::new(),
+                    base_levels_gained: 0,
+                    job_levels_gained: 0,
+                    failure: Some(RewardFailure::CapacityExceeded),
+                });
+                continue;
+            }
+            let record = self
+                .progression
+                .get_mut(&actor)
+                .expect("all reward actors were validated");
+            record.receive(currency, &items);
+            let gain = record.apply_xp(rules, base_xp, job_xp);
+            summary.recipients.push(RewardRecipientSummary {
+                actor,
+                granted: true,
+                base_xp: gain.base_xp(),
+                job_xp: gain.job_xp(),
+                currency,
+                items,
+                base_levels_gained: gain.base_levels_gained(),
+                job_levels_gained: gain.job_levels_gained(),
+                failure: None,
+            });
+        }
+        if session_capacity_failure {
+            summary.failure = Some(RewardFailure::CapacityExceeded);
+        }
+        self.combat_session.finalize_rewards(summary);
     }
 
     pub fn request_combat_retreat(&mut self) -> bool {
@@ -1241,6 +1575,7 @@ impl Simulation {
         self.advance_tick_number()?;
         let mut internal_effects = Vec::new();
         let mut combat_events = std::mem::take(&mut self.pending_combat_events);
+        self.combat_session.mark_diagnostic_effects_used();
         let (events, rejections) = self.apply_diagnostic_commands(commands, &mut internal_effects);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
@@ -1394,6 +1729,10 @@ impl Simulation {
         let mut internal_effects = Vec::new();
         let mut combat_events = std::mem::take(&mut self.pending_combat_events);
         let mut combat_rejections = Vec::new();
+
+        if !inputs.diagnostics.is_empty() || !inputs.training_commands.is_empty() {
+            self.combat_session.mark_diagnostic_effects_used();
+        }
 
         self.advance_status_effects(content, &mut events, &mut internal_effects);
         self.advance_autonomous_hunting(content, line_of_sight, spatial);
@@ -1604,10 +1943,11 @@ impl Simulation {
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
         self.advance_boss_phases(content, &mut combat_events);
-        if self
-            .combat_session
-            .finish_tick(&self.world, self.tick, &internal_effects)
-        {
+        let session_finished =
+            self.combat_session
+                .finish_tick(&self.world, self.tick, &internal_effects);
+        self.finalize_finished_session_rewards(content);
+        if session_finished {
             self.cleanup_finished_session(&mut combat_events);
         }
         self.advance_field_lifecycle(content);

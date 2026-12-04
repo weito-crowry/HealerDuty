@@ -92,6 +92,16 @@
 - Phase 6Fは`--boss-scenario`と実main scene有限frame検証で行う。実戦勝利fixtureはHP直書き/無条件killを使わず、通常CombatRequestで防護・回復・浄化・回避・MP管理を行う。CLI簡易space adapterの計測は軽量な実行時間だけを記録し、Godot query/tick profilingを実施したように扱わない。
 - Godot自動受入は`verify-boss.ps1`を含める。Windows GUI目視/OS mouseはheadless結果と分離し、未実施を`NOT_RUN`とする。Campの本格的な敵釣り戻し/leash、Phase 7成長/装備/報酬/save、Phase 9他party並行world simulationは対象外としてroadmapへ引き継ぐ。
 
+## Phase 7A/B実装範囲
+
+- Phase 7A/Bは`docs/design/phase7ab-progression-rewards.md`と`docs/roadmap/phase7-progression.md`の確定契約に従う。core純Rustがactor別成長、stat派生、session勝利報酬、wallet/item stacksとimmutable reportを所有する。Godotはprojection/typed command/空間adapterを行い、戦闘規則や報酬計算を複製しない。
+- progressionはplayer/味方NPCに限る。初期Base/Job Level1、上限20/10、Base levelごとstat point+3、Job levelごとskill point+1。初期役割別HP/MPを維持し、VITは最大HP+12、INT/MNDは最大MP+8、役割に応じたSTR/INT攻撃とMND回復powerは1 statごと+200 basis points。damage/healを四捨五入でscaleし、その後既存status/reduction/shield/resource/threat/report経路を通す。HoT/DoTは各pulseでsource progressionを参照する。current resourceは最大値変更時に保持し、KOを自動蘇生しない。
+- 能力配分は非戦闘時のみcore要求で検証し、point不足・stat上限・不正値で状態を部分更新しない。NPC成長はactorごとに保持し、今回自律配分しない。Job skill pointは7Cまで貯める。training reset、休憩、KO/蘇生、field移動、再戦で成長をresetしない。
+- Victoryのみで、実戦session内の通常damage/heal/shield/revive/cleanse/有益status等の有効寄与を確認したら、参加party rosterへ個別XP/currency/dropをgrantする。敵definition/reward可否をsession開始/join時にfreezeし、normal retirement後も保持する。report読込で再grantしない。敗北/撤退/中断/training/diagnosticだけ/boss summonは無報酬。最小wallet/item stack超過はrecipient単位でatomic拒否する。
+- GUI育成dockは自己Base/Job XP/point/stat、partyの公開level、所持金/受領itemを表示し、配分拒否理由を投影する。reportは既存の戦闘統計と今回報酬を別区画に置く。14技能hotbar、感知tier、field/HUD入力を維持する。item使用/装備/shopとsave/loadは未実装で、アプリ終了により成長/所持品を失うことを表示する。
+- P0は`game_demo._collect_npc_spatial_results`等のquery候補をcoreの判断予定に合わせて絞り、combat LOSは毎tick fresh取得、位置変化後に古い候補/LOSを使わない。candidate数・tick分布・内訳はPhase 7契約とroadmapに記録し、headless CPU時間をGUI FPSとして扱わない。
+- 7C skill tree/正式感知習得、7D inventory/equipment/consumable、7E save/load、7F成長統合調整、Phase 9持続NPC社会/自律配分/商取引/並行world simulationは後続。既存Phase 0〜6の歴史証跡を書き換えない。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

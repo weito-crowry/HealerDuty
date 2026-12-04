@@ -194,6 +194,13 @@ impl WorldState {
         self.entities.get_mut(&id).map(|entity| &mut entity.mana)
     }
 
+    pub(crate) fn set_maximum_resources(&mut self, id: EntityId, maximum_hp: u32, maximum_mp: u32) {
+        if let Some(entity) = self.entities.get_mut(&id) {
+            entity.health.set_maximum(maximum_hp);
+            entity.mana.set_maximum(maximum_mp);
+        }
+    }
+
     pub(crate) fn set_position(&mut self, id: EntityId, position: WorldPosition) {
         self.entities
             .get_mut(&id)

@@ -11,6 +11,12 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/HotbarPanel/Content/SkillSlots",
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
+	"HUD/Layout/ProgressionPanel",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/BaseXpBar",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/JobXpBar",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/AllocateButton",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote",
 	"HUD/Layout/HotbarPanel/Content/PerceptionSummary",
 	"HUD/Layout/CommandPanel/Content/UtilityRow/CombatLogToggle",
 	"HUD/Layout/CombatLogPanel/Content/LatestEntries",
@@ -72,6 +78,12 @@ func _verify_main_scene() -> void:
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
+	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
+	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
+	if progression_panel.visible or save_note == null or not save_note.text.contains("アプリを終了すると成長と所持品は失われます"):
+		_fail("progression should start in its own closed dock and disclose that progress is not saved")
+		_finish(1)
+		return
 	if report_panel.scene_file_path != "res://scenes/ui/combat_report_panel.tscn" or not report_panel.has_method("apply_report"):
 		_fail("combat report should use its own scene and receive completed report data through a dedicated script")
 		_finish(1)
@@ -870,7 +882,7 @@ func _verify_main_scene() -> void:
 	var completed_report: Dictionary = core.call("combat_report")
 	main.call("_refresh_hud")
 	var report_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/ReportToggle") as Button
-	if completed_report.is_empty() or not report_toggle.visible or report_toggle.text != "新着結果" or hud.call("report_is_open"):
+	if completed_report.is_empty() or not report_toggle.visible or report_toggle.text != "新着" or hud.call("report_is_open"):
 		_fail("an ended combat should expose one new-result affordance after the core report is available")
 		_finish(1)
 		return
@@ -902,7 +914,7 @@ func _verify_main_scene() -> void:
 	escape_report.keycode = KEY_ESCAPE
 	get_root().push_input(escape_report)
 	await process_frame
-	if hud.call("report_is_open") or report_toggle.text != "結果を見る":
+	if hud.call("report_is_open") or report_toggle.text != "結果":
 		_fail("Escape should close the open result panel before it can cancel a cast")
 		_finish(1)
 		return
@@ -928,6 +940,13 @@ func _verify_main_scene() -> void:
 		main.call("_set_perception_axis", axis, "precise")
 	main.call("_refresh_hud")
 	main.set_physics_process(false)
+	var progression_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/ProgressionToggle") as Button
+	var progression_scroll := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll") as ScrollContainer
+	var progression_fixture: Dictionary = core.call("player_progression")
+	var fixture_items: Array[Dictionary] = []
+	for index in range(16):
+		fixture_items.append({"id": "fixture_%d" % index, "display_name": "検証品%d" % index, "count": 1})
+	progression_fixture["items"] = fixture_items
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = requested_size
 		await process_frame
@@ -940,8 +959,9 @@ func _verify_main_scene() -> void:
 		var target_rect := (hud.get_node("Layout/TargetPanel") as Control).get_global_rect()
 		var hotbar_rect := (hud.get_node("Layout/HotbarPanel") as Control).get_global_rect()
 		var report_rect := (hud.get_node("Layout/ReportPanel") as Control).get_global_rect()
-		if not _inside_viewport(party_rect, width, height) or not _inside_viewport(command_rect, width, height) or not _inside_viewport(target_rect, width, height) or not _inside_viewport(report_rect, width, height) or not _inside_viewport(hotbar_rect, width, height):
-			_fail("HUD panels should stay inside %dx%d viewport bounds: party=%s command=%s target=%s report=%s hotbar=%s" % [requested_size.x, requested_size.y, str(party_rect), str(command_rect), str(target_rect), str(report_rect), str(hotbar_rect)])
+		var progression_rect := (hud.get_node("Layout/ProgressionPanel") as Control).get_global_rect()
+		if not _inside_viewport(party_rect, width, height) or not _inside_viewport(command_rect, width, height) or not _inside_viewport(target_rect, width, height) or not _inside_viewport(report_rect, width, height) or not _inside_viewport(progression_rect, width, height) or not _inside_viewport(hotbar_rect, width, height):
+			_fail("HUD panels should stay inside %dx%d viewport bounds: party=%s command=%s target=%s report=%s progression=%s hotbar=%s" % [requested_size.x, requested_size.y, str(party_rect), str(command_rect), str(target_rect), str(report_rect), str(progression_rect), str(hotbar_rect)])
 			_finish(1)
 			return
 		if party_rect.intersects(hotbar_rect):
@@ -950,6 +970,40 @@ func _verify_main_scene() -> void:
 			return
 		if report_rect.intersects(hotbar_rect):
 			_fail("report panel should preserve the hotbar clear area at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		hud.call("apply_progression_view", progression_fixture)
+		progression_toggle.pressed.emit()
+		if not progression_panel.visible or hud.call("report_is_open") or hud.call("is_practice_open") or hud.call("combat_log_is_open") or not _inside_viewport(progression_rect, width, height) or progression_rect.intersects(hotbar_rect) or not _inside_viewport(progression_scroll.get_global_rect(), width, height):
+			_fail("growth dock should open alone inside the viewport and clear the hotbar at %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		var allocate_control := progression_panel.get_node("Content/ProgressionScroll/Items/AllocationRow/AllocateButton") as Button
+		if allocate_control.focus_mode != Control.FOCUS_NONE or get_root().gui_get_focus_owner() != null:
+			_fail("growth allocation controls should not retain keyboard focus")
+			_finish(1)
+			return
+		if requested_size == Vector2i(1024, 640):
+			if progression_scroll.get_v_scroll_bar().max_value <= progression_scroll.get_v_scroll_bar().page:
+				_fail("growth inventory projection should remain scrollable at 1024x640")
+				_finish(1)
+				return
+			progression_scroll.scroll_vertical = int(progression_scroll.get_v_scroll_bar().max_value - progression_scroll.get_v_scroll_bar().page)
+			await process_frame
+			var growth_scroll_before_wheel := float(progression_scroll.scroll_vertical)
+			var growth_zoom_before_wheel := (main.get("camera") as Camera3D).size
+			var growth_wheel := InputEventMouseButton.new()
+			growth_wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+			growth_wheel.pressed = true
+			growth_wheel.position = progression_scroll.get_global_rect().get_center()
+			growth_wheel.global_position = growth_wheel.position
+			if not bool(hud.call("handle_scroll_wheel", growth_wheel)) or progression_scroll.scroll_vertical >= growth_scroll_before_wheel or (main.get("camera") as Camera3D).size != growth_zoom_before_wheel:
+				_fail("wheel over the growth dock should scroll inventory without zooming the field")
+				_finish(1)
+				return
+		main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+		if progression_panel.visible or report_panel.visible:
+			_fail("Escape should close the growth dock before other gameplay input at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
 		report_toggle.pressed.emit()
@@ -982,7 +1036,7 @@ func _verify_main_scene() -> void:
 				_finish(1)
 				return
 		main.call("_unhandled_input", _key_event(KEY_ESCAPE))
-		if hud.call("report_is_open") or report_toggle.text != "結果を見る":
+		if hud.call("report_is_open") or report_toggle.text != "結果":
 			_fail("the result dock toggle should return to a consistent closed state at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return

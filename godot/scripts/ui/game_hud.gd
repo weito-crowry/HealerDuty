@@ -12,6 +12,7 @@ signal party_order_requested(order: String)
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
+signal progression_allocate_requested(stat: String, count: int)
 signal perception_axis_set(axis: String, tier: String)
 signal perception_axis_advance(axis: String)
 signal perception_axis_reset(axis: String)
@@ -54,12 +55,28 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var practice_panel: PanelContainer = $Layout/PracticePanel
 @onready var report_panel: PanelContainer = $Layout/ReportPanel
 @onready var combat_log_panel: PanelContainer = $Layout/CombatLogPanel
+@onready var progression_panel: PanelContainer = $Layout/ProgressionPanel
 @onready var report_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ReportToggle
 @onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
 @onready var combat_log_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/CombatLogToggle
+@onready var progression_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ProgressionToggle
 @onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
 @onready var combat_log_rows: VBoxContainer = $Layout/CombatLogPanel/Content/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CombatLogPanel/Content/LogScroll
+@onready var progression_scroll: ScrollContainer = $Layout/ProgressionPanel/Content/ProgressionScroll
+@onready var progression_class_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel
+@onready var progression_base_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/BaseXpLabel
+@onready var progression_base_bar: ProgressBar = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/BaseXpBar
+@onready var progression_job_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/JobXpLabel
+@onready var progression_job_bar: ProgressBar = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/JobXpBar
+@onready var progression_points_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/PointsLabel
+@onready var progression_stats_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/StatsLabel
+@onready var progression_stat_select: OptionButton = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/StatSelect
+@onready var progression_count: SpinBox = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/Count
+@onready var progression_allocate_button: Button = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/AllocateButton
+@onready var progression_allocation_status: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationStatus
+@onready var progression_wallet_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/WalletLabel
+@onready var progression_items_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ItemsLabel
 @onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
 @onready var self_health_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthBar
 @onready var self_health_text: Label = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthText
@@ -82,6 +99,7 @@ var _next_log_row_id := 0
 var _last_rejection_key := ""
 var _active_dock := ""
 var _report_seen_key := ""
+var _progression_state: Dictionary = {}
 var _log_following_latest := true
 var _log_unread_count := 0
 var _log_scroll_update_pending := false
@@ -96,6 +114,7 @@ func _ready() -> void:
 	practice_panel.hide()
 	report_panel.hide()
 	combat_log_panel.hide()
+	progression_panel.hide()
 	report_toggle.hide()
 	log_latest_button.hide()
 	target_health_bar.show_percentage = false
@@ -111,8 +130,10 @@ func _ready() -> void:
 	_apply_panel_style(practice_panel)
 	_apply_panel_style(report_panel)
 	_apply_panel_style(combat_log_panel)
+	_apply_panel_style(progression_panel)
 	_connect_controls()
 	_configure_perception_controls()
+	_configure_progression_controls()
 
 
 func _connect_controls() -> void:
@@ -136,7 +157,101 @@ func _connect_controls() -> void:
 	combat_log_toggle.pressed.connect(_toggle_combat_log)
 	log_latest_button.pressed.connect(scroll_combat_log_to_latest)
 	$Layout/CombatLogPanel/Content/CloseButton.pressed.connect(_toggle_combat_log)
+	progression_toggle.pressed.connect(_toggle_progression)
+	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(_toggle_progression)
+	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
+
+
+func _configure_progression_controls() -> void:
+	var stats := [
+		["str", "力 STR"], ["vit", "体力 VIT"], ["agi", "敏捷 AGI"],
+		["int", "知力 INT"], ["mnd", "精神 MND"], ["dex", "器用 DEX"], ["luk", "運 LUK"],
+	]
+	for definition in stats:
+		var index := progression_stat_select.item_count
+		progression_stat_select.add_item(str(definition[1]))
+		progression_stat_select.set_item_metadata(index, str(definition[0]))
+	progression_count.min_value = 1
+	progression_count.max_value = 1
+	progression_count.value = 1
+	progression_base_bar.show_percentage = false
+	progression_job_bar.show_percentage = false
+
+
+func _emit_progression_allocation() -> void:
+	if progression_stat_select.selected < 0:
+		return
+	var stat := str(progression_stat_select.get_item_metadata(progression_stat_select.selected))
+	progression_allocate_requested.emit(stat, int(progression_count.value))
+
+
+func apply_progression_view(state: Dictionary) -> void:
+	_progression_state = state.duplicate(true)
+	progression_toggle.disabled = state.is_empty()
+	if state.is_empty():
+		progression_class_label.text = "成長データなし"
+		progression_base_label.text = "Base XP --"
+		progression_job_label.text = "Job XP --"
+		progression_points_label.text = "ポイント --"
+		progression_stats_label.text = ""
+		progression_wallet_label.text = "所持金 --"
+		progression_items_label.text = "所持品なし"
+		progression_allocate_button.disabled = true
+		return
+	progression_class_label.text = "%s　Base Lv.%d / Job Lv.%d" % [
+		str(state.get("class_name", state.get("class_id", ""))),
+		int(state.get("base_level", 1)),
+		int(state.get("job_level", 1)),
+	]
+	_apply_xp_gauge(
+		progression_base_label,
+		progression_base_bar,
+		"Base",
+		int(state.get("base_xp", 0)),
+		int(state.get("base_xp_to_next", -1)),
+		int(state.get("base_xp_progress", 0)),
+		int(state.get("base_xp_level_total", 0)),
+	)
+	_apply_xp_gauge(
+		progression_job_label,
+		progression_job_bar,
+		"Job",
+		int(state.get("job_xp", 0)),
+		int(state.get("job_xp_to_next", -1)),
+		int(state.get("job_xp_progress", 0)),
+		int(state.get("job_xp_level_total", 0)),
+	)
+	var stat_points := int(state.get("unspent_stat_points", 0))
+	var skill_points := int(state.get("unspent_skill_points", 0))
+	progression_points_label.text = "未使用ポイント　能力 %d　スキル %d（7Cで使用）" % [stat_points, skill_points]
+	var stats: Dictionary = state.get("stats", {})
+	progression_stats_label.text = "STR %d　VIT %d　AGI %d　INT %d\nMND %d　DEX %d　LUK %d" % [
+		int(stats.get("str", 0)), int(stats.get("vit", 0)), int(stats.get("agi", 0)), int(stats.get("int", 0)),
+		int(stats.get("mnd", 0)), int(stats.get("dex", 0)), int(stats.get("luk", 0)),
+	]
+	progression_count.max_value = maxf(1.0, float(stat_points))
+	progression_count.value = minf(progression_count.value, progression_count.max_value)
+	var allocation_available := bool(state.get("allocation_available", false))
+	progression_allocate_button.disabled = not allocation_available or stat_points <= 0
+	progression_allocation_status.text = "戦闘中は配分できません" if not allocation_available else ("未使用能力ポイントなし" if stat_points <= 0 else "能力値は戦闘終了後に配分できます")
+	progression_wallet_label.text = "所持金 %d" % int(state.get("wallet", 0))
+	var item_lines := PackedStringArray()
+	for item in state.get("items", []):
+		if item is Dictionary:
+			item_lines.append("%s ×%d" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0))])
+	progression_items_label.text = "所持品: " + (" / ".join(item_lines) if not item_lines.is_empty() else "なし")
+
+
+func _apply_xp_gauge(label: Label, bar: ProgressBar, name: String, total_xp: int, to_next: int, progress: int, required: int) -> void:
+	if to_next < 0:
+		label.text = "%s XP %d　上限" % [name, total_xp]
+		bar.max_value = 1.0
+		bar.value = 1.0
+		return
+	label.text = "%s XP %d　次Lvまで %d" % [name, total_xp, to_next]
+	bar.max_value = maxf(1.0, float(required))
+	bar.value = float(progress)
 
 
 func _configure_perception_controls() -> void:
@@ -844,6 +959,10 @@ func _toggle_report() -> void:
 	_toggle_dock("report")
 
 
+func _toggle_progression() -> void:
+	_toggle_dock("progression")
+
+
 func _toggle_combat_log() -> void:
 	_toggle_dock("log")
 
@@ -858,10 +977,13 @@ func _toggle_dock(name: String) -> void:
 func _set_open_dock(name: String) -> void:
 	if name == "report" and not bool(report_panel.call("has_report")):
 		name = ""
+	if name == "progression" and _progression_state.is_empty():
+		name = ""
 	_active_dock = name
 	practice_panel.visible = name == "practice"
 	report_panel.visible = name == "report"
 	combat_log_panel.visible = name == "log"
+	progression_panel.visible = name == "progression"
 	if name == "report":
 		_report_seen_key = str(report_panel.call("report_key"))
 	if name == "log":
@@ -888,6 +1010,7 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 		$Layout/PracticePanel/Content,
 		report_panel.get_node("Content/ReportScroll"),
 		combat_log_scroll,
+		progression_scroll,
 	]
 	for scroll in scroll_controls:
 		if not scroll.is_visible_in_tree() or not scroll.get_global_rect().has_point(event.position):
@@ -902,18 +1025,19 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 
 func _refresh_dock_buttons() -> void:
 	practice_toggle.text = "閉じる" if _active_dock == "practice" else "練習"
+	progression_toggle.text = "閉じる" if _active_dock == "progression" else "育成"
 	var current_report_key := str(report_panel.call("report_key"))
 	if current_report_key.is_empty():
-		report_toggle.text = "戦闘結果"
+		report_toggle.text = "結果"
 		report_toggle.visible = false
 	elif _active_dock == "report":
 		report_toggle.text = "閉じる"
 		report_toggle.visible = true
 	elif _report_seen_key != current_report_key:
-		report_toggle.text = "新着結果"
+		report_toggle.text = "新着"
 		report_toggle.visible = true
 	else:
-		report_toggle.text = "結果を見る"
+		report_toggle.text = "結果"
 		report_toggle.visible = true
 	if _active_dock == "log":
 		combat_log_toggle.text = "閉じる"

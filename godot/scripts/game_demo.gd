@@ -91,6 +91,7 @@ func _connect_hud() -> void:
 	hud.combat_start_requested.connect(_start_combat_session)
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
 	hud.boss_rechallenge_requested.connect(_rechallenge_boss)
+	hud.progression_allocate_requested.connect(_allocate_progression_stat)
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
@@ -1311,6 +1312,16 @@ func _rechallenge_boss() -> void:
 	hud.set_feedback("守護者を初期状態で再配置しました。F5で交戦を始めます。")
 
 
+func _allocate_progression_stat(stat: String, count: int) -> void:
+	if core == null:
+		return
+	if core.call("allocate_progression_stat", stat, count):
+		hud.set_feedback("能力値を配分しました。")
+	else:
+		hud.set_feedback(_core_feedback("能力値を配分できませんでした。"))
+	_refresh_hud()
+
+
 func _retreat_combat_session() -> void:
 	if core == null:
 		return
@@ -1364,6 +1375,7 @@ func _refresh_hud() -> void:
 	var player_id := int(entity_ids_by_role.get("player", -1))
 	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
+	hud.apply_progression_view(core.call("player_progression"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
 	_refresh_npc_ai()
 

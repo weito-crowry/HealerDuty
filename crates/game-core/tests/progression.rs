@@ -1,0 +1,900 @@
+use healer_duty_core::{
+    BaseStat, CombatRequest, ContentPack, Faction, FieldActorIdentity, FieldActorKind, Health,
+    LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole, ProgressionError,
+    ProgressionRole, Simulation, WorldPosition,
+};
+
+const DEMO: &str = include_str!("../content/demo.json");
+
+#[test]
+fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content() {
+    let content = ContentPack::load_json("demo.json", DEMO).unwrap();
+    let progression = content.progression().expect("progression is configured");
+    assert_eq!(progression.base_level_cap(), 20);
+    assert_eq!(progression.job_level_cap(), 10);
+    assert_eq!(progression.base_stat_points_per_level(), 3);
+    assert_eq!(progression.job_skill_points_per_level(), 1);
+    assert_eq!(
+        progression
+            .class_for_role(ProgressionRole::Player)
+            .unwrap()
+            .id(),
+        "healer"
+    );
+    assert!(content.item("minor_healing_potion").is_some());
+    let reward = content
+        .monster("slime")
+        .unwrap()
+        .reward()
+        .expect("slime has an individual reward definition");
+    assert!(reward.base_xp() > 0);
+    assert!(reward.job_xp() > 0);
+    assert!(reward.currency() > 0);
+    assert_eq!(reward.loot_table_id(), Some("slime_drops"));
+}
+
+#[test]
+fn progression_xp_curve_must_be_strictly_increasing_and_match_its_cap() {
+    let invalid = DEMO.replace(
+        "\"base_xp_thresholds\": [0, 40, 100",
+        "\"base_xp_thresholds\": [0, 40, 40",
+    );
+    let error = ContentPack::load_json("bad-progression.json", &invalid).unwrap_err();
+    assert_eq!(error.path(), "$.progression.base_xp_thresholds[2]");
+}
+
+#[test]
+fn progression_content_rejects_invalid_drop_probability_role_and_reward_reference() {
+    let invalid_probability = DEMO.replace(
+        "\"chance_basis_points\":1800",
+        "\"chance_basis_points\":10001",
+    );
+    let error = ContentPack::load_json("bad-drop.json", &invalid_probability).unwrap_err();
+    assert!(error.path().ends_with("chance_basis_points"));
+
+    let duplicate_role = DEMO.replace("\"role\":\"mage\"", "\"role\":\"player\"");
+    let error = ContentPack::load_json("duplicate-role.json", &duplicate_role).unwrap_err();
+    assert!(error.path().contains("progression.classes"));
+
+    let unknown_loot_table = DEMO.replace(
+        "\"loot_table_id\":\"slime_drops\"",
+        "\"loot_table_id\":\"missing_drops\"",
+    );
+    let error = ContentPack::load_json("unknown-loot-table.json", &unknown_loot_table).unwrap_err();
+    assert!(error.path().contains("loot_table_id"));
+}
+
+fn content_with_slime_reward(base_xp: u64, job_xp: u64) -> ContentPack {
+    let source = DEMO
+        .replace(
+            "\"base_xp\":25,\"job_xp\":15,\"currency\":4",
+            &format!("\"base_xp\":{base_xp},\"job_xp\":{job_xp},\"currency\":4"),
+        )
+        .replace(
+            "\"chance_basis_points\":1800",
+            "\"chance_basis_points\":10000",
+        )
+        .replace(
+            "\"chance_basis_points\":4500",
+            "\"chance_basis_points\":10000",
+        );
+    ContentPack::load_json("progression-fixture.json", &source).unwrap()
+}
+
+fn setup_slime_battle(
+    content: &ContentPack,
+    player_hp: Health,
+    slime_hp: u32,
+) -> (
+    Simulation,
+    healer_duty_core::EntityId,
+    healer_duty_core::EntityId,
+    healer_duty_core::EntityId,
+    LineOfSightResults,
+) {
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            player_hp,
+            Mana::new(60, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let slime = simulation
+        .spawn_entity_with_state(
+            Health::new(slime_hp, slime_hp),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+            None,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(NpcAssignment::new(tank, NpcRole::Tank, Some(player))),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            content,
+            slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(content, &[player, tank], &[slime])
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    for source in [player, tank, slime] {
+        for target in [player, tank, slime] {
+            if source != target {
+                los.set(source, target, LineOfSight::Clear);
+            }
+        }
+    }
+    (simulation, player, tank, slime, los)
+}
+
+#[test]
+fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_skill_effects() {
+    let content = content_with_slime_reward(500, 400);
+    let (mut simulation, player, tank, slime, mut los) =
+        setup_slime_battle(&content, Health::new(65, 100), 4);
+
+    // The tank alone damages the enemy; the healer still shares the roster reward.
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    let report = simulation.combat_report().unwrap();
+    assert_eq!(report.outcome(), healer_duty_core::CombatOutcome::Victory);
+    assert_eq!(
+        report.actor_report(slime).unwrap().definition_id(),
+        Some("slime")
+    );
+    let rewards = report
+        .reward_summary()
+        .expect("victory reward snapshot is finalized");
+    assert_eq!(rewards.defeated_monsters().len(), 1);
+    assert_eq!(rewards.defeated_monsters()[0].definition_id(), "slime");
+    assert_eq!(rewards.recipients().len(), 2);
+    for recipient in rewards.recipients() {
+        assert!(recipient.granted());
+        assert_eq!(recipient.base_xp(), 500);
+        assert_eq!(recipient.job_xp(), 400);
+        assert_eq!(recipient.currency(), 4);
+        assert_eq!(recipient.items().get("minor_healing_potion"), Some(&1));
+        assert_eq!(recipient.items().get("forest_fiber"), Some(&1));
+        assert_eq!(recipient.base_levels_gained(), 5);
+        assert_eq!(recipient.job_levels_gained(), 6);
+    }
+    assert_eq!(rewards.recipients()[0].actor(), player);
+    assert_eq!(rewards.recipients()[1].actor(), tank);
+
+    let player_growth = simulation.progression_character(player).unwrap();
+    assert_eq!(player_growth.base_level(), 6);
+    assert_eq!(player_growth.job_level(), 7);
+    assert_eq!(player_growth.unspent_stat_points(), 15);
+    assert_eq!(player_growth.unspent_skill_points(), 6);
+    assert_eq!(player_growth.wallet(), 4);
+
+    // Invalid allocations leave both points and stats untouched.
+    let before = player_growth.clone();
+    assert_eq!(
+        simulation.allocate_base_stat(&content, player, BaseStat::Mind, 0),
+        Err(ProgressionError::ZeroAllocation)
+    );
+    assert_eq!(
+        simulation.allocate_base_stat(&content, player, BaseStat::Mind, 16),
+        Err(ProgressionError::InsufficientStatPoints)
+    );
+    assert_eq!(simulation.progression_character(player).unwrap(), &before);
+
+    // One MND and one VIT are applied atomically. Current resources do not refill.
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Mind, 1)
+        .unwrap();
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Vitality, 1)
+        .unwrap();
+    let player_entity = simulation.world().entity(player).unwrap();
+    assert_eq!(player_entity.maximum_hp(), 112);
+    assert_eq!(player_entity.current_hp(), 65);
+    assert_eq!(player_entity.mana().maximum_mp(), 108);
+    assert_eq!(player_entity.mana().current_mp(), 60);
+
+    let patient = simulation
+        .spawn_entity_with_state(
+            Health::new(50, 100),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    los.set(player, patient, LineOfSight::Clear);
+    for tick in 0..=20 {
+        let requests = if tick == 0 {
+            vec![CombatRequest::use_skill(player, patient, "basic_heal")]
+        } else {
+            Vec::new()
+        };
+        simulation
+            .advance_combat_tick(&content, &requests, &los)
+            .unwrap();
+    }
+    assert_eq!(simulation.world().entity(patient).unwrap().current_hp(), 76);
+
+    // HoT pulses use source power at pulse time, so an existing status benefits
+    // from later allocation instead of freezing the earlier coefficient.
+    for _ in 0..20 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, patient, "regen")],
+            &los,
+        )
+        .unwrap();
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Mind, 10)
+        .unwrap();
+    for _ in 0..20 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    assert_eq!(
+        simulation.world().entity(patient).unwrap().current_hp(),
+        82,
+        "the live HoT pulse should use the newly allocated MND power"
+    );
+
+    // Report reads do not apply the same immutable reward summary twice.
+    assert_eq!(
+        simulation.progression_character(player).unwrap().base_xp(),
+        500
+    );
+    assert_eq!(
+        simulation.progression_character(player).unwrap().wallet(),
+        4
+    );
+    assert_eq!(
+        simulation
+            .combat_report()
+            .unwrap()
+            .reward_summary()
+            .unwrap()
+            .session_id(),
+        1
+    );
+
+    let next_slime = simulation
+        .spawn_entity_with_state(
+            Health::new(4, 4),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            next_slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(next_slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank], &[next_slime])
+        .unwrap();
+    let mut next_los = LineOfSightResults::new();
+    next_los.set(tank, next_slime, LineOfSight::Clear);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[
+                CombatRequest::use_skill(player, player, "quick_heal"),
+                CombatRequest::use_skill(tank, next_slime, "tank_strike"),
+            ],
+            &next_los,
+        )
+        .unwrap();
+    let scaled_report = simulation.combat_report().unwrap();
+    assert_eq!(
+        scaled_report.outcome(),
+        healer_duty_core::CombatOutcome::Victory
+    );
+    assert_eq!(
+        scaled_report
+            .actor_report(player)
+            .unwrap()
+            .healing_effective(),
+        18,
+        "the common skill pipeline should record MND-scaled healing in the frozen report"
+    );
+    assert_eq!(
+        scaled_report.reward_summary().unwrap().recipients()[0].base_xp(),
+        500,
+        "a new victory should grant its configured slime XP"
+    );
+
+    let growth_before_training_reset = simulation.progression_character(player).unwrap().clone();
+    simulation.reset_training_state();
+    assert_eq!(
+        simulation.progression_character(player).unwrap(),
+        &growth_before_training_reset,
+        "training reset must preserve level, allocated stats, wallet and item stacks"
+    );
+}
+
+#[test]
+fn stat_cap_rejection_is_atomic_after_other_allocations_succeed() {
+    let source = DEMO
+        .replace("\"maximum_base_stat\": 99", "\"maximum_base_stat\": 16")
+        .replace(
+            "\"base_xp\":25,\"job_xp\":15,\"currency\":4",
+            "\"base_xp\":500,\"job_xp\":400,\"currency\":4",
+        );
+    let content = ContentPack::load_json("progression-stat-cap.json", &source).unwrap();
+    let (mut simulation, player, tank, slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+
+    let before_invalid = simulation.progression_character(player).unwrap().clone();
+    assert_eq!(
+        simulation.allocate_base_stat(&content, player, BaseStat::Strength, 7),
+        Err(ProgressionError::StatCapExceeded)
+    );
+    assert_eq!(
+        simulation.progression_character(player).unwrap(),
+        &before_invalid
+    );
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Strength, 6)
+        .unwrap();
+    let before_at_cap = simulation.progression_character(player).unwrap().clone();
+    assert_eq!(
+        simulation.allocate_base_stat(&content, player, BaseStat::Strength, 1),
+        Err(ProgressionError::StatCapExceeded)
+    );
+    assert_eq!(
+        simulation.progression_character(player).unwrap(),
+        &before_at_cap
+    );
+}
+
+#[test]
+fn damage_over_time_uses_source_power_at_each_pulse() {
+    let source = DEMO
+        .replace(
+            "\"power_basis_points_per_point\": 200",
+            "\"power_basis_points_per_point\": 2000",
+        )
+        .replace(
+            "\"base_xp\":25,\"job_xp\":15,\"currency\":4",
+            "\"base_xp\":500,\"job_xp\":400,\"currency\":4",
+        );
+    let content = ContentPack::load_json("progression-dot.json", &source).unwrap();
+    let (mut simulation, player, tank, slime, mut los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    assert!(
+        simulation
+            .progression_character(player)
+            .unwrap()
+            .unspent_stat_points()
+            > 0
+    );
+
+    let target = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    los.set(player, target, LineOfSight::Clear);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, target, "poison")],
+            &los,
+        )
+        .unwrap();
+    for _ in 0..10 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Intelligence, 1)
+        .unwrap();
+    for _ in 0..20 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    assert_eq!(
+        simulation.world().entity(target).unwrap().current_hp(),
+        95,
+        "the live DoT pulse should use the newly allocated INT power"
+    );
+}
+
+#[test]
+fn retreat_debug_effects_and_training_fixtures_do_not_grant_progression_rewards() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let (mut retreat, player, tank, _slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 100);
+    assert!(retreat.request_combat_retreat());
+    retreat.advance_combat_tick(&content, &[], &los).unwrap();
+    assert_eq!(
+        retreat.combat_report().unwrap().outcome(),
+        healer_duty_core::CombatOutcome::Retreat
+    );
+    assert_eq!(
+        retreat
+            .combat_report()
+            .unwrap()
+            .reward_summary()
+            .unwrap()
+            .failure(),
+        Some(healer_duty_core::RewardFailure::SessionNotVictory)
+    );
+    assert!(
+        retreat
+            .combat_report()
+            .unwrap()
+            .reward_summary()
+            .unwrap()
+            .defeated_monsters()
+            .is_empty(),
+        "a retreat report must not label reward candidates as defeated monsters"
+    );
+    assert_eq!(retreat.progression_character(player).unwrap().base_xp(), 0);
+    assert_eq!(retreat.progression_character(tank).unwrap().wallet(), 0);
+
+    let (mut diagnostic, player, _tank, slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    diagnostic
+        .advance_combat_tick_with_diagnostics(
+            &content,
+            &[],
+            &[healer_duty_core::DiagnosticCommand::Damage {
+                target: slime,
+                amount: 4,
+            }],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        diagnostic
+            .combat_report()
+            .unwrap()
+            .reward_summary()
+            .unwrap()
+            .failure(),
+        Some(healer_duty_core::RewardFailure::DiagnosticEffectsUsed)
+    );
+    assert_eq!(
+        diagnostic.progression_character(player).unwrap().base_xp(),
+        0
+    );
+
+    // A normal skill that defeats an explicitly registered training fixture still
+    // does not create a monster reward candidate.
+    let (mut training, player, tank, old_slime, mut los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    training.reset_training_state();
+    assert!(training.despawn_entity(old_slime));
+    let fixture = training
+        .spawn_entity_with_state(
+            Health::new(4, 4),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    training
+        .register_field_actor(
+            &content,
+            fixture,
+            FieldActorIdentity::new(FieldActorKind::TrainingFixture, "slime", "練習用fixture"),
+            Some(NpcAssignment::new(fixture, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    training
+        .start_combat_session_with_content(&content, &[player, tank], &[fixture])
+        .unwrap();
+    los.set(tank, fixture, LineOfSight::Clear);
+    training
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, fixture, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    let report = training.combat_report().unwrap();
+    assert_eq!(report.outcome(), healer_duty_core::CombatOutcome::Victory);
+    assert!(report.reward_summary().is_none());
+    assert_eq!(training.progression_character(player).unwrap().base_xp(), 0);
+}
+
+#[test]
+fn support_contributor_receives_shared_reward_after_being_knocked_out() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(10, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(165, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let wolf = simulation
+        .spawn_entity_with_state(
+            Health::new(4, 150),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+            None,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(NpcAssignment::new(tank, NpcRole::Tank, Some(player))),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            wolf,
+            FieldActorIdentity::new(FieldActorKind::Monster, "forest_wolf", "森林狼"),
+            Some(NpcAssignment::new(wolf, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank], &[wolf])
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    los.set(player, tank, LineOfSight::Clear);
+    los.set(player, wolf, LineOfSight::Clear);
+    los.set(tank, player, LineOfSight::Clear);
+    los.set(tank, wolf, LineOfSight::Clear);
+    los.set(wolf, player, LineOfSight::Clear);
+    los.set(wolf, tank, LineOfSight::Clear);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[
+                CombatRequest::use_skill(player, tank, "quick_heal"),
+                CombatRequest::use_skill(wolf, player, "wolf_bite"),
+                CombatRequest::use_skill(tank, wolf, "tank_strike"),
+            ],
+            &los,
+        )
+        .unwrap();
+    let report = simulation.combat_report().unwrap();
+    assert_eq!(report.outcome(), healer_duty_core::CombatOutcome::Victory);
+    assert_eq!(report.actor_report(player).unwrap().healing_effective(), 15);
+    assert_eq!(report.actor_report(player).unwrap().knockouts(), 1);
+    let rewards = report.reward_summary().unwrap();
+    assert_eq!(rewards.recipients().len(), 2);
+    assert!(
+        rewards
+            .recipients()
+            .iter()
+            .all(|recipient| recipient.granted())
+    );
+    assert_eq!(
+        simulation.world().entity(player).unwrap().current_hp(),
+        0,
+        "reward receipt must not revive a KO contributor"
+    );
+    assert!(simulation.progression_character(player).unwrap().base_xp() > 0);
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Vitality, 1)
+        .unwrap();
+    let knocked_out_player = simulation.world().entity(player).unwrap();
+    assert_eq!(knocked_out_player.current_hp(), 0);
+    assert_eq!(knocked_out_player.maximum_hp(), 112);
+}
+
+#[test]
+fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points() {
+    let content = content_with_slime_reward(u64::MAX, u64::MAX);
+    let finish_once = |simulation: &mut Simulation,
+                       player: healer_duty_core::EntityId,
+                       tank: healer_duty_core::EntityId,
+                       slime: healer_duty_core::EntityId,
+                       los: &LineOfSightResults| {
+        // The previous fight left the tank skill on cooldown; let its ordinary
+        // cooldown elapse outside combat before opening the next encounter.
+        for _ in 0..21 {
+            simulation.advance_combat_tick(&content, &[], los).unwrap();
+        }
+        simulation
+            .start_combat_session_with_content(&content, &[player, tank], &[slime])
+            .unwrap();
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+                los,
+            )
+            .unwrap();
+        simulation
+            .combat_report()
+            .unwrap()
+            .reward_summary()
+            .unwrap()
+            .clone()
+    };
+    let mut first = setup_slime_battle(&content, Health::new(100, 100), 4);
+    // setup_slime_battle already opens the first session; its next normal tick
+    // grants a deterministic summary.
+    first
+        .0
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(first.2, first.3, "tank_strike")],
+            &first.4,
+        )
+        .unwrap();
+    let first_summary = first
+        .0
+        .combat_report()
+        .unwrap()
+        .reward_summary()
+        .unwrap()
+        .clone();
+    let mut second = setup_slime_battle(&content, Health::new(100, 100), 4);
+    second
+        .0
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(second.2, second.3, "tank_strike")],
+            &second.4,
+        )
+        .unwrap();
+    assert_eq!(
+        first_summary,
+        *second.0.combat_report().unwrap().reward_summary().unwrap(),
+        "same seed, session, entity and recipient order must produce identical drops"
+    );
+    assert_eq!(
+        first.0.progression_character(first.1).unwrap().base_level(),
+        20
+    );
+    assert_eq!(
+        first.0.progression_character(first.1).unwrap().job_level(),
+        10
+    );
+    assert_eq!(
+        first
+            .0
+            .progression_character(first.1)
+            .unwrap()
+            .unspent_stat_points(),
+        57
+    );
+    assert_eq!(
+        first
+            .0
+            .progression_character(first.1)
+            .unwrap()
+            .unspent_skill_points(),
+        9
+    );
+    assert_eq!(first_summary.recipients()[0].base_xp(), 4180);
+    assert_eq!(first_summary.recipients()[0].job_xp(), 765);
+
+    let next_slime = first
+        .0
+        .spawn_entity_with_state(
+            Health::new(4, 4),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    first
+        .0
+        .register_field_actor(
+            &content,
+            next_slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(next_slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    let mut next_los = first.4.clone();
+    next_los.set(first.2, next_slime, LineOfSight::Clear);
+    next_los.set(first.1, next_slime, LineOfSight::Clear);
+    let next_summary = finish_once(&mut first.0, first.1, first.2, next_slime, &next_los);
+    assert_eq!(next_summary.session_id(), 2);
+    assert_eq!(next_summary.recipients()[0].base_xp(), 0);
+    assert_eq!(next_summary.recipients()[0].job_xp(), 0);
+    assert_eq!(next_summary.recipients()[0].base_levels_gained(), 0);
+    assert_eq!(
+        first
+            .0
+            .progression_character(first.1)
+            .unwrap()
+            .unspent_stat_points(),
+        57
+    );
+}
+
+#[test]
+fn successful_victory_without_party_contribution_has_no_reward() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let (mut simulation, player, tank, _slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 0);
+    // Starting a session around a KO monster exercises a victory with no combat
+    // contribution event; the roster alone cannot mint rewards.
+    simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    let summary = simulation
+        .combat_report()
+        .unwrap()
+        .reward_summary()
+        .unwrap();
+    assert_eq!(
+        summary.failure(),
+        Some(healer_duty_core::RewardFailure::NoEligibleContribution)
+    );
+    assert!(summary.recipients().is_empty());
+    assert_eq!(
+        simulation.progression_character(player).unwrap().base_xp(),
+        0
+    );
+    assert_eq!(simulation.progression_character(tank).unwrap().wallet(), 0);
+}
+
+#[test]
+fn item_stack_capacity_failure_rejects_the_whole_recipient_reward() {
+    let source = DEMO
+        .replace(
+            "\"chance_basis_points\":1800",
+            "\"chance_basis_points\":10000",
+        )
+        .replace(
+            "\"chance_basis_points\":4500",
+            "\"chance_basis_points\":10000",
+        )
+        .replace(
+            "\"id\":\"forest_fiber\", \"display_name\":\"森の繊維\"",
+            "\"id\":\"forest_fiber\", \"display_name\":\"森の繊維\",\"stack_cap\":1",
+        );
+    let content = ContentPack::load_json("stack-cap-progression.json", &source).unwrap();
+    let (mut simulation, player, tank, slime, mut los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    let first = simulation
+        .combat_report()
+        .unwrap()
+        .reward_summary()
+        .unwrap();
+    assert!(first.recipients()[0].granted());
+    assert_eq!(
+        simulation
+            .progression_character(player)
+            .unwrap()
+            .inventory()
+            .get("forest_fiber"),
+        Some(&1)
+    );
+
+    for _ in 0..21 {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+    }
+    let second_slime = simulation
+        .spawn_entity_with_state(
+            Health::new(4, 4),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            second_slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(second_slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    los.set(player, second_slime, LineOfSight::Clear);
+    los.set(tank, second_slime, LineOfSight::Clear);
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank], &[second_slime])
+        .unwrap();
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, second_slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    let second = simulation
+        .combat_report()
+        .unwrap()
+        .reward_summary()
+        .unwrap();
+    assert_eq!(
+        second.failure(),
+        Some(healer_duty_core::RewardFailure::CapacityExceeded)
+    );
+    assert!(
+        second
+            .recipients()
+            .iter()
+            .all(|recipient| !recipient.granted())
+    );
+    let growth = simulation.progression_character(player).unwrap();
+    assert_eq!(
+        growth.base_xp(),
+        25,
+        "XP must be atomic with currency and drops"
+    );
+    assert_eq!(growth.wallet(), 4);
+    assert_eq!(growth.inventory().get("forest_fiber"), Some(&1));
+    assert_eq!(growth.inventory().get("minor_healing_potion"), Some(&1));
+}

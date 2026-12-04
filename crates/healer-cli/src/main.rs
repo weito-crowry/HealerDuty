@@ -11,6 +11,7 @@ use healer_duty_core::{
 mod boss;
 mod field;
 mod phase4ef;
+mod progression;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -23,10 +24,11 @@ fn main() {
         [flag] if flag == "--field-scenario" => "field_scenario",
         [flag] if flag == "--hunting-scenario" => "hunting_scenario",
         [flag] if flag == "--boss-scenario" => "boss_scenario",
+        [flag] if flag == "--progression-scenario" => "progression_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario]"
             );
             process::exit(2);
         }
@@ -77,6 +79,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 6E/F boss scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "progression_scenario" {
+        match progression::run_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 7A/B progression scenario error: {error}");
                 process::exit(1);
             }
         }

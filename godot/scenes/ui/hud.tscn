@@ -260,29 +260,35 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="PracticeToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(84, 32)
+custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
 text = "練習"
 
 [node name="ReportToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(108, 32)
+custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
-text = "戦闘結果"
+text = "結果"
 
 [node name="CombatLogToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(68, 32)
+custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
 text = "ログ"
 
-[node name="BossRechallengeButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-visible = false
-custom_minimum_size = Vector2(90, 32)
+[node name="ProgressionToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
-text = "守護者再戦"
+text = "育成"
+
+[node name="BossRechallengeButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+visible = false
+custom_minimum_size = Vector2(58, 32)
+layout_mode = 2
+focus_mode = 0
+text = "再戦"
 tooltip_text = "守護者を初期状態で再配置します。交戦開始には選択後F5を押してください。"
 
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
@@ -621,6 +627,145 @@ autowrap_mode = 3
 mouse_filter = 2
 
 [node name="ReportPanel" parent="Layout" instance=ExtResource("2_report")]
+
+[node name="ProgressionPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(410, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -426.0
+offset_top = 218.0
+offset_right = -16.0
+offset_bottom = -270.0
+visible = false
+
+[node name="Content" type="VBoxContainer" parent="Layout/ProgressionPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Header" type="HBoxContainer" parent="Layout/ProgressionPanel/Content"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Layout/ProgressionPanel/Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 15
+text = "成長と所持品"
+mouse_filter = 2
+
+[node name="CloseButton" type="Button" parent="Layout/ProgressionPanel/Content/Header"]
+custom_minimum_size = Vector2(44, 28)
+layout_mode = 2
+focus_mode = 0
+text = "閉じる"
+
+[node name="ProgressionScroll" type="ScrollContainer" parent="Layout/ProgressionPanel/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+mouse_filter = 1
+
+[node name="Items" type="VBoxContainer" parent="Layout/ProgressionPanel/Content/ProgressionScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 5
+mouse_filter = 2
+
+[node name="ClassAndLevel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "成長データなし"
+mouse_filter = 2
+
+[node name="BaseXpLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Base XP --"
+mouse_filter = 2
+
+[node name="BaseXpBar" type="ProgressBar" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+show_percentage = false
+mouse_filter = 2
+
+[node name="JobXpLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "Job XP --"
+mouse_filter = 2
+
+[node name="JobXpBar" type="ProgressBar" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+show_percentage = false
+mouse_filter = 2
+
+[node name="PointsLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "未使用ポイント"
+mouse_filter = 2
+
+[node name="StatsLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "STR --　VIT --　AGI --　INT --\nMND --　DEX --　LUK --"
+mouse_filter = 2
+
+[node name="AllocationRow" type="HBoxContainer" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="StatSelect" type="OptionButton" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow"]
+custom_minimum_size = Vector2(174, 30)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 0
+mouse_filter = 1
+
+[node name="Count" type="SpinBox" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow"]
+custom_minimum_size = Vector2(72, 30)
+layout_mode = 2
+focus_mode = 0
+mouse_filter = 1
+
+[node name="AllocateButton" type="Button" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow"]
+custom_minimum_size = Vector2(78, 30)
+layout_mode = 2
+focus_mode = 0
+text = "配分"
+
+[node name="AllocationStatus" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "能力値は戦闘終了後に配分できます"
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="WalletLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "所持金 --"
+mouse_filter = 2
+
+[node name="ItemsLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "所持品: なし"
+autowrap_mode = 3
+mouse_filter = 2
+
+[node name="SaveNote" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "セーブ未対応です。アプリを終了すると成長と所持品は失われます。"
+autowrap_mode = 3
+theme_override_colors/font_color = Color(0.74, 0.79, 0.81, 1)
+mouse_filter = 2
 
 [node name="CombatLogPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(410, 0)

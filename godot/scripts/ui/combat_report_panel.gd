@@ -13,6 +13,8 @@ var _party_healing_bars: Dictionary = {}
 var _self_metrics: Label
 var _party_metrics: Label
 var _actor_rows: VBoxContainer
+var _reward_summary: Label
+var _reward_rows: VBoxContainer
 
 
 func _ready() -> void:
@@ -68,6 +70,15 @@ func _build_sections() -> void:
 	_party_healing_bars = party_healing
 	_party_metrics = _make_label("PartyMetrics", "", 11)
 	sections.add_child(_party_metrics)
+	sections.add_child(HSeparator.new())
+	sections.add_child(_make_label("RewardsTitle", "今回の報酬", 13))
+	_reward_summary = _make_label("RewardSummary", "", 11)
+	sections.add_child(_reward_summary)
+	_reward_rows = VBoxContainer.new()
+	_reward_rows.name = "RewardRows"
+	_reward_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reward_rows.add_theme_constant_override("separation", 3)
+	sections.add_child(_reward_rows)
 	sections.add_child(HSeparator.new())
 	sections.add_child(_make_label("ActorsTitle", "actor別詳細", 13))
 	_actor_rows = VBoxContainer.new()
@@ -176,6 +187,7 @@ func _render_report(report: Dictionary) -> void:
 		party_totals["mana_restored"],
 		party_totals["knockouts"],
 	]
+	_render_rewards(report.get("rewards", {}))
 	_clear_actor_rows()
 	for actor in actors:
 		var heading := _make_label("ActorHeading", "%s　%s　#%d" % [
@@ -188,6 +200,48 @@ func _render_report(report: Dictionary) -> void:
 		_actor_rows.add_child(details)
 		_actor_rows.add_child(HSeparator.new())
 	report_scroll.scroll_vertical = 0
+
+
+func _render_rewards(rewards: Dictionary) -> void:
+	for child in _reward_rows.get_children():
+		_reward_rows.remove_child(child)
+		child.queue_free()
+	if rewards.is_empty():
+		_reward_summary.text = "対象なし（練習または報酬未設定）"
+		return
+	var defeated: Array = rewards.get("defeated_monsters", [])
+	_reward_summary.text = "報酬対象 %d体" % defeated.size()
+	var failure := str(rewards.get("failure", ""))
+	if not failure.is_empty():
+		_reward_rows.add_child(_make_label("RewardFailure", failure, 10))
+	for recipient in rewards.get("recipients", []):
+		if not recipient is Dictionary:
+			continue
+		var name := str(recipient.get("display_name", "参加者"))
+		if not bool(recipient.get("granted", false)):
+			var reason := str(recipient.get("failure", "報酬を受け取れませんでした"))
+			_reward_rows.add_child(_make_label("RewardRecipient", "%s: %s" % [name, reason], 10))
+			continue
+		var levels := PackedStringArray()
+		if int(recipient.get("base_levels_gained", 0)) > 0:
+			levels.append("Base +%d" % int(recipient["base_levels_gained"]))
+		if int(recipient.get("job_levels_gained", 0)) > 0:
+			levels.append("Job +%d" % int(recipient["job_levels_gained"]))
+		var line := "%s: Base XP +%d / Job XP +%d / 通貨 +%d" % [
+			name,
+			int(recipient.get("base_xp", 0)),
+			int(recipient.get("job_xp", 0)),
+			int(recipient.get("currency", 0)),
+		]
+		if not levels.is_empty():
+			line += "　Lv up " + " / ".join(levels)
+		_reward_rows.add_child(_make_label("RewardRecipient", line, 10))
+		var item_lines := PackedStringArray()
+		for item in recipient.get("items", []):
+			if item is Dictionary:
+				item_lines.append("%s ×%d" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0))])
+		if not item_lines.is_empty():
+			_reward_rows.add_child(_make_label("RewardItems", "　" + " / ".join(item_lines), 10))
 
 
 func _aggregate(actors: Array[Dictionary]) -> Dictionary:
@@ -256,9 +310,13 @@ func _clear_actor_rows() -> void:
 func _clear_report_rows() -> void:
 	_self_metrics.text = ""
 	_party_metrics.text = ""
+	_reward_summary.text = ""
 	_set_healing_comparison(_self_healing_bars, 0, 0)
 	_set_healing_comparison(_party_healing_bars, 0, 0)
 	_clear_actor_rows()
+	for child in _reward_rows.get_children():
+		_reward_rows.remove_child(child)
+		child.queue_free()
 
 
 func _key_for_report(report: Dictionary) -> String:

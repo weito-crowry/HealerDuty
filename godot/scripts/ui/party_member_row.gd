@@ -26,7 +26,10 @@ func apply_entity(entity: Dictionary, selected: bool) -> void:
 	entity_id = int(entity.get("id", -1))
 	set_meta("entity_id", entity_id)
 	var role := str(entity.get("role", "entity"))
-	name_role_label.text = "%s  %s" % [str(entity.get("name", _role_name(role))), _role_detail(role)]
+	var progression_suffix := ""
+	if entity.has("base_level") and entity.has("job_level"):
+		progression_suffix = "  Lv%d / 職%d" % [int(entity["base_level"]), int(entity["job_level"])]
+	name_role_label.text = "%s  %s%s" % [str(entity.get("name", _role_name(role))), _role_detail(role), progression_suffix]
 	var alive := bool(entity.get("alive", true))
 	life_state_label.text = "生存" if alive else "KO"
 	life_state_label.add_theme_color_override("font_color", Color("#a8e8c2") if alive else Color("#ffb5a8"))

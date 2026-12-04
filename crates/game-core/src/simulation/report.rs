@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::COMBAT_TICK_HZ;
-use crate::{EntityId, Faction, InternalEffectEvent, WorldState};
+use crate::{EntityId, Faction, InternalEffectEvent, MonsterReward, ThreatMode, WorldState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CombatOutcome {
@@ -62,6 +62,7 @@ impl CombatSessionSummary {
 pub struct ActorCombatReport {
     actor: EntityId,
     faction: Faction,
+    definition_id: Option<String>,
     damage_dealt: u64,
     healing_effective: u64,
     overheal: u64,
@@ -81,6 +82,10 @@ impl ActorCombatReport {
 
     pub const fn faction(&self) -> Faction {
         self.faction
+    }
+
+    pub fn definition_id(&self) -> Option<&str> {
+        self.definition_id.as_deref()
     }
 
     pub const fn damage_dealt(&self) -> u64 {
@@ -141,6 +146,7 @@ impl ActorCombatReport {
         Self {
             actor,
             faction,
+            definition_id: None,
             damage_dealt: 0,
             healing_effective: 0,
             overheal: 0,
@@ -161,6 +167,119 @@ pub struct CombatReport {
     started_at_tick: u64,
     ended_at_tick: u64,
     actors: BTreeMap<EntityId, ActorCombatReport>,
+    reward_session_id: Option<u64>,
+    reward_candidates: BTreeMap<EntityId, MonsterRewardSnapshot>,
+    reward_allies: Vec<EntityId>,
+    contributing_allies: BTreeSet<EntityId>,
+    diagnostic_effects_used: bool,
+    reward_summary: Option<CombatRewardSummary>,
+    rewards_finalized: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RewardedMonster {
+    pub(super) actor: EntityId,
+    pub(super) definition_id: String,
+}
+
+impl RewardedMonster {
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub fn definition_id(&self) -> &str {
+        &self.definition_id
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RewardRecipientSummary {
+    pub(super) actor: EntityId,
+    pub(super) granted: bool,
+    pub(super) base_xp: u64,
+    pub(super) job_xp: u64,
+    pub(super) currency: u64,
+    pub(super) items: BTreeMap<String, u32>,
+    pub(super) base_levels_gained: u8,
+    pub(super) job_levels_gained: u8,
+    pub(super) failure: Option<RewardFailure>,
+}
+
+impl RewardRecipientSummary {
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub const fn granted(&self) -> bool {
+        self.granted
+    }
+    pub const fn base_xp(&self) -> u64 {
+        self.base_xp
+    }
+    pub const fn job_xp(&self) -> u64 {
+        self.job_xp
+    }
+    pub const fn currency(&self) -> u64 {
+        self.currency
+    }
+    pub fn items(&self) -> &BTreeMap<String, u32> {
+        &self.items
+    }
+    pub const fn base_levels_gained(&self) -> u8 {
+        self.base_levels_gained
+    }
+    pub const fn job_levels_gained(&self) -> u8 {
+        self.job_levels_gained
+    }
+    pub const fn failure(&self) -> Option<RewardFailure> {
+        self.failure
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RewardFailure {
+    NoEligibleContribution,
+    DiagnosticEffectsUsed,
+    CapacityExceeded,
+    SessionNotVictory,
+    ProgressionRecordMissing,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CombatRewardSummary {
+    pub(super) session_id: u64,
+    pub(super) defeated_monsters: Vec<RewardedMonster>,
+    pub(super) recipients: Vec<RewardRecipientSummary>,
+    pub(super) failure: Option<RewardFailure>,
+}
+
+impl CombatRewardSummary {
+    pub const fn session_id(&self) -> u64 {
+        self.session_id
+    }
+    pub fn defeated_monsters(&self) -> &[RewardedMonster] {
+        &self.defeated_monsters
+    }
+    pub fn recipients(&self) -> &[RewardRecipientSummary] {
+        &self.recipients
+    }
+    pub const fn failure(&self) -> Option<RewardFailure> {
+        self.failure
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct MonsterRewardSnapshot {
+    pub actor: EntityId,
+    pub definition_id: String,
+    pub reward: MonsterReward,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CombatRewardContext {
+    pub session_id: u64,
+    pub allies: Vec<EntityId>,
+    pub candidates: Vec<MonsterRewardSnapshot>,
+    pub contributing_allies: BTreeSet<EntityId>,
+    pub diagnostic_effects_used: bool,
 }
 
 impl CombatReport {
@@ -191,6 +310,10 @@ impl CombatReport {
     pub fn actor_reports(&self) -> impl Iterator<Item = &ActorCombatReport> {
         self.actors.values()
     }
+
+    pub fn reward_summary(&self) -> Option<&CombatRewardSummary> {
+        self.reward_summary.as_ref()
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -207,6 +330,11 @@ struct ActiveCombatSession {
     actors: BTreeMap<EntityId, ActorCombatReport>,
     retired_enemies: BTreeSet<EntityId>,
     retreat_requested: bool,
+    reward_session_id: Option<u64>,
+    reward_candidates: BTreeMap<EntityId, MonsterRewardSnapshot>,
+    reward_allies: Vec<EntityId>,
+    contributing_allies: BTreeSet<EntityId>,
+    diagnostic_effects_used: bool,
 }
 
 impl CombatSessionState {
@@ -256,8 +384,68 @@ impl CombatSessionState {
             actors,
             retired_enemies: BTreeSet::new(),
             retreat_requested: false,
+            reward_session_id: None,
+            reward_candidates: BTreeMap::new(),
+            reward_allies: Vec::new(),
+            contributing_allies: BTreeSet::new(),
+            diagnostic_effects_used: false,
         });
         Ok(())
+    }
+
+    pub fn set_definition_id(&mut self, actor: EntityId, definition_id: &str) {
+        if let Some(report) = self
+            .active
+            .as_mut()
+            .and_then(|active| active.actors.get_mut(&actor))
+        {
+            report.definition_id = Some(definition_id.to_owned());
+        }
+    }
+
+    pub fn set_reward_context(
+        &mut self,
+        session_id: u64,
+        candidates: impl IntoIterator<Item = MonsterRewardSnapshot>,
+    ) {
+        if let Some(active) = self.active.as_mut() {
+            active.reward_session_id = Some(session_id);
+            active.reward_candidates = candidates
+                .into_iter()
+                .map(|snapshot| (snapshot.actor, snapshot))
+                .collect();
+            active.reward_allies = active.allies.clone();
+        }
+    }
+
+    pub fn mark_diagnostic_effects_used(&mut self) {
+        if let Some(active) = self.active.as_mut() {
+            active.diagnostic_effects_used = true;
+        }
+    }
+
+    pub fn reward_context(&self) -> Option<CombatRewardContext> {
+        let report = self.completed.as_ref()?;
+        let session_id = report.reward_session_id?;
+        if report.rewards_finalized {
+            return None;
+        }
+        Some(CombatRewardContext {
+            session_id,
+            allies: report.reward_allies.clone(),
+            candidates: report.reward_candidates.values().cloned().collect(),
+            contributing_allies: report.contributing_allies.clone(),
+            diagnostic_effects_used: report.diagnostic_effects_used,
+        })
+    }
+
+    pub fn finalize_rewards(&mut self, summary: CombatRewardSummary) {
+        if let Some(report) = self.completed.as_mut()
+            && !report.rewards_finalized
+        {
+            report.reward_summary = Some(summary);
+            report.rewards_finalized = true;
+        }
     }
 
     pub fn summary(&self, tick: u64) -> Option<CombatSessionSummary> {
@@ -317,10 +505,12 @@ impl CombatSessionState {
         }
     }
 
-    pub fn join_enemy(
+    pub fn join_enemy_with_reward(
         &mut self,
         world: &WorldState,
         actor: EntityId,
+        definition_id: Option<&str>,
+        reward: Option<MonsterRewardSnapshot>,
     ) -> Result<bool, CombatSessionError> {
         let active = self
             .active
@@ -340,6 +530,18 @@ impl CombatSessionState {
         active
             .actors
             .insert(actor, ActorCombatReport::new(actor, entity.faction()));
+        if let Some(definition_id) = definition_id {
+            active
+                .actors
+                .get_mut(&actor)
+                .expect("joined actor report exists")
+                .definition_id = Some(definition_id.to_owned());
+        }
+        if let Some(reward) = reward
+            && active.reward_session_id.is_some()
+        {
+            active.reward_candidates.insert(actor, reward);
+        }
         Ok(true)
     }
 
@@ -352,6 +554,7 @@ impl CombatSessionState {
         let Some(active) = self.active.as_mut() else {
             return false;
         };
+        record_reward_contributions(active, events);
         for event in events {
             match event {
                 InternalEffectEvent::Damage {
@@ -463,6 +666,13 @@ impl CombatSessionState {
                 started_at_tick: active.started_at_tick,
                 ended_at_tick: tick,
                 actors: active.actors,
+                reward_session_id: active.reward_session_id,
+                reward_candidates: active.reward_candidates,
+                reward_allies: active.reward_allies,
+                contributing_allies: active.contributing_allies,
+                diagnostic_effects_used: active.diagnostic_effects_used,
+                reward_summary: None,
+                rewards_finalized: false,
             });
             true
         } else {
@@ -474,6 +684,84 @@ impl CombatSessionState {
 impl ActiveCombatSession {
     fn all_actors(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.allies.iter().chain(&self.enemies).copied()
+    }
+}
+
+fn record_reward_contributions(active: &mut ActiveCombatSession, events: &[InternalEffectEvent]) {
+    for event in events {
+        let contributor = match event {
+            InternalEffectEvent::Damage {
+                source,
+                target,
+                effective,
+                ..
+            } if *effective > 0
+                && active.allies.contains(source)
+                && active.enemies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::Heal {
+                source,
+                target,
+                effective,
+                ..
+            } if *effective > 0
+                && source != target
+                && active.allies.contains(source)
+                && active.allies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::ShieldAbsorbed {
+                source,
+                target,
+                amount,
+                ..
+            } if *amount > 0
+                && active.allies.contains(source)
+                && active.allies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::ReviveApplied { source, target, .. }
+                if active.allies.contains(source) && active.allies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::Cleansed { source, target, .. }
+                if active.allies.contains(source) && active.allies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::StatusApplied {
+                source,
+                target,
+                classification,
+                ..
+            } if *classification == crate::StatusClassification::Beneficial
+                && active.allies.contains(source)
+                && active.allies.contains(target) =>
+            {
+                Some(*source)
+            }
+            InternalEffectEvent::ThreatModified {
+                source,
+                target,
+                previous,
+                current,
+                mode: ThreatMode::Taunt { .. },
+            } if current > previous
+                && active.allies.contains(source)
+                && active.enemies.contains(target) =>
+            {
+                Some(*source)
+            }
+            _ => None,
+        };
+        if let Some(contributor) = contributor {
+            active.contributing_allies.insert(contributor);
+        }
     }
 }
 

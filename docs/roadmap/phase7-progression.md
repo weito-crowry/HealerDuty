@@ -8,8 +8,8 @@
 
 | 段階 | 範囲 | 状態 |
 | --- | --- | --- |
-| 7A | Base/Job level、累積XP、基礎/派生stat、stat配分、level/point表示 | 今回実装対象 |
-| 7B | 勝利報酬、enemy reward/drop定義、wallet、最小item stack、報酬report | 今回実装対象 |
+| 7A | Base/Job level、累積XP、基礎/派生stat、stat配分、level/point表示 | 実装・自動受入済み |
+| 7B | 勝利報酬、enemy reward/drop定義、wallet、最小item stack、報酬report | 実装・自動受入済み |
 | 7C | Job skill tree、skill point消費、正式感知能力の習得 | 後続 |
 | 7D | inventory UI、equipment、consumable使用、item instance | 後続 |
 | 7E | character ID、save/load、content version移行 | 後続 |
@@ -29,7 +29,24 @@ instrumentation helper変更後に追加で1runしVictory/582 tick、avg 12.589m
 
 実装: Nav candidate計算はscheduled/urgent AI判断、target LOS変化に合わせて要求し、非判断tickでは既存movement intentを維持。actual combat LOSは毎tick取得。field/boss spawnはinitial/respawn due/rechallenge時、summonは生成し得るboss phase中に同tick fresh confirmationを行い、retry待機はdue tickに限定する。Godot performance diagnosticsはacceptance verifierからのみ有効化し、通常game_demoでは無効。
 
-目標はheadless tick CPU平均16.7ms以下、最大50ms以下。今回平均/p99/run間中央値は目標を満たし、最大は1runの計測outlierにより未達。更なる最適化は行わず、ゲーム性能のWindows GUI実測で傾向を見た際に再検討する。headless時間をGUI FPSと扱わない。
+### Phase 7A/B統合後の最終計測
+
+Windows native、Godot 4.7.2 Standard、release GDExtension、同一`verify-boss.ps1`/実main sceneで4runした。全runがVictory/582 combat tick、最大15 actor node、`npc_pairs=7978`、`candidates=128592`、combat LOS rays=10182だった。run別のcore tickを進める`game_demo._physics_process` CPU時間:
+
+| run | avg ms | p50 ms | p95 ms | p99 ms | max ms | 50ms超sample |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 11.105 | 9.671 | 21.928 | 31.831 | 46.445 | 0 |
+| 2 | 12.560 | 10.388 | 26.161 | 36.460 | 58.539 | 1 |
+| 3 | 11.867 | 10.736 | 23.730 | 30.401 | 48.106 | 0 |
+| 4 (最終release rebuild後) | 14.140 | 12.075 | 30.091 | 47.693 | 83.314 | 2 |
+| 5 | 18.204 | 13.179 | 43.633 | 121.302 | 294.623 | 24 |
+| 5run中央値 | 12.560 | 10.736 | 26.161 | 36.460 | 58.539 | — |
+
+1run 582 sample、5run計2910 sample中683が16.7ms超過、27が50ms超過。run平均は4/5で16.7ms未満、5run中央値p99は50ms未満だが、run内maximumは3/5で50msを超過し、最終run最大294.623ms。5run stage-averageの中央値はcandidate collection 6.943ms (Nav/LOSを含む)、candidate LOS 0.430ms、actual combat LOS 0.185ms、core advance 0.149ms、spawn query 0.058ms。最終runではcandidate query最大180.775ms、Nav path最大165.242ms、core advance最大271.401msを同時に観測した。区間時間は包含するため足し合わせない。負荷の原因は確定していない。GUI FPSは未計測。
+
+6E/F基準の3run中央値平均20.194ms/最大76.749msに対し、Phase 7A/B統合後5run中央値は平均12.560ms (37.8%減)/最大58.539ms (23.7%減)。baselineのp95/p99と各区間内訳は保存値がなく比較不可。candidate数は345280から128592へ62.8%減、NPC pair/actual combat LOSは維持。16.7ms平均目標は5run中央値では満たし、全runでは1run未達。50ms最大目標は継続残件として記録し、今回のquery削減を越える最適化は追加せず通常開発を継続する。
+
+P0変更直後の3runでは平均・p99・run間中央値が目標内で、最大は1runのoutlierにより未達だった。Phase 7A/B統合後は上記4run中央値の平均/p99が目標内だが、run内最大は2runで未達。更なるquery最適化は行わず、ゲーム性能のWindows GUI実測で傾向を見た際に再検討する。headless時間をGUI FPSと扱わない。
 
 ## 7A 契約・受入
 
@@ -50,8 +67,10 @@ instrumentation helper変更後に追加で1runしVictory/582 tick、avg 12.589m
 
 ## 全体受入と記録
 
-既存workspace 217件・CLI 9 modeとPhase 6 historyを維持する。対象core unit/integration、Phase 6 boss/field回帰後、最後に全suiteを一度実行する。`cargo fmt --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、既存CLI mode、`--progression-scenario`、Godot release extension、field/HUD/field roster/boss/progression、実main scene、Windows export/smoke、`git diff --check`を記録する。Node環境は変更しない。
+Phase 6までの既存217件とCLI 9 modeを維持し、Phase 7 progression 11件を追加した。最終workspace testは233件すべて成功。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`を実行した。初回full buildのtest profileは4m01s、最終core修正後の増分full rerunは35.42s。CLIの既存9 modeと`--progression-scenario`の計10 modeが成功し、同シナリオはBase/Job Lv.2到達、支援のみhealer、NPC別XP、INT+3のmax MP+24/current MP維持、magic bolt 20→21、同条件再現、guardian本体のみ報酬候補を出力した。
+
+Windows nativeで最終release GDExtension build (40.52s)、`verify-godot.ps1`、`verify-field.ps1`、`verify-hud.ps1`、`verify-field-roster.ps1`、`verify-boss.ps1`、`verify-progression.ps1`が成功。HUDは1024x640/1280x720/1920x1080、成長dock、allocation入力、報酬report境界を確認。progression verifier実測はBase/Job XP205/130、Level4/4、能力point6/skill point3、max MP124、wallet35、次session enemy EntityId15。実main scene有限8 frame、Windows export (109,127,680 bytes)、export exe headless smokeもexit 0。Windows GUI目視/OS mouseは`NOT_RUN`。Node環境は変更なし。
 
 ## Closeout
 
-未実施。feature branchでPhase 7A/Bをcommit・通常pushする。main統合/PRは行わない。closeout時に性能前後、試験件数/時間、報酬/成長実測、操作、GUI `NOT_RUN`の有無、7C/D/E/FとPhase 9引継ぎを追記する。
+Phase 7A/BとP0はcloseout済み。提出branchは`codex/phase7ab-progression-rewards`。main統合とPRはこの範囲に含めない。操作と仮値はREADME、本契約、上記計測/受入結果に記録した。GUI目視/OS mouseは`NOT_RUN`。後続は7C skill tree/正式感知習得、7D inventory/equipment/consumable、7E save/load/永続character ID、7F育成統合、Phase 9 NPC社会/自律配分/商取引/他party world simulation。

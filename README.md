@@ -22,8 +22,11 @@
 | Phase 6A/B | 複数EntityId field roster、monster content、有限spawn/respawnを実装・自動受入済み |
 | Phase 6C/D | 敵種別AI/自然aggro/social link、自律狩り・休憩再戦を実装・自動受入済み。GUI目視はNOT_RUN |
 | Phase 6E/F | 森林の守護者boss、有限増援、Phase 6統合自動受入を実装・自動受入済み。GUI目視/OS mouseはNOT_RUN |
+| Phase 7A/B | Base/Job成長、能力配分、森林勝利報酬と個別drop、成長/report UIを実装・自動受入済み。GUI目視/OS mouseはNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
+
+Phase 7A/Bでは通常森林fieldの勝利からplayerと味方NPCへBase/Job XP、currency、個別抽選itemを付与し、成長と受領報酬をcore正本で保持します。開始LevelはBase/Jobとも1、上限20/10、Base levelごと能力point+3、Job levelごとskill point+1です。slime 1体はBase XP 25/Job XP 15を与えるため、2体撃破で最初のBase/Job level upに届きます。能力pointをINTに3配るとmax MPが24増え、現在MPを変えず、通常skill効果へ反映します。P0空間query改善ではverify-bossのcandidate数を345,280から128,592へ62.8%減らし、同じ582 tick勝利を維持しました。詳細な仮値、性能前後、検証、7C以降への引継ぎは[Phase 7ロードマップ](docs/roadmap/phase7-progression.md)、[7A/B契約](docs/design/phase7ab-progression-rewards.md)を参照してください。成長と所持品のsaveは未実装で、アプリを終了すると失われます。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
 Phase 0の実測記録と技術検証結果は[技術記録](docs/architecture/phase0-spike.md)に保持しています。GUI画面の目視確認は未実施です。各Phaseの自動/headless確認とGUI目視の実施状況は[ロードマップ](docs/roadmap/phase1a-design-foundation.md)に記録します。
 
@@ -42,6 +45,8 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 6 森林の敵・狩場](docs/roadmap/phase6-monsters-hunting.md)
 - [Phase 6C/D 敵種AI・自律狩り契約](docs/design/phase6cd-monster-ai-autonomous-hunting.md)
 - [Phase 6E/F 森林の守護者・統合受入契約](docs/design/phase6ef-boss-field-integration.md)
+- [Phase 7 成長・報酬ロードマップ](docs/roadmap/phase7-progression.md)
+- [Phase 7A/B 成長・報酬契約](docs/design/phase7ab-progression-rewards.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -78,6 +83,7 @@ cargo run -p healer-duty-cli -- --autonomous-combat
 cargo run -p healer-duty-cli -- --field-scenario
 cargo run -p healer-duty-cli -- --hunting-scenario
 cargo run -p healer-duty-cli -- --boss-scenario
+cargo run -p healer-duty-cli -- --progression-scenario
 cargo tree -p healer-duty-cli
 .\scripts\build-godot.ps1
 .\scripts\verify-godot.ps1
@@ -85,6 +91,7 @@ cargo tree -p healer-duty-cli
 & .\scripts\verify-hud.ps1
 & .\scripts\verify-field-roster.ps1
 & .\scripts\verify-boss.ps1
+& .\scripts\verify-progression.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 8
 .\scripts\export-windows.ps1
 & .\godot\export\HealerDuty.exe --headless --quit-after 8
@@ -112,18 +119,21 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **F5 / F6**: 選択した生存敵との戦闘開始 / 撤退。通常森林fieldで敵を選んでいない場合は選択を促し、味方/KO/不正EntityIdを選んだ場合はcoreの理由を表示します。別の敵やtraining fixtureへ自動切替しません。Wait/Gather/Follow中も戦闘と危険回避を続け、予兆は地面の形状で表示します。
 - **forest guardian**: 北側の「守護者エリア」で選択しF5を押すと専用sessionを開始します。phase通知は「毒気」「激昂」の公開名のみです。終了後はreportを確認でき、撤退後のcleanupと死体40 tick退役・spawn点確認が済むと表示される「守護者に再挑戦」buttonから新しいEntityIdで再戦できます。guardianはH自律狩りや通常8体のrespawn cycleには入りません。
 - **森林の敵spawn/行動**: 初期配置はスライム、森林狼、毒蜘蛛、術師を各2体（計8体）、field内最大12体です。spawn地点はcontent定義の候補からNavigationMeshと物理adapterで確認します。KO後40 game tickでbodyを消し、200 game tick後に新EntityIdで再spawnします。core 20Hz tickで進み、アプリ終了中は進みません。スライムは非先攻、狼は視界内LOSで先攻し同種へ連携、毒蜘蛛は毒skill、術師は距離を取る詠唱とMP不足時の近接fallbackを使います。各敵は小さく巡回し、leashでhomeへ戻ります。通常森林fieldは練習リセットで全敵を初期化しません。
-- **戦闘ログ/結果**: 右上の「戦闘ログ」で投影済みfeedbackを開閉し、scrollして確認できます。表示履歴は最大150件です。新着は末尾付近を表示中だけ自動追従し、過去行を読んでいる間は位置を保ちます。「新着を表示」で末尾へ戻れます。戦闘終了後は「新着結果」から日本語の勝敗/撤退/中断、経過時間、自分/味方/actor別の終了reportを開けます。reportは最新1戦のみで、休憩中も固定されます。新しい戦闘または練習リセットで消えます。
+- **戦闘ログ/結果**: 右上の「戦闘ログ」で投影済みfeedbackを開閉し、scrollして確認できます。表示履歴は最大150件です。新着は末尾付近を表示中だけ自動追従し、過去行を読んでいる間は位置を保ちます。「新着を表示」で末尾へ戻れます。戦闘終了後は右上の「新着」または「結果」から日本語の勝敗/撤退/中断、経過時間、自分/味方/actor別の終了reportを開けます。reportは最新1戦のみで、休憩中も固定されます。新しい戦闘または練習リセットで消えます。
+- **育成と報酬**: 「育成」を開くと自分のBase/Job level、XP gauge、未使用能力/skill point、7基礎stat、所持金、受領itemを確認できます。statとpoint数を選び「配分」を押すと、coreが検証して能力を反映します。配分は戦闘終了後に可能です。能力変更でmax HP/MPが変わってもcurrent HP/MPはそのままで、KOも蘇生しません。戦闘後reportの「今回の報酬」は既存の戦闘統計と別区画です。itemは保持のみで、使用/装備/売買は後続段階です。セーブ未対応なので、アプリ終了時に成長・通貨・itemは失われます。練習リセットは通常fieldでは使えず、成長状態をresetしません。
 - **HUD入力**: 開いている結果/ログ/練習panel上のホイールは内容のscroll、フィールド上のホイールはcamera zoomです。Escapeは開いたpanelを閉じ、panelが閉じているときは詠唱を中断します。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
-- **Windows GUI手動チェック**: 実機で起動し、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、結果panel・休憩・撤退・再戦を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
+- **Windows GUI手動チェック**: 実機で起動し、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、結果panel・休憩・撤退・再戦、育成dockのscroll/Escape/配分操作と戦闘後report/level up表示を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
 - **練習リセット**: 明示的training fixtureでHP/MP、状態、脅威、cast、AI、report、actor位置とpath状態を初期化し、再戦可能にします。通常森林fieldの敵はKO表示、despawn、game tick後の新EntityId respawnで進みます。
 - **CLI `--combat-report`**: 複数enemyを使ったKO→蘇生→撤退fixtureを実行し、終了後reportを表示します。詳細は進行中に出しません。
 - **CLI `--autonomous-combat`**: 同じcore AI/request/tickで無支援Defeatと回復・Protection・Barrier・Regen支援Victory、healerへの敵視移動/Tank再確保、扇形予兆とNPC回避/プレイヤー被弾、Camp/Mobile/Wait/Rest/Retreat fixture、7軸profileの行動比較と再現性を実行します。CLI簡易移動は0.22m/tick、LOS clearです。
 - **CLI `--field-scenario`**: 初期8体/4種、2体参加sessionと未参加敵保持、休憩後の別敵session、KO→despawn→新ID respawnを同じcore経路で確認します。
 - **CLI `--hunting-scenario`**: 自律狩りで異なる敵と2回戦い、間の休憩、各report、通常player Barrier支援を確認します。fixture内のtank初期damageは回復ループ検証用です。
 - **CLI `--boss-scenario`**: forest guardianを同条件で2回ずつ実行し、phase/毒/浄化/増援/円形と扇形/回避/盾/回復/MP/threat/reportを比較します。手動支援ON fixtureは通常skill requestだけを送信し、勝利用のHP直書きやkill操作を行いません。初回の実測は支援OFFが473 tickでDefeat、支援ONが1065 tickでVictoryでした。
+- **CLI `--progression-scenario`**: 同じcoreで通常森林fieldのslime 2体とwolfを倒し、支援のみのhealer報酬、4人別XP、level up、INT配分、次のmagic bolt 20→21、同条件drop再現、boss本体/召喚報酬境界を検証します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
 - Phase 6 field roster/spawn/respawnと自律狩りの受入確認: & .\scripts\verify-field-roster.ps1（実main sceneで複数body、raycast選択、同じEntityIdのtarget ring/skill/telegraph/feedback/report、未参加敵、KO/despawn/respawn、Camp passive pull、H停止/再開、Retreatを有限frame検証）
 - Phase 6 guardian bossの受入確認: & .\scripts\verify-boss.ps1（実main sceneで明示交戦、phase/毒浄化/増援/circle mesh、勝利report freeze、撤退cleanup、40tick退役後の再戦を有限frame検証）
+- Phase 7成長/報酬の受入確認: & .\scripts\verify-progression.ps1（実main sceneでfield spawn、通常skillとNPC行動による森林戦、終了report報酬、休憩、成長panel、INT配分、max MP/current MP、複数sessionを有限physics frameで検証）
 - Windows GUI手動チェックでは、guardianの選択/F5、phase表示、円形/扇形予兆、partyの防護/回復/毒浄化/範囲回避、終了report、F6撤退と再挑戦buttonも確認してください。実施記録がない場合は`NOT_RUN`のままです。
 
 Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、訓練敵750 HP/100 MPです。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。訓練敵のenemy_sweepは前方扇形（range 5m、半角40度）、24 damage、20tick cast/予兆、10 MP、80tick cooldownです。Mageは6〜8〜10mの距離帯を使います。役割位置/AI許容距離0.55m、休憩回復は1秒あたり最大HPの3%・最大MPの5%です。個性profileはmastery、reaction speed、aggression、caution、coordination、resource management、threat managementを0〜100で指定し、既定値と判断への反映は[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)に記録しています。値はfixtureでの実用性を確認するための暫定設定で、最終バランスではありません。Phase 4のGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。

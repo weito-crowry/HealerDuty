@@ -414,7 +414,7 @@ impl Simulation {
             .collect::<Vec<_>>();
         candidates.sort_unstable();
         for actor in candidates {
-            self.join_field_enemy(actor, &session_allies);
+            self.join_field_enemy(content, actor, &session_allies);
         }
     }
 
@@ -541,8 +541,18 @@ impl Simulation {
             .is_ok()
     }
 
-    fn join_field_enemy(&mut self, actor: EntityId, allies: &[EntityId]) {
-        let Ok(true) = self.combat_session.join_enemy(&self.world, actor) else {
+    fn join_field_enemy(&mut self, content: &ContentPack, actor: EntityId, allies: &[EntityId]) {
+        let definition_id = self
+            .field_actors
+            .get(&actor)
+            .map(|registration| registration.identity.definition_id().to_owned());
+        let reward = self.reward_snapshot_for_actor(content, actor);
+        let Ok(true) = self.combat_session.join_enemy_with_reward(
+            &self.world,
+            actor,
+            definition_id.as_deref(),
+            reward,
+        ) else {
             return;
         };
         self.active_npc_session_actors.insert(actor);

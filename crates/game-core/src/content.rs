@@ -1,11 +1,14 @@
 use std::{
     collections::BTreeMap,
-    num::{NonZeroU16, NonZeroU32},
+    num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64},
 };
 
 use serde::Deserialize;
 
-use crate::{DiagnosticCommand, EntityId, WorldPosition};
+use crate::{
+    BaseStat, BaseStats, DiagnosticCommand, EntityId, ProgressionClass, ProgressionRole,
+    ProgressionRules, WorldPosition,
+};
 
 /// Validated skill, effect, status and diagnostic definitions shared by all adapters.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,6 +22,9 @@ pub struct ContentPack {
     monsters: BTreeMap<String, MonsterDefinition>,
     spawn_regions: BTreeMap<String, SpawnRegion>,
     boss_encounters: BTreeMap<String, BossEncounterDefinition>,
+    progression: Option<ProgressionRules>,
+    items: BTreeMap<String, ItemDefinition>,
+    loot_tables: BTreeMap<String, LootTable>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
@@ -58,6 +64,91 @@ pub struct MonsterDefinition {
     movement_speed_milli_mps: u16,
     combat_loadout: Option<MonsterCombatLoadout>,
     behavior: Option<MonsterBehavior>,
+    reward: Option<MonsterReward>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MonsterReward {
+    base_xp: u64,
+    job_xp: u64,
+    currency: u64,
+    loot_table_id: Option<String>,
+}
+
+impl MonsterReward {
+    pub const fn base_xp(&self) -> u64 {
+        self.base_xp
+    }
+
+    pub const fn job_xp(&self) -> u64 {
+        self.job_xp
+    }
+
+    pub const fn currency(&self) -> u64 {
+        self.currency
+    }
+
+    pub fn loot_table_id(&self) -> Option<&str> {
+        self.loot_table_id.as_deref()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ItemDefinition {
+    id: String,
+    display_name: String,
+    stack_cap: u32,
+}
+
+impl ItemDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    pub const fn stack_cap(&self) -> u32 {
+        self.stack_cap
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LootEntry {
+    item_id: String,
+    count: u32,
+    chance_basis_points: u16,
+}
+
+impl LootEntry {
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
+
+    pub const fn chance_basis_points(&self) -> u16 {
+        self.chance_basis_points
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LootTable {
+    id: String,
+    entries: Vec<LootEntry>,
+}
+
+impl LootTable {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn entries(&self) -> &[LootEntry] {
+        &self.entries
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -196,6 +287,10 @@ impl MonsterDefinition {
 
     pub fn behavior(&self) -> Option<&MonsterBehavior> {
         self.behavior.as_ref()
+    }
+
+    pub fn reward(&self) -> Option<&MonsterReward> {
+        self.reward.as_ref()
     }
 }
 
@@ -705,6 +800,85 @@ struct RawContentPack {
     spawn_regions: Vec<RawSpawnRegion>,
     #[serde(default)]
     boss_encounters: Vec<RawBossEncounter>,
+    #[serde(default)]
+    progression: Option<RawProgressionRules>,
+    #[serde(default)]
+    items: Vec<RawItemDefinition>,
+    #[serde(default)]
+    loot_tables: Vec<RawLootTable>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProgressionRules {
+    base_level_cap: NonZeroU8,
+    job_level_cap: NonZeroU8,
+    base_xp_thresholds: Vec<u64>,
+    job_xp_thresholds: Vec<u64>,
+    base_stat_points_per_level: NonZeroU16,
+    job_skill_points_per_level: NonZeroU16,
+    maximum_base_stat: NonZeroU16,
+    stat_coefficients: RawProgressionCoefficients,
+    wallet_cap: NonZeroU64,
+    inventory_stack_cap: NonZeroU32,
+    reward_seed: u64,
+    classes: Vec<RawProgressionClass>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProgressionCoefficients {
+    hp_per_vitality: NonZeroU32,
+    mp_per_intelligence: NonZeroU32,
+    mp_per_mind: NonZeroU32,
+    power_basis_points_per_point: NonZeroU32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProgressionClass {
+    id: String,
+    display_name: String,
+    role: ProgressionRole,
+    damage_stat: BaseStat,
+    healing_stat: BaseStat,
+    initial_stats: RawBaseStats,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBaseStats {
+    str: u16,
+    vit: u16,
+    agi: u16,
+    int: u16,
+    mnd: u16,
+    dex: u16,
+    luk: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawItemDefinition {
+    id: String,
+    display_name: String,
+    #[serde(default)]
+    stack_cap: Option<NonZeroU32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLootTable {
+    id: String,
+    entries: Vec<RawLootEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLootEntry {
+    item_id: String,
+    count: NonZeroU32,
+    chance_basis_points: u16,
 }
 
 #[derive(Deserialize)]
@@ -761,6 +935,18 @@ struct RawMonsterDefinition {
     combat_loadout: Option<RawMonsterCombatLoadout>,
     #[serde(default)]
     behavior: Option<RawMonsterBehavior>,
+    #[serde(default)]
+    reward: Option<RawMonsterReward>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMonsterReward {
+    base_xp: u64,
+    job_xp: u64,
+    currency: u64,
+    #[serde(default)]
+    loot_table_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -948,6 +1134,255 @@ struct RawDiagnosticEffect {
     effect_id: String,
 }
 
+fn validate_xp_curve(file: &str, path: &str, curve: &[u64], cap: u8) -> Result<(), ContentError> {
+    if curve.len() != usize::from(cap) {
+        return Err(ContentError::semantic(
+            file,
+            path.to_owned(),
+            format!("XP curve must have exactly {cap} cumulative thresholds"),
+        ));
+    }
+    if curve.first() != Some(&0) {
+        return Err(ContentError::semantic(
+            file,
+            format!("{path}[0]"),
+            "level 1 cumulative XP threshold must be 0".to_owned(),
+        ));
+    }
+    for index in 1..curve.len() {
+        if curve[index] <= curve[index - 1] {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}[{index}]"),
+                "cumulative XP thresholds must be strictly increasing".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn parse_progression_rules(
+    file: &str,
+    raw: RawProgressionRules,
+) -> Result<ProgressionRules, ContentError> {
+    let base_cap = raw.base_level_cap.get();
+    let job_cap = raw.job_level_cap.get();
+    validate_xp_curve(
+        file,
+        "$.progression.base_xp_thresholds",
+        &raw.base_xp_thresholds,
+        base_cap,
+    )?;
+    validate_xp_curve(
+        file,
+        "$.progression.job_xp_thresholds",
+        &raw.job_xp_thresholds,
+        job_cap,
+    )?;
+
+    let mut classes = BTreeMap::new();
+    let mut class_ids = std::collections::BTreeSet::new();
+    for (index, raw_class) in raw.classes.into_iter().enumerate() {
+        let path = format!("$.progression.classes[{index}]");
+        validate_id(file, &format!("{path}.id"), &raw_class.id)?;
+        if raw_class.display_name.trim().is_empty() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.display_name"),
+                "display name must not be blank".to_owned(),
+            ));
+        }
+        if !class_ids.insert(raw_class.id.clone()) {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.id"),
+                format!("duplicate progression class ID '{}'", raw_class.id),
+            ));
+        }
+        if !raw_class.damage_stat.is_power_stat() || !raw_class.healing_stat.is_power_stat() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.damage_stat"),
+                "damage_stat and healing_stat must be strength, intelligence, or mind".to_owned(),
+            ));
+        }
+        let initial_stats = BaseStats::new(
+            raw_class.initial_stats.str,
+            raw_class.initial_stats.vit,
+            raw_class.initial_stats.agi,
+            raw_class.initial_stats.int,
+            raw_class.initial_stats.mnd,
+            raw_class.initial_stats.dex,
+            raw_class.initial_stats.luk,
+        );
+        for stat in [
+            BaseStat::Strength,
+            BaseStat::Vitality,
+            BaseStat::Agility,
+            BaseStat::Intelligence,
+            BaseStat::Mind,
+            BaseStat::Dexterity,
+            BaseStat::Luck,
+        ] {
+            let value = initial_stats.get(stat);
+            if value == 0 || value > raw.maximum_base_stat.get() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{path}.initial_stats.{}", stat.key()),
+                    format!(
+                        "initial stat must be between 1 and {}",
+                        raw.maximum_base_stat.get()
+                    ),
+                ));
+            }
+        }
+        let class = ProgressionClass::new(
+            raw_class.id,
+            raw_class.display_name,
+            raw_class.role,
+            raw_class.damage_stat,
+            raw_class.healing_stat,
+            initial_stats,
+        );
+        if classes.insert(class.role(), class).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.role"),
+                format!("duplicate progression role '{:?}'", raw_class.role).to_lowercase(),
+            ));
+        }
+    }
+    for role in [
+        ProgressionRole::Player,
+        ProgressionRole::Tank,
+        ProgressionRole::Melee,
+        ProgressionRole::Mage,
+    ] {
+        if !classes.contains_key(&role) {
+            return Err(ContentError::semantic(
+                file,
+                "$.progression.classes".to_owned(),
+                format!("missing class definition for role '{role:?}'").to_lowercase(),
+            ));
+        }
+    }
+
+    Ok(ProgressionRules::new(
+        base_cap,
+        job_cap,
+        raw.base_xp_thresholds,
+        raw.job_xp_thresholds,
+        raw.base_stat_points_per_level.get(),
+        raw.job_skill_points_per_level.get(),
+        raw.maximum_base_stat.get(),
+        raw.stat_coefficients.hp_per_vitality.get(),
+        raw.stat_coefficients.mp_per_intelligence.get(),
+        raw.stat_coefficients.mp_per_mind.get(),
+        raw.stat_coefficients.power_basis_points_per_point.get(),
+        raw.wallet_cap.get(),
+        raw.inventory_stack_cap.get(),
+        raw.reward_seed,
+        classes,
+    ))
+}
+
+fn parse_items(
+    file: &str,
+    raw_items: Vec<RawItemDefinition>,
+    global_stack_cap: u32,
+) -> Result<BTreeMap<String, ItemDefinition>, ContentError> {
+    let mut items = BTreeMap::new();
+    for (index, raw) in raw_items.into_iter().enumerate() {
+        let path = format!("$.items[{index}]");
+        validate_id(file, &format!("{path}.id"), &raw.id)?;
+        if raw
+            .stack_cap
+            .is_some_and(|cap| cap.get() > global_stack_cap)
+        {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.stack_cap"),
+                format!("item stack_cap must not exceed global cap {global_stack_cap}"),
+            ));
+        }
+        if raw.display_name.trim().is_empty() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.display_name"),
+                "display name must not be blank".to_owned(),
+            ));
+        }
+        let definition = ItemDefinition {
+            id: raw.id.clone(),
+            display_name: raw.display_name,
+            stack_cap: raw.stack_cap.map_or(global_stack_cap, NonZeroU32::get),
+        };
+        if items.insert(definition.id.clone(), definition).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.id"),
+                format!("duplicate item ID '{}'", raw.id),
+            ));
+        }
+    }
+    Ok(items)
+}
+
+fn parse_loot_tables(
+    file: &str,
+    raw_tables: Vec<RawLootTable>,
+    items: &BTreeMap<String, ItemDefinition>,
+) -> Result<BTreeMap<String, LootTable>, ContentError> {
+    let mut tables = BTreeMap::new();
+    for (index, raw) in raw_tables.into_iter().enumerate() {
+        let path = format!("$.loot_tables[{index}]");
+        validate_id(file, &format!("{path}.id"), &raw.id)?;
+        let mut entries = Vec::with_capacity(raw.entries.len());
+        let mut seen_items = std::collections::BTreeSet::new();
+        for (entry_index, entry) in raw.entries.into_iter().enumerate() {
+            let entry_path = format!("{path}.entries[{entry_index}]");
+            if !items.contains_key(&entry.item_id) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{entry_path}.item_id"),
+                    format!("unknown item ID '{}'", entry.item_id),
+                ));
+            }
+            if entry.chance_basis_points > 10_000 {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{entry_path}.chance_basis_points"),
+                    "drop chance must be between 0 and 10000 basis points".to_owned(),
+                ));
+            }
+            if !seen_items.insert(entry.item_id.clone()) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{entry_path}.item_id"),
+                    format!("duplicate item '{}' in loot table", entry.item_id),
+                ));
+            }
+            entries.push(LootEntry {
+                item_id: entry.item_id,
+                count: entry.count.get(),
+                chance_basis_points: entry.chance_basis_points,
+            });
+        }
+        let table = LootTable {
+            id: raw.id.clone(),
+            entries,
+        };
+        if tables.insert(table.id.clone(), table).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.id"),
+                format!("duplicate loot table ID '{}'", raw.id),
+            ));
+        }
+    }
+    Ok(tables)
+}
+
 impl ContentPack {
     /// Loads JSON and validates identifiers, references and bounded typed fields.
     pub fn load_json(file: impl Into<String>, source: &str) -> Result<Self, ContentError> {
@@ -958,6 +1393,16 @@ impl ContentPack {
         deserializer
             .end()
             .map_err(|error| from_json_error(&file, "$", error))?;
+
+        let progression = raw
+            .progression
+            .map(|rules| parse_progression_rules(&file, rules))
+            .transpose()?;
+        let global_stack_cap = progression
+            .as_ref()
+            .map_or(u32::MAX, ProgressionRules::inventory_stack_cap);
+        let items = parse_items(&file, raw.items, global_stack_cap)?;
+        let loot_tables = parse_loot_tables(&file, raw.loot_tables, &items)?;
 
         let mut npc_personality_profiles = BTreeMap::new();
         for (index, raw_profile) in raw.npc_personality_profiles.into_iter().enumerate() {
@@ -1535,6 +1980,33 @@ impl ContentPack {
             } else {
                 None
             };
+            let reward = match raw_monster.reward {
+                Some(raw_reward) => {
+                    if let Some(loot_table_id) = &raw_reward.loot_table_id
+                        && !loot_tables.contains_key(loot_table_id)
+                    {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{path}.reward.loot_table_id"),
+                            format!("unknown loot table ID '{loot_table_id}'"),
+                        ));
+                    }
+                    Some(MonsterReward {
+                        base_xp: raw_reward.base_xp,
+                        job_xp: raw_reward.job_xp,
+                        currency: raw_reward.currency,
+                        loot_table_id: raw_reward.loot_table_id,
+                    })
+                }
+                None if progression.is_some() => {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.reward"),
+                        "progression-enabled monster must define a reward".to_owned(),
+                    ));
+                }
+                None => None,
+            };
             let definition = MonsterDefinition {
                 id: raw_monster.id.clone(),
                 display_name: raw_monster.display_name,
@@ -1546,6 +2018,7 @@ impl ContentPack {
                 movement_speed_milli_mps: raw_monster.movement_speed_milli_mps.get(),
                 combat_loadout,
                 behavior,
+                reward,
             };
             if monsters.insert(definition.id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(
@@ -1892,6 +2365,9 @@ impl ContentPack {
             monsters,
             spawn_regions,
             boss_encounters,
+            progression,
+            items,
+            loot_tables,
         })
     }
 
@@ -1941,6 +2417,24 @@ impl ContentPack {
 
     pub fn boss_encounter(&self, encounter_id: &str) -> Option<&BossEncounterDefinition> {
         self.boss_encounters.get(encounter_id)
+    }
+
+    pub fn progression(&self) -> Option<&ProgressionRules> {
+        self.progression.as_ref()
+    }
+
+    pub fn item(&self, item_id: &str) -> Option<&ItemDefinition> {
+        self.items.get(item_id)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = (&str, &ItemDefinition)> + '_ {
+        self.items
+            .iter()
+            .map(|(id, definition)| (id.as_str(), definition))
+    }
+
+    pub fn loot_table(&self, loot_table_id: &str) -> Option<&LootTable> {
+        self.loot_tables.get(loot_table_id)
     }
 
     pub fn boss_encounters(&self) -> impl Iterator<Item = (&str, &BossEncounterDefinition)> + '_ {

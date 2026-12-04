@@ -6,6 +6,7 @@ mod health;
 mod party;
 mod perception;
 mod position;
+mod progression;
 mod simulation;
 mod space;
 mod world;
@@ -16,11 +17,11 @@ pub use ai::{
 };
 pub use content::{
     AreaTargetShape, AreaTargeting, BossEncounterDefinition, BossPhaseDefinition,
-    BossSummonDefinition, ContentError, ContentPack, MonsterAggroPolicy, MonsterBehavior,
-    MonsterCombatLoadout, MonsterDefinition, MonsterSecondaryCondition, MonsterSecondarySkill,
-    NpcPersonalityProfile, NpcRole, NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint,
-    SpawnRegion, StatusClassification, StatusDefinition, StatusModifier, StatusStacking,
-    TargetRule, ThreatMode,
+    BossSummonDefinition, ContentError, ContentPack, ItemDefinition, LootEntry, LootTable,
+    MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout, MonsterDefinition, MonsterReward,
+    MonsterSecondaryCondition, MonsterSecondarySkill, NpcPersonalityProfile, NpcRole,
+    NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint, SpawnRegion, StatusClassification,
+    StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder, PartyOrderError};
@@ -30,16 +31,20 @@ pub use perception::{
     PerceptionSettings, PerceptionView, SenseLevel, ThreatRank,
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
+pub use progression::{
+    BaseStat, BaseStats, CharacterProgression, ProgressionClass, ProgressionError, ProgressionGain,
+    ProgressionRole, ProgressionRules,
+};
 pub use simulation::{
     ActorCombatReport, BossEncounterError, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
     COMBAT_TICK_MILLISECONDS, CastCancelReason, CastProgress, CombatEvent, CombatFeedbackKind,
-    CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatSessionError,
-    CombatSessionSummary, CombatStatus, DiagnosticCommand, FieldActorIdentity, FieldActorKind,
-    FieldActorRegistration, FieldActorRegistrationError, FieldLifecycleEvent, FieldSpawnError,
-    InternalEffectEvent, PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest,
-    RejectedCommand, RejectionReason, Simulation, SimulationError, SimulationEvent,
-    SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TickResult,
-    TrainingCommand,
+    CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest, CombatRewardSummary,
+    CombatSessionError, CombatSessionSummary, CombatStatus, DiagnosticCommand, FieldActorIdentity,
+    FieldActorKind, FieldActorRegistration, FieldActorRegistrationError, FieldLifecycleEvent,
+    FieldSpawnError, InternalEffectEvent, PerceivedCombatEvent, PerceivedTelegraph,
+    RejectedCombatRequest, RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary,
+    RewardedMonster, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
+    StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
 };
 pub use space::{
     LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,

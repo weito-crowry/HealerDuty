@@ -88,6 +88,11 @@ impl Mana {
     pub(crate) fn reset(&mut self) {
         self.current_mp = self.maximum_mp;
     }
+
+    pub(crate) fn set_maximum(&mut self, maximum_mp: u32) {
+        self.maximum_mp = maximum_mp;
+        self.current_mp = self.current_mp.min(maximum_mp);
+    }
 }
 
 impl Default for Mana {
@@ -161,6 +166,11 @@ impl Health {
         }
         self.current_hp = current_hp.clamp(1, self.maximum_hp);
         true
+    }
+
+    pub(crate) fn set_maximum(&mut self, maximum_hp: u32) {
+        self.maximum_hp = maximum_hp;
+        self.current_hp = self.current_hp.min(maximum_hp);
     }
 }
 

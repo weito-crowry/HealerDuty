@@ -390,6 +390,8 @@ impl Simulation {
         {
             return 0;
         }
+        let requested =
+            self.scale_progression_effect(attribution.source, requested, content, false);
         let bonus = self
             .statuses
             .damage_bonus_basis_points(attribution.source, content);
@@ -525,6 +527,7 @@ impl Simulation {
         {
             return 0;
         }
+        let requested = self.scale_progression_effect(attribution.source, requested, content, true);
         let reduction = self
             .statuses
             .healing_reduction_basis_points(target, content)
