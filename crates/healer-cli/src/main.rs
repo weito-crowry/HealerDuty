@@ -134,7 +134,7 @@ struct ScenarioTick {
 
 fn run_fixed_scenario() -> Result<Scenario, String> {
     let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity(Health::new(90, 100))
         .map_err(|error| error.to_string())?;
@@ -707,7 +707,7 @@ fn run_area_hazard_fixture() -> Result<(bool, bool, bool), String> {
 
 fn run_party_order_fixture() -> Result<(bool, bool, bool, bool, bool, bool), String> {
     let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),
@@ -833,7 +833,7 @@ fn run_party_order_fixture() -> Result<(bool, bool, bool, bool, bool, bool), Str
 
 fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String> {
     let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),
@@ -963,7 +963,7 @@ fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String
 
 fn run_threat_handoff() -> Result<(bool, bool, u64), String> {
     let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),

@@ -3,13 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use godot::prelude::*;
 use healer_duty_core::{
     AreaTargetShape, BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,
-    Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health, HealthCondition,
-    HealthObservation, LineOfSight, LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole,
-    NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode,
-    PartyOrder, PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
-    PerceptionSettings, RejectedCombatRequest, RewardFailure, SenseLevel, Simulation,
-    SimulationError, SpaceQuery, StatusClassification, TargetRule, TelegraphId, TrainingCommand,
-    WorldPosition,
+    EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health,
+    HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
+    LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
+    NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
+    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
+    ProgressionError, RejectedCombatRequest, RewardFailure, SenseLevel, Simulation,
+    SimulationError, SkillTreeGrant, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
+    TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -25,6 +26,7 @@ struct HealerCore {
     party: Vec<PartyEntity>,
     training_enemy: Option<PartyEntity>,
     field_mode: bool,
+    practice_fixture_mode: bool,
     content: Option<ContentPack>,
     pending_requests: Vec<CombatRequest>,
     pending_training_commands: Vec<TrainingCommand>,
@@ -91,6 +93,7 @@ impl HealerCore {
                 return false;
             }
         };
+        self.simulation.set_practice_access(true, &content);
         let definitions = [
             ("player", Health::new(100, 100), Mana::new(100, 100)),
             ("tank", Health::new(180, 180), Mana::new(100, 100)),
@@ -139,6 +142,7 @@ impl HealerCore {
         self.training_enemy = Some(enemy);
         self.content = Some(content);
         self.field_mode = false;
+        self.practice_fixture_mode = true;
         if !self.configure_demo_npc_roster() {
             return false;
         }
@@ -159,6 +163,7 @@ impl HealerCore {
                 return false;
             }
         };
+        self.simulation.set_practice_access(false, &content);
         let definitions = [
             ("player", Health::new(100, 100), Mana::new(100, 100)),
             ("tank", Health::new(180, 180), Mana::new(100, 100)),
@@ -258,9 +263,33 @@ impl HealerCore {
         self.party = party;
         self.training_enemy = None;
         self.field_mode = true;
+        self.practice_fixture_mode = false;
         self.content = Some(content);
         self.last_error = None;
         true
+    }
+
+    /// Enables explicit verifier/training access on an initialized field fixture.
+    /// This method is not wired to any normal gameplay control.
+    #[func]
+    fn enable_practice_fixture_access(&mut self) -> bool {
+        if self.simulation.combat_session_summary().is_some() {
+            self.last_error = Some("戦闘中はpractice fixtureへ切り替えられません。".to_owned());
+            return false;
+        }
+        let Some(content) = self.content.as_ref() else {
+            self.last_error = Some("フィールドfixtureが初期化されていません。".to_owned());
+            return false;
+        };
+        self.simulation.set_practice_access(true, content);
+        self.practice_fixture_mode = true;
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn is_practice_fixture_mode(&self) -> bool {
+        self.practice_fixture_mode
     }
 
     #[func]
@@ -350,8 +379,11 @@ impl HealerCore {
             "wallet",
             i64::try_from(character.wallet()).unwrap_or(i64::MAX),
         );
-        let stats = character.base_stats();
+        let base_stats = character.base_stats();
+        let equipment = character.equipment_stat_bonuses();
         let mut stat_values = VarDictionary::new();
+        let mut base_stat_values = VarDictionary::new();
+        let mut equipment_stat_values = VarDictionary::new();
         for stat in [
             BaseStat::Strength,
             BaseStat::Vitality,
@@ -361,9 +393,15 @@ impl HealerCore {
             BaseStat::Dexterity,
             BaseStat::Luck,
         ] {
-            stat_values.set(stat.key(), i64::from(stats.get(stat)));
+            let base = i64::from(base_stats.get(stat));
+            let bonus = i64::from(equipment.get(stat));
+            stat_values.set(stat.key(), base.saturating_add(bonus));
+            base_stat_values.set(stat.key(), base);
+            equipment_stat_values.set(stat.key(), bonus);
         }
         dictionary.set("stats", &stat_values);
+        dictionary.set("base_stats", &base_stat_values);
+        dictionary.set("equipment_bonuses", &equipment_stat_values);
         let mut items = VarArray::new();
         for (item_id, count) in character.inventory() {
             let mut item = VarDictionary::new();
@@ -371,10 +409,114 @@ impl HealerCore {
             item.set("count", i64::from(*count));
             if let Some(definition) = content.item(item_id) {
                 item.set("display_name", definition.display_name());
+                item.set("kind", item_kind_name(definition.kind()));
+                item.set("stack_cap", i64::from(definition.stack_cap().unwrap_or(0)));
+                match definition.kind() {
+                    ItemKind::Consumable {
+                        effect,
+                        cooldown_ticks,
+                    } => {
+                        match effect {
+                            ItemEffect::RestoreHp { amount } => {
+                                item.set("effect", "restore_hp");
+                                item.set("effect_amount", i64::from(*amount));
+                            }
+                            ItemEffect::RestoreMp { amount } => {
+                                item.set("effect", "restore_mp");
+                                item.set("effect_amount", i64::from(*amount));
+                            }
+                        }
+                        item.set("cooldown_ticks", i64::from(*cooldown_ticks));
+                    }
+                    ItemKind::Equipment { slot, .. } => {
+                        item.set("slot", equipment_slot_name(*slot));
+                    }
+                    ItemKind::Material => {}
+                }
+                if let Some(listing) = content.shops().find_map(|shop| shop.listing(item_id)) {
+                    item.set(
+                        "buy_price",
+                        listing
+                            .buy_price()
+                            .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+                    );
+                    item.set(
+                        "sell_price",
+                        listing
+                            .sell_price()
+                            .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+                    );
+                }
             }
             items.push(&item);
         }
         dictionary.set("items", &items);
+        let mut equipment_items = VarArray::new();
+        for instance in character.equipment_instances() {
+            let mut item = VarDictionary::new();
+            item.set(
+                "instance_id",
+                i64::try_from(instance.instance_id()).unwrap_or(i64::MAX),
+            );
+            item.set("id", instance.item_id());
+            item.set("equipped", character.is_equipped(instance.instance_id()));
+            if let Some(definition) = content.item(instance.item_id()) {
+                item.set("display_name", definition.display_name());
+                if let Some(listing) = content
+                    .shops()
+                    .find_map(|shop| shop.listing(instance.item_id()))
+                {
+                    item.set(
+                        "sell_price",
+                        listing
+                            .sell_price()
+                            .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+                    );
+                }
+                if let ItemKind::Equipment {
+                    slot,
+                    stat_bonuses,
+                    perception_bonuses,
+                } = definition.kind()
+                {
+                    item.set("slot", equipment_slot_name(*slot));
+                    let mut bonuses = VarDictionary::new();
+                    for stat in [
+                        BaseStat::Strength,
+                        BaseStat::Vitality,
+                        BaseStat::Agility,
+                        BaseStat::Intelligence,
+                        BaseStat::Mind,
+                        BaseStat::Dexterity,
+                        BaseStat::Luck,
+                    ] {
+                        bonuses.set(stat.key(), i64::from(stat_bonuses.get(stat)));
+                    }
+                    item.set("stat_bonuses", &bonuses);
+                    let mut senses = VarDictionary::new();
+                    for (axis, tier) in perception_bonuses {
+                        senses.set(perception_axis_name(*axis), observation_tier_name(*tier));
+                    }
+                    item.set("perception_bonuses", &senses);
+                }
+            }
+            equipment_items.push(&item);
+        }
+        dictionary.set("equipment_instances", &equipment_items);
+        let mut equipped_slots = VarDictionary::new();
+        for slot in [
+            EquipmentSlot::Weapon,
+            EquipmentSlot::Armor,
+            EquipmentSlot::Accessory,
+        ] {
+            if let Some(instance_id) = character.equipped_instance_id(slot) {
+                equipped_slots.set(
+                    equipment_slot_name(slot),
+                    i64::try_from(instance_id).unwrap_or(i64::MAX),
+                );
+            }
+        }
+        dictionary.set("equipped_slots", &equipped_slots);
         dictionary
     }
 
@@ -411,10 +553,293 @@ impl HealerCore {
                 true
             }
             Err(error) => {
-                self.last_error = Some(error.to_string());
+                self.last_error = Some(progression_error_japanese(error).to_owned());
                 false
             }
         }
+    }
+
+    #[func]
+    fn player_skill_tree(&self) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            return result;
+        };
+        let Some(character) = self.simulation.progression_character(player) else {
+            return result;
+        };
+        let Some(tree) = content.skill_tree(character.class_id()) else {
+            return result;
+        };
+        result.set("enabled", true);
+        result.set("practice_fixture", self.practice_fixture_mode);
+        result.set("job_level", i64::from(character.job_level()));
+        result.set("skill_points", i64::from(character.unspent_skill_points()));
+        let mut branches = VarArray::new();
+        for branch in tree.branches() {
+            let mut branch_view = VarDictionary::new();
+            branch_view.set("id", branch.id());
+            branch_view.set("display_name", branch.display_name());
+            branch_view.set("description", branch.description());
+            let mut nodes = VarArray::new();
+            for node in tree.nodes().filter(|node| node.branch_id() == branch.id()) {
+                let learned = character.learned_nodes().contains(node.id());
+                let prerequisites_met = node
+                    .prerequisites()
+                    .iter()
+                    .all(|required| character.learned_nodes().contains(required));
+                let level_met = character.job_level() >= node.required_job_level();
+                let points_met = character.unspent_skill_points() >= u32::from(node.point_cost());
+                let mut node_view = VarDictionary::new();
+                node_view.set("id", node.id());
+                node_view.set("display_name", node.display_name());
+                node_view.set("description", node.description());
+                node_view.set("cost", i64::from(node.point_cost()));
+                node_view.set("required_job_level", i64::from(node.required_job_level()));
+                node_view.set("learned", learned);
+                node_view.set("initial", node.initial());
+                node_view.set(
+                    "available",
+                    !learned
+                        && prerequisites_met
+                        && level_met
+                        && points_met
+                        && self.field_mode
+                        && !self.practice_fixture_mode
+                        && self.simulation.combat_session_summary().is_none(),
+                );
+                node_view.set("prerequisites_met", prerequisites_met);
+                node_view.set("level_met", level_met);
+                node_view.set("points_met", points_met);
+                let mut prerequisites = VarArray::new();
+                for prerequisite in node.prerequisites() {
+                    prerequisites.push(prerequisite.as_str());
+                }
+                node_view.set("prerequisites", &prerequisites);
+                match node.grant() {
+                    SkillTreeGrant::Skill { skill_id } => {
+                        node_view.set("grant_kind", "skill");
+                        node_view.set("grant_id", skill_id.as_str());
+                    }
+                    SkillTreeGrant::Perception { axis, tier } => {
+                        node_view.set("grant_kind", "perception");
+                        node_view.set("grant_id", perception_axis_name(*axis));
+                        node_view.set("tier", observation_tier_name(*tier));
+                    }
+                }
+                nodes.push(&node_view);
+            }
+            branch_view.set("nodes", &nodes);
+            branches.push(&branch_view);
+        }
+        result.set("branches", &branches);
+        result
+    }
+
+    #[func]
+    fn learn_skill_node(&mut self, node_id: GString) -> bool {
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.last_error = Some("成長データを読み込めません。".to_owned());
+            return false;
+        };
+        match self
+            .simulation
+            .learn_skill_node(content, player, node_id.to_string().as_str())
+        {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(progression_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn shop_view(&self) -> VarArray {
+        let mut shops = VarArray::new();
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            return shops;
+        };
+        for shop in content.shops() {
+            let mut view = VarDictionary::new();
+            view.set("id", shop.id());
+            view.set("display_name", shop.display_name());
+            view.set("radius_m", i64::from(shop.radius_m()));
+            view.set(
+                "available",
+                self.simulation
+                    .shop_available(content, player, shop.id())
+                    .is_ok(),
+            );
+            let mut listings = VarArray::new();
+            for listing in shop.listings() {
+                let mut item = item_definition_view(content, listing.item_id());
+                item.set(
+                    "buy_price",
+                    listing
+                        .buy_price()
+                        .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+                );
+                item.set(
+                    "sell_price",
+                    listing
+                        .sell_price()
+                        .map_or(-1, |v| i64::try_from(v).unwrap_or(i64::MAX)),
+                );
+                listings.push(&item);
+            }
+            view.set("listings", &listings);
+            shops.push(&view);
+        }
+        shops
+    }
+
+    #[func]
+    fn buy_item(&mut self, shop_id: GString, item_id: GString, quantity: i64) -> bool {
+        let (Some(player), Some(content), Ok(quantity)) = (
+            self.player_id,
+            self.content.as_ref(),
+            u32::try_from(quantity),
+        ) else {
+            self.last_error = Some("購入数または成長データが不正です。".to_owned());
+            return false;
+        };
+        match self.simulation.buy_item(
+            content,
+            player,
+            shop_id.to_string().as_str(),
+            item_id.to_string().as_str(),
+            quantity,
+        ) {
+            Ok(_) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(inventory_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn sell_stack_item(&mut self, shop_id: GString, item_id: GString, quantity: i64) -> bool {
+        let (Some(player), Some(content), Ok(quantity)) = (
+            self.player_id,
+            self.content.as_ref(),
+            u32::try_from(quantity),
+        ) else {
+            self.last_error = Some("売却数または成長データが不正です。".to_owned());
+            return false;
+        };
+        match self.simulation.sell_stack_item(
+            content,
+            player,
+            shop_id.to_string().as_str(),
+            item_id.to_string().as_str(),
+            quantity,
+        ) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(inventory_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn sell_equipment_instance(
+        &mut self,
+        shop_id: GString,
+        item_id: GString,
+        instance_id: i64,
+    ) -> bool {
+        let (Some(player), Some(content), Ok(instance_id)) = (
+            self.player_id,
+            self.content.as_ref(),
+            u64::try_from(instance_id),
+        ) else {
+            self.last_error = Some("装備IDまたは成長データが不正です。".to_owned());
+            return false;
+        };
+        match self.simulation.sell_equipment_instance(
+            content,
+            player,
+            shop_id.to_string().as_str(),
+            item_id.to_string().as_str(),
+            instance_id,
+        ) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(inventory_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn equip_item(&mut self, instance_id: i64) -> bool {
+        let (Some(player), Some(content), Ok(instance_id)) = (
+            self.player_id,
+            self.content.as_ref(),
+            u64::try_from(instance_id),
+        ) else {
+            self.last_error = Some("装備IDまたは成長データが不正です。".to_owned());
+            return false;
+        };
+        match self.simulation.equip_item(content, player, instance_id) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(inventory_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn unequip_item(&mut self, slot_name: GString) -> bool {
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.last_error = Some("成長データを読み込めません。".to_owned());
+            return false;
+        };
+        let Some(slot) = parse_equipment_slot(slot_name.to_string().as_str()) else {
+            self.last_error = Some("装備部位を選択してください。".to_owned());
+            return false;
+        };
+        match self.simulation.unequip_item(content, player, slot) {
+            Ok(_) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(inventory_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn queue_item(&mut self, item_id: GString) -> bool {
+        let Some(player) = self.player_id else {
+            self.last_error = Some("プレイヤーが初期化されていません。".to_owned());
+            return false;
+        };
+        self.pending_requests
+            .push(CombatRequest::use_item(player, item_id.to_string()));
+        self.last_error = None;
+        true
     }
 
     #[func]
@@ -432,11 +857,21 @@ impl HealerCore {
         let Some(content) = self.content.as_ref() else {
             return presentations;
         };
+        let player_character = self
+            .player_id
+            .and_then(|player| self.simulation.progression_character(player));
         for (id, skill) in content.skills() {
             // Only skills with explicit player-facing presentation metadata belong in the HUD API.
             if skill.description().is_empty() {
                 continue;
             }
+            let Some(character) = player_character else {
+                continue;
+            };
+            if !skill.player_learnable_for(character.class_id()) {
+                continue;
+            }
+            let learned = self.practice_fixture_mode || character.knows_skill(id);
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", id);
             dictionary.set("display_name", skill.display_name());
@@ -449,6 +884,9 @@ impl HealerCore {
             dictionary.set("recovery_ticks", i64::from(skill.recovery_ticks()));
             dictionary.set("range_m", i64::from(skill.range_m()));
             dictionary.set("requires_line_of_sight", skill.requires_line_of_sight());
+            dictionary.set("learned", learned);
+            dictionary.set("locked", !learned);
+            dictionary.set("practice_fixture", self.practice_fixture_mode);
             presentations.push(&dictionary);
         }
         presentations
@@ -2489,6 +2927,7 @@ const fn reward_failure_name(failure: RewardFailure) -> &'static str {
     match failure {
         RewardFailure::NoEligibleContribution => "実戦で有効な貢献がありません",
         RewardFailure::DiagnosticEffectsUsed => "診断または練習操作を含むため対象外です",
+        RewardFailure::PracticeFixture => "練習戦は報酬対象外です",
         RewardFailure::CapacityExceeded => "所持上限を超えるため報酬を受け取れません",
         RewardFailure::SessionNotVictory => "勝利以外の戦闘は報酬対象外です",
         RewardFailure::ProgressionRecordMissing => "成長記録が見つからないため対象外です",
@@ -2594,6 +3033,142 @@ fn parse_perception_axis(name: &str) -> Option<PerceptionAxis> {
         "telegraph" => Some(PerceptionAxis::Telegraph),
         _ => None,
     }
+}
+
+fn perception_axis_name(axis: PerceptionAxis) -> &'static str {
+    match axis {
+        PerceptionAxis::Hp => "hp",
+        PerceptionAxis::Mana => "mana",
+        PerceptionAxis::Statuses => "statuses",
+        PerceptionAxis::Threat => "threat",
+        PerceptionAxis::Telegraph => "telegraph",
+    }
+}
+
+fn equipment_slot_name(slot: EquipmentSlot) -> &'static str {
+    match slot {
+        EquipmentSlot::Weapon => "weapon",
+        EquipmentSlot::Armor => "armor",
+        EquipmentSlot::Accessory => "accessory",
+    }
+}
+
+fn parse_equipment_slot(name: &str) -> Option<EquipmentSlot> {
+    match name {
+        "weapon" => Some(EquipmentSlot::Weapon),
+        "armor" => Some(EquipmentSlot::Armor),
+        "accessory" => Some(EquipmentSlot::Accessory),
+        _ => None,
+    }
+}
+
+fn item_kind_name(kind: &ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Material => "material",
+        ItemKind::Consumable { .. } => "consumable",
+        ItemKind::Equipment { .. } => "equipment",
+    }
+}
+
+fn progression_error_japanese(error: ProgressionError) -> &'static str {
+    match error {
+        ProgressionError::UnknownCharacter => "成長記録がありません。",
+        ProgressionError::CombatActive => "戦闘終了後に変更できます。",
+        ProgressionError::ZeroAllocation => "配分数を1以上にしてください。",
+        ProgressionError::InsufficientStatPoints => "未使用の能力ポイントが足りません。",
+        ProgressionError::StatCapExceeded => "能力値の上限を超えます。",
+        ProgressionError::RewardCapacityExceeded => "所持上限のため報酬を受け取れません。",
+        ProgressionError::SkillTreeUnavailable => "この職業のスキルツリーはありません。",
+        ProgressionError::UnknownSkillNode => "指定した習得nodeはありません。",
+        ProgressionError::SkillNodeAlreadyLearned => "このnodeは習得済みです。",
+        ProgressionError::InsufficientSkillPoints => "未使用のスキルポイントが足りません。",
+        ProgressionError::JobLevelTooLow => "必要Job Lv.に達していません。",
+        ProgressionError::PrerequisiteNotLearned => "必要な前提nodeを先に習得してください。",
+        ProgressionError::NotPlayerCharacter => "プレイヤーだけがスキルを習得できます。",
+    }
+}
+
+fn inventory_error_japanese(error: InventoryError) -> &'static str {
+    match error {
+        InventoryError::UnknownActor | InventoryError::NoProgressionRecord => {
+            "所持品データを確認できません。"
+        }
+        InventoryError::ActorDead => "戦闘不能中は所持品を変更できません。",
+        InventoryError::CombatActive | InventoryError::ShopUnavailable => {
+            "戦闘中はshop・装備を利用できません。"
+        }
+        InventoryError::NotPlayerCharacter => "プレイヤーの所持品だけ操作できます。",
+        InventoryError::UnknownItem => "指定したitemはありません。",
+        InventoryError::UnknownShop => "指定したshopはありません。",
+        InventoryError::OutsideShopRange => "中央campのshop利用範囲外です。",
+        InventoryError::ItemNotBuyable => "このitemはshopで購入できません。",
+        InventoryError::ItemNotSellable => "このitemはshopで売却できません。",
+        InventoryError::ItemNotOwned | InventoryError::InstanceNotOwned => {
+            "所持数または装備instanceを確認してください。"
+        }
+        InventoryError::ItemEquipped => "装備中のitemは売却できません。",
+        InventoryError::ItemIsNotEquipment => "装備itemを選択してください。",
+        InventoryError::WrongEquipmentSlot => "装備部位が一致しません。",
+        InventoryError::InvalidQuantity => "数量は1以上にしてください。",
+        InventoryError::InsufficientWallet => "所持金が足りません。",
+        InventoryError::CapacityExceeded => "walletまたは所持上限を超えます。",
+        InventoryError::InstanceIdExhausted => "装備instance IDの上限に達しました。",
+    }
+}
+
+fn item_definition_view(content: &ContentPack, item_id: &str) -> VarDictionary {
+    let mut item = VarDictionary::new();
+    item.set("id", item_id);
+    if let Some(definition) = content.item(item_id) {
+        item.set("display_name", definition.display_name());
+        item.set("kind", item_kind_name(definition.kind()));
+        item.set("stack_cap", i64::from(definition.stack_cap().unwrap_or(0)));
+        match definition.kind() {
+            ItemKind::Material => {}
+            ItemKind::Consumable {
+                effect,
+                cooldown_ticks,
+            } => {
+                match effect {
+                    ItemEffect::RestoreHp { amount } => {
+                        item.set("effect", "restore_hp");
+                        item.set("effect_amount", i64::from(*amount));
+                    }
+                    ItemEffect::RestoreMp { amount } => {
+                        item.set("effect", "restore_mp");
+                        item.set("effect_amount", i64::from(*amount));
+                    }
+                }
+                item.set("cooldown_ticks", i64::from(*cooldown_ticks));
+            }
+            ItemKind::Equipment {
+                slot,
+                stat_bonuses,
+                perception_bonuses,
+            } => {
+                item.set("slot", equipment_slot_name(*slot));
+                let mut bonuses = VarDictionary::new();
+                for stat in [
+                    BaseStat::Strength,
+                    BaseStat::Vitality,
+                    BaseStat::Agility,
+                    BaseStat::Intelligence,
+                    BaseStat::Mind,
+                    BaseStat::Dexterity,
+                    BaseStat::Luck,
+                ] {
+                    bonuses.set(stat.key(), i64::from(stat_bonuses.get(stat)));
+                }
+                item.set("stat_bonuses", &bonuses);
+                let mut senses = VarDictionary::new();
+                for (axis, tier) in perception_bonuses {
+                    senses.set(perception_axis_name(*axis), observation_tier_name(*tier));
+                }
+                item.set("perception_bonuses", &senses);
+            }
+        }
+    }
+    item
 }
 
 fn parse_sense_level(name: &str) -> Option<SenseLevel> {

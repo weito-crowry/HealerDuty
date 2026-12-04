@@ -71,7 +71,7 @@ fn tick(
 #[test]
 fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick() {
     let content = content();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 50);
     let ally = spawn(&mut simulation, Faction::Ally, 75, 100, 80);
     simulation
@@ -178,7 +178,7 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
 #[test]
 fn basic_status_feedback_merges_sources_and_precise_status_feedback_adds_details() {
     let content = content();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let second_source = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let target = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
@@ -286,7 +286,7 @@ fn basic_status_feedback_merges_sources_and_precise_status_feedback_adds_details
 #[test]
 fn feedback_shows_self_rejections_and_knockout_revive_but_hides_npc_skill_details() {
     let content = content();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let healer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let enemy = spawn(&mut simulation, Faction::Enemy, 300, 300, 100);
@@ -394,7 +394,7 @@ fn feedback_shows_self_rejections_and_knockout_revive_but_hides_npc_skill_detail
 #[test]
 fn mana_and_threat_feedback_follow_their_own_observer_tiers() {
     let content = content();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let second_observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
     let ally = spawn(&mut simulation, Faction::Ally, 100, 100, 10);

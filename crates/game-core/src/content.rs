@@ -6,8 +6,8 @@ use std::{
 use serde::Deserialize;
 
 use crate::{
-    BaseStat, BaseStats, DiagnosticCommand, EntityId, ProgressionClass, ProgressionRole,
-    ProgressionRules, WorldPosition,
+    BaseStat, BaseStats, DiagnosticCommand, EntityId, ObservationTier, PerceptionAxis,
+    ProgressionClass, ProgressionRole, ProgressionRules, WorldPosition,
 };
 
 /// Validated skill, effect, status and diagnostic definitions shared by all adapters.
@@ -25,6 +25,8 @@ pub struct ContentPack {
     progression: Option<ProgressionRules>,
     items: BTreeMap<String, ItemDefinition>,
     loot_tables: BTreeMap<String, LootTable>,
+    skill_trees: BTreeMap<String, SkillTreeDefinition>,
+    shops: BTreeMap<String, ShopDefinition>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
@@ -97,7 +99,8 @@ impl MonsterReward {
 pub struct ItemDefinition {
     id: String,
     display_name: String,
-    stack_cap: u32,
+    stack_cap: Option<u32>,
+    kind: ItemKind,
 }
 
 impl ItemDefinition {
@@ -109,8 +112,191 @@ impl ItemDefinition {
         &self.display_name
     }
 
-    pub const fn stack_cap(&self) -> u32 {
+    pub const fn stack_cap(&self) -> Option<u32> {
         self.stack_cap
+    }
+
+    pub const fn kind(&self) -> &ItemKind {
+        &self.kind
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ItemKind {
+    Material,
+    Consumable {
+        effect: ItemEffect,
+        cooldown_ticks: u32,
+    },
+    Equipment {
+        slot: EquipmentSlot,
+        stat_bonuses: BaseStats,
+        perception_bonuses: BTreeMap<PerceptionAxis, ObservationTier>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipmentSlot {
+    Weapon,
+    Armor,
+    Accessory,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ItemEffect {
+    RestoreHp { amount: u32 },
+    RestoreMp { amount: u32 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SkillTreeGrant {
+    Skill {
+        skill_id: String,
+    },
+    Perception {
+        axis: PerceptionAxis,
+        tier: ObservationTier,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillTreeBranch {
+    id: String,
+    display_name: String,
+    description: String,
+}
+
+impl SkillTreeBranch {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillTreeNode {
+    id: String,
+    branch_id: String,
+    display_name: String,
+    description: String,
+    grant: SkillTreeGrant,
+    point_cost: u16,
+    required_job_level: u8,
+    prerequisites: Vec<String>,
+    initial: bool,
+}
+
+impl SkillTreeNode {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn branch_id(&self) -> &str {
+        &self.branch_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub const fn grant(&self) -> &SkillTreeGrant {
+        &self.grant
+    }
+    pub const fn point_cost(&self) -> u16 {
+        self.point_cost
+    }
+    pub const fn required_job_level(&self) -> u8 {
+        self.required_job_level
+    }
+    pub fn prerequisites(&self) -> &[String] {
+        &self.prerequisites
+    }
+    pub const fn initial(&self) -> bool {
+        self.initial
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillTreeDefinition {
+    class_id: String,
+    display_name: String,
+    branches: BTreeMap<String, SkillTreeBranch>,
+    nodes: BTreeMap<String, SkillTreeNode>,
+}
+
+impl SkillTreeDefinition {
+    pub fn class_id(&self) -> &str {
+        &self.class_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn branch(&self, id: &str) -> Option<&SkillTreeBranch> {
+        self.branches.get(id)
+    }
+    pub fn branches(&self) -> impl Iterator<Item = &SkillTreeBranch> {
+        self.branches.values()
+    }
+    pub fn node(&self, id: &str) -> Option<&SkillTreeNode> {
+        self.nodes.get(id)
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = &SkillTreeNode> {
+        self.nodes.values()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShopListing {
+    item_id: String,
+    buy_price: Option<u64>,
+    sell_price: Option<u64>,
+}
+
+impl ShopListing {
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+    pub const fn buy_price(&self) -> Option<u64> {
+        self.buy_price
+    }
+    pub const fn sell_price(&self) -> Option<u64> {
+        self.sell_price
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ShopDefinition {
+    id: String,
+    display_name: String,
+    position: SpawnPoint,
+    radius_m: u16,
+    listings: BTreeMap<String, ShopListing>,
+}
+
+impl ShopDefinition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn position(&self) -> WorldPosition {
+        self.position.position()
+    }
+    pub const fn radius_m(&self) -> u16 {
+        self.radius_m
+    }
+    pub fn listing(&self, item_id: &str) -> Option<&ShopListing> {
+        self.listings.get(item_id)
+    }
+    pub fn listings(&self) -> impl Iterator<Item = &ShopListing> {
+        self.listings.values()
     }
 }
 
@@ -568,6 +754,7 @@ pub struct SkillDefinition {
     recovery_ticks: u32,
     interrupt_on_movement: bool,
     area_targeting: Option<AreaTargeting>,
+    player_classes: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -598,6 +785,13 @@ pub enum AreaTargetShape {
 }
 
 impl SkillDefinition {
+    pub fn player_classes(&self) -> impl Iterator<Item = &str> {
+        self.player_classes.iter().map(String::as_str)
+    }
+
+    pub fn player_learnable_for(&self, class_id: &str) -> bool {
+        self.player_classes.contains(class_id)
+    }
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
@@ -806,6 +1000,10 @@ struct RawContentPack {
     items: Vec<RawItemDefinition>,
     #[serde(default)]
     loot_tables: Vec<RawLootTable>,
+    #[serde(default)]
+    skill_trees: Vec<RawSkillTree>,
+    #[serde(default)]
+    shops: Vec<RawShop>,
 }
 
 #[derive(Deserialize)]
@@ -862,8 +1060,131 @@ struct RawBaseStats {
 struct RawItemDefinition {
     id: String,
     display_name: String,
+    kind: RawItemKind,
     #[serde(default)]
     stack_cap: Option<NonZeroU32>,
+    #[serde(default)]
+    effect: Option<RawItemEffect>,
+    #[serde(default)]
+    cooldown_ticks: Option<NonZeroU32>,
+    #[serde(default)]
+    equipment: Option<RawEquipmentDefinition>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawItemKind {
+    Material,
+    Consumable,
+    Equipment,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RawItemEffect {
+    RestoreHp { amount: NonZeroU32 },
+    RestoreMp { amount: NonZeroU32 },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEquipmentDefinition {
+    slot: EquipmentSlot,
+    #[serde(default)]
+    stat_bonuses: Option<RawStatBonuses>,
+    #[serde(default)]
+    perception_bonuses: Vec<RawPerceptionBonus>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStatBonuses {
+    #[serde(default)]
+    str: u16,
+    #[serde(default)]
+    vit: u16,
+    #[serde(default)]
+    agi: u16,
+    #[serde(default)]
+    int: u16,
+    #[serde(default)]
+    mnd: u16,
+    #[serde(default)]
+    dex: u16,
+    #[serde(default)]
+    luk: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPerceptionBonus {
+    axis: PerceptionAxis,
+    tier: ObservationTier,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillTree {
+    class_id: String,
+    display_name: String,
+    branches: Vec<RawSkillTreeBranch>,
+    nodes: Vec<RawSkillTreeNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillTreeBranch {
+    id: String,
+    display_name: String,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillTreeNode {
+    id: String,
+    branch: String,
+    display_name: String,
+    description: String,
+    grant: RawSkillTreeGrant,
+    point_cost: u16,
+    required_job_level: NonZeroU8,
+    prerequisites: Vec<String>,
+    #[serde(default)]
+    initial: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RawSkillTreeGrant {
+    Skill {
+        skill_id: String,
+    },
+    Perception {
+        axis: PerceptionAxis,
+        tier: ObservationTier,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawShop {
+    id: String,
+    display_name: String,
+    position: RawSpawnPoint,
+    radius_m: NonZeroU16,
+    items: Vec<RawShopListing>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawShopListing {
+    item_id: String,
+    #[serde(default)]
+    buy_price: Option<NonZeroU64>,
+    #[serde(default)]
+    sell_price: Option<NonZeroU64>,
 }
 
 #[derive(Deserialize)]
@@ -1068,6 +1389,8 @@ struct RawSkill {
     display_name: Option<String>,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    player_classes: Vec<String>,
     #[serde(default)]
     effect_id: Option<String>,
     #[serde(default)]
@@ -1312,10 +1635,137 @@ fn parse_items(
                 "display name must not be blank".to_owned(),
             ));
         }
+        let path = format!("$.items[{index}]");
+        let stack_cap = match raw.kind {
+            RawItemKind::Equipment => {
+                if raw.stack_cap.is_some() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.stack_cap"),
+                        "equipment instances must not be stackable".to_owned(),
+                    ));
+                }
+                None
+            }
+            RawItemKind::Material | RawItemKind::Consumable => {
+                Some(raw.stack_cap.map_or(global_stack_cap, NonZeroU32::get))
+            }
+        };
+        let kind = match raw.kind {
+            RawItemKind::Material => {
+                if raw.effect.is_some() || raw.cooldown_ticks.is_some() || raw.equipment.is_some() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.kind"),
+                        "material accepts no effect, cooldown, or equipment fields".to_owned(),
+                    ));
+                }
+                ItemKind::Material
+            }
+            RawItemKind::Consumable => {
+                if raw.equipment.is_some() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.equipment"),
+                        "consumable must not define equipment fields".to_owned(),
+                    ));
+                }
+                let Some(effect) = raw.effect else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.effect"),
+                        "consumable requires one HP or MP effect".to_owned(),
+                    ));
+                };
+                let Some(cooldown_ticks) = raw.cooldown_ticks else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.cooldown_ticks"),
+                        "consumable requires a positive cooldown".to_owned(),
+                    ));
+                };
+                let effect = match effect {
+                    RawItemEffect::RestoreHp { amount } => ItemEffect::RestoreHp {
+                        amount: amount.get(),
+                    },
+                    RawItemEffect::RestoreMp { amount } => ItemEffect::RestoreMp {
+                        amount: amount.get(),
+                    },
+                };
+                ItemKind::Consumable {
+                    effect,
+                    cooldown_ticks: cooldown_ticks.get(),
+                }
+            }
+            RawItemKind::Equipment => {
+                if raw.effect.is_some() || raw.cooldown_ticks.is_some() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.kind"),
+                        "equipment accepts no consumable effect or cooldown".to_owned(),
+                    ));
+                }
+                let Some(equipment) = raw.equipment else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.equipment"),
+                        "equipment item requires a slot and modifiers".to_owned(),
+                    ));
+                };
+                let raw_stats = equipment.stat_bonuses;
+                let stat_bonuses = raw_stats.map_or(BaseStats::new(0, 0, 0, 0, 0, 0, 0), |stats| {
+                    BaseStats::new(
+                        stats.str, stats.vit, stats.agi, stats.int, stats.mnd, stats.dex, stats.luk,
+                    )
+                });
+                let mut perception_bonuses = BTreeMap::new();
+                for (bonus_index, bonus) in equipment.perception_bonuses.into_iter().enumerate() {
+                    let bonus_path = format!("{path}.equipment.perception_bonuses[{bonus_index}]");
+                    if bonus.tier == ObservationTier::None {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{bonus_path}.tier"),
+                            "equipment perception bonus must be basic or precise".to_owned(),
+                        ));
+                    }
+                    if perception_bonuses.insert(bonus.axis, bonus.tier).is_some() {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{bonus_path}.axis"),
+                            "equipment may define one bonus per perception axis".to_owned(),
+                        ));
+                    }
+                }
+                let has_stat_bonus = [
+                    stat_bonuses.strength(),
+                    stat_bonuses.vitality(),
+                    stat_bonuses.agility(),
+                    stat_bonuses.intelligence(),
+                    stat_bonuses.mind(),
+                    stat_bonuses.dexterity(),
+                    stat_bonuses.luck(),
+                ]
+                .into_iter()
+                .any(|value| value != 0);
+                if !has_stat_bonus && perception_bonuses.is_empty() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.equipment"),
+                        "equipment requires at least one stat or perception bonus".to_owned(),
+                    ));
+                }
+                ItemKind::Equipment {
+                    slot: equipment.slot,
+                    stat_bonuses,
+                    perception_bonuses,
+                }
+            }
+        };
         let definition = ItemDefinition {
             id: raw.id.clone(),
             display_name: raw.display_name,
-            stack_cap: raw.stack_cap.map_or(global_stack_cap, NonZeroU32::get),
+            stack_cap,
+            kind,
         };
         if items.insert(definition.id.clone(), definition).is_some() {
             return Err(ContentError::semantic(
@@ -1341,11 +1791,18 @@ fn parse_loot_tables(
         let mut seen_items = std::collections::BTreeSet::new();
         for (entry_index, entry) in raw.entries.into_iter().enumerate() {
             let entry_path = format!("{path}.entries[{entry_index}]");
-            if !items.contains_key(&entry.item_id) {
+            let Some(item) = items.get(&entry.item_id) else {
                 return Err(ContentError::semantic(
                     file,
                     format!("{entry_path}.item_id"),
                     format!("unknown item ID '{}'", entry.item_id),
+                ));
+            };
+            if item.stack_cap().is_none() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{entry_path}.item_id"),
+                    "loot tables can only grant stackable material or consumable items".to_owned(),
                 ));
             }
             if entry.chance_basis_points > 10_000 {
@@ -1381,6 +1838,402 @@ fn parse_loot_tables(
         }
     }
     Ok(tables)
+}
+
+fn parse_skill_trees(
+    file: &str,
+    raw_trees: Vec<RawSkillTree>,
+    progression: Option<&ProgressionRules>,
+    skills: &BTreeMap<String, SkillDefinition>,
+) -> Result<BTreeMap<String, SkillTreeDefinition>, ContentError> {
+    let mut trees = BTreeMap::new();
+    for (tree_index, raw_tree) in raw_trees.into_iter().enumerate() {
+        let path = format!("$.skill_trees[{tree_index}]");
+        validate_id(file, &format!("{path}.class_id"), &raw_tree.class_id)?;
+        let Some(rules) = progression else {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.class_id"),
+                "skill trees require progression class definitions".to_owned(),
+            ));
+        };
+        let Some(class) = rules
+            .classes()
+            .find(|class| class.id() == raw_tree.class_id)
+        else {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.class_id"),
+                format!("unknown progression class '{}'", raw_tree.class_id),
+            ));
+        };
+        if class.role() != ProgressionRole::Player {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.class_id"),
+                "player skill trees may only target the player class".to_owned(),
+            ));
+        }
+        if raw_tree.display_name.trim().is_empty() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.display_name"),
+                "display name must not be blank".to_owned(),
+            ));
+        }
+        let mut branches = BTreeMap::new();
+        for (branch_index, raw_branch) in raw_tree.branches.into_iter().enumerate() {
+            let branch_path = format!("{path}.branches[{branch_index}]");
+            validate_id(file, &format!("{branch_path}.id"), &raw_branch.id)?;
+            let branch = SkillTreeBranch {
+                id: raw_branch.id.clone(),
+                display_name: raw_branch.display_name.trim().to_owned(),
+                description: raw_branch.description.unwrap_or_default().trim().to_owned(),
+            };
+            if branch.display_name.is_empty() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{branch_path}.display_name"),
+                    "display name must not be blank".to_owned(),
+                ));
+            }
+            if branches.insert(branch.id.clone(), branch).is_some() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{branch_path}.id"),
+                    format!("duplicate skill tree branch ID '{}'", raw_branch.id),
+                ));
+            }
+        }
+        let mut nodes = BTreeMap::new();
+        let mut grants = std::collections::BTreeSet::new();
+        let mut initial_skills = 0_usize;
+        for (node_index, raw_node) in raw_tree.nodes.into_iter().enumerate() {
+            let node_path = format!("{path}.nodes[{node_index}]");
+            validate_id(file, &format!("{node_path}.id"), &raw_node.id)?;
+            validate_id(file, &format!("{node_path}.branch"), &raw_node.branch)?;
+            if !branches.contains_key(&raw_node.branch) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.branch"),
+                    format!("unknown branch '{}'", raw_node.branch),
+                ));
+            }
+            if raw_node.display_name.trim().is_empty() || raw_node.description.trim().is_empty() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.description"),
+                    "node display name and description must not be blank".to_owned(),
+                ));
+            }
+            let required_job_level = raw_node.required_job_level.get();
+            if required_job_level > rules.job_level_cap() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.required_job_level"),
+                    format!("required job level exceeds cap {}", rules.job_level_cap()),
+                ));
+            }
+            if raw_node.initial {
+                if raw_node.point_cost != 0
+                    || required_job_level != 1
+                    || !raw_node.prerequisites.is_empty()
+                {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{node_path}.initial"),
+                        "initial nodes must cost 0, require Job Lv.1, and have no prerequisites"
+                            .to_owned(),
+                    ));
+                }
+            } else if raw_node.point_cost == 0 {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.point_cost"),
+                    "non-initial node cost must be positive".to_owned(),
+                ));
+            }
+            let grant = match raw_node.grant {
+                RawSkillTreeGrant::Skill { skill_id } => {
+                    validate_id(file, &format!("{node_path}.grant.skill_id"), &skill_id)?;
+                    let Some(skill) = skills.get(&skill_id) else {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{node_path}.grant.skill_id"),
+                            format!("unknown skill ID '{skill_id}'"),
+                        ));
+                    };
+                    if !skill.player_learnable_for(&raw_tree.class_id) {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{node_path}.grant.skill_id"),
+                            format!(
+                                "skill '{skill_id}' is not learnable by class '{}'",
+                                raw_tree.class_id
+                            ),
+                        ));
+                    }
+                    if raw_node.initial {
+                        initial_skills += 1;
+                    }
+                    SkillTreeGrant::Skill { skill_id }
+                }
+                RawSkillTreeGrant::Perception { axis, tier } => {
+                    if raw_node.initial || tier == ObservationTier::None {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{node_path}.grant.tier"),
+                            "perception grants must be Basic or Precise and cannot be initial nodes".to_owned(),
+                        ));
+                    }
+                    SkillTreeGrant::Perception { axis, tier }
+                }
+            };
+            let grant_key = match &grant {
+                SkillTreeGrant::Skill { skill_id } => format!("skill:{skill_id}"),
+                SkillTreeGrant::Perception { axis, tier } => {
+                    format!("perception:{axis:?}:{tier:?}")
+                }
+            };
+            if !grants.insert(grant_key) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.grant"),
+                    "the same skill or perception grant appears more than once".to_owned(),
+                ));
+            }
+            let mut prerequisite_ids = std::collections::BTreeSet::new();
+            for (prerequisite_index, prerequisite) in raw_node.prerequisites.iter().enumerate() {
+                validate_id(
+                    file,
+                    &format!("{node_path}.prerequisites[{prerequisite_index}]"),
+                    prerequisite,
+                )?;
+                if prerequisite == &raw_node.id {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{node_path}.prerequisites[{prerequisite_index}]"),
+                        "node cannot require itself".to_owned(),
+                    ));
+                }
+                if !prerequisite_ids.insert(prerequisite.clone()) {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{node_path}.prerequisites[{prerequisite_index}]"),
+                        "duplicate prerequisite node".to_owned(),
+                    ));
+                }
+            }
+            let node = SkillTreeNode {
+                id: raw_node.id.clone(),
+                branch_id: raw_node.branch,
+                display_name: raw_node.display_name.trim().to_owned(),
+                description: raw_node.description.trim().to_owned(),
+                grant,
+                point_cost: raw_node.point_cost,
+                required_job_level,
+                prerequisites: raw_node.prerequisites,
+                initial: raw_node.initial,
+            };
+            if nodes.insert(node.id.clone(), node).is_some() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.id"),
+                    format!("duplicate skill tree node ID '{}'", raw_node.id),
+                ));
+            }
+        }
+        if initial_skills == 0 {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.nodes"),
+                "player skill tree requires at least one initial skill".to_owned(),
+            ));
+        }
+        for node in nodes.values() {
+            for prerequisite_id in node.prerequisites() {
+                if !nodes.contains_key(prerequisite_id) {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{path}.nodes.{}.prerequisites", node.id()),
+                        format!("unknown prerequisite node '{prerequisite_id}'"),
+                    ));
+                }
+            }
+            if let SkillTreeGrant::Perception {
+                axis,
+                tier: ObservationTier::Precise,
+            } = node.grant()
+                && !node.prerequisites().iter().any(|prerequisite_id| {
+                    nodes.get(prerequisite_id).is_some_and(|prerequisite| {
+                        matches!(
+                            prerequisite.grant(),
+                            SkillTreeGrant::Perception {
+                                axis: prerequisite_axis,
+                                tier: ObservationTier::Basic
+                            } if prerequisite_axis == axis
+                        )
+                    })
+                })
+            {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{path}.nodes.{}.prerequisites", node.id()),
+                    "Precise perception must directly require the same axis Basic node".to_owned(),
+                ));
+            }
+        }
+        validate_skill_tree_acyclic(file, &path, &nodes)?;
+        let tree = SkillTreeDefinition {
+            class_id: raw_tree.class_id.clone(),
+            display_name: raw_tree.display_name.trim().to_owned(),
+            branches,
+            nodes,
+        };
+        if trees.insert(tree.class_id.clone(), tree).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.class_id"),
+                format!("duplicate skill tree for class '{}'", raw_tree.class_id),
+            ));
+        }
+    }
+    Ok(trees)
+}
+
+fn validate_skill_tree_acyclic(
+    file: &str,
+    path: &str,
+    nodes: &BTreeMap<String, SkillTreeNode>,
+) -> Result<(), ContentError> {
+    fn visit(
+        node_id: &str,
+        nodes: &BTreeMap<String, SkillTreeNode>,
+        states: &mut BTreeMap<String, u8>,
+    ) -> bool {
+        match states.get(node_id).copied().unwrap_or(0) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+        states.insert(node_id.to_owned(), 1);
+        if let Some(node) = nodes.get(node_id) {
+            for prerequisite in node.prerequisites() {
+                if !visit(prerequisite, nodes, states) {
+                    return false;
+                }
+            }
+        }
+        states.insert(node_id.to_owned(), 2);
+        true
+    }
+
+    let mut states = BTreeMap::new();
+    for node_id in nodes.keys() {
+        if !visit(node_id, nodes, &mut states) {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.nodes.{node_id}.prerequisites"),
+                "skill tree prerequisites contain a cycle".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn parse_shops(
+    file: &str,
+    raw_shops: Vec<RawShop>,
+    items: &BTreeMap<String, ItemDefinition>,
+) -> Result<BTreeMap<String, ShopDefinition>, ContentError> {
+    let mut shops = BTreeMap::new();
+    for (shop_index, raw_shop) in raw_shops.into_iter().enumerate() {
+        let path = format!("$.shops[{shop_index}]");
+        validate_id(file, &format!("{path}.id"), &raw_shop.id)?;
+        if raw_shop.display_name.trim().is_empty() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.display_name"),
+                "display name must not be blank".to_owned(),
+            ));
+        }
+        let position = parse_spawn_point(file, format!("{path}.position"), raw_shop.position)?;
+        if raw_shop.radius_m.get() > 20 {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.radius_m"),
+                "shop radius must not exceed 20m".to_owned(),
+            ));
+        }
+        let mut listings = BTreeMap::new();
+        for (listing_index, raw_listing) in raw_shop.items.into_iter().enumerate() {
+            let listing_path = format!("{path}.items[{listing_index}]");
+            let Some(item) = items.get(&raw_listing.item_id) else {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{listing_path}.item_id"),
+                    format!("unknown item ID '{}'", raw_listing.item_id),
+                ));
+            };
+            if raw_listing.buy_price.is_none() && raw_listing.sell_price.is_none() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{listing_path}.buy_price"),
+                    "listing must allow buying or selling".to_owned(),
+                ));
+            }
+            if let (Some(buy), Some(sell)) = (raw_listing.buy_price, raw_listing.sell_price)
+                && buy.get() < sell.get()
+            {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{listing_path}.sell_price"),
+                    "sell price must not exceed buy price".to_owned(),
+                ));
+            }
+            if item.stack_cap().is_none() && !matches!(item.kind(), ItemKind::Equipment { .. }) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{listing_path}.item_id"),
+                    "shop listing item kind is invalid".to_owned(),
+                ));
+            }
+            let listing = ShopListing {
+                item_id: raw_listing.item_id.clone(),
+                buy_price: raw_listing.buy_price.map(NonZeroU64::get),
+                sell_price: raw_listing.sell_price.map(NonZeroU64::get),
+            };
+            if listings.insert(listing.item_id.clone(), listing).is_some() {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{listing_path}.item_id"),
+                    format!("duplicate item '{}' in shop listing", raw_listing.item_id),
+                ));
+            }
+        }
+        if listings.is_empty() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.items"),
+                "shop must contain at least one listing".to_owned(),
+            ));
+        }
+        let shop = ShopDefinition {
+            id: raw_shop.id.clone(),
+            display_name: raw_shop.display_name.trim().to_owned(),
+            position,
+            radius_m: raw_shop.radius_m.get(),
+            listings,
+        };
+        if shops.insert(shop.id.clone(), shop).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.id"),
+                format!("duplicate shop ID '{}'", raw_shop.id),
+            ));
+        }
+    }
+    Ok(shops)
 }
 
 impl ContentPack {
@@ -1480,6 +2333,39 @@ impl ContentPack {
         for (index, raw_skill) in raw.skills.into_iter().enumerate() {
             let path = format!("$.skills[{index}]");
             validate_id(&file, &format!("{path}.id"), &raw_skill.id)?;
+            let mut player_classes = std::collections::BTreeSet::new();
+            for (class_index, class_id) in raw_skill.player_classes.iter().enumerate() {
+                validate_id(
+                    &file,
+                    &format!("{path}.player_classes[{class_index}]"),
+                    class_id,
+                )?;
+                let Some(class) = progression
+                    .as_ref()
+                    .and_then(|rules| rules.classes().find(|class| class.id() == class_id))
+                else {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.player_classes[{class_index}]"),
+                        format!("unknown player class '{class_id}'"),
+                    ));
+                };
+                if class.role() != ProgressionRole::Player {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.player_classes[{class_index}]"),
+                        "only the player progression class can learn player-facing skills"
+                            .to_owned(),
+                    ));
+                }
+                if !player_classes.insert(class_id.clone()) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.player_classes[{class_index}]"),
+                        format!("duplicate player class '{class_id}'"),
+                    ));
+                }
+            }
             let uses_legacy_effect_id = raw_skill.effect_ids.is_none();
             let effect_ids = match (raw_skill.effect_id, raw_skill.effect_ids) {
                 (Some(_), Some(_)) => {
@@ -1657,6 +2543,7 @@ impl ContentPack {
                 recovery_ticks: raw_skill.recovery_ticks,
                 interrupt_on_movement: raw_skill.interrupt_on_movement,
                 area_targeting,
+                player_classes,
             };
             if skills.insert(id.clone(), definition).is_some() {
                 return Err(ContentError::semantic(
@@ -2355,6 +3242,9 @@ impl ContentPack {
             }
         }
 
+        let skill_trees = parse_skill_trees(&file, raw.skill_trees, progression.as_ref(), &skills)?;
+        let shops = parse_shops(&file, raw.shops, &items)?;
+
         Ok(Self {
             skills,
             effects,
@@ -2368,6 +3258,8 @@ impl ContentPack {
             progression,
             items,
             loot_tables,
+            skill_trees,
+            shops,
         })
     }
 
@@ -2425,6 +3317,22 @@ impl ContentPack {
 
     pub fn item(&self, item_id: &str) -> Option<&ItemDefinition> {
         self.items.get(item_id)
+    }
+
+    pub fn skill_tree(&self, class_id: &str) -> Option<&SkillTreeDefinition> {
+        self.skill_trees.get(class_id)
+    }
+
+    pub fn skill_trees(&self) -> impl Iterator<Item = &SkillTreeDefinition> {
+        self.skill_trees.values()
+    }
+
+    pub fn shop(&self, shop_id: &str) -> Option<&ShopDefinition> {
+        self.shops.get(shop_id)
+    }
+
+    pub fn shops(&self) -> impl Iterator<Item = &ShopDefinition> {
+        self.shops.values()
     }
 
     pub fn items(&self) -> impl Iterator<Item = (&str, &ItemDefinition)> + '_ {

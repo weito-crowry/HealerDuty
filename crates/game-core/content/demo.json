@@ -1,9 +1,9 @@
 {
   "progression": {
     "base_level_cap": 20,
-    "job_level_cap": 10,
+    "job_level_cap": 20,
     "base_xp_thresholds": [0, 40, 100, 180, 280, 400, 540, 700, 880, 1080, 1300, 1540, 1800, 2080, 2380, 2700, 3040, 3400, 3780, 4180],
-    "job_xp_thresholds": [0, 25, 65, 120, 190, 275, 375, 490, 620, 765],
+    "job_xp_thresholds": [0, 25, 65, 120, 190, 275, 375, 490, 620, 765, 925, 1105, 1305, 1525, 1765, 2025, 2305, 2605, 2925, 3265],
     "base_stat_points_per_level": 3,
     "job_skill_points_per_level": 1,
     "maximum_base_stat": 99,
@@ -24,10 +24,13 @@
     ]
   },
   "items": [
-    {"id":"minor_healing_potion", "display_name":"小回復薬", "stack_cap":99},
-    {"id":"minor_mana_potion", "display_name":"小魔力薬", "stack_cap":99},
-    {"id":"forest_fiber", "display_name":"森の繊維"},
-    {"id":"guardian_core", "display_name":"守護者の核", "stack_cap":10}
+    {"id":"minor_healing_potion", "display_name":"小回復薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_hp", "amount":60}, "cooldown_ticks":40},
+    {"id":"minor_mana_potion", "display_name":"小魔力薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_mp", "amount":30}, "cooldown_ticks":40},
+    {"id":"forest_fiber", "display_name":"森の繊維", "kind":"material"},
+    {"id":"guardian_core", "display_name":"守護者の核", "kind":"material", "stack_cap":10},
+    {"id":"healing_staff", "display_name":"治癒杖", "kind":"equipment", "equipment":{"slot":"weapon", "stat_bonuses":{"mnd":2}}},
+    {"id":"cloth_armor", "display_name":"布の防具", "kind":"equipment", "equipment":{"slot":"armor", "stat_bonuses":{"vit":1}}},
+    {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}}
   ],
   "loot_tables": [
     {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500}]},
@@ -76,21 +79,21 @@
     {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]}
   ],
   "skills": [
-    {"id": "basic_heal", "display_name": "基本回復", "description": "味方1人のHPを回復します。", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "quick_heal", "display_name": "即時回復", "description": "短時間で味方1人のHPを回復します。", "effect_id": "heal_quick", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "greater_heal", "display_name": "大回復", "description": "詠唱して味方1人のHPを大きく回復します。", "effect_id": "heal_greater", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 22, "cast_ticks": 50, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "magic_bolt", "display_name": "魔法弾", "description": "敵1体に魔法ダメージを与えます。", "effect_id": "damage_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "regen", "display_name": "再生", "description": "味方1人へ継続回復を付与します。", "effect_id": "apply_regeneration", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "barrier", "display_name": "障壁", "description": "味方1人に防護シールドを付与します。", "effect_id": "apply_barrier", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 14, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "blessing", "display_name": "祝福", "description": "味方1人の攻撃を強化します。", "effect_id": "apply_blessing", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "protection", "display_name": "保護", "description": "味方1人の被ダメージを軽減します。", "effect_id": "apply_protection", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "poison", "display_name": "毒", "description": "敵1体へ毒を付与します。", "effect_id": "apply_poison", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 10, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "cleanse", "display_name": "浄化", "description": "味方1人から有害な状態を除去します。", "effect_id": "cleanse_harmful", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "meditation", "display_name": "瞑想", "description": "自分のMPを回復します。", "effect_id": "restore_mana", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "taunt", "display_name": "挑発", "description": "敵1体の注意を引きます。", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "fade", "display_name": "影隠れ", "description": "自分への脅威を抑えます。", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "basic_heal", "player_classes":["healer"], "display_name": "基本回復", "description": "味方1人のHPを回復します。", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "quick_heal", "player_classes":["healer"], "display_name": "即時回復", "description": "短時間で味方1人のHPを回復します。", "effect_id": "heal_quick", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "greater_heal", "player_classes":["healer"], "display_name": "大回復", "description": "詠唱して味方1人のHPを大きく回復します。", "effect_id": "heal_greater", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 22, "cast_ticks": 50, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "magic_bolt", "player_classes":["healer"], "display_name": "魔法弾", "description": "敵1体に魔法ダメージを与えます。", "effect_id": "damage_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "regen", "player_classes":["healer"], "display_name": "再生", "description": "味方1人へ継続回復を付与します。", "effect_id": "apply_regeneration", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "barrier", "player_classes":["healer"], "display_name": "障壁", "description": "味方1人に防護シールドを付与します。", "effect_id": "apply_barrier", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 14, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "blessing", "player_classes":["healer"], "display_name": "祝福", "description": "味方1人の攻撃を強化します。", "effect_id": "apply_blessing", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "protection", "player_classes":["healer"], "display_name": "保護", "description": "味方1人の被ダメージを軽減します。", "effect_id": "apply_protection", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "poison", "player_classes":["healer"], "display_name": "毒", "description": "敵1体へ毒を付与します。", "effect_id": "apply_poison", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 10, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "cleanse", "player_classes":["healer"], "display_name": "浄化", "description": "味方1人から有害な状態を除去します。", "effect_id": "cleanse_harmful", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "meditation", "player_classes":["healer"], "display_name": "瞑想", "description": "自分のMPを回復します。", "effect_id": "restore_mana", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "taunt", "player_classes":["healer"], "display_name": "挑発", "description": "敵1体の注意を引きます。", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
+    {"id": "fade", "player_classes":["healer"], "display_name": "影隠れ", "description": "自分への脅威を抑えます。", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "resurrection", "display_name": "蘇生", "description": "KOした味方を蘇生します。", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
+    {"id": "resurrection", "player_classes":["healer"], "display_name": "蘇生", "description": "KOした味方を蘇生します。", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
     {"id": "tank_strike", "effect_id": "damage_tank_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "melee_strike", "effect_id": "damage_melee_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
     {"id": "enemy_strike", "effect_id": "damage_enemy_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 30, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
@@ -197,6 +200,63 @@
           "combat_loadout": {"attack_skill_id":"guardian_strike", "secondary_skill":{"skill_id":"guardian_venom", "priority":80, "condition":{"kind":"target_missing_status", "status_id":"poison"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2}},
         {"id": "enraged", "display_name": "激昂", "enter_at_hp_percent": 20,
           "combat_loadout": {"attack_skill_id":"guardian_frenzy_strike", "secondary_skill":{"skill_id":"guardian_quake", "priority":90, "condition":{"kind":"always"}}, "minimum_range_m":0, "preferred_range_m":1, "maximum_range_m":2}}
+      ]
+    }
+  ],
+  "skill_trees": [
+    {
+      "class_id": "healer",
+      "display_name": "癒しの系譜",
+      "branches": [
+        {"id":"recovery", "display_name":"回復", "description":"味方の生命力を保ちます。"},
+        {"id":"protection", "display_name":"防護", "description":"被害を抑え、守りを固めます。"},
+        {"id":"enhancement", "display_name":"強化", "description":"味方の力を高めます。"},
+        {"id":"purification_rescue", "display_name":"浄化・救命", "description":"状態異常を除き、仲間を救います。"},
+        {"id":"perception", "display_name":"感知", "description":"周囲の状態を見抜きます。"},
+        {"id":"self_management", "display_name":"自己管理", "description":"自分の資源と脅威を扱います。"}
+      ],
+      "nodes": [
+        {"id":"starter_basic_heal", "branch":"recovery", "display_name":"基本回復", "description":"味方1人を回復します。", "grant":{"kind":"skill", "skill_id":"basic_heal"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
+        {"id":"starter_quick_heal", "branch":"recovery", "display_name":"即時回復", "description":"すぐに味方1人を回復します。", "grant":{"kind":"skill", "skill_id":"quick_heal"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
+        {"id":"greater_heal", "branch":"recovery", "display_name":"大回復", "description":"詠唱して大きく回復します。", "grant":{"kind":"skill", "skill_id":"greater_heal"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
+        {"id":"regen", "branch":"recovery", "display_name":"再生", "description":"継続回復を付与します。", "grant":{"kind":"skill", "skill_id":"regen"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
+        {"id":"barrier", "branch":"protection", "display_name":"障壁", "description":"味方に吸収障壁を付与します。", "grant":{"kind":"skill", "skill_id":"barrier"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
+        {"id":"protection", "branch":"protection", "display_name":"保護", "description":"味方の被ダメージを軽減します。", "grant":{"kind":"skill", "skill_id":"protection"}, "point_cost":1, "required_job_level":2, "prerequisites":["barrier"]},
+        {"id":"blessing", "branch":"enhancement", "display_name":"祝福", "description":"味方の攻撃を強化します。", "grant":{"kind":"skill", "skill_id":"blessing"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
+        {"id":"cleanse", "branch":"purification_rescue", "display_name":"浄化", "description":"味方の有害な状態を除きます。", "grant":{"kind":"skill", "skill_id":"cleanse"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
+        {"id":"resurrection", "branch":"purification_rescue", "display_name":"蘇生", "description":"KOした味方を蘇生します。", "grant":{"kind":"skill", "skill_id":"resurrection"}, "point_cost":1, "required_job_level":3, "prerequisites":["starter_quick_heal"]},
+        {"id":"hp_basic", "branch":"perception", "display_name":"生命感知", "description":"他者HPをbarで見ます。", "grant":{"kind":"perception", "axis":"hp", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
+        {"id":"hp_precise", "branch":"perception", "display_name":"精密生命感知", "description":"他者HPを数値で見ます。", "grant":{"kind":"perception", "axis":"hp", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["hp_basic"]},
+        {"id":"mana_basic", "branch":"perception", "display_name":"魔力感知", "description":"他者MPを割合barで見ます。", "grant":{"kind":"perception", "axis":"mana", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
+        {"id":"mana_precise", "branch":"perception", "display_name":"精密魔力感知", "description":"他者MPを数値で見ます。", "grant":{"kind":"perception", "axis":"mana", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["mana_basic"]},
+        {"id":"statuses_basic", "branch":"perception", "display_name":"状態感知", "description":"他者状態の名前を見ます。", "grant":{"kind":"perception", "axis":"statuses", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
+        {"id":"statuses_precise", "branch":"perception", "display_name":"精密状態感知", "description":"状態の残りtick等を見ます。", "grant":{"kind":"perception", "axis":"statuses", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["statuses_basic"]},
+        {"id":"threat_basic", "branch":"perception", "display_name":"敵意感知", "description":"敵意順位を見ます。", "grant":{"kind":"perception", "axis":"threat", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
+        {"id":"threat_precise", "branch":"perception", "display_name":"精密敵意感知", "description":"敵意の数値を見ます。", "grant":{"kind":"perception", "axis":"threat", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["threat_basic"]},
+        {"id":"telegraph_basic", "branch":"perception", "display_name":"予兆感知", "description":"予兆の公開詳細を見ます。", "grant":{"kind":"perception", "axis":"telegraph", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
+        {"id":"telegraph_precise", "branch":"perception", "display_name":"精密予兆感知", "description":"許可された予兆値を見ます。", "grant":{"kind":"perception", "axis":"telegraph", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["telegraph_basic"]},
+        {"id":"starter_magic_bolt", "branch":"self_management", "display_name":"魔法弾", "description":"敵1体を攻撃します。", "grant":{"kind":"skill", "skill_id":"magic_bolt"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
+        {"id":"starter_meditation", "branch":"self_management", "display_name":"瞑想", "description":"自分のMPを回復します。", "grant":{"kind":"skill", "skill_id":"meditation"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
+        {"id":"poison", "branch":"self_management", "display_name":"毒", "description":"敵1体へ毒を付与します。", "grant":{"kind":"skill", "skill_id":"poison"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_magic_bolt"]},
+        {"id":"taunt", "branch":"self_management", "display_name":"挑発", "description":"敵1体の注意を引きます。", "grant":{"kind":"skill", "skill_id":"taunt"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_magic_bolt"]},
+        {"id":"fade", "branch":"self_management", "display_name":"影隠れ", "description":"自分への脅威を抑えます。", "grant":{"kind":"skill", "skill_id":"fade"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_meditation"]}
+      ]
+    }
+  ],
+  "shops": [
+    {
+      "id":"safe_camp",
+      "display_name":"キャンプ用品",
+      "position":{"x":0.0, "y":0.0, "z":0.0},
+      "radius_m":6,
+      "items":[
+        {"item_id":"minor_healing_potion", "buy_price":6, "sell_price":2},
+        {"item_id":"minor_mana_potion", "buy_price":6, "sell_price":2},
+        {"item_id":"healing_staff", "buy_price":20, "sell_price":7},
+        {"item_id":"cloth_armor", "buy_price":15, "sell_price":5},
+        {"item_id":"sensing_charm", "buy_price":18, "sell_price":6},
+        {"item_id":"forest_fiber", "sell_price":1},
+        {"item_id":"guardian_core", "sell_price":5}
       ]
     }
   ]

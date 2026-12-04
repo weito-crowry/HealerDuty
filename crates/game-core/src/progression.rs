@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::content::EquipmentSlot;
 use serde::Deserialize;
 
 /// The initial player/NPC classes whose progression is stored by the core.
@@ -216,11 +217,85 @@ pub struct CharacterProgression {
     unspent_skill_points: u32,
     base_stats: BaseStats,
     baseline_stats: BaseStats,
+    equipment_stat_bonuses: BaseStats,
     baseline_max_hp: u32,
     baseline_max_mp: u32,
     wallet: u64,
     inventory: BTreeMap<String, u32>,
+    learned_nodes: BTreeSet<String>,
+    learned_skills: BTreeSet<String>,
+    equipment_items: BTreeMap<u64, EquipmentInstance>,
+    equipped_items: BTreeMap<EquipmentSlot, u64>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EquipmentInstance {
+    instance_id: u64,
+    item_id: String,
+}
+
+impl EquipmentInstance {
+    pub const fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InventoryError {
+    UnknownActor,
+    NoProgressionRecord,
+    ActorDead,
+    CombatActive,
+    NotPlayerCharacter,
+    UnknownItem,
+    UnknownShop,
+    OutsideShopRange,
+    ShopUnavailable,
+    ItemNotBuyable,
+    ItemNotSellable,
+    ItemNotOwned,
+    InstanceNotOwned,
+    ItemEquipped,
+    ItemIsNotEquipment,
+    WrongEquipmentSlot,
+    InvalidQuantity,
+    InsufficientWallet,
+    CapacityExceeded,
+    InstanceIdExhausted,
+}
+
+impl std::fmt::Display for InventoryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::UnknownActor => "actor does not exist",
+            Self::NoProgressionRecord => "actor has no inventory record",
+            Self::ActorDead => "dead actors cannot change inventory",
+            Self::CombatActive => "inventory changes are only available outside combat",
+            Self::NotPlayerCharacter => "only the player can use inventory services",
+            Self::UnknownItem => "item does not exist",
+            Self::UnknownShop => "shop does not exist",
+            Self::OutsideShopRange => "actor is outside shop range",
+            Self::ShopUnavailable => "shop is only available outside combat",
+            Self::ItemNotBuyable => "item is not available to buy here",
+            Self::ItemNotSellable => "item is not available to sell here",
+            Self::ItemNotOwned => "not enough items are owned",
+            Self::InstanceNotOwned => "equipment instance is not owned",
+            Self::ItemEquipped => "equipped items cannot be sold",
+            Self::ItemIsNotEquipment => "item is not equipment",
+            Self::WrongEquipmentSlot => "equipment slot does not match",
+            Self::InvalidQuantity => "quantity must be greater than zero",
+            Self::InsufficientWallet => "not enough currency",
+            Self::CapacityExceeded => "inventory or wallet capacity would be exceeded",
+            Self::InstanceIdExhausted => "equipment instance ID space is exhausted",
+        })
+    }
+}
+
+impl std::error::Error for InventoryError {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProgressionGain {
@@ -256,6 +331,13 @@ pub enum ProgressionError {
     InsufficientStatPoints,
     StatCapExceeded,
     RewardCapacityExceeded,
+    SkillTreeUnavailable,
+    UnknownSkillNode,
+    SkillNodeAlreadyLearned,
+    InsufficientSkillPoints,
+    JobLevelTooLow,
+    PrerequisiteNotLearned,
+    NotPlayerCharacter,
 }
 
 impl std::fmt::Display for ProgressionError {
@@ -267,6 +349,15 @@ impl std::fmt::Display for ProgressionError {
             Self::InsufficientStatPoints => "not enough unspent base stat points",
             Self::StatCapExceeded => "allocation would exceed the base stat cap",
             Self::RewardCapacityExceeded => "reward exceeds wallet or inventory capacity",
+            Self::SkillTreeUnavailable => "actor has no skill tree",
+            Self::UnknownSkillNode => "skill tree node does not exist",
+            Self::SkillNodeAlreadyLearned => "skill tree node is already learned",
+            Self::InsufficientSkillPoints => "not enough unspent skill points",
+            Self::JobLevelTooLow => "job level is too low for this node",
+            Self::PrerequisiteNotLearned => "a prerequisite node has not been learned",
+            Self::NotPlayerCharacter => {
+                "skill tree learning is only available to player characters"
+            }
         })
     }
 }
@@ -290,10 +381,15 @@ impl CharacterProgression {
             unspent_skill_points: 0,
             base_stats: class.initial_stats(),
             baseline_stats: class.initial_stats(),
+            equipment_stat_bonuses: BaseStats::new(0, 0, 0, 0, 0, 0, 0),
             baseline_max_hp,
             baseline_max_mp,
             wallet: 0,
             inventory: BTreeMap::new(),
+            learned_nodes: BTreeSet::new(),
+            learned_skills: BTreeSet::new(),
+            equipment_items: BTreeMap::new(),
+            equipped_items: BTreeMap::new(),
         }
     }
 
@@ -330,6 +426,208 @@ impl CharacterProgression {
     pub fn inventory(&self) -> &BTreeMap<String, u32> {
         &self.inventory
     }
+    pub const fn equipment_stat_bonuses(&self) -> BaseStats {
+        self.equipment_stat_bonuses
+    }
+    pub fn equipment_instances(&self) -> impl Iterator<Item = &EquipmentInstance> {
+        self.equipment_items.values()
+    }
+    pub fn equipment_instance(&self, instance_id: u64) -> Option<&EquipmentInstance> {
+        self.equipment_items.get(&instance_id)
+    }
+    pub fn equipped_instance_id(&self, slot: EquipmentSlot) -> Option<u64> {
+        self.equipped_items.get(&slot).copied()
+    }
+    pub fn is_equipped(&self, instance_id: u64) -> bool {
+        self.equipped_items
+            .values()
+            .any(|equipped| *equipped == instance_id)
+    }
+
+    pub(crate) fn add_equipment_instance(&mut self, instance_id: u64, item_id: String) {
+        self.equipment_items.insert(
+            instance_id,
+            EquipmentInstance {
+                instance_id,
+                item_id,
+            },
+        );
+    }
+
+    pub(crate) fn remove_equipment_instance(
+        &mut self,
+        instance_id: u64,
+    ) -> Option<EquipmentInstance> {
+        self.equipment_items.remove(&instance_id)
+    }
+
+    pub(crate) fn set_equipped_item(&mut self, slot: EquipmentSlot, instance_id: u64) {
+        self.equipped_items.insert(slot, instance_id);
+    }
+
+    pub(crate) fn clear_equipped_slot(&mut self, slot: EquipmentSlot) -> Option<u64> {
+        self.equipped_items.remove(&slot)
+    }
+
+    pub(crate) fn equipped_items(&self) -> impl Iterator<Item = (EquipmentSlot, u64)> + '_ {
+        self.equipped_items
+            .iter()
+            .map(|(slot, instance)| (*slot, *instance))
+    }
+
+    pub(crate) fn set_equipment_stat_bonuses(&mut self, bonuses: BaseStats) {
+        self.equipment_stat_bonuses = bonuses;
+    }
+
+    pub(crate) fn consume_inventory_item(&mut self, item_id: &str) -> bool {
+        let Some(count) = self.inventory.get_mut(item_id) else {
+            return false;
+        };
+        if *count == 0 {
+            return false;
+        }
+        *count -= 1;
+        if *count == 0 {
+            self.inventory.remove(item_id);
+        }
+        true
+    }
+
+    pub(crate) fn buy_stack(
+        &mut self,
+        item_id: &str,
+        quantity: u32,
+        price: u64,
+        stack_cap: u32,
+    ) -> Result<(), InventoryError> {
+        let cost = price
+            .checked_mul(u64::from(quantity))
+            .ok_or(InventoryError::CapacityExceeded)?;
+        let next_wallet = self
+            .wallet
+            .checked_sub(cost)
+            .ok_or(InventoryError::InsufficientWallet)?;
+        let next_count = self
+            .inventory
+            .get(item_id)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(quantity)
+            .filter(|count| *count <= stack_cap)
+            .ok_or(InventoryError::CapacityExceeded)?;
+        self.wallet = next_wallet;
+        self.inventory.insert(item_id.to_owned(), next_count);
+        Ok(())
+    }
+
+    pub(crate) fn sell_stack(
+        &mut self,
+        item_id: &str,
+        quantity: u32,
+        price: u64,
+        wallet_cap: u64,
+    ) -> Result<(), InventoryError> {
+        let count = self
+            .inventory
+            .get(item_id)
+            .copied()
+            .ok_or(InventoryError::ItemNotOwned)?;
+        if count < quantity {
+            return Err(InventoryError::ItemNotOwned);
+        }
+        let earnings = price
+            .checked_mul(u64::from(quantity))
+            .ok_or(InventoryError::CapacityExceeded)?;
+        let next_wallet = self
+            .wallet
+            .checked_add(earnings)
+            .filter(|wallet| *wallet <= wallet_cap)
+            .ok_or(InventoryError::CapacityExceeded)?;
+        if count == quantity {
+            self.inventory.remove(item_id);
+        } else {
+            self.inventory.insert(item_id.to_owned(), count - quantity);
+        }
+        self.wallet = next_wallet;
+        Ok(())
+    }
+
+    pub(crate) fn spend_wallet(&mut self, amount: u64) -> Result<(), InventoryError> {
+        self.wallet = self
+            .wallet
+            .checked_sub(amount)
+            .ok_or(InventoryError::InsufficientWallet)?;
+        Ok(())
+    }
+
+    pub(crate) fn credit_wallet(
+        &mut self,
+        amount: u64,
+        wallet_cap: u64,
+    ) -> Result<(), InventoryError> {
+        self.wallet = self
+            .wallet
+            .checked_add(amount)
+            .filter(|wallet| *wallet <= wallet_cap)
+            .ok_or(InventoryError::CapacityExceeded)?;
+        Ok(())
+    }
+    pub fn learned_nodes(&self) -> &BTreeSet<String> {
+        &self.learned_nodes
+    }
+    pub fn learned_skills(&self) -> &BTreeSet<String> {
+        &self.learned_skills
+    }
+    pub fn knows_skill(&self, skill_id: &str) -> bool {
+        self.learned_skills.contains(skill_id)
+    }
+
+    pub(crate) fn learn_initial_node(
+        &mut self,
+        node_id: &str,
+        grant: &crate::content::SkillTreeGrant,
+    ) {
+        self.learned_nodes.insert(node_id.to_owned());
+        if let crate::content::SkillTreeGrant::Skill { skill_id } = grant {
+            self.learned_skills.insert(skill_id.clone());
+        }
+    }
+
+    pub(crate) fn learn_npc_skill(&mut self, skill_id: &str) {
+        self.learned_skills.insert(skill_id.to_owned());
+    }
+
+    pub(crate) fn learn_node(
+        &mut self,
+        node: &crate::content::SkillTreeNode,
+    ) -> Result<(), ProgressionError> {
+        if self.role != ProgressionRole::Player {
+            return Err(ProgressionError::NotPlayerCharacter);
+        }
+        if self.learned_nodes.contains(node.id()) {
+            return Err(ProgressionError::SkillNodeAlreadyLearned);
+        }
+        if self.job_level < node.required_job_level() {
+            return Err(ProgressionError::JobLevelTooLow);
+        }
+        if node
+            .prerequisites()
+            .iter()
+            .any(|required| !self.learned_nodes.contains(required))
+        {
+            return Err(ProgressionError::PrerequisiteNotLearned);
+        }
+        if u32::from(node.point_cost()) > self.unspent_skill_points {
+            return Err(ProgressionError::InsufficientSkillPoints);
+        }
+
+        self.unspent_skill_points -= u32::from(node.point_cost());
+        self.learned_nodes.insert(node.id().to_owned());
+        if let crate::content::SkillTreeGrant::Skill { skill_id } = node.grant() {
+            self.learned_skills.insert(skill_id.clone());
+        }
+        Ok(())
+    }
 
     pub fn base_xp_to_next_level(&self, rules: &ProgressionRules) -> Option<u64> {
         rules
@@ -349,7 +647,8 @@ impl CharacterProgression {
         let vitality_gain = u64::from(
             self.base_stats
                 .vitality()
-                .saturating_sub(self.baseline_stats.vitality()),
+                .saturating_sub(self.baseline_stats.vitality())
+                .saturating_add(self.equipment_stat_bonuses.vitality()),
         );
         (u64::from(self.baseline_max_hp)
             .saturating_add(vitality_gain.saturating_mul(u64::from(rules.hp_per_vitality))))
@@ -360,12 +659,14 @@ impl CharacterProgression {
         let intelligence_gain = u64::from(
             self.base_stats
                 .intelligence()
-                .saturating_sub(self.baseline_stats.intelligence()),
+                .saturating_sub(self.baseline_stats.intelligence())
+                .saturating_add(self.equipment_stat_bonuses.intelligence()),
         );
         let mind_gain = u64::from(
             self.base_stats
                 .mind()
-                .saturating_sub(self.baseline_stats.mind()),
+                .saturating_sub(self.baseline_stats.mind())
+                .saturating_add(self.equipment_stat_bonuses.mind()),
         );
         let bonus = intelligence_gain
             .saturating_mul(u64::from(rules.mp_per_intelligence))
@@ -387,7 +688,8 @@ impl CharacterProgression {
         let gain = self
             .base_stats
             .get(stat)
-            .saturating_sub(self.baseline_stats.get(stat));
+            .saturating_sub(self.baseline_stats.get(stat))
+            .saturating_add(self.equipment_stat_bonuses.get(stat));
         10_000_u128.saturating_add(
             u128::from(gain).saturating_mul(u128::from(rules.power_basis_points_per_point)),
         )

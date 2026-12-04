@@ -145,7 +145,7 @@ fn starting_a_multi_enemy_session_preserves_unjoined_enemy_assignment() {
 #[test]
 fn an_unjoined_enemys_status_uses_world_time_without_out_of_session_damage() {
     let content = ContentPack::embedded_demo().unwrap();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = spawn(&mut simulation, Faction::Ally, 0.0);
     let first_enemy = spawn(&mut simulation, Faction::Enemy, 5.0);
     let second_enemy = spawn(&mut simulation, Faction::Enemy, 6.0);

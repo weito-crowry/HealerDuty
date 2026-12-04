@@ -108,6 +108,11 @@ func _verify_boss() -> void:
 		_fail("guardian EntityId selection did not update the target ring")
 		_finish(1)
 		return
+	if not core.call("enable_practice_fixture_access"):
+		_fail("boss combat acceptance could not enable its explicit no-reward practice fixture")
+		_finish(1)
+		return
+	(main.get_node("HUD") as CanvasLayer).set_practice_fixture_mode(true)
 	if not core.call("set_perception_axis", "hp", "precise") or not core.call("set_perception_axis", "statuses", "precise") or not core.call("set_perception_axis", "telegraph", "basic"):
 		_fail("could not configure precise HP/status and shape-only telegraph observations for the scene fixture")
 		_finish(1)
@@ -277,7 +282,7 @@ func _verify_boss() -> void:
 		_fail("rechallenge after retreat did not reset the guardian to fresh HP/state")
 		_finish(1)
 		return
-	print("BOSS_VERIFY_RESULT outcome=victory ticks=%d phases=%s summons=%d poison=%s cleanse=%d retreat=PASS fresh_rechallenge=PASS" % [ticks, str(observed_phases), summoned_ids.size(), str(poison_seen), int(player_report.get("cleansed_status_count", 0))])
+	print("BOSS_VERIFY_RESULT fixture=explicit-practice rewards=none outcome=victory ticks=%d phases=%s summons=%d poison=%s cleanse=%d retreat=PASS fresh_rechallenge=PASS" % [ticks, str(observed_phases), summoned_ids.size(), str(poison_seen), int(player_report.get("cleansed_status_count", 0))])
 	print("BOSS_VERIFY_FRAME_RATE physics=60Hz combat=20Hz; visual_nodes=%d" % (main.get("telegraph_nodes") as Dictionary).size())
 	var average_tick_ms := float(measured_tick_usec_total) / float(maxi(1, measured_combat_ticks)) / 1000.0
 	print("BOSS_VERIFY_PERF sampled_ticks=%d scope=headless_game_demo_physics_process avg_ms=%.3f median_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f over_50ms=%d over_16_7ms=%d" % [measured_combat_ticks, average_tick_ms, float(_percentile_usec(measured_tick_usec_samples, 0.50)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.95)) / 1000.0, float(_percentile_usec(measured_tick_usec_samples, 0.99)) / 1000.0, float(measured_tick_usec_max) / 1000.0, _count_over_budget(measured_tick_usec_samples, 50000), _count_over_budget(measured_tick_usec_samples, 16700)])

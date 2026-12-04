@@ -13,7 +13,7 @@ pub fn run_scenario() -> Result<String, String> {
     let region = content
         .spawn_region("forest")
         .ok_or_else(|| "embedded content has no forest spawn region".to_owned())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
 
     let player = simulation
         .spawn_entity_with_state(
@@ -320,7 +320,7 @@ pub fn run_hunting_scenario() -> Result<String, String> {
         );
     let content = ContentPack::load_json("phase6cd-cli-hunt.json", &raw)
         .map_err(|error| error.to_string())?;
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = spawn_at(
         &mut simulation,
         Faction::Ally,

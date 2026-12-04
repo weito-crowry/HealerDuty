@@ -11,7 +11,7 @@ fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content()
     let content = ContentPack::load_json("demo.json", DEMO).unwrap();
     let progression = content.progression().expect("progression is configured");
     assert_eq!(progression.base_level_cap(), 20);
-    assert_eq!(progression.job_level_cap(), 10);
+    assert_eq!(progression.job_level_cap(), 20);
     assert_eq!(progression.base_stat_points_per_level(), 3);
     assert_eq!(progression.job_skill_points_per_level(), 1);
     assert_eq!(
@@ -79,6 +79,186 @@ fn content_with_slime_reward(base_xp: u64, job_xp: u64) -> ContentPack {
             "\"chance_basis_points\":10000",
         );
     ContentPack::load_json("progression-fixture.json", &source).unwrap()
+}
+
+#[test]
+fn ordinary_victory_skill_points_unlock_a_skill_for_the_next_combat_request() {
+    let content = content_with_slime_reward(500, 400);
+    let (mut simulation, player, tank, slime, mut los) =
+        setup_slime_battle(&content, Health::new(100, 100), 1);
+
+    let before = simulation.progression_character(player).unwrap().clone();
+    assert!(before.knows_skill("basic_heal"));
+    assert!(before.knows_skill("magic_bolt"));
+    assert!(!before.knows_skill("barrier"));
+    let tank_loadout = simulation.progression_character(tank).unwrap();
+    assert!(tank_loadout.knows_skill("tank_strike"));
+    assert!(tank_loadout.knows_skill("tank_guard"));
+    assert_eq!(
+        simulation.learn_skill_node(&content, player, "barrier"),
+        Err(ProgressionError::CombatActive)
+    );
+    assert_eq!(simulation.progression_character(player).unwrap(), &before);
+
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        simulation
+            .progression_character(player)
+            .unwrap()
+            .unspent_skill_points(),
+        6
+    );
+    simulation
+        .learn_skill_node(&content, player, "barrier")
+        .unwrap();
+    let learned = simulation.progression_character(player).unwrap();
+    assert!(learned.knows_skill("barrier"));
+    assert!(learned.learned_nodes().contains("barrier"));
+    assert_eq!(learned.unspent_skill_points(), 5);
+    simulation
+        .learn_skill_node(&content, player, "hp_basic")
+        .unwrap();
+    simulation
+        .learn_skill_node(&content, player, "hp_precise")
+        .unwrap();
+    simulation
+        .learn_skill_node(&content, player, "mana_basic")
+        .unwrap();
+    simulation
+        .learn_skill_node(&content, player, "statuses_basic")
+        .unwrap();
+    simulation
+        .learn_skill_node(&content, player, "threat_basic")
+        .unwrap();
+    let settings = simulation.perception_settings(player).unwrap();
+    assert_eq!(
+        settings.tier(healer_duty_core::PerceptionAxis::Hp),
+        healer_duty_core::ObservationTier::Precise
+    );
+    assert_eq!(
+        settings.tier(healer_duty_core::PerceptionAxis::Mana),
+        healer_duty_core::ObservationTier::Basic
+    );
+    assert_eq!(
+        settings.tier(healer_duty_core::PerceptionAxis::Statuses),
+        healer_duty_core::ObservationTier::Basic
+    );
+    assert_eq!(
+        settings.tier(healer_duty_core::PerceptionAxis::Threat),
+        healer_duty_core::ObservationTier::Basic
+    );
+    assert_eq!(
+        settings.tier(healer_duty_core::PerceptionAxis::Telegraph),
+        healer_duty_core::ObservationTier::None
+    );
+    assert_eq!(
+        simulation.set_sense_level(player, healer_duty_core::SenseLevel::Precise),
+        Err(healer_duty_core::PerceptionError::TrainingAccessDisabled)
+    );
+
+    let next_slime = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            next_slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(next_slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank], &[next_slime])
+        .unwrap();
+    los.set(player, next_slime, LineOfSight::Clear);
+    los.set(tank, next_slime, LineOfSight::Clear);
+    let result = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, player, "barrier")],
+            &los,
+        )
+        .unwrap();
+    assert!(result.combat_rejections().is_empty());
+}
+
+#[test]
+fn practice_victory_is_reported_without_progression_rewards() {
+    let content = content_with_slime_reward(500, 400);
+    let (mut simulation, _player, tank, slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 1);
+    simulation.set_practice_access(true, &content);
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    let rewards = simulation
+        .combat_report()
+        .unwrap()
+        .reward_summary()
+        .unwrap();
+    assert_eq!(
+        rewards.failure(),
+        Some(healer_duty_core::RewardFailure::PracticeFixture)
+    );
+    assert!(rewards.recipients().is_empty());
+}
+
+#[test]
+fn explicit_practice_mode_keeps_free_skill_and_perception_fixture_access() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new_practice();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+            None,
+        )
+        .unwrap();
+    let result = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, player, "barrier")],
+            &LineOfSightResults::new(),
+        )
+        .unwrap();
+    assert!(result.combat_rejections().is_empty());
+    simulation
+        .set_observation_tier(
+            player,
+            healer_duty_core::PerceptionAxis::Mana,
+            healer_duty_core::ObservationTier::Precise,
+        )
+        .unwrap();
+    assert_eq!(
+        simulation
+            .observation_tier(player, healer_duty_core::PerceptionAxis::Mana)
+            .unwrap(),
+        healer_duty_core::ObservationTier::Precise
+    );
 }
 
 fn setup_slime_battle(
@@ -213,6 +393,10 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     );
     assert_eq!(simulation.progression_character(player).unwrap(), &before);
 
+    simulation
+        .learn_skill_node(&content, player, "regen")
+        .unwrap();
+
     // One MND and one VIT are applied atomically. Current resources do not refill.
     simulation
         .allocate_base_stat(&content, player, BaseStat::Mind, 1)
@@ -341,6 +525,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     );
 
     let growth_before_training_reset = simulation.progression_character(player).unwrap().clone();
+    simulation.set_practice_access(true, &content);
     simulation.reset_training_state();
     assert_eq!(
         simulation.progression_character(player).unwrap(),
@@ -419,6 +604,9 @@ fn damage_over_time_uses_source_power_at_each_pulse() {
             .unspent_stat_points()
             > 0
     );
+    simulation
+        .learn_skill_node(&content, player, "poison")
+        .unwrap();
 
     let target = simulation
         .spawn_entity_with_state(
@@ -516,6 +704,7 @@ fn retreat_debug_effects_and_training_fixtures_do_not_grant_progression_rewards(
     // does not create a monster reward candidate.
     let (mut training, player, tank, old_slime, mut los) =
         setup_slime_battle(&content, Health::new(100, 100), 4);
+    training.set_practice_access(true, &content);
     training.reset_training_state();
     assert!(training.despawn_entity(old_slime));
     let fixture = training
@@ -718,7 +907,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
     );
     assert_eq!(
         first.0.progression_character(first.1).unwrap().job_level(),
-        10
+        20
     );
     assert_eq!(
         first
@@ -734,10 +923,10 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .progression_character(first.1)
             .unwrap()
             .unspent_skill_points(),
-        9
+        19
     );
     assert_eq!(first_summary.recipients()[0].base_xp(), 4180);
-    assert_eq!(first_summary.recipients()[0].job_xp(), 765);
+    assert_eq!(first_summary.recipients()[0].job_xp(), 3265);
 
     let next_slime = first
         .0

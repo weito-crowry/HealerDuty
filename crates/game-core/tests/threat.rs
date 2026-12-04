@@ -43,7 +43,7 @@ struct Fixture {
 }
 
 fn fixture(tank_hp: u32, tank_max: u32) -> Fixture {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let spawn = |simulation: &mut Simulation, faction, hp, max| {
         simulation
             .spawn_entity_with_state(

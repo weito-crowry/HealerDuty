@@ -836,3 +836,120 @@ fn a_zero_taunt_margin_is_valid_and_keeps_the_maximum_threat_value() {
 
     assert!(content.skill("taunt").is_some());
 }
+
+fn phase7cd_content_fixture() -> String {
+    let mut content: serde_json::Value =
+        serde_json::from_str(include_str!("../content/demo.json")).unwrap();
+    content["progression"]["job_level_cap"] = serde_json::json!(20);
+    content["progression"]["job_xp_thresholds"] = serde_json::json!([
+        0, 25, 65, 120, 190, 275, 375, 490, 620, 765, 925, 1105, 1305, 1525, 1765, 2025, 2305,
+        2605, 2925, 3265
+    ]);
+    content["skills"] = serde_json::Value::Array(
+        content["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(|mut skill| {
+                if skill["description"]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())
+                {
+                    skill["player_classes"] = serde_json::json!(["healer"]);
+                }
+                skill
+            })
+            .collect(),
+    );
+    for item in content["items"].as_array_mut().unwrap() {
+        match item["id"].as_str().unwrap() {
+            "minor_healing_potion" => {
+                item["kind"] = serde_json::json!("consumable");
+                item["effect"] = serde_json::json!({"kind": "restore_hp", "amount": 60});
+                item["cooldown_ticks"] = serde_json::json!(40);
+            }
+            "minor_mana_potion" => {
+                item["kind"] = serde_json::json!("consumable");
+                item["effect"] = serde_json::json!({"kind": "restore_mp", "amount": 30});
+                item["cooldown_ticks"] = serde_json::json!(40);
+            }
+            "forest_fiber" | "guardian_core" => item["kind"] = serde_json::json!("material"),
+            _ => {}
+        }
+    }
+    content["skill_trees"] = serde_json::json!([{
+        "class_id": "healer",
+        "display_name": "癒しの系譜",
+        "branches": [{"id": "recovery", "display_name": "回復"}, {"id": "perception", "display_name": "感知"}],
+        "nodes": [
+            {"id": "starter_basic_heal", "branch": "recovery", "display_name": "基本回復", "description": "味方を回復します。", "grant": {"kind": "skill", "skill_id": "basic_heal"}, "point_cost": 0, "required_job_level": 1, "prerequisites": [], "initial": true},
+            {"id": "hp_basic", "branch": "perception", "display_name": "生命感知", "description": "HPを段階表示します。", "grant": {"kind": "perception", "axis": "hp", "tier": "basic"}, "point_cost": 1, "required_job_level": 2, "prerequisites": [], "initial": false},
+            {"id": "hp_precise", "branch": "perception", "display_name": "精密生命感知", "description": "HPを数値表示します。", "grant": {"kind": "perception", "axis": "hp", "tier": "precise"}, "point_cost": 1, "required_job_level": 3, "prerequisites": ["hp_basic"], "initial": false}
+        ]
+    }]);
+    content["shops"] = serde_json::json!([{
+        "id": "safe_camp",
+        "display_name": "キャンプ用品",
+        "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "radius_m": 6,
+        "items": [{"item_id": "minor_healing_potion", "buy_price": 6, "sell_price": 2}]
+    }]);
+    content.to_string()
+}
+
+#[test]
+fn typed_skill_tree_items_and_safe_camp_shop_are_accepted() {
+    let input = phase7cd_content_fixture();
+    let parsed = ContentPack::load_json("phase7cd-valid.json", &input);
+    assert!(parsed.is_ok(), "{}", parsed.unwrap_err());
+}
+
+#[test]
+fn skill_tree_and_item_shop_content_rejects_invalid_references_and_cycles() {
+    let mut cyclic: serde_json::Value = serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    cyclic["skill_trees"][0]["nodes"][1]["prerequisites"] = serde_json::json!(["hp_precise"]);
+    let error = ContentPack::load_json("cyclic-tree.json", &cyclic.to_string()).unwrap_err();
+    assert!(error.to_string().contains("cycle"), "{error}");
+
+    let mut missing_basic: serde_json::Value =
+        serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    missing_basic["skill_trees"][0]["nodes"][2]["prerequisites"] = serde_json::json!([]);
+    let error = ContentPack::load_json("precise-without-basic.json", &missing_basic.to_string())
+        .unwrap_err();
+    assert!(error.to_string().contains("same axis Basic"), "{error}");
+
+    let mut npc_skill: serde_json::Value =
+        serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    npc_skill["skill_trees"][0]["nodes"][0]["grant"]["skill_id"] = serde_json::json!("tank_strike");
+    let error = ContentPack::load_json("npc-skill-tree.json", &npc_skill.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("not learnable by class"),
+        "{error}"
+    );
+
+    let mut reversed_prices: serde_json::Value =
+        serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    reversed_prices["shops"][0]["items"][0]["buy_price"] = serde_json::json!(2);
+    reversed_prices["shops"][0]["items"][0]["sell_price"] = serde_json::json!(6);
+    let error = ContentPack::load_json("reversed-shop-prices.json", &reversed_prices.to_string())
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("sell price must not exceed buy price"),
+        "{error}"
+    );
+
+    let mut stacked_equipment: serde_json::Value =
+        serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    stacked_equipment["items"][4]["stack_cap"] = serde_json::json!(2);
+    let error = ContentPack::load_json("stacked-equipment.json", &stacked_equipment.to_string())
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("equipment instances must not be stackable"),
+        "{error}"
+    );
+}

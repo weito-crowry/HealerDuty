@@ -162,7 +162,7 @@ fn hot_and_dot_start_on_next_period_and_stop_at_expiry() {
 #[test]
 fn basic_status_projection_merges_same_id_from_multiple_sources_and_precise_restores_details() {
     let content = content();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = spawn(&mut simulation, Faction::Ally, 100, 100);
     let first_source = spawn(&mut simulation, Faction::Ally, 100, 100);
     let second_source = spawn(&mut simulation, Faction::Ally, 100, 100);

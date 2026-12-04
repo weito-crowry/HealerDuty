@@ -5,6 +5,7 @@ signal skill_requested(skill_id: String)
 var skill_id := ""
 var slot_key := ""
 var presentation: Dictionary = {}
+var locked := false
 
 @onready var key_label: Label = $Content/TopRow/KeyLabel
 @onready var cost_label: Label = $Content/TopRow/CostLabel
@@ -24,13 +25,22 @@ func _ready() -> void:
 
 
 func configure(skill: Dictionary, key: String) -> void:
-	presentation = skill.duplicate(true)
 	skill_id = str(skill.get("id", ""))
 	slot_key = key
 	key_label.text = key
+	sync_access(skill)
+
+
+func sync_access(skill: Dictionary) -> void:
+	presentation = skill.duplicate(true)
+	locked = bool(skill.get("locked", false))
 	cost_label.text = "MP %d" % int(skill.get("mana_cost", 0))
-	name_label.text = str(skill.get("display_name", skill_id))
-	tooltip_text = _tooltip(skill)
+	var skill_name := str(skill.get("display_name", skill_id))
+	name_label.text = ("未習得 " if locked else "") + skill_name
+	if not locked and bool(skill.get("practice_fixture", false)) and not bool(skill.get("learned", false)):
+		name_label.text = "練習 " + skill_name
+	name_label.add_theme_color_override("font_color", Color(0.73, 0.77, 0.79) if locked else Color(0.95, 0.97, 0.98))
+	tooltip_text = _tooltip(skill) + ("\n未習得: treeで正式習得すると通常fieldで使えます。" if locked else ("\n練習fixture: 全skillを使用できます。" if bool(skill.get("practice_fixture", false)) and not bool(skill.get("learned", false)) else ""))
 	disabled = false
 
 
@@ -52,7 +62,7 @@ func apply_status(status: Dictionary, current_mp: int) -> void:
 		cooldown_label.text = ""
 		cooldown_label.visible = false
 	var mana_cost := int(presentation.get("mana_cost", 0))
-	hint_label.text = "MP不足" if current_mp < mana_cost else ""
+	hint_label.text = "未習得" if locked else ("MP不足" if current_mp < mana_cost else "")
 	hint_label.visible = not hint_label.text.is_empty()
 	disabled = false
 

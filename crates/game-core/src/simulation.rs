@@ -8,6 +8,7 @@ mod combat;
 mod feedback;
 mod field;
 mod hazards;
+mod inventory;
 mod party;
 mod report;
 mod status;
@@ -36,7 +37,7 @@ use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
     BaseStat, CharacterProgression, ContentPack, EntityId, EntityIdOverflow, EntitySnapshot,
-    Faction, Health, LineOfSight, LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot,
+    Faction, Health, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcRole, NpcSpatialSnapshot,
     ObservationTier, PerceivedEntity, PerceivedEvent, PerceivedEventKind, PerceptionAxis,
     PerceptionError, PerceptionSettings, PerceptionView, PositionCommitError, ProgressionError,
     ProgressionRole, SenseLevel, SpaceQuery, SpatialQueryError, SpatialQueryResult,
@@ -263,6 +264,10 @@ pub enum CombatRequest {
     CancelCast {
         actor: EntityId,
     },
+    UseItem {
+        actor: EntityId,
+        item_id: String,
+    },
 }
 
 impl CombatRequest {
@@ -277,6 +282,13 @@ impl CombatRequest {
     pub const fn cancel_cast(actor: EntityId) -> Self {
         Self::CancelCast { actor }
     }
+
+    pub fn use_item(actor: EntityId, item_id: impl Into<String>) -> Self {
+        Self::UseItem {
+            actor,
+            item_id: item_id.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -288,6 +300,11 @@ pub enum CombatRejectionReason {
     TargetNotKnockedOut,
     TargetCannotBeRevived,
     UnknownSkill,
+    SkillNotLearned,
+    UnknownItem,
+    NotConsumable,
+    ItemNotOwned,
+    NoConsumableEffect,
     InvalidTarget,
     OutsideActiveSession,
     OutOfRange,
@@ -311,6 +328,11 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::TargetNotKnockedOut => "target_not_knocked_out",
             Self::TargetCannotBeRevived => "target_cannot_be_revived",
             Self::UnknownSkill => "unknown_skill",
+            Self::SkillNotLearned => "skill_not_learned",
+            Self::UnknownItem => "unknown_item",
+            Self::NotConsumable => "not_consumable",
+            Self::ItemNotOwned => "item_not_owned",
+            Self::NoConsumableEffect => "no_consumable_effect",
             Self::InvalidTarget => "invalid_target",
             Self::OutsideActiveSession => "outside_active_session",
             Self::OutOfRange => "out_of_range",
@@ -696,6 +718,8 @@ pub struct Simulation {
     party_state: PartyState,
     field_aggro_grace_until_tick: u64,
     field_aggro_requires_clear: bool,
+    practice_access: bool,
+    next_item_instance_id: Option<u64>,
 }
 
 impl Simulation {
@@ -723,7 +747,32 @@ impl Simulation {
             party_state: PartyState::default(),
             field_aggro_grace_until_tick: 0,
             field_aggro_requires_clear: false,
+            practice_access: false,
+            next_item_instance_id: Some(1),
         }
+    }
+
+    /// Creates a simulation with the explicit practice fixture bypasses enabled.
+    pub fn new_practice() -> Self {
+        Self {
+            practice_access: true,
+            ..Self::new()
+        }
+    }
+
+    /// Sets fixture mode during scene/CLI setup. Runtime UI commands do not expose this switch.
+    pub fn set_practice_access(&mut self, enabled: bool, content: &ContentPack) {
+        self.practice_access = enabled;
+        if !enabled {
+            let actors: Vec<_> = self.progression.keys().copied().collect();
+            for actor in actors {
+                self.refresh_learned_perception(content, actor);
+            }
+        }
+    }
+
+    pub const fn practice_access(&self) -> bool {
+        self.practice_access
     }
 
     pub fn tick(&self) -> u64 {
@@ -910,9 +959,104 @@ impl Simulation {
         let Some(entity) = self.world.entity(actor) else {
             return;
         };
-        self.progression.entry(actor).or_insert_with(|| {
+        let character = self.progression.entry(actor).or_insert_with(|| {
             CharacterProgression::new(class, entity.maximum_hp(), entity.mana().maximum_mp())
         });
+        if role == ProgressionRole::Player {
+            if let Some(tree) = content.skill_tree(class.id()) {
+                for node in tree.nodes().filter(|node| node.initial()) {
+                    character.learn_initial_node(node.id(), node.grant());
+                }
+            }
+        } else if let Some(registration) = self.field_actors.get(&actor)
+            && let Some(assignment) = registration.assignment()
+            && let Some(role_definition) = content.npc_role(assignment.role())
+        {
+            for skill_id in std::iter::once(role_definition.attack_skill())
+                .chain(role_definition.taunt_skill())
+                .chain(role_definition.defense_skill())
+                .chain(role_definition.mana_restore_skill())
+                .chain(role_definition.area_skill())
+                .chain(role_definition.fade_skill())
+            {
+                character.learn_npc_skill(skill_id);
+            }
+        }
+        self.refresh_learned_perception(content, actor);
+    }
+
+    fn refresh_learned_perception(&mut self, content: &ContentPack, actor: EntityId) {
+        let Some(character) = self.progression.get(&actor) else {
+            return;
+        };
+        let Some(tree) = content.skill_tree(character.class_id()) else {
+            return;
+        };
+        let mut settings = if self.practice_access {
+            self.perception_settings
+                .get(&actor)
+                .copied()
+                .unwrap_or_default()
+        } else {
+            PerceptionSettings::default()
+        };
+        for node in tree.nodes() {
+            if !character.learned_nodes().contains(node.id()) {
+                continue;
+            }
+            if let crate::SkillTreeGrant::Perception { axis, tier } = node.grant()
+                && *tier > settings.tier(*axis)
+            {
+                settings = settings.with_tier(*axis, *tier);
+            }
+        }
+        for (_, instance_id) in character.equipped_items() {
+            let Some(instance) = character.equipment_instance(instance_id) else {
+                continue;
+            };
+            let Some(item) = content.item(instance.item_id()) else {
+                continue;
+            };
+            if let ItemKind::Equipment {
+                perception_bonuses, ..
+            } = item.kind()
+            {
+                for (axis, tier) in perception_bonuses {
+                    settings = inventory::merge_perception_bonus(settings, *axis, *tier);
+                }
+            }
+        }
+        self.perception_settings.insert(actor, settings);
+    }
+
+    pub fn learn_skill_node(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        node_id: &str,
+    ) -> Result<(), ProgressionError> {
+        if self.combat_session.rosters().is_some() {
+            return Err(ProgressionError::CombatActive);
+        }
+        let character = self
+            .progression
+            .get(&actor)
+            .ok_or(ProgressionError::UnknownCharacter)?;
+        if character.role() != ProgressionRole::Player {
+            return Err(ProgressionError::NotPlayerCharacter);
+        }
+        let tree = content
+            .skill_tree(character.class_id())
+            .ok_or(ProgressionError::SkillTreeUnavailable)?;
+        let node = tree
+            .node(node_id)
+            .ok_or(ProgressionError::UnknownSkillNode)?;
+        self.progression
+            .get_mut(&actor)
+            .expect("character existence was checked")
+            .learn_node(node)?;
+        self.refresh_learned_perception(content, actor);
+        Ok(())
     }
 
     pub(super) fn scale_progression_effect(
@@ -1153,6 +1297,9 @@ impl Simulation {
         observer: EntityId,
         sense_level: SenseLevel,
     ) -> Result<(), PerceptionError> {
+        if !self.practice_access {
+            return Err(PerceptionError::TrainingAccessDisabled);
+        }
         let Some(current) = self.perception_settings.get_mut(&observer) else {
             return Err(PerceptionError::UnknownObserver(observer));
         };
@@ -1184,6 +1331,9 @@ impl Simulation {
         axis: PerceptionAxis,
         tier: ObservationTier,
     ) -> Result<(), PerceptionError> {
+        if !self.practice_access {
+            return Err(PerceptionError::TrainingAccessDisabled);
+        }
         let Some(settings) = self.perception_settings.get_mut(&observer) else {
             return Err(PerceptionError::UnknownObserver(observer));
         };
@@ -1203,6 +1353,9 @@ impl Simulation {
 
     /// Resets only this observer's training permissions, including legacy HP sense.
     pub fn reset_perception(&mut self, observer: EntityId) -> Result<(), PerceptionError> {
+        if !self.practice_access {
+            return Err(PerceptionError::TrainingAccessDisabled);
+        }
         let Some(settings) = self.perception_settings.get_mut(&observer) else {
             return Err(PerceptionError::UnknownObserver(observer));
         };
@@ -1427,6 +1580,8 @@ impl Simulation {
         };
         let skipped = if report.outcome() != CombatOutcome::Victory {
             Some(RewardFailure::SessionNotVictory)
+        } else if self.practice_access {
+            Some(RewardFailure::PracticeFixture)
         } else if context.diagnostic_effects_used {
             Some(RewardFailure::DiagnosticEffectsUsed)
         } else if context.contributing_allies.is_empty() {
@@ -1456,7 +1611,11 @@ impl Simulation {
         }
         let item_caps = content
             .items()
-            .map(|(id, definition)| (id.to_owned(), definition.stack_cap()))
+            .filter_map(|(id, definition)| {
+                definition
+                    .stack_cap()
+                    .map(|stack_cap| (id.to_owned(), stack_cap))
+            })
             .collect::<BTreeMap<_, _>>();
         let mut session_capacity_failure = false;
         for actor in allies {
@@ -1936,6 +2095,23 @@ impl Simulation {
                         });
                     }
                 }
+                CombatRequest::UseItem { actor, item_id } => {
+                    if let Err(reason) = self.apply_use_item_request(
+                        content,
+                        *actor,
+                        item_id,
+                        &mut events,
+                        &mut internal_effects,
+                    ) {
+                        combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            None,
+                            Some(item_id.clone()),
+                            reason,
+                        ));
+                    }
+                }
             }
         }
 
@@ -2021,6 +2197,9 @@ impl Simulation {
 
     /// Explicit demo-only reset for repeated resource-use practice.
     pub fn reset_training_state(&mut self) {
+        if !self.practice_access {
+            return;
+        }
         for entity in self.world.entities() {
             self.perception_settings
                 .insert(entity.id(), PerceptionSettings::default());

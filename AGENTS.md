@@ -102,6 +102,18 @@
 - P0は`game_demo._collect_npc_spatial_results`等のquery候補をcoreの判断予定に合わせて絞り、combat LOSは毎tick fresh取得、位置変化後に古い候補/LOSを使わない。candidate数・tick分布・内訳はPhase 7契約とroadmapに記録し、headless CPU時間をGUI FPSとして扱わない。
 - 7C skill tree/正式感知習得、7D inventory/equipment/consumable、7E save/load、7F成長統合調整、Phase 9持続NPC社会/自律配分/商取引/並行world simulationは後続。既存Phase 0〜6の歴史証跡を書き換えない。
 
+## Phase 7C/D実装範囲
+
+- 確定契約と受入条件は`docs/design/phase7cd-skill-tree-inventory-equipment.md`、roadmap/closeoutは`docs/roadmap/phase7-progression.md`に記録する。現在checkoutのhealer player tree、既存role loadoutのNPC初期習得、通常fieldと初期安全campを対象にする。
+- Skill treeは回復/防護/強化/浄化救命/感知/自己管理の6系統。typed content nodeに技能または感知grant、point cost、必要Job level、前提を持つ。7C/D時点でJob cap20、levelごと1 pointを使う。Job XP閾値0〜10の既存値を維持し11〜20をcontentで続ける。初期skill、node値、価格は本契約の仮値を使う。
+- 通常player CombatRequestは習得済みskillをcoreで検証し、UI上で隠すだけにしない。未習得/重複/point/level/前提不足/戦闘中習得をcoreが拒否し、成功時はnode・grant・pointをatomic更新する。自由skill/perception tierは明示practice fixtureのみ。practice報酬なし、通常field成長はresetしない。
+- 学習tierとequipment perception bonusを別sourceとしてcoreで合成し、装備解除時は次projectionと観測cacheから許可外の値をclearする。base statとequipment bonusを別保持し、HP/MP上限更新でcurrent値を維持/clampする。
+- Itemはmaterial/consumable/equipment。stack itemは既存7A/B wallet/inventory正本を使い、equipmentはimmutable content definitionと決定的instance IDを持つ非stack item。装備変更は非戦闘中、薬使用は通常item requestとして、売買/stack/cap/instance/原子性をcoreで検証する。
+- Safe-camp shopはcontent marker中心から半径6m内・非戦闘中のみcoreで利用可。Godotは投影とtyped requestだけを行い、skill tree/inventory/equipment/shopはscroll dockへ表示する。14slot hotbarと既存キー、3 viewport、Escape/scroll/world pickingを維持する。
+- 既存`--progression-scenario`を拡張し、CLI 10 modeを維持する。通常報酬→習得→次戦使用、shop/装備/薬、5軸tier、existing practice/field/boss/hunting受入を分けて確認する。試験用XP grantやdiagnosticは境界testに限定する。
+- 待機・休憩中でactive sessionがない場合は自然aggroの新規pullを停止する。Retreatは既存のgrace/clear-window後に自然aggroを再開する契約を維持し、active combat session内の既存戦闘とsocial joinも従来規則を使う。
+- 7E save/load/character ID、7F育成統合調整、Phase 8実機性能評価、Phase 9 NPC自律育成/社会、Phase 10動的市場/製作/精錬は対象外。P0候補削減後の追加最適化は行わず、5run中央値と最終max 294.623msをroadmapへ維持する。
+
 ## 生成物
 
 - `target/`、`tools/godot/`、`godot/.godot/`、`godot/bin/`、`godot/export/`、その他のビルド・export出力を追跡しない。

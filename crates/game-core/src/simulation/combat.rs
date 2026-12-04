@@ -33,6 +33,13 @@ impl Simulation {
         let skill = content
             .skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
+        if !self.practice_access
+            && self
+                .progression_character(actor)
+                .is_some_and(|character| !character.knows_skill(skill_id))
+        {
+            return Err(CombatRejectionReason::SkillNotLearned);
+        }
         let target_entity = self
             .world
             .entity(target)

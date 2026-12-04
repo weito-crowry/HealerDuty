@@ -695,7 +695,8 @@ fn natural_field_session_keeps_ko_party_member_for_revive_and_report_attribution
         content.spawn_region("forest").unwrap().initial_monsters(),
         ["forest_wolf"]
     );
-    let mut simulation = Simulation::new();
+    // This combat fixture explicitly uses practice access for resurrection.
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity_with_state(
             Health::new(150, 150),
@@ -826,6 +827,10 @@ fn natural_field_session_keeps_ko_party_member_for_revive_and_report_attribution
     assert_eq!(report.outcome(), CombatOutcome::Retreat);
     assert!(report.actor_report(tank).is_some());
     assert_eq!(report.actor_report(player).unwrap().revives(), 1);
+    assert_eq!(
+        report.reward_summary().unwrap().failure(),
+        Some(healer_duty_core::RewardFailure::SessionNotVictory)
+    );
 }
 
 fn unrelated_monster_session_with_configured_guardian() -> (

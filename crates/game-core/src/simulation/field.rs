@@ -331,6 +331,14 @@ impl Simulation {
         if self.active_session_contains_boss() {
             return;
         }
+        if self.combat_session.rosters().is_none()
+            && matches!(
+                self.party_state.order(),
+                crate::PartyOrder::Wait | crate::PartyOrder::Rest
+            )
+        {
+            return;
+        }
         let Some(mut allies) = self.living_party_actor_ids() else {
             return;
         };

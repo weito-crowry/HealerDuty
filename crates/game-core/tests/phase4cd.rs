@@ -26,7 +26,7 @@ fn active_area_cast() -> (
     LineOfSightResults,
 ) {
     let content = ContentPack::embedded_demo().unwrap();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let target = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),
@@ -600,7 +600,7 @@ fn telegraph_keeps_cast_start_direction_when_original_target_moves_out() {
 #[test]
 fn telegraph_disappears_when_manually_cancelled_and_reset_clears_state() {
     let content = ContentPack::embedded_demo().unwrap();
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let target = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),

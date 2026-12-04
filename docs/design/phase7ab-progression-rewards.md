@@ -20,7 +20,7 @@ queryはbaseline→変更後で`npc_pairs=7978→7978`、`spatial_candidates=345
 
 後続の計測helper変更後にもverify-bossを1run実行しVictory/582 tickを確認した。平均12.589ms、p50 10.662ms、p95 26.083ms、p99 37.366ms、最大71.475msで、同runのcore advance最大42.907ms。これは上記3run集計に含めず、headless測定のrun間変動として別記する。
 
-Phase 7A/B統合後の4run計測、run別p50/p95/p99/max、before/after候補数と残る50ms超過は[Phase 7 roadmap](../roadmap/phase7-progression.md)に記録する。
+Phase 7A/B統合後の5run計測、run別p50/p95/p99/max、before/after候補数と残る50ms超過は[Phase 7 roadmap](../roadmap/phase7-progression.md)に記録する。
 
 ## 7A キャラクター成長
 

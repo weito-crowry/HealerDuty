@@ -529,6 +529,9 @@ fn reset_clears_autonomous_runtime_and_allows_a_new_session() {
         .unwrap();
     assert!(fixture.simulation.combat_report().is_some());
 
+    fixture
+        .simulation
+        .set_practice_access(true, &fixture.content);
     fixture.simulation.reset_training_state();
     assert!(fixture.simulation.combat_report().is_none());
     assert!(fixture.simulation.combat_session_summary().is_none());

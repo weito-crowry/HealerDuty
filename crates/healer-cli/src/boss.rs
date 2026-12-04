@@ -118,7 +118,7 @@ pub fn run_scenario() -> Result<String, String> {
 }
 
 fn run_trial(content: &ContentPack, manual_support: bool) -> Result<(Trial, Duration), String> {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = spawn(&mut simulation, Faction::Ally, [0.0, 0.0, -21.5], 150, 100)?;
     simulation
         .register_field_actor(

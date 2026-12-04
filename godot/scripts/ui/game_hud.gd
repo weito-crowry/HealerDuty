@@ -12,7 +12,14 @@ signal party_order_requested(order: String)
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
+signal skill_node_learn_requested(node_id: String)
 signal progression_allocate_requested(stat: String, count: int)
+signal item_use_requested(item_id: String)
+signal shop_buy_requested(shop_id: String, item_id: String, quantity: int)
+signal stack_sell_requested(shop_id: String, item_id: String, quantity: int)
+signal equipment_sell_requested(shop_id: String, item_id: String, instance_id: int)
+signal equipment_equip_requested(instance_id: int)
+signal equipment_unequip_requested(slot: String)
 signal perception_axis_set(axis: String, tier: String)
 signal perception_axis_advance(axis: String)
 signal perception_axis_reset(axis: String)
@@ -77,6 +84,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var progression_allocation_status: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationStatus
 @onready var progression_wallet_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/WalletLabel
 @onready var progression_items_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ItemsLabel
+@onready var progression_items: VBoxContainer = $Layout/ProgressionPanel/Content/ProgressionScroll/Items
 @onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
 @onready var self_health_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthBar
 @onready var self_health_text: Label = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthText
@@ -100,12 +108,22 @@ var _last_rejection_key := ""
 var _active_dock := ""
 var _report_seen_key := ""
 var _progression_state: Dictionary = {}
+var _skill_tree_signature := ""
+var _inventory_signature := ""
+var _skill_presentation_signature := ""
+var _skill_tree_view: Dictionary = {}
+var _shop_view: Array = []
+var _progression_extra_root: VBoxContainer
+var _skill_tree_rows: VBoxContainer
+var _inventory_rows: VBoxContainer
+var _shop_rows: VBoxContainer
 var _log_following_latest := true
 var _log_unread_count := 0
 var _log_scroll_update_pending := false
 var _log_pending_follow := false
 var _log_pending_restore := 0.0
 var _applying_log_scroll := false
+var _practice_fixture_mode := false
 
 
 func _ready() -> void:
@@ -134,6 +152,8 @@ func _ready() -> void:
 	_connect_controls()
 	_configure_perception_controls()
 	_configure_progression_controls()
+	_create_progression_extra_views()
+	set_practice_fixture_mode(false)
 
 
 func _connect_controls() -> void:
@@ -177,6 +197,56 @@ func _configure_progression_controls() -> void:
 	progression_count.value = 1
 	progression_base_bar.show_percentage = false
 	progression_job_bar.show_percentage = false
+
+
+func set_practice_fixture_mode(enabled: bool) -> void:
+	_practice_fixture_mode = enabled
+	var controls := [
+		$Layout/PracticePanel/Content/Items/SenseButton,
+		$Layout/PracticePanel/Content/Items/PracticeDamageButton,
+		$Layout/PracticePanel/Content/Items/PracticePoisonButton,
+		$Layout/PracticePanel/Content/Items/ResetButton,
+	]
+	for control in controls:
+		control.disabled = not enabled
+		control.tooltip_text = "明示practice fixtureでのみ利用できます。" if not enabled else "練習fixture操作"
+	for row_name in PERCEPTION_AXIS_ROWS.values():
+		var row := $Layout/PracticePanel/Content/Items/PerceptionAxes.get_node(row_name)
+		(row.get_node("Tier") as OptionButton).disabled = not enabled
+		(row.get_node("Advance") as Button).disabled = not enabled
+		(row.get_node("Reset") as Button).disabled = not enabled
+	$Layout/PracticePanel/Content/Items/PerceptionAxes.visible = enabled
+	$Layout/PracticePanel/Content/Items/SenseButton.visible = enabled
+
+
+func _create_progression_extra_views() -> void:
+	_progression_extra_root = VBoxContainer.new()
+	_progression_extra_root.name = "Phase7CDControls"
+	_progression_extra_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_theme_constant_override("separation", 8)
+	progression_items.add_child(_progression_extra_root)
+	_add_section_title(_progression_extra_root, "スキルツリー・感知")
+	_skill_tree_rows = VBoxContainer.new()
+	_skill_tree_rows.name = "SkillTreeRows"
+	_skill_tree_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_child(_skill_tree_rows)
+	_add_section_title(_progression_extra_root, "所持品・装備")
+	_inventory_rows = VBoxContainer.new()
+	_inventory_rows.name = "InventoryRows"
+	_inventory_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_child(_inventory_rows)
+	_add_section_title(_progression_extra_root, "中央camp shop")
+	_shop_rows = VBoxContainer.new()
+	_shop_rows.name = "ShopRows"
+	_shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_child(_shop_rows)
+
+
+func _add_section_title(parent: VBoxContainer, text_value: String) -> void:
+	var title := Label.new()
+	title.text = text_value
+	title.add_theme_font_size_override("font_size", 15)
+	parent.add_child(title)
 
 
 func _emit_progression_allocation() -> void:
@@ -224,7 +294,7 @@ func apply_progression_view(state: Dictionary) -> void:
 	)
 	var stat_points := int(state.get("unspent_stat_points", 0))
 	var skill_points := int(state.get("unspent_skill_points", 0))
-	progression_points_label.text = "未使用ポイント　能力 %d　スキル %d（7Cで使用）" % [stat_points, skill_points]
+	progression_points_label.text = "未使用ポイント　能力 %d　スキル %d" % [stat_points, skill_points]
 	var stats: Dictionary = state.get("stats", {})
 	progression_stats_label.text = "STR %d　VIT %d　AGI %d　INT %d\nMND %d　DEX %d　LUK %d" % [
 		int(stats.get("str", 0)), int(stats.get("vit", 0)), int(stats.get("agi", 0)), int(stats.get("int", 0)),
@@ -241,6 +311,290 @@ func apply_progression_view(state: Dictionary) -> void:
 		if item is Dictionary:
 			item_lines.append("%s ×%d" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0))])
 	progression_items_label.text = "所持品: " + (" / ".join(item_lines) if not item_lines.is_empty() else "なし")
+	_refresh_inventory_controls()
+
+
+func apply_skill_tree_view(tree: Dictionary, tiers: Dictionary) -> void:
+	_skill_tree_view = tree.duplicate(true)
+	var signature := JSON.stringify(tree) + JSON.stringify(tiers)
+	if signature == _skill_tree_signature:
+		return
+	_skill_tree_signature = signature
+	_clear_container(_skill_tree_rows)
+	if tree.is_empty():
+		_add_muted_label(_skill_tree_rows, "スキルツリーを読み込めません。")
+		return
+	var practice := bool(tree.get("practice_fixture", false))
+	_add_muted_label(_skill_tree_rows, "Job Lv.%d　スキルポイント %d%s" % [
+		int(tree.get("job_level", 1)),
+		int(tree.get("skill_points", 0)),
+		"　練習fixture:全skill使用可・習得/報酬なし" if practice else "",
+	])
+	var tier_lines := PackedStringArray()
+	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
+		var tier := str(tiers.get(axis, "untrained" if axis == "hp" else "none"))
+		tier_lines.append("%s %s" % [_axis_label(axis), _perception_tier_name(axis, tier)])
+	_add_muted_label(_skill_tree_rows, "現在の感知: " + " / ".join(tier_lines))
+	for branch in tree.get("branches", []):
+		if not branch is Dictionary:
+			continue
+		_add_muted_label(_skill_tree_rows, "■ %s — %s" % [str(branch.get("display_name", "")), str(branch.get("description", ""))])
+		for node in branch.get("nodes", []):
+			if not node is Dictionary:
+				continue
+			var row := HBoxContainer.new()
+			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var grant := _tree_grant_text(node)
+			var prereqs: Array = node.get("prerequisites", [])
+			var prerequisite_text := "前提 " + (", ".join(PackedStringArray(prereqs)) if not prereqs.is_empty() else "なし")
+			var state_text := _tree_node_state(node, practice)
+			var info := Label.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info.text = "%s　%s　%dpt / Job Lv.%d　%s" % [str(node.get("display_name", node.get("id", ""))), grant, int(node.get("cost", 0)), int(node.get("required_job_level", 1)), state_text]
+			info.tooltip_text = "%s\n%s\n%s" % [str(node.get("description", "")), prerequisite_text, state_text]
+			info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			row.add_child(info)
+			var learn := Button.new()
+			learn.set_meta("skill_node_id", str(node.get("id", "")))
+			learn.text = "習得済み" if bool(node.get("learned", false)) else "習得"
+			learn.disabled = not bool(node.get("available", false))
+			learn.tooltip_text = info.tooltip_text
+			learn.focus_mode = Control.FOCUS_NONE
+			learn.pressed.connect(_emit_skill_node_learn.bind(str(node.get("id", ""))))
+			row.add_child(learn)
+			_skill_tree_rows.add_child(row)
+
+
+func _tree_node_state(node: Dictionary, practice: bool) -> String:
+	if bool(node.get("learned", false)):
+		return "習得済み"
+	if practice:
+		return "練習fixtureでは習得不要"
+	if not bool(node.get("prerequisites_met", false)):
+		return "前提node未習得"
+	if not bool(node.get("level_met", false)):
+		return "Job Lv.不足"
+	if not bool(node.get("points_met", false)):
+		return "スキルpoint不足"
+	if not bool(_progression_state.get("allocation_available", false)):
+		return "戦闘終了後に習得可能"
+	return "習得可能"
+
+
+func _tree_grant_text(node: Dictionary) -> String:
+	if str(node.get("grant_kind", "")) == "perception":
+		return "%s感知 %s" % [_axis_label(str(node.get("grant_id", ""))), _perception_tier_name(str(node.get("grant_id", "")), str(node.get("tier", "none")))]
+	return "技能 %s" % str(node.get("grant_id", ""))
+
+
+func apply_shop_view(shops: Array) -> void:
+	_shop_view = shops.duplicate(true)
+	_refresh_inventory_controls()
+
+
+func _refresh_inventory_controls() -> void:
+	if _inventory_rows == null or _shop_rows == null:
+		return
+	var signature := JSON.stringify([_progression_state, _shop_view])
+	if signature == _inventory_signature:
+		return
+	_inventory_signature = signature
+	_render_shop()
+	_render_inventory(_progression_state)
+
+
+func _render_inventory(state: Dictionary) -> void:
+	if _inventory_rows == null:
+		return
+	_clear_container(_inventory_rows)
+	var can_change_equipment := bool(state.get("allocation_available", false))
+	var shop_id := _available_shop_id()
+	for item in state.get("items", []):
+		if not item is Dictionary:
+			continue
+		var row := HBoxContainer.new()
+		var name := Label.new()
+		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var detail := _item_detail(item)
+		name.text = "%s ×%d%s" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0)), ("　" + detail) if not detail.is_empty() else ""]
+		row.add_child(name)
+		if str(item.get("kind", "")) == "consumable":
+			var use := Button.new()
+			use.set_meta("item_use_id", str(item.get("id", "")))
+			use.text = "使う"
+			use.tooltip_text = "通常のcore item requestとして使用。回復余地がない場合は消費されません。"
+			use.focus_mode = Control.FOCUS_NONE
+			use.pressed.connect(_emit_item_use.bind(str(item.get("id", ""))))
+			row.add_child(use)
+		if int(item.get("sell_price", -1)) >= 0 and not shop_id.is_empty():
+			var sell := Button.new()
+			sell.text = "1個売る"
+			sell.disabled = not bool(_shop_view_available(shop_id))
+			sell.pressed.connect(_emit_stack_sell.bind(shop_id, str(item.get("id", "")), 1))
+			row.add_child(sell)
+		_inventory_rows.add_child(row)
+	for instance in state.get("equipment_instances", []):
+		if not instance is Dictionary:
+			continue
+		var row := HBoxContainer.new()
+		var label := Label.new()
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.text = "%s　%s%s" % [str(instance.get("display_name", instance.get("id", "equipment"))), _equipment_slot_label(str(instance.get("slot", ""))), "　装備中" if bool(instance.get("equipped", false)) else ""]
+		label.tooltip_text = _item_detail(instance)
+		row.add_child(label)
+		var instance_id := int(instance.get("instance_id", -1))
+		var item_id := str(instance.get("id", ""))
+		if bool(instance.get("equipped", false)):
+			var unequip := Button.new()
+			unequip.set_meta("equipment_slot", str(instance.get("slot", "")))
+			unequip.text = "外す"
+			unequip.disabled = not can_change_equipment
+			unequip.pressed.connect(_emit_equipment_unequip.bind(str(instance.get("slot", ""))))
+			row.add_child(unequip)
+		else:
+			var equip := Button.new()
+			equip.set_meta("equipment_instance_id", instance_id)
+			equip.text = "装備"
+			equip.disabled = not can_change_equipment
+			equip.pressed.connect(_emit_equipment_equip.bind(instance_id))
+			row.add_child(equip)
+			if not shop_id.is_empty() and int(instance.get("sell_price", -1)) >= 0:
+				var sell_equipment := Button.new()
+				sell_equipment.text = "売る"
+				sell_equipment.disabled = not bool(_shop_view_available(shop_id))
+				sell_equipment.pressed.connect(_emit_equipment_sell.bind(shop_id, item_id, instance_id))
+				row.add_child(sell_equipment)
+		_inventory_rows.add_child(row)
+	if state.get("items", []).is_empty() and state.get("equipment_instances", []).is_empty():
+		_add_muted_label(_inventory_rows, "所持品・装備なし")
+	if not can_change_equipment:
+		_add_muted_label(_inventory_rows, "装備変更は戦闘終了後に行えます。")
+
+
+func _render_shop() -> void:
+	_clear_container(_shop_rows)
+	if _shop_view.is_empty():
+		_add_muted_label(_shop_rows, "利用できるshopはありません。")
+		return
+	for shop in _shop_view:
+		if not shop is Dictionary:
+			continue
+		var shop_id := str(shop.get("id", ""))
+		var available := bool(shop.get("available", false))
+		_add_muted_label(_shop_rows, "%s　%s" % [str(shop.get("display_name", shop_id)), "利用範囲内" if available else "中央campから%d m以内・非戦闘時" % int(shop.get("radius_m", 0))])
+		for item in shop.get("listings", []):
+			if not item is Dictionary:
+				continue
+			var row := HBoxContainer.new()
+			var label := Label.new()
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			label.text = "%s　%s" % [str(item.get("display_name", item.get("id", "item"))), _item_detail(item)]
+			row.add_child(label)
+			var buy_price := int(item.get("buy_price", -1))
+			if buy_price >= 0:
+				var buy := Button.new()
+				buy.set_meta("shop_id", shop_id)
+				buy.set_meta("shop_item_id", str(item.get("id", "")))
+				buy.text = "買う %d" % buy_price
+				buy.disabled = not available or int(_progression_state.get("wallet", 0)) < buy_price or not bool(_progression_state.get("allocation_available", false))
+				buy.tooltip_text = "中央安全campの非戦闘時だけ利用できます。購入はcoreが距離・所持金・上限を検証します。"
+				buy.pressed.connect(_emit_shop_buy.bind(shop_id, str(item.get("id", "")), 1))
+				row.add_child(buy)
+			_shop_rows.add_child(row)
+
+
+func _item_detail(item: Dictionary) -> String:
+	match str(item.get("kind", "")):
+		"consumable":
+			var effect := "HP" if str(item.get("effect", "")) == "restore_hp" else "MP"
+			return "%s +%d / item CD %.1f秒" % [effect, int(item.get("effect_amount", 0)), float(item.get("cooldown_ticks", 0)) / 20.0]
+		"equipment":
+			var parts := PackedStringArray()
+			var bonuses: Dictionary = item.get("stat_bonuses", {})
+			for stat in ["str", "vit", "agi", "int", "mnd", "dex", "luk"]:
+				if int(bonuses.get(stat, 0)) > 0:
+					parts.append("%s +%d" % [stat.to_upper(), int(bonuses.get(stat, 0))])
+			var senses: Dictionary = item.get("perception_bonuses", {})
+			for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
+				if str(senses.get(axis, "none")) != "none":
+					parts.append("%s感知 %s" % [_axis_label(axis), _perception_tier_name(axis, str(senses[axis]))])
+			return ", ".join(parts)
+		"material": return "素材"
+		_: return ""
+
+
+func _available_shop_id() -> String:
+	for shop in _shop_view:
+		if shop is Dictionary and bool(shop.get("available", false)):
+			return str(shop.get("id", ""))
+	return ""
+
+
+func _shop_view_available(shop_id: String) -> bool:
+	for shop in _shop_view:
+		if shop is Dictionary and str(shop.get("id", "")) == shop_id:
+			return bool(shop.get("available", false))
+	return false
+
+
+func _equipment_slot_label(slot: String) -> String:
+	match slot:
+		"weapon": return "武器"
+		"armor": return "防具"
+		"accessory": return "装飾"
+		_: return slot
+
+
+func _axis_label(axis: String) -> String:
+	match axis:
+		"hp": return "HP"
+		"mana": return "MP"
+		"statuses": return "状態"
+		"threat": return "敵意"
+		"telegraph": return "予兆"
+		_: return axis
+
+
+func _clear_container(container: VBoxContainer) -> void:
+	for child in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
+
+
+func _add_muted_label(container: VBoxContainer, text_value: String) -> void:
+	var label := Label.new()
+	label.text = text_value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.84, 0.9))
+	container.add_child(label)
+
+
+func _emit_skill_node_learn(node_id: String) -> void:
+	skill_node_learn_requested.emit(node_id)
+
+
+func _emit_item_use(item_id: String) -> void:
+	item_use_requested.emit(item_id)
+
+
+func _emit_shop_buy(shop_id: String, item_id: String, quantity: int) -> void:
+	shop_buy_requested.emit(shop_id, item_id, quantity)
+
+
+func _emit_stack_sell(shop_id: String, item_id: String, quantity: int) -> void:
+	stack_sell_requested.emit(shop_id, item_id, quantity)
+
+
+func _emit_equipment_sell(shop_id: String, item_id: String, instance_id: int) -> void:
+	equipment_sell_requested.emit(shop_id, item_id, instance_id)
+
+
+func _emit_equipment_equip(instance_id: int) -> void:
+	equipment_equip_requested.emit(instance_id)
+
+
+func _emit_equipment_unequip(slot: String) -> void:
+	equipment_unequip_requested.emit(slot)
 
 
 func _apply_xp_gauge(label: Label, bar: ProgressBar, name: String, total_xp: int, to_next: int, progress: int, required: int) -> void:
@@ -341,6 +695,22 @@ func configure_skills(presentations: Array) -> bool:
 
 func skill_presentation(skill_id: String) -> Dictionary:
 	return _skills_by_id.get(skill_id, {})
+
+
+func sync_skill_presentations(presentations: Array) -> void:
+	var signature := JSON.stringify(presentations)
+	if signature == _skill_presentation_signature:
+		return
+	_skill_presentation_signature = signature
+	var updated: Dictionary = {}
+	for value in presentations:
+		if value is Dictionary:
+			updated[str(value.get("id", ""))] = value.duplicate(true)
+	_skills_by_id = updated
+	for slot in _skill_slots:
+		var skill_id := str(slot.get("skill_id"))
+		if _skills_by_id.has(skill_id):
+			slot.call("sync_access", _skills_by_id[skill_id])
 
 
 func _emit_skill_request(skill_id: String) -> void:

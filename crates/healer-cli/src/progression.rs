@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 
 use healer_duty_core::{
     BaseStat, CombatEvent, CombatOutcome, CombatRequest, CombatRewardSummary, ContentPack,
-    EntityId, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health,
-    LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole, Simulation, SimulationEvent,
-    WorldPosition,
+    EntityId, EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent,
+    Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole, ObservationTier,
+    PerceptionAxis, Simulation, SimulationEvent, WorldPosition,
 };
 
 const MAX_FIELD_FIGHT_TICKS: usize = 400;
@@ -28,6 +28,13 @@ struct FieldRun {
     player_skill_points: u32,
     current_mp_after_allocation: u32,
     maximum_mp_after_allocation: u32,
+    barrier_effects: u64,
+    potion_healing: u64,
+    wallet_after_transactions: u64,
+    hp_tier_after_learning: ObservationTier,
+    hp_tier_after_charm: ObservationTier,
+    hp_tier_after_charm_removal: ObservationTier,
+    late_field_reports: Vec<CombatRewardSummary>,
 }
 
 pub fn run_scenario() -> Result<String, String> {
@@ -48,16 +55,41 @@ pub fn run_scenario() -> Result<String, String> {
             first.baseline_bolt, first.improved_bolt
         ));
     }
-    if first.player_base_level < 2
-        || first.player_job_level < 2
-        || first.player_stat_points != 0
+    if first.player_base_level != 5
+        || first.player_job_level != 5
+        || first.player_stat_points != 9
         || first.player_skill_points != 1
-        || first.player_base_xp != 90
-        || first.player_job_xp != 55
+        || first.player_base_xp != 290
+        || first.player_job_xp != 190
         || first.tank_base_xp != first.player_base_xp
         || first.maximum_mp_after_allocation != 124
+        || first.barrier_effects == 0
+        || first.potion_healing == 0
+        || first.wallet_after_transactions == 0
+        || first.hp_tier_after_learning != ObservationTier::Precise
+        || first.hp_tier_after_charm != ObservationTier::Basic
+        || first.hp_tier_after_charm_removal != ObservationTier::Precise
+        || first.late_field_reports.len() != 5
     {
-        return Err("field reward, party progression, allocation or derived maximum did not match the expected result".to_owned());
+        return Err(format!(
+            "field progression mismatch: Base/Job={}/{}, XP={}/{}, points={}/{}, Tank XP={}, MP after allocation={}/{}, barrier={}, potion heal={}, wallet={}, HP tiers={:?}/{:?}/{:?}, late reports={}",
+            first.player_base_level,
+            first.player_job_level,
+            first.player_base_xp,
+            first.player_job_xp,
+            first.player_stat_points,
+            first.player_skill_points,
+            first.tank_base_xp,
+            first.current_mp_after_allocation,
+            first.maximum_mp_after_allocation,
+            first.barrier_effects,
+            first.potion_healing,
+            first.wallet_after_transactions,
+            first.hp_tier_after_learning,
+            first.hp_tier_after_charm,
+            first.hp_tier_after_charm_removal,
+            first.late_field_reports.len()
+        ));
     }
 
     let boss_first = run_guardian_reward(&content)?;
@@ -81,12 +113,12 @@ pub fn run_scenario() -> Result<String, String> {
     let mut output = String::new();
     writeln!(
         output,
-        "Phase 7A/B progression scenario (core 20Hz; ordinary CombatRequest only)"
+        "Phase 7C/D progression scenario (core 20Hz; ordinary field rewards and CombatRequest only)"
     )
     .unwrap();
     writeln!(
         output,
-        "forest field: slime ×2 then wolf ×1; first healer effective heal={} / damage={} (support-only first victory); recipients=4 per victory",
+        "forest field: 2 slimes, 2 wolves, 2 spiders, 2 casters; first healer effective heal={} / damage={} (support-only first victory); recipients=4 per victory",
         first.first_heal_effective,
         first.first_player_damage
     )
@@ -110,6 +142,30 @@ pub fn run_scenario() -> Result<String, String> {
         first.current_mp_after_allocation,
         first.baseline_bolt,
         first.improved_bolt
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "skill learning: barrier used in the next ordinary fight (player support effects={})",
+        first.barrier_effects
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "perception: hp none→basic→precise; removing sensing_charm retained the learned Precise tier"
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "shop: healing_staff equipped; post-transaction wallet={}; staff maximum MP={} (current MP preserved)",
+        first.wallet_after_transactions,
+        first.maximum_mp_after_allocation.saturating_add(16)
+    )
+    .unwrap();
+    writeln!(
+        output,
+        "consumable: minor_healing_potion restored HP in combat (effective heal={})",
+        first.potion_healing
     )
     .unwrap();
     writeln!(
@@ -150,18 +206,28 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
             FieldLifecycleEvent::Despawned { .. } => None,
         })
         .collect::<Vec<_>>();
-    let mut slimes = spawned
-        .iter()
-        .filter_map(|(actor, monster_id)| (monster_id == "slime").then_some(*actor))
-        .collect::<Vec<_>>();
-    let wolf = spawned
-        .iter()
-        .find_map(|(actor, monster_id)| (monster_id == "forest_wolf").then_some(*actor))
-        .ok_or_else(|| "forest initial spawn did not include a wolf".to_owned())?;
-    if slimes.len() < 2 {
-        return Err("forest initial spawn did not include two slimes".to_owned());
+    let mut monsters_by_kind = ["slime", "forest_wolf", "poison_spider", "forest_caster"]
+        .into_iter()
+        .map(|kind| {
+            let mut actors = spawned
+                .iter()
+                .filter_map(|(actor, monster_id)| (monster_id == kind).then_some(*actor))
+                .collect::<Vec<_>>();
+            actors.sort_unstable();
+            (kind, actors)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (kind, actors) in &monsters_by_kind {
+        if actors.len() != 2 {
+            return Err(format!(
+                "forest initial spawn did not include two {kind} actors"
+            ));
+        }
     }
-    slimes.sort_unstable();
+    let slimes = monsters_by_kind.remove("slime").unwrap();
+    let wolves = monsters_by_kind.remove("forest_wolf").unwrap();
+    let spiders = monsters_by_kind.remove("poison_spider").unwrap();
+    let casters = monsters_by_kind.remove("forest_caster").unwrap();
 
     let player = party[0];
     let tank = party[1];
@@ -174,6 +240,8 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
             enemy_skill: Some(("slime_slam", tank)),
             open_with_heal: true,
             followup_player_skill: None,
+            opening_player_skill: None,
+            player_item: None,
             allied_strikes: true,
         },
     )?;
@@ -198,9 +266,11 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
         &party,
         FieldFightPlan {
             enemy: slimes[1],
-            enemy_skill: Some(("slime_slam", tank)),
+            enemy_skill: Some(("slime_slam", player)),
             open_with_heal: true,
             followup_player_skill: Some("magic_bolt"),
+            opening_player_skill: None,
+            player_item: None,
             allied_strikes: false,
         },
     )?;
@@ -217,6 +287,9 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
             "two slime victories did not produce the expected first level and points".to_owned(),
         );
     }
+    simulation
+        .learn_skill_node(content, player, "barrier")
+        .map_err(|error| format!("earned Job skill point could not learn barrier: {error}"))?;
     let before_mp = simulation.world().entity(player).unwrap().mana();
     simulation
         .allocate_base_stat(content, player, BaseStat::Intelligence, 3)
@@ -245,10 +318,12 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
         &mut simulation,
         &party,
         FieldFightPlan {
-            enemy: wolf,
+            enemy: wolves[0],
             enemy_skill: None,
-            open_with_heal: false,
+            open_with_heal: true,
             followup_player_skill: Some("magic_bolt"),
+            opening_player_skill: Some(("barrier", tank)),
+            player_item: None,
             allied_strikes: false,
         },
     )?;
@@ -260,6 +335,190 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
     let improved_bolt = next
         .player_damage_request
         .ok_or_else(|| "post-allocation magic bolt damage was not observed".to_owned())?;
+    let barrier_effects = next.player_beneficial_statuses;
+    if barrier_effects == 0 {
+        return Err(
+            "learned barrier was not applied through the next ordinary CombatRequest".to_owned(),
+        );
+    }
+
+    let mut late_field_reports = Vec::new();
+    for wolf in &wolves[1..] {
+        wait_out_cooldowns(content, &mut simulation, &party)?;
+        let result = fight_field_enemy(
+            content,
+            &mut simulation,
+            &party,
+            FieldFightPlan {
+                enemy: *wolf,
+                enemy_skill: None,
+                open_with_heal: true,
+                followup_player_skill: Some("magic_bolt"),
+                opening_player_skill: None,
+                player_item: None,
+                allied_strikes: true,
+            },
+        )?;
+        ensure_field_victory(&result, "second forest wolf")?;
+        late_field_reports.push(result.summary);
+    }
+
+    wait_out_cooldowns(content, &mut simulation, &party)?;
+    let first_spider = fight_field_enemy(
+        content,
+        &mut simulation,
+        &party,
+        FieldFightPlan {
+            enemy: spiders[0],
+            enemy_skill: Some(("spider_bite", player)),
+            open_with_heal: true,
+            followup_player_skill: Some("magic_bolt"),
+            opening_player_skill: None,
+            player_item: None,
+            allied_strikes: true,
+        },
+    )?;
+    ensure_field_victory(&first_spider, "first poison spider")?;
+    late_field_reports.push(first_spider.summary);
+
+    simulation
+        .commit_space_positions(&[(player, WorldPosition::ZERO)])
+        .map_err(|error| error.to_string())?;
+    simulation
+        .shop_available(content, player, "safe_camp")
+        .map_err(|error| format!("player could not reach the safe-camp shop: {error}"))?;
+    let staff_instance = simulation
+        .buy_item(content, player, "safe_camp", "healing_staff", 1)
+        .map_err(|error| format!("safe-camp staff purchase failed: {error}"))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            "safe-camp staff purchase did not create an equipment instance".to_owned()
+        })?;
+    simulation
+        .buy_item(content, player, "safe_camp", "minor_healing_potion", 1)
+        .map_err(|error| format!("safe-camp potion purchase failed: {error}"))?;
+    let before_staff = simulation
+        .world()
+        .entity(player)
+        .ok_or_else(|| "player disappeared before equipping healing_staff".to_owned())?;
+    simulation
+        .equip_item(content, player, staff_instance)
+        .map_err(|error| format!("healing_staff could not be equipped: {error}"))?;
+    let after_staff = simulation.world().entity(player).unwrap();
+    if after_staff.mana().maximum_mp() != before_staff.mana().maximum_mp().saturating_add(16)
+        || after_staff.mana().current_mp() != before_staff.mana().current_mp()
+    {
+        return Err(
+            "healing_staff did not add MND-derived maximum MP while preserving current MP"
+                .to_owned(),
+        );
+    }
+
+    wait_out_cooldowns(content, &mut simulation, &party)?;
+    let second_spider = fight_field_enemy(
+        content,
+        &mut simulation,
+        &party,
+        FieldFightPlan {
+            enemy: spiders[1],
+            enemy_skill: Some(("spider_bite", player)),
+            open_with_heal: false,
+            followup_player_skill: Some("magic_bolt"),
+            opening_player_skill: None,
+            player_item: Some("minor_healing_potion"),
+            allied_strikes: true,
+        },
+    )?;
+    ensure_field_victory(&second_spider, "second poison spider")?;
+    if !second_spider.player_item_consumed || second_spider.player_healing_effective == 0 {
+        return Err(
+            "ordinary in-combat potion request did not consume the item and heal the player"
+                .to_owned(),
+        );
+    }
+    let potion_healing = second_spider.player_healing_effective;
+    late_field_reports.push(second_spider.summary);
+
+    for caster in &casters {
+        wait_out_cooldowns(content, &mut simulation, &party)?;
+        let result = fight_field_enemy(
+            content,
+            &mut simulation,
+            &party,
+            FieldFightPlan {
+                enemy: *caster,
+                enemy_skill: None,
+                open_with_heal: true,
+                followup_player_skill: Some("magic_bolt"),
+                opening_player_skill: None,
+                player_item: None,
+                allied_strikes: true,
+            },
+        )?;
+        ensure_field_victory(&result, "forest caster")?;
+        late_field_reports.push(result.summary);
+    }
+
+    let wallet_before_charm = simulation
+        .progression_character(player)
+        .ok_or_else(|| {
+            "player progression record disappeared before the charm purchase".to_owned()
+        })?
+        .wallet();
+    simulation
+        .commit_space_positions(&[(player, WorldPosition::ZERO)])
+        .map_err(|error| error.to_string())?;
+    simulation
+        .shop_available(content, player, "safe_camp")
+        .map_err(|error| format!("player could not return to the safe-camp shop: {error}"))?;
+    simulation
+        .buy_item(content, player, "safe_camp", "sensing_charm", 1)
+        .map_err(|error| {
+            format!(
+                "safe-camp sensing charm purchase failed: {error}; wallet={wallet_before_charm}"
+            )
+        })?;
+    let charm_instance = simulation
+        .progression_character(player)
+        .and_then(|character| {
+            character
+                .equipment_instances()
+                .find(|instance| instance.item_id() == "sensing_charm")
+        })
+        .map(|instance| instance.instance_id())
+        .ok_or_else(|| "sensing_charm purchase did not create an equipment instance".to_owned())?;
+    if simulation.observation_tier(player, PerceptionAxis::Hp) != Ok(ObservationTier::None) {
+        return Err(
+            "HP perception should be untrained before learning or equipping the charm".to_owned(),
+        );
+    }
+    simulation
+        .equip_item(content, player, charm_instance)
+        .map_err(|error| format!("sensing_charm could not be equipped: {error}"))?;
+    let hp_tier_after_charm = simulation
+        .observation_tier(player, PerceptionAxis::Hp)
+        .map_err(|error| error.to_string())?;
+    if hp_tier_after_charm != ObservationTier::Basic {
+        return Err("sensing_charm did not grant its independent HP Basic tier".to_owned());
+    }
+    simulation
+        .learn_skill_node(content, player, "hp_basic")
+        .map_err(|error| format!("earned Job points could not learn hp_basic: {error}"))?;
+    simulation
+        .learn_skill_node(content, player, "hp_precise")
+        .map_err(|error| format!("earned Job points could not learn hp_precise: {error}"))?;
+    let hp_tier_after_learning = simulation
+        .observation_tier(player, PerceptionAxis::Hp)
+        .map_err(|error| error.to_string())?;
+    simulation
+        .unequip_item(content, player, EquipmentSlot::Accessory)
+        .map_err(|error| format!("sensing_charm could not be removed: {error}"))?;
+    let hp_tier_after_charm_removal = simulation
+        .observation_tier(player, PerceptionAxis::Hp)
+        .map_err(|error| error.to_string())?;
+    let wallet_after_transactions = simulation.progression_character(player).unwrap().wallet();
+
     let tank_base_xp = simulation
         .progression_character(tank)
         .ok_or_else(|| "Tank progression record is missing".to_owned())?
@@ -285,6 +544,13 @@ fn run_field_cycle(content: &ContentPack) -> Result<FieldRun, String> {
         player_skill_points: growth.unspent_skill_points(),
         current_mp_after_allocation,
         maximum_mp_after_allocation,
+        barrier_effects,
+        potion_healing,
+        wallet_after_transactions,
+        hp_tier_after_learning,
+        hp_tier_after_charm,
+        hp_tier_after_charm_removal,
+        late_field_reports,
     })
 }
 
@@ -293,6 +559,9 @@ struct FieldFightResult {
     outcome: CombatOutcome,
     summary: CombatRewardSummary,
     player_damage_request: Option<u32>,
+    player_healing_effective: u64,
+    player_beneficial_statuses: u64,
+    player_item_consumed: bool,
 }
 
 struct FieldFightPlan<'a> {
@@ -300,6 +569,8 @@ struct FieldFightPlan<'a> {
     enemy_skill: Option<(&'a str, EntityId)>,
     open_with_heal: bool,
     followup_player_skill: Option<&'a str>,
+    opening_player_skill: Option<(&'a str, EntityId)>,
+    player_item: Option<&'a str>,
     allied_strikes: bool,
 }
 
@@ -314,8 +585,11 @@ fn fight_field_enemy(
         enemy_skill,
         open_with_heal,
         followup_player_skill,
+        opening_player_skill,
+        player_item,
         allied_strikes,
     } = plan;
+    position_party_for_enemy(simulation, party, enemy)?;
     simulation
         .start_combat_session_with_content(content, party, &[enemy])
         .map_err(|error| error.to_string())?;
@@ -324,12 +598,27 @@ fn fight_field_enemy(
     let line_of_sight = clear_los(&actors);
     let player = party[0];
     let mut player_damage_request = None;
+    let item_count_before = player_item.map(|item_id| {
+        simulation
+            .progression_character(player)
+            .and_then(|character| character.inventory().get(item_id).copied())
+            .unwrap_or(0)
+    });
+    let mut player_item_consumed = false;
     for tick in 0..MAX_FIELD_FIGHT_TICKS {
         let mut requests = Vec::new();
         if let Some((skill, target)) = enemy_skill {
             requests.push(CombatRequest::use_skill(enemy, target, skill));
         }
-        if open_with_heal && tick < 20 {
+        if tick == 0
+            && let Some(item_id) = player_item
+        {
+            requests.push(CombatRequest::use_item(player, item_id));
+        } else if tick == 0
+            && let Some((skill, target)) = opening_player_skill
+        {
+            requests.push(CombatRequest::use_skill(player, target, skill));
+        } else if open_with_heal && tick < 20 {
             requests.push(CombatRequest::use_skill(player, party[1], "basic_heal"));
         } else if let Some(skill) = followup_player_skill {
             requests.push(CombatRequest::use_skill(player, enemy, skill));
@@ -352,7 +641,15 @@ fn fight_field_enemy(
                 player_damage_request = Some(*requested);
             }
         }
+        if let (Some(item_id), Some(before)) = (player_item, item_count_before) {
+            let after = simulation
+                .progression_character(player)
+                .and_then(|character| character.inventory().get(item_id).copied())
+                .unwrap_or(0);
+            player_item_consumed |= after < before;
+        }
         if let Some(report) = simulation.combat_report() {
+            let actor_report = report.actor_report(player);
             let summary = report
                 .reward_summary()
                 .ok_or_else(|| {
@@ -363,6 +660,10 @@ fn fight_field_enemy(
                 outcome: report.outcome(),
                 summary,
                 player_damage_request,
+                player_healing_effective: actor_report.map_or(0, |actor| actor.healing_effective()),
+                player_beneficial_statuses: actor_report
+                    .map_or(0, |actor| actor.beneficial_status_applications()),
+                player_item_consumed,
             });
         }
     }
@@ -370,6 +671,47 @@ fn fight_field_enemy(
         "forest fight against EntityId {} exceeded {MAX_FIELD_FIGHT_TICKS} ticks",
         enemy.as_u64()
     ))
+}
+
+fn position_party_for_enemy(
+    simulation: &mut Simulation,
+    party: &[EntityId],
+    enemy: EntityId,
+) -> Result<(), String> {
+    let center = simulation
+        .world()
+        .entity(enemy)
+        .ok_or_else(|| format!("forest enemy EntityId {} is missing", enemy.as_u64()))?
+        .position();
+    let offsets = [0.0_f32, 1.0, 2.0, 3.0];
+    let positions = party
+        .iter()
+        .zip(offsets)
+        .map(|(&actor, offset)| {
+            WorldPosition::try_new(center.x() + offset, center.y(), center.z())
+                .map(|position| (actor, position))
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    simulation
+        .commit_space_positions(&positions)
+        .map_err(|error| error.to_string())
+}
+
+fn ensure_field_victory(result: &FieldFightResult, label: &str) -> Result<(), String> {
+    if result.outcome != CombatOutcome::Victory
+        || result.summary.recipients().len() != 4
+        || result
+            .summary
+            .recipients()
+            .iter()
+            .any(|recipient| !recipient.granted())
+    {
+        return Err(format!(
+            "{label} did not produce an ordinary four-actor victory reward"
+        ));
+    }
+    Ok(())
 }
 
 fn wait_out_cooldowns(
@@ -556,4 +898,19 @@ fn clear_los(actors: &[EntityId]) -> LineOfSightResults {
         }
     }
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_scenario;
+
+    #[test]
+    fn progression_scenario_covers_skill_learning_inventory_and_shop() {
+        let output = run_scenario().unwrap();
+
+        assert!(output.contains("skill learning: barrier used in the next ordinary fight"));
+        assert!(output.contains("perception: hp none→basic→precise"));
+        assert!(output.contains("shop: healing_staff equipped"));
+        assert!(output.contains("consumable: minor_healing_potion restored HP in combat"));
+    }
 }

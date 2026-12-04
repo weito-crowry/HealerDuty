@@ -270,6 +270,7 @@ fn outcome_priority_covers_simultaneous_ko_retreat_despawn_and_reset() {
         .start_combat_session(&[ally], &[replacement_enemy])
         .unwrap();
     assert!(interrupted.combat_report().is_none());
+    interrupted.set_practice_access(true, &content);
     interrupted.reset_training_state();
     assert!(interrupted.combat_report().is_none());
 }

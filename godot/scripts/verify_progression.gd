@@ -2,6 +2,9 @@ extends SceneTree
 
 var verification_finished := false
 var failures: Array[String] = []
+var locked_skill_rejected := false
+var learned_skill_used := false
+var mana_potion_used := false
 
 const MAX_VERIFICATION_FRAMES := 9600
 const MAX_FIGHT_TICKS := 1500
@@ -60,12 +63,6 @@ func _verify_progression() -> void:
 		_fail("normal field did not spawn its two initial slime actors")
 		_finish(1)
 		return
-	if not core.call("set_perception_axis", "hp", "precise") or not core.call("set_perception_axis", "mana", "precise") or not core.call("set_perception_axis", "statuses", "precise"):
-		_fail("the finite-frame healer fixture could not select the precise HP/status information tier")
-		_finish(1)
-		return
-	main.call("_refresh_hud")
-
 	var hud := main.get_node("HUD") as CanvasLayer
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
@@ -75,9 +72,27 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))
+	var locked_barrier: Dictionary = hud.call("skill_presentation", "barrier")
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as HBoxContainer
+	var locked_barrier_visible := false
+	for slot in skill_slots.get_children():
+		if str(slot.get("skill_id")) == "barrier":
+			locked_barrier_visible = str(slot.get_node("Content/SkillName").text).begins_with("未習得")
+	if not bool(locked_barrier.get("locked", false)) or not locked_barrier_visible:
+		_fail("normal field hotbar must show barrier as locked before the player learns it")
+		_finish(1)
+		return
+	if core.call("set_perception_axis", "hp", "precise") or str(core.call("perception_tiers").get("hp", "")) != "untrained":
+		_fail("normal field must reject direct free perception changes outside a practice fixture")
+		_finish(1)
+		return
 	var first_target := _alive_monsters(core, "slime")[0]
-	var first_report := await _fight_target(main, first_target, 1)
+	var first_report := await _fight_target(main, first_target, 1, true)
 	if not failures.is_empty():
+		_finish(1)
+		return
+	if not locked_skill_rejected:
+		_fail("normal field CombatRequest did not reject the locked barrier skill")
 		_finish(1)
 		return
 	if not _validate_reward_report(first_report, first_target, player_id):
@@ -140,8 +155,34 @@ func _verify_progression() -> void:
 			_fail("%s progression did not receive its individual actor record" % role)
 			_finish(1)
 			return
-
+	var progression_dock := hud.get_node("Layout/ProgressionPanel") as Control
 	hud.call("_set_open_dock", "progression")
+	main.call("_refresh_hud")
+	var tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillTreeRows") as VBoxContainer
+	var barrier_button: Button
+	var barrier_node_debug: Dictionary = {}
+	var tree_debug: Dictionary = core.call("player_skill_tree")
+	for branch in tree_debug.get("branches", []):
+		if branch is Dictionary:
+			for node in branch.get("nodes", []):
+				if node is Dictionary and str(node.get("id", "")) == "barrier":
+					barrier_node_debug = node
+	for button in tree_rows.find_children("*", "Button", true, false):
+		if str(button.get_meta("skill_node_id", "")) == "barrier":
+			barrier_button = button as Button
+			break
+	if barrier_button == null or barrier_button.disabled or not progression_dock.visible:
+		_fail("earned Job points did not expose the available barrier learning control: growth=%s node=%s fixture=%s session=%s order=%s field=%s button=%s rows=%d panel=%s error=%s" % [str(second_growth), str(barrier_node_debug), str(tree_debug.get("practice_fixture", "missing")), str(core.call("combat_session_summary")), str(core.call("party_state")), str(main.get("field_mode")), str(barrier_button), tree_rows.get_child_count(), str(progression_dock.visible), str(core.call("last_error"))])
+		_finish(1)
+		return
+	barrier_button.emit_signal("pressed")
+	var after_learning: Dictionary = core.call("player_progression")
+	var learned_barrier: Dictionary = hud.call("skill_presentation", "barrier")
+	if int(after_learning.get("unspent_skill_points", -1)) != int(second_growth.get("unspent_skill_points", 0)) - 1 or bool(learned_barrier.get("locked", true)):
+		_fail("the tree control did not atomically consume one point and unlock barrier")
+		_finish(1)
+		return
+
 	main.call("_refresh_hud")
 	var class_label := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel") as Label
 	var points_label := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/PointsLabel") as Label
@@ -187,7 +228,7 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	var xp_before_next := int(allocated_growth.get("base_xp", 0))
-	var next_report := await _fight_target(main, next_target, 3)
+	var next_report := await _fight_target(main, next_target, 3, false, "barrier")
 	if not failures.is_empty():
 		_finish(1)
 		return
@@ -197,6 +238,162 @@ func _verify_progression() -> void:
 		_fail("post-allocation forest battle did not preserve growth and grant its own victory reward")
 		_finish(1)
 		return
+	if not learned_skill_used:
+		_fail("the newly learned barrier did not pass the ordinary field CombatRequest path: report=%s events=%s rejections=%s player=%s tank=%s skill=%s" % [str(next_report), str(core.call("combat_events")), str(core.call("combat_rejections")), str(core.call("combat_status", player_id)), str(core.call("combat_status", int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)))), str(hud.call("skill_presentation", "barrier"))])
+		_finish(1)
+		return
+	if not await _rest_party(main, 3):
+		_finish(1)
+		return
+
+	var latest_target := next_target
+	var latest_growth: Dictionary = post_battle_growth
+	var encounter_number := 4
+	while int(latest_growth.get("job_level", 1)) < 4 or int(latest_growth.get("wallet", 0)) < 44:
+		if encounter_number > 12:
+			_fail("real field victories did not reach Job Lv.4 and enough ordinary currency for the 7D shop flow")
+			_finish(1)
+			return
+		var farming_target := _find_live_monster(core)
+		if farming_target < 0:
+			_fail("no live forest monster remained for the ordinary reward loop")
+			_finish(1)
+			return
+		var farming_report := await _fight_target(main, farming_target, encounter_number)
+		if not failures.is_empty() or not _validate_reward_report(farming_report, farming_target, player_id):
+			_fail("ordinary victory %d did not grant the expected report/reward record: target=%d report=%s growth=%s" % [encounter_number, farming_target, str(farming_report), str(core.call("player_progression"))])
+			_finish(1)
+			return
+		latest_target = farming_target
+		latest_growth = core.call("player_progression")
+		if not await _rest_party(main, encounter_number):
+			_finish(1)
+			return
+		encounter_number += 1
+	if int(latest_growth.get("unspent_skill_points", 0)) < 2:
+		_fail("Job Lv.4 should retain two skill points after the barrier purchase")
+		_finish(1)
+		return
+
+	# Move the live field actor to the published safe-camp point through the Godot spatial adapter.
+	var player_body := ((main.get("party_nodes") as Dictionary)["player"]) as CharacterBody3D
+	player_body.global_position = Vector3.ZERO
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the player could not reach the safe-camp point through the normal position adapter")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	hud.call("_set_open_dock", "progression")
+	main.call("_refresh_hud")
+	var shop_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/ShopRows") as VBoxContainer
+	for shop in core.call("shop_view"):
+		if shop is Dictionary and str(shop.get("id", "")) == "safe_camp" and not bool(shop.get("available", false)):
+			_fail("safe-camp shop did not become available at its authored marker")
+			_finish(1)
+			return
+	var mana_potions_before_shop := _inventory_stack_count(core, "minor_mana_potion")
+	for item_id in ["healing_staff", "sensing_charm", "minor_mana_potion"]:
+		var buy_button := _find_button_meta(shop_rows, "shop_item_id", item_id)
+		if buy_button == null or buy_button.disabled:
+			_fail("safe-camp shop UI did not expose the affordable %s listing" % item_id)
+			_finish(1)
+			return
+		buy_button.emit_signal("pressed")
+	var purchased: Dictionary = core.call("player_progression")
+	var staff_instance := _equipment_instance_for(core, "healing_staff")
+	var charm_instance := _equipment_instance_for(core, "sensing_charm")
+	if staff_instance.is_empty() or charm_instance.is_empty() or _inventory_stack_count(core, "minor_mana_potion") != mana_potions_before_shop + 1 or int(purchased.get("wallet", 0)) != int(latest_growth.get("wallet", 0)) - 44:
+		_fail("the shop did not grant unique equipment instances and one potion stack")
+		_finish(1)
+		return
+
+	var progression_tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryRows") as VBoxContainer
+	var hp_tier_before_gear := str(core.call("perception_tiers").get("hp", ""))
+	var charm_equip := _find_button_meta(progression_tree_rows, "equipment_instance_id", charm_instance.get("instance_id", -1))
+	if charm_equip == null or charm_equip.disabled:
+		_fail("inventory UI did not expose the purchased sensing charm for equip")
+		_finish(1)
+		return
+	charm_equip.emit_signal("pressed")
+	if str(core.call("perception_tiers").get("hp", "")) != "life_sense":
+		_fail("equipping the charm did not add its HP Basic perception tier")
+		_finish(1)
+		return
+	var charm_unequip := _find_button_meta(progression_tree_rows, "equipment_slot", "accessory")
+	if charm_unequip == null:
+		_fail("inventory UI did not expose the equipped charm slot")
+		_finish(1)
+		return
+	charm_unequip.emit_signal("pressed")
+	if hp_tier_before_gear != "untrained" or str(core.call("perception_tiers").get("hp", "")) != "untrained" or not hud.call("combat_log_messages").is_empty():
+		_fail("removing the only HP perception source did not clear its tier and old projected log")
+		_finish(1)
+		return
+
+	if not _learn_node_through_hud(hud, main, core, "hp_basic") or str(core.call("perception_tiers").get("hp", "")) != "life_sense":
+		_fail("real Job points did not unlock HP Basic through the skill tree UI")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	charm_equip = _find_button_meta(progression_tree_rows, "equipment_instance_id", charm_instance.get("instance_id", -1))
+	if charm_equip == null:
+		_fail("the unequipped charm disappeared from the inventory projection")
+		_finish(1)
+		return
+	charm_equip.emit_signal("pressed")
+	charm_unequip = _find_button_meta(progression_tree_rows, "equipment_slot", "accessory")
+	if charm_unequip == null:
+		_fail("the equipped charm could not be removed after learning HP Basic")
+		_finish(1)
+		return
+	charm_unequip.emit_signal("pressed")
+	if str(core.call("perception_tiers").get("hp", "")) != "life_sense":
+		_fail("removing gear incorrectly removed the separately learned HP Basic tier")
+		_finish(1)
+		return
+	if not _learn_node_through_hud(hud, main, core, "hp_precise") or str(core.call("perception_tiers").get("hp", "")) != "precise":
+		_fail("HP Precise did not unlock after its Basic prerequisite and update the observer projection")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	if str(_entity_by_id(core, int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1))).get("health_mode", "")) != "exact":
+		_fail("learned HP Precise did not restore exact party HP in the permitted projection")
+		_finish(1)
+		return
+
+	var before_staff: Dictionary = _entity_by_id(core, player_id)
+	var before_staff_mp := int(before_staff.get("current_mp", -1))
+	var before_staff_max_mp := int(before_staff.get("maximum_mp", -1))
+	var staff_equip := _find_button_meta(progression_tree_rows, "equipment_instance_id", staff_instance.get("instance_id", -1))
+	if staff_equip == null or staff_equip.disabled:
+		_fail("inventory UI did not expose the purchased healing staff for equip")
+		_finish(1)
+		return
+	staff_equip.emit_signal("pressed")
+	var after_staff: Dictionary = _entity_by_id(core, player_id)
+	var after_staff_growth: Dictionary = core.call("player_progression")
+	if int(after_staff.get("maximum_mp", 0)) != before_staff_max_mp + 16 or int(after_staff.get("current_mp", -1)) != before_staff_mp or int(after_staff_growth.get("stats", {}).get("mnd", 0)) < int(purchased.get("stats", {}).get("mnd", 0)) + 2:
+		_fail("healing staff did not add MND/max MP while preserving current MP")
+		_finish(1)
+		return
+	var potion_target := _find_live_monster(core)
+	if potion_target < 0:
+		_fail("no live forest monster remained for the ordinary mana potion use")
+		_finish(1)
+		return
+	var potion_report := await _fight_target(main, potion_target, encounter_number, false, "", "minor_mana_potion")
+	if not failures.is_empty() or not _validate_reward_report(potion_report, potion_target, player_id):
+		_fail("mana potion fixture did not complete its ordinary report-bearing field fight")
+		_finish(1)
+		return
+	if not mana_potion_used or _inventory_stack_count(core, "minor_mana_potion") >= mana_potions_before_shop + 1:
+		var player_status: Dictionary = core.call("combat_status", player_id)
+		_fail("the purchased mana potion was not consumed through a valid ordinary in-combat item request: used=%s before=%d after=%d mp=%d/%d report=%s rejections=%s" % [str(mana_potion_used), mana_potions_before_shop + 1, _inventory_stack_count(core, "minor_mana_potion"), int(player_status.get("current_mp", -1)), int(player_status.get("maximum_mp", -1)), str(potion_report.get("outcome", "")), str(core.call("combat_rejections"))])
+		_finish(1)
+		return
+	latest_target = potion_target
+
 	hud.call("_set_open_dock", "report")
 	main.call("_refresh_hud")
 	if not report_panel.visible or progression_panel.visible or report_panel.get_node("Content/ReportScroll/Sections/RewardRows").get_child_count() <= 0:
@@ -213,7 +410,7 @@ func _verify_progression() -> void:
 		int(final_growth.get("unspent_skill_points", 0)),
 		int(_entity_by_id(core, player_id).get("maximum_mp", 0)),
 		int(final_growth.get("wallet", 0)),
-		next_target,
+		latest_target,
 	])
 	_finish(0)
 
@@ -229,7 +426,7 @@ func _wait_for_navigation(main: Node) -> bool:
 	return false
 
 
-func _fight_target(main: Node, target_id: int, encounter_number: int) -> Dictionary:
+func _fight_target(main: Node, target_id: int, encounter_number: int, probe_locked: bool = false, expected_skill_id: String = "", consume_item_id: String = "") -> Dictionary:
 	var core: Object = main.get("core")
 	var body := (main.get("actor_nodes_by_id") as Dictionary).get(target_id) as CharacterBody3D
 	if body == null or not _entity_by_id(core, target_id).get("alive", false):
@@ -260,15 +457,40 @@ func _fight_target(main: Node, target_id: int, encounter_number: int) -> Diction
 		_fail("encounter %d did not clear the previous result panel" % encounter_number)
 		return {}
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))
+	var tank_id := int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1))
 	for tick in range(MAX_FIGHT_TICKS):
 		if not core.call("combat_report").is_empty():
 			return core.call("combat_report")
-		_queue_supported_player_action(core, player_id, target_id, main.get("entity_ids_by_role"))
+		var item_count_before := _inventory_stack_count(core, consume_item_id) if not consume_item_id.is_empty() else 0
+		var item_request_queued := false
+		if probe_locked and not locked_skill_rejected:
+			core.call("queue_skill", player_id, tank_id, "barrier")
+		elif not expected_skill_id.is_empty() and not learned_skill_used:
+			var expected_target_id := tank_id if expected_skill_id == "barrier" else target_id
+			core.call("queue_skill", player_id, expected_target_id, expected_skill_id)
+		elif not consume_item_id.is_empty() and _can_use_mana_item(core, player_id, consume_item_id):
+			var inventory_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryRows") as VBoxContainer
+			var use_button := _find_button_meta(inventory_rows, "item_use_id", consume_item_id)
+			if use_button != null and not use_button.disabled:
+				use_button.emit_signal("pressed")
+				item_request_queued = true
+		else:
+			_queue_supported_player_action(core, player_id, target_id, main.get("entity_ids_by_role"))
 		for _physics_step in range(3):
 			await physics_frame
 			var previous_tick := int(core.call("current_tick"))
 			main.call("_physics_process", 1.0 / 60.0)
 			if int(core.call("current_tick")) > previous_tick:
+				if item_request_queued and _inventory_stack_count(core, consume_item_id) < item_count_before:
+					mana_potion_used = true
+				if probe_locked and not locked_skill_rejected:
+					for rejection in core.call("combat_rejections"):
+						if rejection is Dictionary and str(rejection.get("skill_id", "")) == "barrier" and str(rejection.get("reason", "")) == "skill_not_learned":
+							locked_skill_rejected = true
+				if not expected_skill_id.is_empty():
+					for event in core.call("combat_events"):
+						if event is Dictionary and str(event.get("skill_id", "")) == expected_skill_id and str(event.get("kind", "")) in ["cast_started", "cast_completed"]:
+							learned_skill_used = true
 				if not core.call("combat_report").is_empty():
 					return core.call("combat_report")
 				main.call("_refresh_hud")
@@ -291,16 +513,59 @@ func _rest_party(main: Node, encounter_number: int) -> bool:
 		_fail("party Rest was not accepted between encounters %d and %d" % [encounter_number, encounter_number + 1])
 		return false
 	var ids: Dictionary = main.get("entity_ids_by_role")
-	for _tick in range(600):
-		var restored := true
-		for role in REQUIRED_PARTY_ROLES:
-			var actor_id := int(ids.get(role, -1))
-			var entity := _entity_by_id(core, actor_id)
-			if entity.is_empty() or not bool(entity.get("alive", false)) or int(entity.get("current_hp", -1)) < int(entity.get("maximum_hp", 0)) or int(entity.get("current_mp", -1)) < int(entity.get("maximum_mp", 0)):
-				restored = false
+	var player_id := int(ids.get("player", -1))
+	var before_player := _entity_by_id(core, player_id)
+	var before_party_alive: Dictionary = {}
+	for role in REQUIRED_PARTY_ROLES:
+		before_party_alive[role] = bool(_entity_by_id(core, int(ids.get(role, -1))).get("alive", false))
+	for _tick in range(200):
+		for _physics_step in range(3):
+			await physics_frame
+			var previous_tick := int(core.call("current_tick"))
+			main.call("_physics_process", 1.0 / 60.0)
+			if int(core.call("current_tick")) > previous_tick:
+				main.call("_refresh_hud")
+				main.call("_refresh_telegraphs")
 				break
-		if restored:
-			main.call("_refresh_hud")
+	var after_player := _entity_by_id(core, player_id)
+	if after_player.is_empty() or not bool(after_player.get("alive", false)):
+		_fail("player did not remain alive during ordinary Rest after encounter %d" % encounter_number)
+		return false
+	for role in REQUIRED_PARTY_ROLES:
+		var member := _entity_by_id(core, int(ids.get(role, -1)))
+		if member.is_empty() or bool(member.get("alive", false)) != bool(before_party_alive.get(role, false)):
+			_fail("ordinary Rest changed %s KO/living state after encounter %d" % [role, encounter_number])
+			return false
+	if before_player.has("current_hp") and after_player.has("current_hp") and int(before_player.get("current_hp", 0)) < int(before_player.get("maximum_hp", 0)) and int(after_player.get("current_hp", 0)) <= int(before_player.get("current_hp", 0)):
+		_fail("ordinary Rest did not raise the player's visible HP after encounter %d" % encounter_number)
+		return false
+	if before_player.has("current_mp") and after_player.has("current_mp") and int(before_player.get("current_mp", 0)) < int(before_player.get("maximum_mp", 0)) and int(after_player.get("current_mp", 0)) <= int(before_player.get("current_mp", 0)):
+		_fail("ordinary Rest did not raise the player's visible MP after encounter %d" % encounter_number)
+		return false
+	if not await _wait_for_field_monsters_home(main, core, encounter_number):
+		return false
+	main.call("_refresh_hud")
+	return true
+
+
+func _wait_for_field_monsters_home(main: Node, core: Object, encounter_number: int) -> bool:
+	var spawn_points: PackedVector3Array = core.call("field_spawn_points")
+	var actor_nodes: Dictionary = main.get("actor_nodes_by_id")
+	for _tick in range(600):
+		var settled := true
+		for entity in core.call("perception_view").get("entities", []):
+			if not entity is Dictionary or str(entity.get("faction", "")) != "enemy" or not bool(entity.get("alive", false)) or str(entity.get("definition_id", "")) == "forest_guardian":
+				continue
+			var body := actor_nodes.get(int(entity.get("id", -1))) as CharacterBody3D
+			if body == null:
+				continue
+			var nearest_spawn := INF
+			for spawn_point in spawn_points:
+				nearest_spawn = minf(nearest_spawn, body.global_position.distance_to(spawn_point))
+			if nearest_spawn > 5.0:
+				settled = false
+				break
+		if settled:
 			return true
 		for _physics_step in range(3):
 			await physics_frame
@@ -310,7 +575,7 @@ func _rest_party(main: Node, encounter_number: int) -> bool:
 				main.call("_refresh_hud")
 				main.call("_refresh_telegraphs")
 				break
-	_fail("party did not recover to full HP/MP during the ordinary Rest interval after encounter %d" % encounter_number)
+	_fail("field monsters did not return within 5m of a spawn point during Rest after encounter %d" % encounter_number)
 	return false
 
 
@@ -328,13 +593,14 @@ func _find_live_monster(core: Object) -> int:
 	var view: Dictionary = core.call("perception_view")
 	var candidates: Array[Dictionary] = []
 	for entity in view.get("entities", []):
-		if entity is Dictionary and str(entity.get("faction", "")) == "enemy" and bool(entity.get("alive", false)) and not str(entity.get("definition_id", "")).is_empty():
+		if entity is Dictionary and str(entity.get("faction", "")) == "enemy" and bool(entity.get("alive", false)) and not str(entity.get("definition_id", "")).is_empty() and str(entity.get("definition_id", "")) != "forest_guardian":
 			candidates.append(entity)
 	candidates.sort_custom(func(left: Dictionary, right: Dictionary) -> bool:
-		var left_wolf := str(left.get("definition_id", "")) == "forest_wolf"
-		var right_wolf := str(right.get("definition_id", "")) == "forest_wolf"
-		if left_wolf != right_wolf:
-			return left_wolf
+		var challenge_order := {"slime": 0, "forest_wolf": 1, "poison_spider": 2, "forest_caster": 3}
+		var left_order := int(challenge_order.get(str(left.get("definition_id", "")), 4))
+		var right_order := int(challenge_order.get(str(right.get("definition_id", "")), 4))
+		if left_order != right_order:
+			return left_order < right_order
 		return int(left.get("id", -1)) < int(right.get("id", -1))
 	)
 	return int(candidates[0].get("id", -1)) if not candidates.is_empty() else -1
@@ -374,13 +640,17 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 	if status.is_empty() or not status.get("cast", {}).is_empty() or int(status.get("gcd_remaining_ticks", 0)) > 0 or int(status.get("recovery_remaining_ticks", 0)) > 0:
 		return
 	var cooldowns: Dictionary = status.get("cooldowns", {})
+	var learned_skills: Dictionary = {}
+	for presentation in core.call("skill_presentations"):
+		if presentation is Dictionary:
+			learned_skills[str(presentation.get("id", ""))] = bool(presentation.get("learned", false))
 	var view: Dictionary = core.call("perception_view")
 	var by_id: Dictionary = {}
 	for entity in view.get("entities", []):
 		if entity is Dictionary:
 			by_id[int(entity.get("id", -1))] = entity
 	var can_use := func(skill_id: String, cost: int) -> bool:
-		return int(status.get("current_mp", 0)) >= cost and int(cooldowns.get(skill_id, 0)) == 0
+		return bool(learned_skills.get(skill_id, false)) and int(status.get("current_mp", 0)) >= cost and int(cooldowns.get(skill_id, 0)) == 0
 	var living: Array[Dictionary] = []
 	var knocked_out: Array[int] = []
 	for role in ["tank", "melee_dps", "magic_dps"]:
@@ -397,6 +667,17 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 	if not knocked_out.is_empty() and can_use.call("resurrection", 30):
 		core.call("queue_skill", player_id, knocked_out[0], "resurrection")
 		return
+	var player_entity: Dictionary = by_id.get(player_id, {})
+	if bool(player_entity.get("alive", false)):
+		var player_max_hp := maxi(1, int(player_entity.get("maximum_hp", 1)))
+		var player_percent := int(player_entity.get("current_hp", 0)) * 100 / player_max_hp
+		if player_percent <= 70:
+			if can_use.call("quick_heal", 12):
+				core.call("queue_skill", player_id, player_id, "quick_heal")
+				return
+			if can_use.call("basic_heal", 8):
+				core.call("queue_skill", player_id, player_id, "basic_heal")
+				return
 	var lowest_actor_id := -1
 	var lowest_percent := 100
 	for actor in living:
@@ -407,6 +688,9 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 			lowest_actor_id = int(actor.get("id", -1))
 	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("quick_heal", 12):
 		core.call("queue_skill", player_id, lowest_actor_id, "quick_heal")
+		return
+	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("basic_heal", 8):
+		core.call("queue_skill", player_id, lowest_actor_id, "basic_heal")
 		return
 	var tank_id := int(ids_by_role.get("tank", -1))
 	var tank: Dictionary = by_id.get(tank_id, {})
@@ -426,6 +710,55 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 		return
 	if can_use.call("magic_bolt", 5):
 		core.call("queue_skill", player_id, target_id, "magic_bolt")
+	return
+
+
+func _can_use_mana_item(core: Object, player_id: int, item_id: String) -> bool:
+	if _inventory_stack_count(core, item_id) <= 0:
+		return false
+	var status: Dictionary = core.call("combat_status", player_id)
+	if status.is_empty() or not status.get("cast", {}).is_empty() or int(status.get("gcd_remaining_ticks", 0)) > 0 or int(status.get("recovery_remaining_ticks", 0)) > 0:
+		return false
+	var cooldowns: Dictionary = status.get("cooldowns", {})
+	return int(status.get("current_mp", 0)) < int(status.get("maximum_mp", 0)) and int(cooldowns.get("item:" + item_id, 0)) == 0
+
+
+func _inventory_stack_count(core: Object, item_id: String) -> int:
+	for item in core.call("player_progression").get("items", []):
+		if item is Dictionary and str(item.get("id", "")) == item_id:
+			return int(item.get("count", 0))
+	return 0
+
+
+func _find_button_meta(root_node: Node, metadata_key: String, expected_value: Variant) -> Button:
+	for candidate in root_node.find_children("*", "Button", true, false):
+		var button := candidate as Button
+		if button != null and button.has_meta(metadata_key) and str(button.get_meta(metadata_key)) == str(expected_value):
+			return button
+	return null
+
+
+func _learn_node_through_hud(hud: CanvasLayer, main: Node, core: Object, node_id: String) -> bool:
+	var rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillTreeRows") as VBoxContainer
+	var button := _find_button_meta(rows, "skill_node_id", node_id)
+	if button == null or button.disabled:
+		return false
+	button.emit_signal("pressed")
+	main.call("_refresh_hud")
+	var tree: Dictionary = core.call("player_skill_tree")
+	for branch in tree.get("branches", []):
+		if branch is Dictionary:
+			for node in branch.get("nodes", []):
+				if node is Dictionary and str(node.get("id", "")) == node_id:
+					return bool(node.get("learned", false))
+	return false
+
+
+func _equipment_instance_for(core: Object, item_id: String) -> Dictionary:
+	for instance in core.call("player_progression").get("equipment_instances", []):
+		if instance is Dictionary and str(instance.get("id", "")) == item_id:
+			return instance
+	return {}
 
 
 func _labels_contain(container: VBoxContainer, needle: String) -> bool:

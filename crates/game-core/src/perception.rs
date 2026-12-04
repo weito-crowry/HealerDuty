@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 
+use serde::Deserialize;
+
 use crate::simulation::StatusObservation;
 use crate::{EntityId, EntitySnapshot, Faction, Mana, StatusClassification};
 
 /// Provisional awareness level retained independently for each live observer.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SenseLevel {
     Untrained,
     LifeSense,
@@ -21,7 +23,8 @@ impl SenseLevel {
 }
 
 /// Independent observer permission for non-HP perception axes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ObservationTier {
     None,
     Basic,
@@ -38,8 +41,10 @@ impl ObservationTier {
 }
 
 /// A perception axis whose permission is independent of the legacy HP sense level.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PerceptionAxis {
+    Hp,
     Mana,
     Statuses,
     Threat,
@@ -63,6 +68,11 @@ impl PerceptionSettings {
 
     pub const fn tier(self, axis: PerceptionAxis) -> ObservationTier {
         match axis {
+            PerceptionAxis::Hp => match self.sense_level {
+                SenseLevel::Untrained => ObservationTier::None,
+                SenseLevel::LifeSense => ObservationTier::Basic,
+                SenseLevel::Precise => ObservationTier::Precise,
+            },
             PerceptionAxis::Mana => self.mana,
             PerceptionAxis::Statuses => self.statuses,
             PerceptionAxis::Threat => self.threat,
@@ -79,6 +89,14 @@ impl PerceptionSettings {
 
     pub(crate) const fn with_tier(self, axis: PerceptionAxis, tier: ObservationTier) -> Self {
         match axis {
+            PerceptionAxis::Hp => Self {
+                sense_level: match tier {
+                    ObservationTier::None => SenseLevel::Untrained,
+                    ObservationTier::Basic => SenseLevel::LifeSense,
+                    ObservationTier::Precise => SenseLevel::Precise,
+                },
+                ..self
+            },
             PerceptionAxis::Mana => Self { mana: tier, ..self },
             PerceptionAxis::Statuses => Self {
                 statuses: tier,
@@ -437,6 +455,7 @@ impl PerceivedEvent {
 pub enum PerceptionError {
     UnknownObserver(EntityId),
     UnknownTarget(EntityId),
+    TrainingAccessDisabled,
 }
 
 impl std::fmt::Display for PerceptionError {
@@ -447,6 +466,9 @@ impl std::fmt::Display for PerceptionError {
             }
             Self::UnknownTarget(id) => {
                 write!(formatter, "target entity {} is not live", id.as_u64())
+            }
+            Self::TrainingAccessDisabled => {
+                formatter.write_str("free perception changes are only available in practice mode")
             }
         }
     }

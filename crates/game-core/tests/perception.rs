@@ -10,7 +10,7 @@ fn create_world() -> (
     healer_duty_core::EntityId,
     healer_duty_core::EntityId,
 ) {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let first_observer = simulation.spawn_entity(Health::new(90, 100)).unwrap();
     let second_observer = simulation.spawn_entity(Health::new(40, 80)).unwrap();
     let target = simulation.spawn_entity(Health::new(1, 3)).unwrap();
@@ -126,7 +126,7 @@ fn unknown_observers_and_targets_are_returned_as_explicit_errors() {
 
 #[test]
 fn zero_maximum_hp_has_defined_qualitative_and_percentage_observations() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = simulation.spawn_entity(Health::new(10, 100)).unwrap();
     let target = simulation.spawn_entity(Health::new(1, 0)).unwrap();
 
@@ -241,7 +241,7 @@ fn precise_view_returns_current_and_maximum_hp() {
 
 #[test]
 fn mana_tier_is_independent_per_observer_and_distinguishes_zero_from_hidden() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let first = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),
@@ -359,7 +359,7 @@ fn observer_perception_reset_and_despawn_restore_only_that_observers_defaults() 
 
 #[test]
 fn every_non_hp_axis_advances_without_unlocking_another_axis() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = simulation.spawn_entity(Health::new(100, 100)).unwrap();
     let axes = [
         PerceptionAxis::Mana,
@@ -395,7 +395,7 @@ fn every_non_hp_axis_advances_without_unlocking_another_axis() {
 
 #[test]
 fn content_commands_can_be_applied_without_unlocking_perception() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = simulation.spawn_entity(Health::new(50, 100)).unwrap();
     let target = simulation.spawn_entity(Health::new(50, 100)).unwrap();
     let content = healer_duty_core::ContentPack::embedded_demo().unwrap();
@@ -417,7 +417,7 @@ fn content_commands_can_be_applied_without_unlocking_perception() {
 
 #[test]
 fn own_mp_is_exact_but_other_mp_is_not_projected_and_alive_is_visible() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let self_id = simulation
         .spawn_entity_with_state(
             Health::new(50, 100),
@@ -445,7 +445,7 @@ fn own_mp_is_exact_but_other_mp_is_not_projected_and_alive_is_visible() {
 
 #[test]
 fn status_details_are_self_only_and_do_not_follow_hp_sense_tiers() {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let observer = simulation.spawn_entity(Health::new(90, 100)).unwrap();
     let source = simulation.spawn_entity(Health::new(100, 100)).unwrap();
     let target = simulation.spawn_entity(Health::new(40, 100)).unwrap();

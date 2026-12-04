@@ -66,6 +66,7 @@ func _ready() -> void:
 			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
 		field_mode = true
+		hud.set_practice_fixture_mode(bool(core.call("is_practice_fixture_mode")))
 		if not _sync_core_roster():
 			return
 		if not hud.configure_skills(core.call("skill_presentations")):
@@ -92,6 +93,13 @@ func _connect_hud() -> void:
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
 	hud.boss_rechallenge_requested.connect(_rechallenge_boss)
 	hud.progression_allocate_requested.connect(_allocate_progression_stat)
+	hud.skill_node_learn_requested.connect(_learn_skill_node)
+	hud.item_use_requested.connect(_use_item)
+	hud.shop_buy_requested.connect(_buy_shop_item)
+	hud.stack_sell_requested.connect(_sell_stack_item)
+	hud.equipment_sell_requested.connect(_sell_equipment_instance)
+	hud.equipment_equip_requested.connect(_equip_item)
+	hud.equipment_unequip_requested.connect(_unequip_item)
 	hud.party_order_requested.connect(_apply_party_order)
 	hud.hunting_mode_requested.connect(_apply_hunting_mode)
 	hud.autonomous_hunting_toggle_requested.connect(_toggle_autonomous_hunting)
@@ -517,6 +525,7 @@ func _enable_training_fixture_for_verification() -> bool:
 		return false
 	field_mode = false
 	training_fixture_mode = true
+	hud.set_practice_fixture_mode(true)
 	party_nodes["training_enemy"] = FieldBuilder.create_party_member(
 		self,
 		"training_enemy",
@@ -1322,6 +1331,99 @@ func _allocate_progression_stat(stat: String, count: int) -> void:
 	_refresh_hud()
 
 
+func _learn_skill_node(node_id: String) -> void:
+	if core == null:
+		return
+	if core.call("learn_skill_node", node_id):
+		hud.set_feedback("%sを習得しました。" % str(_node_display_name(node_id)))
+	else:
+		hud.set_feedback(_core_feedback("スキルを習得できませんでした。"))
+	_refresh_hud()
+
+
+func _node_display_name(node_id: String) -> String:
+	var tree: Dictionary = core.call("player_skill_tree")
+	for branch in tree.get("branches", []):
+		if not branch is Dictionary:
+			continue
+		for node in branch.get("nodes", []):
+			if node is Dictionary and str(node.get("id", "")) == node_id:
+				return str(node.get("display_name", node_id))
+	return node_id
+
+
+func _use_item(item_id: String) -> void:
+	if core == null:
+		return
+	if core.call("queue_item", item_id):
+		hud.set_feedback("%sの使用を要求しました。" % _item_display_name(item_id))
+	else:
+		hud.set_feedback(_core_feedback("アイテムを使用できませんでした。"))
+
+
+func _buy_shop_item(shop_id: String, item_id: String, quantity: int) -> void:
+	if core == null:
+		return
+	if core.call("buy_item", shop_id, item_id, quantity):
+		hud.set_feedback("%sを購入しました。" % _item_display_name(item_id))
+	else:
+		hud.set_feedback(_core_feedback("購入できませんでした。"))
+	_refresh_hud()
+
+
+func _sell_stack_item(shop_id: String, item_id: String, quantity: int) -> void:
+	if core == null:
+		return
+	if core.call("sell_stack_item", shop_id, item_id, quantity):
+		hud.set_feedback("%sを%d個売却しました。" % [_item_display_name(item_id), quantity])
+	else:
+		hud.set_feedback(_core_feedback("素材・薬を売却できませんでした。"))
+	_refresh_hud()
+
+
+func _sell_equipment_instance(shop_id: String, item_id: String, instance_id: int) -> void:
+	if core == null:
+		return
+	if core.call("sell_equipment_instance", shop_id, item_id, instance_id):
+		hud.set_feedback("%sを売却しました。" % _item_display_name(item_id))
+	else:
+		hud.set_feedback(_core_feedback("装備を売却できませんでした。"))
+	_refresh_hud()
+
+
+func _equip_item(instance_id: int) -> void:
+	if core == null:
+		return
+	if core.call("equip_item", instance_id):
+		hud.set_feedback("装備しました。感知と能力の投影を更新しました。")
+	else:
+		hud.set_feedback(_core_feedback("装備できませんでした。"))
+	_refresh_hud()
+
+
+func _unequip_item(slot: String) -> void:
+	if core == null:
+		return
+	if core.call("unequip_item", slot):
+		hud.set_feedback("装備を外しました。感知と能力の投影を更新しました。")
+	else:
+		hud.set_feedback(_core_feedback("装備を外せませんでした。"))
+	_refresh_hud()
+
+
+func _item_display_name(item_id: String) -> String:
+	for item in core.call("player_progression").get("items", []):
+		if item is Dictionary and str(item.get("id", "")) == item_id:
+			return str(item.get("display_name", item_id))
+	for shop in core.call("shop_view"):
+		if not shop is Dictionary:
+			continue
+		for item in shop.get("listings", []):
+			if item is Dictionary and str(item.get("id", "")) == item_id:
+				return str(item.get("display_name", item_id))
+	return item_id
+
+
 func _retreat_combat_session() -> void:
 	if core == null:
 		return
@@ -1375,7 +1477,11 @@ func _refresh_hud() -> void:
 	var player_id := int(entity_ids_by_role.get("player", -1))
 	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
-	hud.apply_progression_view(core.call("player_progression"))
+	var progression: Dictionary = core.call("player_progression")
+	hud.apply_progression_view(progression)
+	hud.sync_skill_presentations(core.call("skill_presentations"))
+	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)
+	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
 	_refresh_npc_ai()
 

@@ -13,7 +13,7 @@ struct Fixture {
 }
 
 fn fixture(player_mp: u32, ally_hp: u32) -> Fixture {
-    let mut simulation = Simulation::new();
+    let mut simulation = Simulation::new_practice();
     let player = simulation
         .spawn_entity_with_state(
             Health::new(100, 100),

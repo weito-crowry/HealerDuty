@@ -45,6 +45,12 @@ func _verify_field_roster() -> void:
 		_fail("normal main scene did not initialize field mode")
 		_finish(1)
 		return
+	if not core.call("enable_practice_fixture_access"):
+		_fail("field roster acceptance could not enable its explicit no-reward practice fixture")
+		_finish(1)
+		return
+	(main.get_node("HUD") as CanvasLayer).set_practice_fixture_mode(true)
+	main.call("_refresh_hud")
 
 	var actor_nodes: Dictionary = main.get("actor_nodes_by_id")
 	var roles_by_id: Dictionary = main.get("actor_roles_by_id")

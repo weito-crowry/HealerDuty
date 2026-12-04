@@ -238,6 +238,7 @@ impl RewardRecipientSummary {
 pub enum RewardFailure {
     NoEligibleContribution,
     DiagnosticEffectsUsed,
+    PracticeFixture,
     CapacityExceeded,
     SessionNotVictory,
     ProgressionRecordMissing,

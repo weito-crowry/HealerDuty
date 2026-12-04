@@ -256,6 +256,36 @@ fn passive_slime_does_not_aggro_and_wolf_requires_current_clear_los_then_joins_p
 }
 
 #[test]
+fn wait_and_rest_prevent_natural_proactive_field_pulls() {
+    for order in [PartyOrder::Wait, PartyOrder::Rest] {
+        let content = content(&["forest_wolf"], &[[6.0, 0.0, 0.0]], 1000, 100);
+        let (mut simulation, _, _) = setup_party(
+            &content,
+            [
+                [0.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0],
+                [-2.0, 0.0, 2.0],
+                [-2.0, 0.0, -2.0],
+            ],
+        );
+        let spawned = field_spawn(&mut simulation, &content, 1);
+        assert_eq!(spawned.len(), 1);
+        simulation.set_party_order(&content, order).unwrap();
+
+        let (line_of_sight, _, _) = adapter_inputs(&simulation, &content, LineOfSight::Clear);
+        simulation
+            .advance_combat_tick(&content, &[], &line_of_sight)
+            .unwrap();
+
+        assert!(
+            simulation.combat_session_summary().is_none(),
+            "{order:?} must stop a proactive monster from starting a natural field encounter"
+        );
+        assert_eq!(simulation.party_order(), order);
+    }
+}
+
+#[test]
 fn spider_uses_poison_skill_and_player_cleanse_without_healing_reduction() {
     let content = ContentPack::embedded_demo().unwrap();
     let (mut simulation, party, assignments) = setup_party(

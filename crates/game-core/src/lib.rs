@@ -17,11 +17,13 @@ pub use ai::{
 };
 pub use content::{
     AreaTargetShape, AreaTargeting, BossEncounterDefinition, BossPhaseDefinition,
-    BossSummonDefinition, ContentError, ContentPack, ItemDefinition, LootEntry, LootTable,
-    MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout, MonsterDefinition, MonsterReward,
-    MonsterSecondaryCondition, MonsterSecondarySkill, NpcPersonalityProfile, NpcRole,
-    NpcRoleDefinition, SkillDefinition, SkillEffect, SpawnPoint, SpawnRegion, StatusClassification,
-    StatusDefinition, StatusModifier, StatusStacking, TargetRule, ThreatMode,
+    BossSummonDefinition, ContentError, ContentPack, EquipmentSlot, ItemDefinition, ItemEffect,
+    ItemKind, LootEntry, LootTable, MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout,
+    MonsterDefinition, MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill,
+    NpcPersonalityProfile, NpcRole, NpcRoleDefinition, ShopDefinition, ShopListing,
+    SkillDefinition, SkillEffect, SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant,
+    SkillTreeNode, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition, StatusModifier,
+    StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder, PartyOrderError};
@@ -32,8 +34,8 @@ pub use perception::{
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use progression::{
-    BaseStat, BaseStats, CharacterProgression, ProgressionClass, ProgressionError, ProgressionGain,
-    ProgressionRole, ProgressionRules,
+    BaseStat, BaseStats, CharacterProgression, EquipmentInstance, InventoryError, ProgressionClass,
+    ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
 };
 pub use simulation::{
     ActorCombatReport, BossEncounterError, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,
