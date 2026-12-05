@@ -34,6 +34,7 @@
 | Phase 8I-A | primitive meshでrole別party/monster visual、KO/flash/head anchor、移動yaw、feedback previewを実装。GUI capture/OS mouse/render FPSはNOT_RUN |
 | Phase 8I-B | 森林field/環境/lightingを実装・headless自動受入済み。Windows GUI/capture/OS mouse/render FPSはNOT_RUN |
 | Phase 8I-C | 外観別motion、投影feedback演出、合成SEと個別音量/muteを実装。実GUI/render FPS/実聴はNOT_RUN |
+| Phase 8J | winding/culling verifierと環境meshを修正し、改善版Windows試遊候補を作成。通常GUI/OS mouse/render FPS/実聴はNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -208,7 +209,7 @@ KO時はvisual全体が倒れて暗くなり、蘇生時にpose/materialが戻�
 
 64m四方の森林fieldは歩行面y=0、既存collision/Nav/LOS/戦闘配置とcameraを保ち、緑のvertex-color地面、土色の既存path、幹・段状樹冠、faceted岩、石積み・苔の遺跡、淡いcamp/guardian zone、暖色主光と寒色ambientで描画します。低草373個と小石174個は固定seedの2つの非衝突MultiMeshにまとめます。外部素材は使用していません。寸法・palette・配置率は文章参考画像から定めた暫定値です。
 
-`& .\scripts\verify-phase8ib.ps1`は実main sceneの有限frameで18個の既存static body/nav sourceと寸法、ground/path/zone、tree/rock/ruin bounds、装飾の決定性と通路回避、light/rendererに加えてground/rock/stoneworkのtriangle windingとnormal方向を確認します。数値検査でrock/stoneworkの法線向きを整えました。GUIで欠けて見えたとの判定ではありません。Windows GUI目視、実画面capture、OS mouse、実描画FPSは`NOT_RUN`です。headless環境計数は描画FPSを示しません。詳細は[8I-B契約](docs/design/phase8ib-forest-environment.md)を参照してください。
+`& .\scripts\verify-phase8ib.ps1`は実main sceneの有限frameで18個の既存static body/nav sourceと寸法、ground/path/zone、tree/rock/ruin bounds、装飾の決定性と通路回避、light/rendererに加えてground/rock/stoneworkのtriangle windingとnormal方向を確認します。8JでGodotのclockwise front-faceに合う幾何式へ直し、cull mode共有による地面/石積みの両面化も修正しました。GUIで欠けて見えたとの判定ではありません。Windows GUI目視、実画面capture、OS mouse、実描画FPSは`NOT_RUN`です。headless環境計数は描画FPSを示しません。詳細は[8I-B契約](docs/design/phase8ib-forest-environment.md)と[8J契約](docs/design/phase8j-windows-playtest-package.md)を参照してください。
 
 ### Phase 8I-C モーション・戦闘エフェクト・効果音
 
@@ -217,6 +218,12 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 効果表示は再利用する最大10枠、効果音はコード生成した短いmono PCMを最大3 voiceで再生し、kind別の短い再要求抑制を行います。status分類・残量・stack・隠しamountから追加情報を表示/再生しません。効果音の初期音量は50%、pause menuの「設定」から0〜100%とmuteを変更できます。独立`user://HealerDuty/settings.cfg`へ保存し、既存設定fileはdefaultで読み込みます。game save v1は変更しません。
 
 `& .\scripts\verify-phase8ic.ps1`はmain sceneで4職/敵appearance/明示training fixture、移動/idle/KO復帰、投影feedback、演出pool、pause/clear、SE設定・合成音源を検査します。`& .\scripts\verify-phase8ib.ps1`は環境meshの面向きも検査します。headlessで音源生成と再生要求は確認できますが、実際の描画や聴取は確認できません。Windows GUI、OS mouse、実描画FPS、実聴は`NOT_RUN`です。仮値と確定境界は[8I-C契約](docs/design/phase8ic-combat-motion-effects.md)を参照してください。
+
+### Phase 8J 改善版Windows試遊候補
+
+最新のローカル試遊候補は`D:\HealerDuty-MVP-8J-2026-12-06`、起動先は`D:\HealerDuty-MVP-8J-2026-12-06\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8J-2026-12-06.zip`です。ZIPは48 files、41,855,824 bytes、SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`。export source commitは`530f006a97011a9b0c4cc058861a972132c38110`です。`HOW_TO_PLAY.txt`、manifest/checksum、license noticesと、exeの隣に置く必要があるPCK/GDExtension/VCRUNTIME140を同梱しています。展開したZIPのheadless起動はisolated APPDATAでPASSし、save/settingsは作成されませんでした。package GUI save/loadは`NOT_RUN`です。旧8C/D packageは維持しています。
+
+この試遊候補は正式releaseではありません。既存save v1を使い、独立設定は`user://HealerDuty/settings.cfg`に保存します。通常の手動受入ではcamera左右/斜め/停止/方向転換時のぶれ、OS mouseによる選択、KO後の救援帰還、3 viewportのHUD/tooltip/tab/pause、model/ground/影/予兆、効果音、save/load/restartと体感遅延を確認してください。上限30/60/120/unlimitedを切替えて比較できます。8Jの修正内容・検証結果・NOT_RUN範囲は[Phase 8J契約とcloseout](docs/design/phase8j-windows-playtest-package.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 

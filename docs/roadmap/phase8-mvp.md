@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menu、8Gのskill/party overlay、8Hの下部tab操作・通知・戦闘log、8I-Aのprimitive actor modelへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)に記録する。
 
 ## 境界
 
@@ -311,3 +311,36 @@ Windows GUI目視/OS mouse/実描画FPS/実画面captureは`NOT_RUN`。Headless�
 ### 手動確認と対象外
 
 Windows GUI目視、OS mouse、実描画FPS、実画面capture、実際の効果音聴取は`NOT_RUN`。capture artifactはない。headless検証は視覚品質・実機性能・音の聞こえ方を証明しない。8J配布、Phase 9/10、BGM/voice、ゲームbalance変更は対象外。確定範囲と暫定値は[8I-C設計契約](../design/phase8ic-combat-motion-effects.md)を参照する。
+
+## Phase 8J 改善版Windows試遊パッケージ
+
+### 実装と修正
+
+- 8I-Cは`dc63b19a3dab8e874c88f94582176eaac3bc7810`でmainへ統合済み。そのSHAから`codex/phase8j-mvp-playtest-package`を作成した。
+- 8I-Bの旧winding verifierは右手系cross `(b-a).cross(c-a)`をclockwise front-face normalとして扱っていた。Godot公式ArrayMeshのfront-face規約と逆で、meshの面向きが誤っていてもPASSし得た。実sceneの旧cull modeはground=2、rock=0、stonework=2、grass=2。
+- Ground/stonework/grassが同じcolor+vertex-color material cache entryを共有し、grass生成時の`CULL_DISABLED`変更がgroundとstoneworkへ伝播していた。cache keyへcull modeを含め、作成時に明示設定。ground/rock/stoneworkは`CULL_BACK`、grassのみ両面表示を保つ。
+- Groundの頂点順をclockwise front faceへ修正し、rock/stonework triangleを反転。rock/stonework normal生成も`generate_normals(false)`へ揃えた。verifierはGodot規約のclockwise幾何normal `(c-a).cross(b-a)`、外向き期待値、stored normalと実material modeを確認する。collision、Navigation、world layoutは変えていない。GUIでmeshが欠けていたと確認した、という意味ではない。
+- 実装・package export commitは`530f006a97011a9b0c4cc058861a972132c38110`。ドキュメント更新はpackage export後の別commit。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8ib.ps1` | 修正前の実scene mode `2/0/2/2`で失敗を再現。修正後PASS、mode `0/0/0/2`。clockwise winding/stored normals、18 static body/Nav sourceの既存設定、forest detail/zone/lightingを確認。counts: grass 373、pebbles 174、visual nodes 115、unique meshes 16、materials 29、MultiMesh 2。 |
+| 8I-A/B/C、8G/H、HUD/pause/save/field/roster/boss/camp/progression/balance/Godotの15 verifier | すべてPASS。main scene、selection/LOS/Nav、UI/privacy/input、pause/save復旧、roster/camp/boss/progression、GDExtension loadを確認。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace -- --quiet` | PASS。26 test targets、260 passed、0 failed。 |
+| 既存CLI regression | PASS。`--internal`, `--combat`, `--combat --internal`, `--combat-report`, `--autonomous-combat`, `--field-scenario`, `--hunting-scenario`, `--boss-scenario`, `--progression-scenario`, `--save-scenario`, `--balance-scenario`の11 mode。 |
+| `& .\scripts\build-godot.ps1`; `& .\scripts\verify-godot.ps1` | PASS。Visual Studio 2022 Community `VsDevCmd.bat -arch=x64 -host_arch=x64`からRelease GDExtensionをbuild/copyし、Godot 4.7.2でload/API projectionを確認。 |
+| `& .\scripts\export-windows.ps1` | PASS。Godot 4.7.2 StandardのWindows x86_64 Release templateを使ってexport。EXE/GDExtension PE dependenciesを確認し、同梱するMSVC runtimeはVCRUNTIME140.dll。 |
+| 展開ZIP headless smoke | PASS、exit 0。`HealerDuty.exe --headless --quit-after 120`を隔離APPDATAで起動し、GDExtension initializationとexport main sceneを読み込んだ。隔離先にsave/settingsは作成されなかった。package固有save/loadは未実施。 |
+| `& .\scripts\verify-boss.ps1` | PASS。Victory/582 ticks、manual physics callback p99 53.343ms/max 126.569ms、sampled tick p99 70.090ms/max 126.569ms、`visual_nodes=0`。1回のheadless値で、render FPSや最適化要否を示さない。 |
+| `git diff --check` | PASS。 |
+
+### Windows試遊候補
+
+- Directory: `D:\HealerDuty-MVP-8J-2026-12-06`、48 files、117,415,165 bytes。
+- ZIP: `D:\HealerDuty-MVP-8J-2026-12-06.zip`、41,855,824 bytes、SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`。
+- EXE 109,127,680 bytes / SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`。PCK 315,596 bytes / SHA-256 `C9A4978E42E40D0422343517C36AC59D10874BC139F01A1ADE3B90B6D53144B7`。GDExtension 7,551,488 bytes / SHA-256 `6B1C4A1A9368680B80A3BD70F89CF2D430986899CD227F3F6124A529A3BAE469`。
+- EXEの絶対pathは`D:\HealerDuty-MVP-8J-2026-12-06\HealerDuty.exe`。操作説明、manifest/checksum、HealerDuty/Godot/Rust license noticesを同梱した。旧8C/D package directory/ZIPは上書きしていない。GitHub release/tagなし。
+
+Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴、package GUI save/load/restartは`NOT_RUN`。repoに既存の通常viewport capture手段は見つからなかった。headless outputは人手受入の代替ではない。操作説明と手動checklistは[README](../../README.md)およびpackageの`HOW_TO_PLAY.txt`に記録した。8Jの確定修正/配布契約は[Phase 8J design](../design/phase8j-windows-playtest-package.md)を参照する。
