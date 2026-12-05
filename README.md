@@ -32,6 +32,7 @@
 | Phase 8G | 14skill icon、右側status支援、EntityId頭上HP/MPを自動受入済み。Windows GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8H | 下部操作/メッセージ/戦闘ログtab、通知履歴、既存combat log統合を自動受入済み。Windows GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8I-A | primitive meshでrole別party/monster visual、KO/flash/head anchor、移動yaw、feedback previewを実装。GUI capture/OS mouse/render FPSはNOT_RUN |
+| Phase 8I-B | 森林field/環境/lightingを実装・headless自動受入済み。Windows GUI/capture/OS mouse/render FPSはNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -67,6 +68,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 8G skill・仲間overlay契約](docs/design/phase8g-skill-party-overlays.md)
 - [Phase 8H 下部tab・通知・戦闘log契約](docs/design/phase8h-tabbed-command-log.md)
 - [Phase 8I-A ボクセル風Actorモデル契約](docs/design/phase8ia-voxel-actors.md)
+- [Phase 8I-B 森林フィールド・環境・ライティング契約](docs/design/phase8ib-forest-environment.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -198,7 +200,13 @@ Healer、tank、melee、mage、training fixtureはローブ/鎧/帽子/髪/武�
 
 KO時はvisual全体が倒れて暗くなり、蘇生時にpose/materialが戻ります。combat flashはActor単位で色が分離し、pause中は演出時間を進めません。移動yawはvisual rootだけに適用し、頭上表示は`HeadAnchor`を基準にします。playerの主要combat feedbackは操作tab中も短い一時previewに出しますが、通知履歴へ複製せず投影済みcombat logへ一度だけ残します。
 
-`& .\scripts\verify-phase8ia.ps1`は実main sceneで4職/敵種/fallback/fixture、部品/anchor/地面/材料分離、KO/flash/pause/yaw、feedback previewを検査します。`verify-field-roster.ps1`、`verify-save.ps1`、`verify-camp-recovery.ps1`はrespawn/staged load/救援後のモデルも確認します。headlessは造形の見た目を証明しません。Windows GUI目視、OS mouse、実描画FPS、実画面captureは`NOT_RUN`です。8I-Bは森林/環境、8I-Cはアニメーション/魔法/音の後続段階です。確定範囲と検証結果は[8I-A設計契約](docs/design/phase8ia-voxel-actors.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
+`& .\scripts\verify-phase8ia.ps1`は実main sceneで4職/敵種/fallback/fixture、部品/anchor/地面/材料分離、KO/flash/pause/yaw、feedback previewを検査します。`verify-field-roster.ps1`、`verify-save.ps1`、`verify-camp-recovery.ps1`はrespawn/staged load/救援後のモデルも確認します。headlessは造形の見た目を証明しません。Windows GUI目視、OS mouse、実描画FPS、実画面captureは`NOT_RUN`です。8I-Bの環境詳細は以下、8I-Cはアニメーション/魔法/音の後続段階です。確定範囲と検証結果は[8I-A設計契約](docs/design/phase8ia-voxel-actors.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
+
+### Phase 8I-B 森林フィールド・環境・ライティング
+
+64m四方の森林fieldは歩行面y=0、既存collision/Nav/LOS/戦闘配置とcameraを保ち、緑のvertex-color地面、土色の既存path、幹・段状樹冠、faceted岩、石積み・苔の遺跡、淡いcamp/guardian zone、暖色主光と寒色ambientで描画します。低草373個と小石174個は固定seedの2つの非衝突MultiMeshにまとめます。外部素材は使用していません。寸法・palette・配置率は文章参考画像から定めた暫定値です。
+
+`& .\scripts\verify-phase8ib.ps1`は実main sceneの有限frameで18個の既存static body/nav sourceと寸法、ground/path/zone、tree/rock/ruin bounds、装飾の決定性と通路回避、light/rendererを確認します。Windows GUI目視、実画面capture、OS mouse、実描画FPSは`NOT_RUN`です。headless環境計数は描画FPSを示しません。8I-Cのanimation/魔法/音、8J配布、Phase 9/10は今回対象外です。詳細は[8I-B契約](docs/design/phase8ib-forest-environment.md)を参照してください。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 
@@ -223,6 +231,7 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - Phase 8C/D balance/救援帰還の受入確認: & .\scripts\verify-balance.ps1（通常progression、4種のsolo/pair比較、実報酬によるguardian勝利、決定的replay、敗北後Rest/Search再開をCLIで検証）。& .\scripts\verify-save.ps1はactive combat中の直接load/backup/new-game拒否とbackup snapshot単一readも確認します。
 - Phase 8H下部操作/メッセージ/戦闘ログtabの切替・折畳み・履歴/scroll・新着・3 viewport確認: & .\scripts\verify-phase8h.ps1（実main sceneを有限frame実行）
 - Phase 8I-A role/appearance model、visual pause/KO、head/equipment anchor、feedback preview確認: & .\scripts\verify-phase8ia.ps1
+- Phase 8I-B forest environment, fixed decoration layout, collision/Nav preservation, lighting and zones: & .\scripts\verify-phase8ib.ps1
 - Phase 8E通常fieldのKO→撤退→救援帰還UI・camera snap確認: & .\scripts\verify-camp-recovery.ps1。& .\scripts\verify-field.ps1は初期camera offset、固定basis、追従、zoom、snapを、& .\scripts\verify-hud.ps1はKOなし/active combat時の常時表示・拒否理由と既存raycast選択を確認します。
 - Phase 8A/Bの性能・初回案内・操作導線・save failure recoveryのheadless受入は`& .\scripts\verify-boss.ps1`、`& .\scripts\verify-hud.ps1`、`& .\scripts\verify-save.ps1`を使います。測定は手動physics callback、core tick、HUD projection、Nav/LOS/query、save/load stageを区別し、Windowsの描画FPSやGUI目視とは扱いません。
 - Windows GUI手動チェックでは、guardianの選択/F5、phase表示、円形/扇形予兆、partyの防護/回復/毒浄化/範囲回避、終了report、F6撤退と再挑戦buttonも確認してください。実施記録がない場合は`NOT_RUN`のままです。

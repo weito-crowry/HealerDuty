@@ -5,20 +5,23 @@ const CAMERA_TARGET_HEIGHT := 0.75
 const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
 const ActorVisualFactory = preload("res://scripts/actor_visual_factory.gd")
 const ActorVisualAdapter = preload("res://scripts/actor_visual_adapter.gd")
+const FieldEnvironmentVisuals = preload("res://scripts/field_environment_visuals.gd")
 
 const WORLD_SIZE := 64.0
 const NAVIGATION_SOURCE_GROUP := &"navigation_mesh_source_group"
 
 
 static func build(root: Node3D) -> NavigationRegion3D:
-	_add_lighting(root)
-	_add_ground(root)
-	_add_grass_patches(root)
-	_add_paths(root)
-	_add_forest_obstacles(root)
-	_add_ruins(root)
-	_add_field_zones(root)
-	_add_boundary(root)
+	var visuals := FieldEnvironmentVisuals.new()
+	visuals.add_lighting(root)
+	_add_ground(root, visuals)
+	_add_grass_patches(root, visuals)
+	_add_paths(root, visuals)
+	_add_forest_obstacles(root, visuals)
+	_add_ruins(root, visuals)
+	_add_field_zones(root, visuals)
+	_add_boundary(root, visuals)
+	visuals.add_small_detail_batches(root)
 
 	var navigation_mesh := NavigationMesh.new()
 	navigation_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
@@ -162,44 +165,24 @@ static func create_camera(root: Node3D, follow_position: Vector3) -> Camera3D:
 	return camera
 
 
-static func _add_lighting(root: Node3D) -> void:
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.48, 0.68, 0.78)
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.78, 0.84, 0.75)
-	environment.ambient_light_energy = 0.72
-	var world_environment := WorldEnvironment.new()
-	world_environment.name = "WorldEnvironment"
-	world_environment.environment = environment
-	root.add_child(world_environment)
-
-	var light := DirectionalLight3D.new()
-	light.name = "KeyLight"
-	light.rotation_degrees = Vector3(-53.0, -28.0, 0.0)
-	light.light_energy = 1.15
-	light.shadow_enabled = true
-	root.add_child(light)
-
-
-static func _add_ground(root: Node3D) -> void:
-	_add_box_body(
+static func _add_ground(root: Node3D, visuals: RefCounted) -> void:
+	var body := _add_box_body(
 		root,
 		"Ground",
 		Vector3(0.0, -0.2, 0.0),
-		Vector3(WORLD_SIZE, 0.4, WORLD_SIZE),
-		Color(0.28, 0.43, 0.24)
+		Vector3(WORLD_SIZE, 0.4, WORLD_SIZE)
 	)
+	(visuals as FieldEnvironmentVisuals).add_ground_surface(body)
 
 
-static func _add_grass_patches(root: Node3D) -> void:
+static func _add_grass_patches(root: Node3D, visuals: RefCounted) -> void:
 	var patches := [
 		Vector3(-20.0, 0.012, -16.0), Vector3(-15.0, 0.012, 17.0),
 		Vector3(-7.0, 0.012, -22.0), Vector3(13.0, 0.012, -19.0),
 		Vector3(19.0, 0.012, 14.0), Vector3(9.0, 0.012, 23.0),
 	]
 	for index in range(patches.size()):
-		_add_mesh_box(
+		(visuals as FieldEnvironmentVisuals).add_grass_patch(
 			root,
 			"GrassPatch%d" % index,
 			patches[index],
@@ -208,73 +191,60 @@ static func _add_grass_patches(root: Node3D) -> void:
 		)
 
 
-static func _add_paths(root: Node3D) -> void:
-	_add_mesh_box(root, "ForestPathNorthSouth", Vector3(0.0, 0.025, 0.0), Vector3(3.2, 0.03, 62.0), Color(0.55, 0.42, 0.27))
-	_add_mesh_box(root, "ForestPathEastWest", Vector3(0.0, 0.027, 0.0), Vector3(62.0, 0.03, 3.2), Color(0.59, 0.46, 0.3))
-	_add_mesh_box(root, "RuinFootpath", Vector3(8.0, 0.029, 0.0), Vector3(18.0, 0.03, 2.2), Color(0.5, 0.43, 0.34))
+static func _add_paths(root: Node3D, visuals: RefCounted) -> void:
+	(visuals as FieldEnvironmentVisuals).add_path(root, "ForestPathNorthSouth", Vector3(0.0, 0.025, 0.0), Vector3(3.2, 0.03, 62.0), Color(0.55, 0.42, 0.27))
+	(visuals as FieldEnvironmentVisuals).add_path(root, "ForestPathEastWest", Vector3(0.0, 0.027, 0.0), Vector3(62.0, 0.03, 3.2), Color(0.59, 0.46, 0.3))
+	(visuals as FieldEnvironmentVisuals).add_path(root, "RuinFootpath", Vector3(8.0, 0.029, 0.0), Vector3(18.0, 0.03, 2.2), Color(0.5, 0.43, 0.34))
 
 
-static func _add_forest_obstacles(root: Node3D) -> void:
-	_add_tree(root, "OakNorthWest", Vector3(-13.0, 0.0, -12.0))
-	_add_tree(root, "OakNorthEast", Vector3(13.0, 0.0, -12.0))
-	_add_tree(root, "OakSouthWest", Vector3(-15.0, 0.0, 14.0))
-	_add_tree(root, "OakSouthEast", Vector3(16.0, 0.0, 14.0))
-	_add_tree(root, "OakWest", Vector3(-21.0, 0.0, 1.0))
-	_add_tree(root, "OakEast", Vector3(22.0, 0.0, -1.0))
-	_add_box_body(root, "RockClusterNorth", Vector3(-3.0, 0.75, -18.0), Vector3(3.6, 1.5, 2.2), Color(0.4, 0.43, 0.43))
-	_add_box_body(root, "RockClusterEast", Vector3(18.0, 0.6, -18.0), Vector3(2.6, 1.2, 3.0), Color(0.46, 0.47, 0.43))
-	_add_box_body(root, "RockClusterSouth", Vector3(3.0, 0.8, 21.0), Vector3(3.2, 1.6, 2.0), Color(0.42, 0.44, 0.45))
+static func _add_forest_obstacles(root: Node3D, visuals: RefCounted) -> void:
+	var environment_visuals := visuals as FieldEnvironmentVisuals
+	_add_tree(root, "OakNorthWest", Vector3(-13.0, 0.0, -12.0), environment_visuals)
+	_add_tree(root, "OakNorthEast", Vector3(13.0, 0.0, -12.0), environment_visuals)
+	_add_tree(root, "OakSouthWest", Vector3(-15.0, 0.0, 14.0), environment_visuals)
+	_add_tree(root, "OakSouthEast", Vector3(16.0, 0.0, 14.0), environment_visuals)
+	_add_tree(root, "OakWest", Vector3(-21.0, 0.0, 1.0), environment_visuals)
+	_add_tree(root, "OakEast", Vector3(22.0, 0.0, -1.0), environment_visuals)
+	var rock_north := _add_box_body(root, "RockClusterNorth", Vector3(-3.0, 0.75, -18.0), Vector3(3.6, 1.5, 2.2))
+	var rock_east := _add_box_body(root, "RockClusterEast", Vector3(18.0, 0.6, -18.0), Vector3(2.6, 1.2, 3.0))
+	var rock_south := _add_box_body(root, "RockClusterSouth", Vector3(3.0, 0.8, 21.0), Vector3(3.2, 1.6, 2.0))
+	environment_visuals.add_rock_cluster(rock_north, Vector3(3.6, 1.5, 2.2), Color("#777e7a"))
+	environment_visuals.add_rock_cluster(rock_east, Vector3(2.6, 1.2, 3.0), Color("#84857a"))
+	environment_visuals.add_rock_cluster(rock_south, Vector3(3.2, 1.6, 2.0), Color("#737b7d"))
 
 
-static func _add_ruins(root: Node3D) -> void:
-	_add_box_body(root, "RuinWallMain", Vector3(2.4, 1.6, 0.0), Vector3(1.3, 3.2, 12.0), Color(0.52, 0.51, 0.45))
-	_add_box_body(root, "RuinWallEast", Vector3(5.5, 1.35, 3.6), Vector3(6.0, 2.7, 1.2), Color(0.55, 0.52, 0.45))
-	_add_box_body(root, "RuinPillarWest", Vector3(-1.0, 1.9, -7.0), Vector3(1.0, 3.8, 1.0), Color(0.58, 0.55, 0.47))
-	_add_box_body(root, "RuinPillarEast", Vector3(7.8, 1.9, -7.0), Vector3(1.0, 3.8, 1.0), Color(0.58, 0.55, 0.47))
+static func _add_ruins(root: Node3D, visuals: RefCounted) -> void:
+	var environment_visuals := visuals as FieldEnvironmentVisuals
+	var wall_main := _add_box_body(root, "RuinWallMain", Vector3(2.4, 1.6, 0.0), Vector3(1.3, 3.2, 12.0))
+	var wall_east := _add_box_body(root, "RuinWallEast", Vector3(5.5, 1.35, 3.6), Vector3(6.0, 2.7, 1.2))
+	var pillar_west := _add_box_body(root, "RuinPillarWest", Vector3(-1.0, 1.9, -7.0), Vector3(1.0, 3.8, 1.0))
+	var pillar_east := _add_box_body(root, "RuinPillarEast", Vector3(7.8, 1.9, -7.0), Vector3(1.0, 3.8, 1.0))
+	environment_visuals.add_ruin_visual(wall_main, Vector3(1.3, 3.2, 12.0), Color("#7c7c72"))
+	environment_visuals.add_ruin_visual(wall_east, Vector3(6.0, 2.7, 1.2), Color("#858276"))
+	environment_visuals.add_ruin_visual(pillar_west, Vector3(1.0, 3.8, 1.0), Color("#898477"))
+	environment_visuals.add_ruin_visual(pillar_east, Vector3(1.0, 3.8, 1.0), Color("#898477"))
 
 
-static func _add_field_zones(root: Node3D) -> void:
-	_add_zone_marker(root, "SafeCampMarker", "安全なキャンプ", Vector3(0.0, 0.025, 0.0), Vector2(14.0, 14.0), Color(0.18, 0.64, 0.34, 0.18))
-	_add_zone_marker(root, "GuardianAreaMarker", "守護者エリア", Vector3(0.0, 0.028, -24.0), Vector2(14.0, 14.0), Color(0.86, 0.32, 0.18, 0.18))
+static func _add_field_zones(root: Node3D, visuals: RefCounted) -> void:
+	var environment_visuals := visuals as FieldEnvironmentVisuals
+	environment_visuals.add_zone_marker(root, "SafeCampMarker", "安全なキャンプ", Vector3(0.0, 0.025, 0.0), Vector2(14.0, 14.0), Color(0.18, 0.64, 0.34, 0.18))
+	environment_visuals.add_zone_marker(root, "GuardianAreaMarker", "守護者エリア", Vector3(0.0, 0.028, -24.0), Vector2(14.0, 14.0), Color(0.86, 0.32, 0.18, 0.18))
 
 
-static func _add_zone_marker(root: Node3D, marker_name: String, label_text: String, center: Vector3, dimensions: Vector2, color: Color) -> void:
-	var marker := Node3D.new()
-	marker.name = marker_name
-	marker.position = center
-	var surface := MeshInstance3D.new()
-	surface.name = "Surface"
-	var box := BoxMesh.new()
-	box.size = Vector3(dimensions.x, 0.035, dimensions.y)
-	surface.mesh = box
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	material.albedo_color = color
-	surface.material_override = material
-	marker.add_child(surface)
-	var label := Label3D.new()
-	label.name = "Label"
-	label.text = label_text
-	label.position.y = 0.24
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.font_size = 32
-	label.outline_size = 6
-	label.modulate = Color(0.95, 0.97, 0.9)
-	marker.add_child(label)
-	root.add_child(marker)
-
-
-static func _add_boundary(root: Node3D) -> void:
+static func _add_boundary(root: Node3D, visuals: RefCounted) -> void:
 	var edge := Color(0.31, 0.34, 0.32)
-	_add_box_body(root, "BoundaryEast", Vector3(31.5, 2.0, 0.0), Vector3(1.0, 4.0, WORLD_SIZE), edge)
-	_add_box_body(root, "BoundaryWest", Vector3(-31.5, 2.0, 0.0), Vector3(1.0, 4.0, WORLD_SIZE), edge)
-	_add_box_body(root, "BoundaryNorth", Vector3(0.0, 2.0, -31.5), Vector3(WORLD_SIZE, 4.0, 1.0), edge)
-	_add_box_body(root, "BoundarySouth", Vector3(0.0, 2.0, 31.5), Vector3(WORLD_SIZE, 4.0, 1.0), edge)
+	var environment_visuals := visuals as FieldEnvironmentVisuals
+	var east := _add_box_body(root, "BoundaryEast", Vector3(31.5, 2.0, 0.0), Vector3(1.0, 4.0, WORLD_SIZE))
+	var west := _add_box_body(root, "BoundaryWest", Vector3(-31.5, 2.0, 0.0), Vector3(1.0, 4.0, WORLD_SIZE))
+	var north := _add_box_body(root, "BoundaryNorth", Vector3(0.0, 2.0, -31.5), Vector3(WORLD_SIZE, 4.0, 1.0))
+	var south := _add_box_body(root, "BoundarySouth", Vector3(0.0, 2.0, 31.5), Vector3(WORLD_SIZE, 4.0, 1.0))
+	environment_visuals.add_solid_box_visual(east, "Visual", Vector3(1.0, 4.0, WORLD_SIZE), edge)
+	environment_visuals.add_solid_box_visual(west, "Visual", Vector3(1.0, 4.0, WORLD_SIZE), edge)
+	environment_visuals.add_solid_box_visual(north, "Visual", Vector3(WORLD_SIZE, 4.0, 1.0), edge)
+	environment_visuals.add_solid_box_visual(south, "Visual", Vector3(WORLD_SIZE, 4.0, 1.0), edge)
 
 
-static func _add_tree(root: Node3D, name: String, position: Vector3) -> void:
+static func _add_tree(root: Node3D, name: String, position: Vector3, visuals: RefCounted) -> void:
 	var tree := StaticBody3D.new()
 	tree.name = name
 	tree.position = position
@@ -285,12 +255,11 @@ static func _add_tree(root: Node3D, name: String, position: Vector3) -> void:
 	collision.shape = shape
 	collision.position.y = 2.1
 	tree.add_child(collision)
-	_add_actor_detail(tree, "Trunk", Vector3(0.0, 1.05, 0.0), Vector3(0.72, 2.1, 0.72), Color(0.34, 0.22, 0.13))
-	_add_actor_detail(tree, "Canopy", Vector3(0.0, 3.15, 0.0), Vector3(2.8, 2.3, 2.8), Color(0.19, 0.43, 0.2))
+	(visuals as FieldEnvironmentVisuals).add_tree_visual(tree)
 	root.add_child(tree)
 
 
-static func _add_box_body(root: Node3D, name: String, position: Vector3, size: Vector3, color: Color) -> StaticBody3D:
+static func _add_box_body(root: Node3D, name: String, position: Vector3, size: Vector3) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.name = name
 	body.position = position
@@ -300,28 +269,8 @@ static func _add_box_body(root: Node3D, name: String, position: Vector3, size: V
 	shape.size = size
 	collision.shape = shape
 	body.add_child(collision)
-	_add_mesh_box(body, "Visual", Vector3.ZERO, size, color)
 	root.add_child(body)
 	return body
-
-
-static func _add_mesh_box(parent: Node3D, name: String, position: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
-	var visual := MeshInstance3D.new()
-	visual.name = name
-	visual.position = position
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	visual.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.94
-	visual.material_override = material
-	parent.add_child(visual)
-	return visual
-
-
-static func _add_actor_detail(parent: Node3D, name: String, position: Vector3, size: Vector3, color: Color) -> void:
-	_add_mesh_box(parent, name, position, size, color)
 
 
 static func _role_text(role: String) -> String:

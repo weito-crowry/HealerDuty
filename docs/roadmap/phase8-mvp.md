@@ -256,3 +256,29 @@ Windows GUI目視、OS mouse event、render FPS、実window-modeは`NOT_RUN`。t
 ### 手動確認と対象外
 
 Windows GUI目視、OS mouse、実描画FPS、実画面captureは`NOT_RUN`。headless検査は造形の視覚的品質を証明しない。今回はOS GUI操作を行わず、capture artifactも作成していない。8I-B/8I-C、8J配布、Phase 9/10は後続。確定範囲と暫定寸法・素材出所は[8I-A設計契約](../design/phase8ia-voxel-actors.md)を参照する。
+
+## Phase 8I-B 森林フィールド・環境・ライティング
+
+### 実装範囲
+
+- 8I-A統合SHA `8626b72516f9d0b5c87f04050e54c0d88af5938c`をbaseに、`codex/phase8ib-forest-environment`で作業する。mainへの再統合は8I-Bレビュー後に行う。
+- 表示生成を`FieldEnvironmentVisuals`へ分離した。64m×64m field、平坦なy=0歩行面、既存6樹木/3岩cluster/4遺跡wall・pillar/4境界と全collision transform/shape/layer/mask/navigation source、道/草patch、camp/guardian zone位置と14m範囲を維持する。
+- Groundは32×32 vertex-colorの単一ArrayMeshで緑の色むらを加え、既存の地面topより0.004mだけ上に描画する。既存道/patchの名前・transform・寸法は維持する。低草と小石は固定seedで生成して2 MultiMeshへ集約し、通路/zoneを空け、collision/Nav sourceに加えない。
+- 樹木は根張り・幹・枝・4段樹冠、岩clusterは同じfaceted low-poly meshの3 boulder、遺跡は目地を付けた一体stonework meshと苔色trimで表示する。visual boundsは対応する既存collider内に留める。
+- cool ambient fillと暖色directional light、影opacity/bias/distanceを使う。rendererとcameraは変更せず、camp/guardian zoneの淡いfill・輪郭・label、selection/telegraph/HUD色を保つ。
+- 出所はGodot 4.7.2 primitive mesh、自作ArrayMesh、vertex/instance colorと固定seedのみ。外部素材/Blenderは使わない。palette/採取率/寸法/光量は文章参考画像から置いた暫定値で、確定art directionではない。save v1/core/戦闘規則/Phase 8J/9は変更しない。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8ib.ps1` | PASS。既存18 static bodiesと18 nav sourcesの位置/shape寸法/offset/layer/mask/group、64m地面と平面mesh、path/patch、MultiMesh数とlayout配列決定性/通行域回避、zone、tree/rock/ruin geometry、lightとrendererを確認。環境計数: grass 373、pebbles 174、visual nodes 115、unique meshes 16、materials 28、MultiMesh 2。 |
+| `& .\scripts\verify-phase8ia.ps1`, `verify-phase8g.ps1`, `verify-phase8h.ps1`, `verify-hud.ps1`, `verify-pause.ps1` | PASS。8I-A actor visual/adapter/preview、skill・overlay privacy、通知/操作tab、HUD/selection、pause停止と3 viewportを維持。8G headless診断40 samplesはposition平均93µs/160 entries、occlusion平均21µs/physics ray 4回。 |
+| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-save.ps1`, `verify-progression.ps1`, `verify-balance.ps1`, `verify-godot.ps1` | PASS。LOS/selection/movement/Nav/path/telegraph、roster/respawn/hunting、camp救援、boss再戦、staged load/new game、成長・balance・GDExtension loadを維持。boss headless single runはVictory/582 tick、manual physics callback p99 36.368ms/max 54.363ms（1回50ms超過）。描画FPSではなく、8H prior runとの差から因果や最適化要否を推定しない。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace --quiet` | PASS。26 test targets / 260 passed / 0 failed / 0 ignored。Rust sourceは変更なし。 |
+| `& .\scripts\build-godot.ps1`; `& .\scripts\verify-godot.ps1` | PASS。x64 Native Tools environmentでRelease GDExtensionをbuild/copyし、Godot 4.7.2からload/API projectionを確認。最初の通常PowerShell呼出しはlink.exe未設定を検出してcompile前に終了し、VS 2022 `VsDevCmd.bat`で環境を設定して再実行した。 |
+| `git diff --check` | PASS。 |
+
+### 手動確認と対象外
+
+Windows GUI目視/OS mouse/実描画FPS/実画面captureは`NOT_RUN`。Headless有限frameとinstance layoutは描画品質・実機FPSを証明しない。環境mesh/material/node数はverifierの診断値として記録し、headless callback時間を描画FPS扱いしない。8I-Cのanimation/magic/audio、8J配布、Phase 9/10は後続。確定契約と素材・仮値は[8I-B設計契約](../design/phase8ib-forest-environment.md)を参照。
