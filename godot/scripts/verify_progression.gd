@@ -73,13 +73,13 @@ func _verify_progression() -> void:
 		return
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))
 	var locked_barrier: Dictionary = hud.call("skill_presentation", "barrier")
-	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as GridContainer
-	var locked_barrier_visible := false
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots") as GridContainer
+	var locked_barrier_hidden := false
 	for slot in skill_slots.get_children():
 		if str(slot.get("skill_id")) == "barrier":
-			locked_barrier_visible = str(slot.get_node("Content/SkillName").text).begins_with("未習得")
-	if not bool(locked_barrier.get("locked", false)) or not locked_barrier_visible:
-		_fail("normal field hotbar must show barrier as locked before the player learns it")
+			locked_barrier_hidden = not bool(slot.visible) and slot.get_node("Icon").texture == null and str(slot.tooltip_text).is_empty()
+	if not bool(locked_barrier.get("locked", false)) or not locked_barrier_hidden:
+		_fail("normal field hotbar must hide the locked barrier icon before the player learns it")
 		_finish(1)
 		return
 	if core.call("set_perception_axis", "hp", "precise") or str(core.call("perception_tiers").get("hp", "")) != "untrained":

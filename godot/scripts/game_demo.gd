@@ -186,6 +186,7 @@ func _save_and_apply_settings(settings: Dictionary) -> void:
 		return
 	_active_settings = settings.duplicate(true)
 	_apply_game_settings(_active_settings)
+	hud.set_settings(_active_settings)
 	hud.set_settings_feedback("設定を保存しました。")
 
 
@@ -492,15 +493,23 @@ func _disable_hud_focus(node: Node) -> void:
 
 
 func _process(delta: float) -> void:
-	if get_tree().paused or player == null or camera == null:
-		return
-	var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
-	var smoothing := 1.0 - exp(-_camera_follow_rate * delta)
-	camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
-	camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
+	if not get_tree().paused and player != null and camera != null:
+		var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
+		var smoothing := 1.0 - exp(-_camera_follow_rate * delta)
+		camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
+		camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
+	if camera != null and is_instance_valid(camera) and is_instance_valid(hud):
+		var overlay_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
+		hud.update_world_overlay_positions(camera, actor_nodes_by_id)
+		_record_performance_since("world_overlay_position", overlay_started_usec, int(hud.get_node("Layout/WorldOverlayLayer").call("entry_ids").size()))
 
 
 func _physics_process(delta: float) -> void:
+	if camera != null and is_instance_valid(camera) and get_world_3d() != null and is_instance_valid(hud) and not _load_sync_pending:
+		var overlay_occlusion_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
+		hud.refresh_world_overlay_occlusion(camera, actor_nodes_by_id, get_world_3d().direct_space_state)
+		var overlay_layer := hud.get_node("Layout/WorldOverlayLayer")
+		_record_performance_since("world_overlay_occlusion", overlay_occlusion_started_usec, int(overlay_layer.call("occlusion_query_count")))
 	if core == null or player == null:
 		return
 	if _load_sync_pending:

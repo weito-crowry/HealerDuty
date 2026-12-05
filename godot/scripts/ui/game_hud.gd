@@ -36,6 +36,7 @@ const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
 const SkillSlot = preload("res://scripts/ui/skill_slot.gd")
 const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
+const HealthBarStyle = preload("res://scripts/ui/health_bar_style.gd")
 const NUMBERED_SKILLS := [
 	["1", "basic_heal"], ["2", "quick_heal"], ["3", "greater_heal"], ["4", "magic_bolt"],
 	["5", "regen"], ["6", "barrier"], ["7", "blessing"], ["8", "protection"],
@@ -54,6 +55,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var ui_root: Control = $Layout
 @onready var party_panel: PanelContainer = $Layout/PartyPanel
 @onready var party_rows: VBoxContainer = $Layout/PartyPanel/Content/PartyRows
+@onready var world_overlay_layer: Control = $Layout/WorldOverlayLayer
 @onready var target_panel: PanelContainer = $Layout/TargetPanel
 @onready var target_name: Label = $Layout/TargetPanel/Content/IdentityRow/TargetName
 @onready var target_role: Label = $Layout/TargetPanel/Content/IdentityRow/TargetRole
@@ -138,6 +140,7 @@ var _log_pending_restore := 0.0
 var _applying_log_scroll := false
 var _practice_fixture_mode := false
 var _gameplay_paused := false
+var _hp_warning_threshold := 10
 var _save_has_primary := false
 var _save_has_backup := false
 var _pause_menu: Control
@@ -353,7 +356,48 @@ func open_external_management(section: String) -> void:
 
 
 func set_settings(settings: Dictionary) -> void:
+	_hp_warning_threshold = clampi(int(settings.get("hp_warning_threshold", 10)), 5, 30)
 	_pause_menu.call("set_settings", settings)
+	if not _current_view.is_empty():
+		_refresh_cached_entity_widgets()
+
+
+func _refresh_cached_entity_widgets() -> void:
+	var entities: Array = _current_view.get("entities", [])
+	var allies: Array[Dictionary] = []
+	for entity in entities:
+		if entity is Dictionary and str(entity.get("faction", "ally")) == "ally":
+			allies.append(entity)
+	allies.sort_custom(func(first: Dictionary, second: Dictionary): return _party_sort_key(first) < _party_sort_key(second))
+	_update_party_rows(allies, entities)
+	_update_self_resources(entities)
+	world_overlay_layer.call("apply_projection", _current_view, _selected_entity_id, _hp_warning_threshold)
+
+
+func update_world_overlay_positions(camera: Camera3D, actor_nodes_by_id: Dictionary) -> void:
+	world_overlay_layer.call("update_positions", camera, actor_nodes_by_id, _world_overlay_reserved_rects())
+
+
+func refresh_world_overlay_occlusion(camera: Camera3D, actor_nodes_by_id: Dictionary, space_state: PhysicsDirectSpaceState3D) -> void:
+	world_overlay_layer.call("refresh_occlusion", camera, actor_nodes_by_id, space_state)
+
+
+func world_overlay_reserved_rects() -> Array[Rect2]:
+	return _world_overlay_reserved_rects()
+
+
+func _world_overlay_reserved_rects() -> Array[Rect2]:
+	var rectangles: Array[Rect2] = []
+	for child in ui_root.get_children():
+		if child == world_overlay_layer or not child is Control:
+			continue
+		var control := child as Control
+		if not control.is_visible_in_tree():
+			continue
+		var rect := control.get_global_rect()
+		if rect.size.x > 0.0 and rect.size.y > 0.0:
+			rectangles.append(rect)
+	return rectangles
 
 
 func set_settings_feedback(message: String) -> void:
@@ -941,8 +985,7 @@ func configure_skills(presentations: Array) -> bool:
 		var skill_id := str(value.get("id", ""))
 		by_id[skill_id] = value.duplicate(true)
 	var groups: Array = [
-		[$Layout/HotbarPanel/Content/SkillSlots, NUMBERED_SKILLS],
-		[$Layout/HotbarPanel/Content/AuxiliarySlots, AUXILIARY_SKILLS],
+		[$Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots, NUMBERED_SKILLS + AUXILIARY_SKILLS],
 	]
 	for group in groups:
 		var container := group[0] as Container
@@ -1074,6 +1117,7 @@ func apply_view(
 	_update_combat_and_party_state(session_summary, report, party_state)
 	_update_player_combat_status(player_combat_status, entities, current_tick)
 	sync_perception_tiers(view.get("perception_tiers", {}))
+	world_overlay_layer.call("apply_projection", view, _selected_entity_id, _hp_warning_threshold)
 
 
 func apply_diagnostics(actions: Array, current_tick: int) -> void:
@@ -1363,6 +1407,7 @@ func party_row_for(entity_id: int) -> Control:
 func _update_party_rows(allies: Array[Dictionary], entities: Array) -> void:
 	var companion_entities: Array[Dictionary] = []
 	var observer_id := int(_current_view.get("observer", -1))
+	var status_tier := str(_current_view.get("perception_tiers", {}).get("statuses", "none"))
 	for entity in allies:
 		if int(entity.get("id", -1)) != observer_id:
 			companion_entities.append(entity)
@@ -1382,7 +1427,7 @@ func _update_party_rows(allies: Array[Dictionary], entities: Array) -> void:
 			entity.erase("threat_rank")
 		else:
 			entity["threat_rank"] = threat_rank
-		row.apply_entity(entity, int(entity.get("id", -1)) == _selected_entity_id)
+		row.apply_entity(entity, int(entity.get("id", -1)) == _selected_entity_id, status_tier)
 
 
 func _update_selected_target(entities: Array) -> void:
@@ -1459,7 +1504,7 @@ func _status_display(entity: Dictionary) -> Dictionary:
 		if status.has("description"):
 			detail += "\n" + str(status["description"])
 		if status.has("remaining_ticks"):
-			detail += "\n残り%d tick" % int(status["remaining_ticks"])
+			detail += "\n残り: %.2f秒" % (float(status["remaining_ticks"]) / 20.0)
 		if status.has("stacks"):
 			detail += " / stack %d" % int(status["stacks"])
 		if status.has("remaining_shield"):
@@ -1551,6 +1596,7 @@ func _update_self_resources(entities: Array) -> void:
 			break
 	if player_view.is_empty():
 		self_health_bar.value = 0.0
+		self_health_bar.hide()
 		self_health_text.text = "-- / --"
 		self_mana_row.hide()
 		self_mana_bar.value = 0.0
@@ -1558,14 +1604,17 @@ func _update_self_resources(entities: Array) -> void:
 		self_name.text = "プレイヤー"
 		self_status.text = "状態不明"
 		return
+	self_health_bar.show()
 	self_name.text = str(player_view.get("name", _role_name(str(player_view.get("role", "player")))))
 	var self_status_projection := _status_display(player_view)
 	self_status.text = str(self_status_projection.get("text", "状態なし"))
 	self_status.tooltip_text = str(self_status_projection.get("tooltip", ""))
 	var current_hp := int(player_view.get("current_hp", 0))
 	var maximum_hp := int(player_view.get("maximum_hp", 0))
-	self_health_bar.value = 100.0 * float(current_hp) / float(maximum_hp) if maximum_hp > 0 else 0.0
+	var health_percent := 100.0 * float(current_hp) / float(maximum_hp) if maximum_hp > 0 else 0.0
+	self_health_bar.value = health_percent
 	self_health_text.text = "%d / %d" % [current_hp, maximum_hp]
+	HealthBarStyle.apply_health(self_health_bar, health_percent, _hp_warning_threshold)
 	var has_mana := player_view.has("current_mp") and player_view.has("maximum_mp")
 	self_mana_row.visible = has_mana
 	self_mana_bar.visible = has_mana
@@ -1574,6 +1623,7 @@ func _update_self_resources(entities: Array) -> void:
 		var maximum_mp := int(player_view["maximum_mp"])
 		self_mana_bar.value = 100.0 * float(current_mp) / float(maximum_mp) if maximum_mp > 0 else 0.0
 		self_mana_text.text = "%d / %d" % [current_mp, maximum_mp]
+		HealthBarStyle.apply_mana(self_mana_bar)
 	else:
 		self_mana_bar.value = 0.0
 		self_mana_text.text = "-- / --"

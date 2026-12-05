@@ -14,7 +14,7 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton",
 	"HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason",
 	"HUD/Layout/PauseMenu",
-	"HUD/Layout/HotbarPanel/Content/SkillSlots",
+	"HUD/Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots",
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
 	"HUD/Layout/ProgressionPanel",
@@ -200,10 +200,9 @@ func _verify_main_scene() -> void:
 		_fail("the right party list should show companions while self HP/MP stays in the upper-left panel")
 		_finish(1)
 		return
-	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as GridContainer
-	var auxiliary_slots := hud.get_node("Layout/HotbarPanel/Content/AuxiliarySlots") as HBoxContainer
-	if skill_slots.get_child_count() != EXPECTED_SKILLS.size() or auxiliary_slots.get_child_count() != EXPECTED_AUXILIARY_SKILLS.size():
-		_fail("hotbar should instantiate all 10 numbered and 4 auxiliary content slots")
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots") as GridContainer
+	if skill_slots.get_child_count() != EXPECTED_SKILLS.size() + EXPECTED_AUXILIARY_SKILLS.size():
+		_fail("the centered two-row hotbar should instantiate all 10 numbered and 4 auxiliary content slots")
 		_finish(1)
 		return
 	for index in range(EXPECTED_SKILLS.size()):
@@ -214,7 +213,7 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 	for index in range(EXPECTED_AUXILIARY_SKILLS.size()):
-		var slot := auxiliary_slots.get_child(index) as Button
+		var slot := skill_slots.get_child(EXPECTED_SKILLS.size() + index) as Button
 		var presentation: Dictionary = slot.get("presentation")
 		if str(slot.get("skill_id")) != EXPECTED_AUXILIARY_SKILLS[index] or str(presentation.get("display_name", "")).is_empty() or str(presentation.get("description", "")).is_empty() or not slot.tooltip_text.contains(str(presentation.get("description", ""))) or slot.disabled:
 			_fail("auxiliary slot %s should match its content definition and remain requestable" % ["U", "M", "T", "R"][index])
@@ -289,19 +288,22 @@ func _verify_main_scene() -> void:
 		return
 	var target_health_bar := hud.get_node("Layout/TargetPanel/Content/TargetHealthRow/TargetHealthBar") as ProgressBar
 	var target_health_text := hud.get_node("Layout/TargetPanel/Content/TargetHealthRow/TargetHealthText") as Label
-	var tank_health_bar := tank_row.get_node("Content/HealthRow/HealthBar") as ProgressBar
-	var tank_health_text := tank_row.get_node("Content/HealthRow/HealthText") as Label
-	var tank_mana_row := tank_row.get_node("Content/ManaRow") as Control
+	var overlay_layer := hud.get_node("Layout/WorldOverlayLayer") as Control
+	var tank_overhead := overlay_layer.call("entry_for", tank_id) as Control
+	var tank_health_bar := tank_overhead.get_node("Content/HealthRow/HealthBar") as ProgressBar
+	var tank_health_text := tank_overhead.get_node("Content/HealthRow/HealthText") as Label
+	var tank_mana_row := tank_overhead.get_node("Content/ManaRow") as Control
 	if tank_health_bar.visible or target_health_bar.visible or _contains_digits(tank_health_text.text):
-		_fail("untrained health view must stay qualitative in the party row and target panel")
+		_fail("untrained health view must stay qualitative in the overhead and target panel")
 		_finish(1)
 		return
 	if tank_mana_row.visible:
 		_fail("another actor's MP must not appear as a bar or zero value")
 		_finish(1)
 		return
-	if str(tank_row.get_node("Content/IdentityRow/Status").text) not in ["状態あり", "状態なし"]:
-		_fail("party status display should expose presence only")
+	var initial_tank_status_icons := tank_row.get_node("Content/SupportRow/StatusIcons") as HBoxContainer
+	if initial_tank_status_icons.get_child_count() == 0 or str(initial_tank_status_icons.get_child(0).tooltip_text) not in ["状態あり（詳細未習得）", "状態なし"]:
+		_fail("party status icon should expose presence only while the status tier is untrained")
 		_finish(1)
 		return
 	if str(hud.get_node("Layout/TargetPanel/Content/TargetStatus").text) not in ["状態あり", "状態なし"]:
@@ -395,7 +397,7 @@ func _verify_main_scene() -> void:
 	print("HUD_VERIFY_PRIVACY_OK tiers=qualitative,percentage,exact other_mp=hidden status=presence-only")
 
 	var slot_buttons: Array[Button] = []
-	for slot in skill_slots.get_children() + auxiliary_slots.get_children():
+	for slot in skill_slots.get_children():
 		slot_buttons.append(slot as Button)
 	for slot in slot_buttons:
 		var skill: Dictionary = slot.get("presentation")
@@ -475,7 +477,7 @@ func _verify_main_scene() -> void:
 		main.call("_refresh_hud")
 	var basic_slot := skill_slots.get_child(0) as Button
 	basic_slot.call("apply_status", {"cooldowns": {"basic_heal": 5}, "gcd_remaining_ticks": 4, "recovery_remaining_ticks": 2}, 0)
-	if basic_slot.disabled or not str(basic_slot.get_node("Content/BottomRow/HintLabel").text).contains("MP不足") or not bool(basic_slot.get_node("CooldownFill").visible):
+	if basic_slot.disabled or not str(basic_slot.get_node("HintLabel").text).contains("MP不足") or not bool(basic_slot.get_node("CooldownFill").visible):
 		_fail("MP/CD hints should not disable skill requests")
 		_finish(1)
 		return
@@ -806,16 +808,18 @@ func _verify_main_scene() -> void:
 			]
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 	var synthetic_tank_row := hud.call("party_row_for", tank_id) as Control
-	var synthetic_tank_mana := synthetic_tank_row.get_node("Content/ManaRow") as Control
+	var synthetic_tank_overhead := overlay_layer.call("entry_for", tank_id) as Control
+	var synthetic_tank_mana := synthetic_tank_overhead.get_node("Content/ManaRow") as Control
 	var synthetic_target_mana := hud.get_node("Layout/TargetPanel/Content/TargetManaRow") as Control
-	if not synthetic_tank_mana.visible or float(synthetic_tank_row.get_node("Content/ManaRow/ManaBar").value) != 0.0 or str(synthetic_tank_row.get_node("Content/ManaRow/ManaText").text) != "魔力感知" or not synthetic_target_mana.visible:
+	if not synthetic_tank_mana.visible or float(synthetic_tank_overhead.get_node("Content/ManaRow/ManaBar").value) != 0.0 or str(synthetic_tank_overhead.get_node("Content/ManaRow/ManaText").text) != "魔力感知" or not synthetic_target_mana.visible:
 		_fail("basic mana perception should show a rounded bar, including a meaningful zero, without numbers")
 		_finish(1)
 		return
-	var tank_status_label := synthetic_tank_row.get_node("Content/IdentityRow/Status") as Label
+	var tank_status_icons := synthetic_tank_row.get_node("Content/SupportRow/StatusIcons") as HBoxContainer
+	var tank_status_icon := tank_status_icons.get_child(0) as TextureRect
 	var target_status_label := hud.get_node("Layout/TargetPanel/Content/TargetStatus") as Label
-	if tank_status_label.text != "毒" or target_status_label.text != "毒" or tank_status_label.tooltip_text.contains("hidden") or tank_status_label.tooltip_text.contains("残り"):
-		_fail("basic status perception should deduplicate IDs and omit source and duration details")
+	if tank_status_icons.get_child_count() != 1 or not tank_status_icon.tooltip_text.contains("毒") or not tank_status_icon.tooltip_text.contains("有害") or tank_status_icon.tooltip_text.contains("hidden") or tank_status_icon.tooltip_text.contains("残り") or target_status_label.text != "毒":
+		_fail("basic status icons should deduplicate IDs and omit source and duration details")
 		_finish(1)
 		return
 	hud.apply_view(synthetic_view, enemy_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
@@ -824,9 +828,9 @@ func _verify_main_scene() -> void:
 		_fail("basic threat perception should separate attention target from qualitative rank order")
 		_finish(1)
 		return
-	var tank_threat_label := synthetic_tank_row.get_node("Content/HealthRow/ThreatRank") as Label
-	if tank_threat_label.text != "敵意2" or tank_threat_label.tooltip_text.contains("threat"):
-		_fail("party rows should show basic threat rank without the hidden value")
+	var tank_threat_label := synthetic_tank_row.get_node("Content/SupportRow/ThreatMark") as Label
+	if tank_threat_label.text != "敵意" or not tank_threat_label.tooltip_text.contains("順位 2") or tank_threat_label.tooltip_text.contains("threat"):
+		_fail("party rows should retain threat rank in an on-demand tooltip without the hidden value")
 		_finish(1)
 		return
 	synthetic_view["perception_tiers"]["mana"] = "precise"
@@ -846,8 +850,9 @@ func _verify_main_scene() -> void:
 				{"rank": 2, "target_id": tank_id, "target_role": "tank", "threat": 80},
 			]
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
-	if not str(synthetic_tank_row.get_node("Content/ManaRow/ManaText").text).contains("0 / 80") or not target_status_label.tooltip_text.contains("残り0 tick") or not target_status_label.tooltip_text.contains("stack 0") or not target_status_label.tooltip_text.contains("盾残量0"):
-		_fail("precise mana and status tooltips should display authorized numeric zero values")
+	var precise_status_icon := tank_status_icons.get_child(0) as TextureRect
+	if not str(synthetic_tank_overhead.get_node("Content/ManaRow/ManaText").text).contains("0/80") or not precise_status_icon.tooltip_text.contains("残り: 0.00秒") or not precise_status_icon.tooltip_text.contains("stack: 0") or not precise_status_icon.tooltip_text.contains("盾残量: 0") or not target_status_label.tooltip_text.contains("残り: 0.00秒") or not target_status_label.tooltip_text.contains("stack 0") or not target_status_label.tooltip_text.contains("盾残量0"):
+		_fail("precise mana and status tooltips should display authorized numeric zero values with overhead duration in seconds")
 		_finish(1)
 		return
 	hud.apply_view(synthetic_view, enemy_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
@@ -870,7 +875,7 @@ func _verify_main_scene() -> void:
 			entity.erase("threat_ranks")
 			entity.erase("threat_target_role")
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
-	if synthetic_tank_mana.visible or synthetic_tank_mana.get_node("ManaBar").value != 0.0 or synthetic_target_mana.visible or target_status_label.text != "状態なし" or tank_status_label.tooltip_text.contains("毒") or not tank_threat_label.text.is_empty():
+	if synthetic_tank_mana.visible or synthetic_tank_mana.get_node("ManaBar").value != 0.0 or synthetic_target_mana.visible or target_status_label.text != "状態なし" or tank_status_icons.get_child_count() == 0 or (tank_status_icons.get_child(0) as TextureRect).tooltip_text != "状態なし" or (tank_status_icons.get_child(0) as TextureRect).tooltip_text.contains("毒") or not tank_threat_label.text.is_empty() or not tank_threat_label.tooltip_text.is_empty():
 		_fail("target changes and lost perception tiers should clear prior mana, status, and threat values")
 		_finish(1)
 		return

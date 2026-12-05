@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/game_hud.gd" id="1_hud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/combat_report_panel.tscn" id="2_report"]
+[ext_resource type="Script" path="res://scripts/ui/world_overlay_layer.gd" id="3_overlays"]
 
 [node name="HUD" type="CanvasLayer"]
 script = ExtResource("1_hud")
@@ -14,6 +15,16 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+
+[node name="WorldOverlayLayer" type="Control" parent="Layout"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_overlays")
 
 [node name="SelfPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(248, 0)
@@ -481,15 +492,15 @@ theme_override_font_sizes/font_size = 11
 text = "感知: HP -- / MP -- / 状態 -- / 敵意 -- / 予兆 --"
 mouse_filter = 2
 
-[node name="SkillSlots" type="GridContainer" parent="Layout/HotbarPanel/Content"]
+[node name="SkillSlotsCenter" type="CenterContainer" parent="Layout/HotbarPanel/Content"]
 layout_mode = 2
 mouse_filter = 2
-columns = 5
-theme_override_constants/separation = 3
 
-[node name="AuxiliarySlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+[node name="SkillSlots" type="GridContainer" parent="Layout/HotbarPanel/Content/SkillSlotsCenter"]
 layout_mode = 2
+size_flags_horizontal = 4
 mouse_filter = 2
+columns = 7
 theme_override_constants/separation = 3
 
 [node name="Feedback" type="Label" parent="Layout/HotbarPanel/Content"]

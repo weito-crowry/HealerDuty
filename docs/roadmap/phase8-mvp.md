@@ -146,7 +146,7 @@ Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer Useによ�
 - HUDを左上自己情報、上中央14slot skill、右上3人の仲間、中央field、下中央操作へ再配置した。自己HP/MPの重複をなくし、対象詳細は「対象情報」から開く。通常fieldの練習導線は隠し、fixture限定を維持する。救援・report/log・成長・skill tree・inventory/equipment/shopは下部操作またはpause menuから到達する既存機能を保つ。
 - SceneTree pauseを単一のgameplay停止境界にした。別Nodeのcoordinatorがpaused中もHUD入力とload空間同期を進め、`game_demo`はpending同期を処理した後にtickへ進まずreturnする。pause/再開境界で固定tick accumulatorをclearする。通常skill/指示/移動/zoom/world pickは停止する。Escはdialog/dock/settingsから順に戻り、最上位で再開する。従来の詠唱中断はXへ移した。
 - save利用不可理由はGDExtensionの`save_blocking_reason()`が既存のsave boundary判定結果から用途別文言へ変換する。可否条件をUIへ複製しない。同期中と同期失敗を表示し、同期失敗時はpause menuからload/new gameで復旧できる。
-- 操作設定はsave schema v1と独立した`user://HealerDuty/settings.cfg`に保存する。window mode、30/60/120/unlimited FPS、camera追従速度/zoom感度を適用し、HP警告閾値は10%表示のみで「8G実装待ち・未使用」と明記する。
+- 操作設定はsave schema v1と独立した`user://HealerDuty/settings.cfg`に保存する。window mode、30/60/120/unlimited FPS、camera追従速度/zoom感度を適用する。8F時点ではHP警告閾値10%を表示のみとし、8Gで5〜30%の編集・頭上HP色判定へ接続した。
 
 ### 自動受入結果
 
@@ -164,4 +164,31 @@ Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer Useによ�
 
 ### 未実施
 
-Windows GUI目視、OS mouse event、実描画FPS、fullscreen/window modeの実機切替は`NOT_RUN`。操作手順とchecklistは[README](../../README.md)へ更新した。画面素材・最終icon/頭上表示は8I、右側支援表示は8G、本格tab/log統合は8Hで扱う。Phase 9、save v1変更、既存core規則変更は対象外。
+Windows GUI目視、OS mouse event、実描画FPS、fullscreen/window modeの実機切替は`NOT_RUN`。操作手順とchecklistは[README](../../README.md)へ更新した。画面素材は8I、本格tab/log統合は8Hで扱う。Phase 9、save v1変更、既存core規則変更は対象外。
+
+## Phase 8G スキルアイコン・頭上HPMP・右側party支援
+
+### 実装範囲
+
+- 8F統合SHA `6edf739d9b2fc7e1f3df67be8feb5a2ef05f0168`をbaseに、`codex/phase8g-skill-party-overlays`で実装した。8G完了commitとpush先はcloseoutへ記録する。8Gのmain統合はレビュー後に行う。
+- 14skill ID/キー（`1`〜`0`/`U M T R`/`Q` alias）と既存CombatRequestを維持し、通常fieldでは習得済みskillだけ表示、practice fixtureでは全枠表示とした。素材はrepo内自作SVGで14種すべて色・silhouetteを分け、skill/panel status iconで共通registryを使う。tooltipと必要なcast/CD/recovery/MP表示はcontent projectionから生成する。
+- 右側party rowはname/role/level/life/selection/status iconへ整理し、従来の補助HP/MP bar/value controlを撤去した。脅威情報はhover tooltipと既存対象情報に保持する。status IDが効果源と一意に結び付かない毒はgeneric harmful iconで示し、誤ったskill対応を表示しない。
+- `EntityId` keyed overhead controlsはmesh geometryからanchorを取得して再利用する。companionにはPerceptionViewで許可されたHP/MP、敵は選択中に限り簡易情報を表示する。None/Basic/Precise、KO、解除・期限切れ・tier低下・actor交換/load後clear、遮蔽/viewport外/配置調整を受け入れる。自分の値は既存左上HUDにのみ表示する。
+- HP警告閾値を既存`user://HealerDuty/settings.cfg`の5〜30%/初期10%へ接続した。設定変更は即時反映・保存し、Basicでは投影済み丸め割合だけを使って閾値未満を赤、ちょうど一致を緑にする。save schema v1/Core/GDExtensionは変更していない。
+- Camera後の同一描画frameにoverlay projectionを更新し、pause時もPauseCoordinator経由で位置だけ追従する。headless診断は40 samples、position update平均158 µs、occlusion平均84 µs、2 physics rays。これは描画FPSを示さない。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8g.ps1` | PASS。14 distinct SVG/color/silhouette、通常未習得非表示・fixture全枠、key/content tooltip、MP/CD/cast/pause disabled、HP/MP/status tierとclear、丸めHP閾値9/10/11%、KO/蘇生、roster/EntityId交換、選択敵、pause追従、3 viewport/overlap/HUD avoidance、behind/offscreen/occlusionを実main sceneで確認。最初はControl.sizeの厳密float比較が1回失敗し、比較をapproxへ修正後に再実行はPASS。Windows PowerShell 5.1/7両方で終了コード0を確認。 |
+| `& .\scripts\verify-hud.ps1` / `verify-pause.ps1` | PASS。既存選択/遮蔽、14skillとtier privacy、party projection、pause操作/設定永続化/即時反映/3 viewportを新layoutへ適合して確認。 |
+| `& .\scripts\verify-save.ps1`, `verify-progression.ps1`, `verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-balance.ps1`, `verify-godot.ps1` | すべてPASS。save復旧/space同期、通常成長、field/boss/roster/救援、通常balance replay、GDExtension projectionを確認。 |
+| `cargo fmt --all -- --check`, `cargo test --workspace` | PASS。260 passed / 0 failed。 |
+| `& .\scripts\build-godot.ps1` / `git diff --check` | PASS。Visual Studio 2022 x64 Developer ShellでRelease GDExtensionをbuild/copyし、差分whitespace checkもclean。 |
+
+`verify-boss.ps1`の今回headless runはVictory/582 tick。manual callback p50 12.847 ms、p95 28.756 ms、p99 50.880 ms、max 92.135 ms、50 ms超過7回だった。8Fの記録値はp50 12.223 ms、p95 24.294 ms、p99 32.068 ms、max 72.196 ms、50 ms超過1回。machine/headless run間の変動を8G表示負荷へ因果帰属しない。専用overlay計測は40 sample/run、表示更新平均152〜273 µs、遮蔽判定平均78〜146 µs、2〜4 physics rays。これらはheadless値でGUI FPSではない。
+
+### 手動確認と対象外
+
+Windows GUI目視、OS mouse event、実描画FPS、実機fullscreen切替は`NOT_RUN`。headless合成入力/配置検査から視覚的な快適さやrender FPSを推定しない。8Hの下部tab、8Iの3D model/material、Phase 9、save v1変更、感知tier/API境界変更は対象外。確定契約・ closeoutの詳細は[8G設計契約](../design/phase8g-skill-party-overlays.md)を参照する。

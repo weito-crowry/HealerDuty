@@ -40,7 +40,7 @@ func _verify_main_scene() -> void:
 	var target_panel := hud.get_node("Layout/TargetPanel") as Control
 	var practice_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/PracticeToggle") as Button
 	var party_rows := hud.get_node("Layout/PartyPanel/Content/PartyRows") as VBoxContainer
-	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as GridContainer
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots") as GridContainer
 	var pause_menu := hud.get_node("Layout/PauseMenu") as Control
 	if main.get_node("PauseCoordinator").process_mode != Node.PROCESS_MODE_ALWAYS:
 		_fail("the pause coordinator must remain active while the world root is paused")
@@ -50,8 +50,8 @@ func _verify_main_scene() -> void:
 		_fail("the coordinator must delegate each main-scene callback once without a second engine-driven callback")
 		_finish(1)
 		return
-	if party_rows.get_child_count() != 3 or skill_slots.get_child_count() != 10 or target_panel.visible:
-		_fail("initial HUD should show three companions, ten centered skills, and no permanent target details")
+	if party_rows.get_child_count() != 3 or skill_slots.get_child_count() != 14 or target_panel.visible:
+		_fail("initial HUD should show three companions, fourteen centered skills, and no permanent target details")
 		_finish(1)
 		return
 	if practice_toggle.visible or hud.get_node_or_null("Layout/SaveControls") != null or (hud.get_node("Layout/FirstRunHelp") as Control).visible:
@@ -100,6 +100,7 @@ func _verify_main_scene() -> void:
 	var fps_option := pause_menu.find_child("FpsLimit", true, false) as OptionButton
 	var follow_slider := pause_menu.find_child("CameraFollowRate", true, false) as HSlider
 	var zoom_slider := pause_menu.find_child("ZoomSensitivity", true, false) as HSlider
+	var hp_warning_slider := pause_menu.find_child("HpWarningThreshold", true, false) as HSlider
 	fullscreen_toggle.set_pressed_no_signal(true)
 	fullscreen_toggle.toggled.emit(true)
 	fps_option.select(2)
@@ -108,12 +109,14 @@ func _verify_main_scene() -> void:
 	follow_slider.value_changed.emit(8.0)
 	zoom_slider.set_value_no_signal(3.5)
 	zoom_slider.value_changed.emit(3.5)
+	hp_warning_slider.set_value_no_signal(18.0)
+	hp_warning_slider.value_changed.emit(18.0)
 	var camera := main.get("camera") as Camera3D
 	var zoom_before := camera.size
 	main.call("_adjust_camera_zoom", 2.0)
-	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 10}
-	if settings_probe.saved_path != "user://HealerDuty/settings.cfg" or settings_probe.saved_settings != expected_settings or Engine.max_fps != 120 or not is_equal_approx(float(main.get("_camera_follow_rate")), 8.0) or not is_equal_approx(camera.size, zoom_before + 3.5):
-		_fail("settings controls should persist through the independent settings store and change live FPS/camera behavior")
+	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18}
+	if settings_probe.saved_path != "user://HealerDuty/settings.cfg" or settings_probe.saved_settings != expected_settings or Engine.max_fps != 120 or not is_equal_approx(float(main.get("_camera_follow_rate")), 8.0) or not is_equal_approx(camera.size, zoom_before + 3.5) or int(hud.get("_hp_warning_threshold")) != 18:
+		_fail("settings controls should persist through the independent settings store and change live FPS/camera/HUD threshold behavior")
 		_finish(1)
 		return
 	camera.size = zoom_before
@@ -227,9 +230,10 @@ func _verify_main_scene() -> void:
 		_fail("settings should open as a pause submenu")
 		_finish(1)
 		return
-	var hp_warning := pause_menu.find_child("HpWarningThreshold", true, false) as Label
-	if hp_warning == null or hp_warning.text != "10%" or hp_warning.mouse_filter != Control.MOUSE_FILTER_IGNORE or not hp_warning.tooltip_text.contains("8G"):
-		_fail("HP warning threshold should be visibly marked unused until 8G")
+	var hp_warning := pause_menu.find_child("HpWarningThreshold", true, false) as HSlider
+	var hp_warning_value := pause_menu.find_child("HpWarningValue", true, false) as Label
+	if hp_warning == null or not is_equal_approx(hp_warning.value, 10.0) or hp_warning.min_value != 5.0 or hp_warning.max_value != 30.0 or hp_warning_value == null or hp_warning_value.text != "10%" or not hp_warning.tooltip_text.contains("閾値"):
+		_fail("HP warning threshold should be an active persisted 5-30 percent setting with a live value label")
 		_finish(1)
 		return
 	main.call("_unhandled_input", _key_event(KEY_ESCAPE))

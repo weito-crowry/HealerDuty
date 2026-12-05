@@ -19,7 +19,8 @@ var _follow_rate: HSlider
 var _follow_rate_value: Label
 var _zoom_sensitivity: HSlider
 var _zoom_sensitivity_value: Label
-var _hp_warning_threshold: Label
+var _hp_warning_threshold: HSlider
+var _hp_warning_value: Label
 var _exit_confirmation: ConfirmationDialog
 var _settings: Dictionary = {}
 var _settings_page_open := false
@@ -167,17 +168,21 @@ func _build_ui() -> void:
 	zoom_row.add_child(_zoom_sensitivity_value)
 	_settings_page.add_child(zoom_row)
 	var hp_row := HBoxContainer.new()
-	hp_row.add_child(_setting_label("HP警告閾値", 180))
-	_hp_warning_threshold = Label.new()
+	hp_row.add_child(_setting_label("HP警告閾値", 160))
+	_hp_warning_threshold = _setting_slider(5.0, 30.0, 1.0, "HpWarningThreshold")
 	_hp_warning_threshold.name = "HpWarningThreshold"
-	_hp_warning_threshold.custom_minimum_size = Vector2(70, 0)
-	_hp_warning_threshold.text = "10%"
-	_hp_warning_threshold.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hp_warning_threshold.tooltip_text = "8Gで利用予定です。現時点では警告動作に使われません。"
+	_hp_warning_threshold.custom_minimum_size = Vector2(190, 28)
+	_hp_warning_threshold.tooltip_text = "仲間HPは許可された丸め割合で判定します。閾値ちょうどは緑です。"
+	_hp_warning_threshold.value_changed.connect(_on_hp_warning_threshold_changed)
 	hp_row.add_child(_hp_warning_threshold)
+	_hp_warning_value = _setting_value_label()
+	_hp_warning_value.name = "HpWarningValue"
+	hp_row.add_child(_hp_warning_value)
 	var hp_note := Label.new()
-	hp_note.text = "8G実装待ち・未使用"
+	hp_note.text = "丸め割合で閾値未満を赤。未習得HPには適用しません。"
+	hp_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hp_note.add_theme_font_size_override("font_size", 10)
+	hp_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hp_row.add_child(hp_note)
 	_settings_page.add_child(hp_row)
 	_settings_feedback = Label.new()
@@ -256,7 +261,8 @@ func set_settings(settings: Dictionary) -> void:
 	_follow_rate_value.text = "%.1f" % _follow_rate.value
 	_zoom_sensitivity.value = float(_settings.get("zoom_sensitivity", 2.0))
 	_zoom_sensitivity_value.text = "%.1f" % _zoom_sensitivity.value
-	_hp_warning_threshold.text = "%d%%" % int(_settings.get("hp_warning_threshold", 10))
+	_hp_warning_threshold.set_value_no_signal(int(_settings.get("hp_warning_threshold", 10)))
+	_hp_warning_value.text = "%d%%" % int(_hp_warning_threshold.value)
 	_syncing_settings = false
 
 
@@ -379,6 +385,11 @@ func _on_follow_rate_changed(value: float) -> void:
 func _on_zoom_sensitivity_changed(value: float) -> void:
 	_zoom_sensitivity_value.text = "%.1f" % value
 	_update_setting("zoom_sensitivity", value)
+
+
+func _on_hp_warning_threshold_changed(value: float) -> void:
+	_hp_warning_value.text = "%d%%" % int(value)
+	_update_setting("hp_warning_threshold", int(value))
 
 
 func _update_setting(key: String, value: Variant) -> void:
