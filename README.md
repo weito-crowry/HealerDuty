@@ -27,6 +27,7 @@
 | Phase 7E/F | version付きsave/load、永続CharacterId、成長から継続戦闘までの統合自動受入済み。GUI目視/OS mouseはNOT_RUN |
 | Phase 8A/B | 性能・初回案内・save/load操作性の実装と自動受入済み。Windows GUI目視/OS mouseはNOT_RUN |
 | Phase 8C/D | 通常progressionのbalance自動受入、敗北復帰、MVP Windows local配布を完了。実機GUI/OS mouse/render FPSはNOT_RUN |
+| Phase 8E | カメラ追従と救援帰還UIを改善し、通常fieldの自動受入済み。Windows GUI/OS mouse/render FPSはNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -57,6 +58,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 7E/F save/load・成長統合契約](docs/design/phase7ef-save-load-progression-integration.md)
 - [Phase 8 MVP ロードマップ](docs/roadmap/phase8-mvp.md)
 - [Phase 8A/B 性能・操作性契約](docs/design/phase8ab-performance-playability.md)
+- [Phase 8E カメラ・救援帰還契約](docs/design/phase8e-camera-camp-recovery.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -123,7 +125,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 ```
 
 - **画面サイズ**: 1280x720を基準にし、1024x640〜1920x1080でHUD配置を検証しています。左上にparty list、上中央に選択対象、右上に戦闘/party操作、下中央に自己HP/MP・詠唱・hotbarを表示し、中央のフィールドを空けています。
-- **WASD / マウスホイール**: カメラ向きに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。
+- **WASD / マウスホイール**: 固定俯瞰basisに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。カメラ位置だけを描画frameで追従補間し、向きは固定します。
 - **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
 - **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは未習得時に隠し、Basicで割合bar、Preciseでcurrent/maxを表示します。他者statusは未習得時に有無、Basicで状態名/分類、Preciseで許可された残りtick/stack/盾量を表示します。敵意は現在の注目対象と感知tierに応じた順位/数値を分けて表示します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。
 - **起動案内 / 案内button**: 起動時に目的、WASD、対象選択、F5/F6、仲間の指示、自律狩り、14枠、成長/感知/所持品/shop、save/loadを短く案内します。上部の「案内」からいつでも再表示でき、Escapeまたは「案内を閉じる」で閉じます。
@@ -139,7 +141,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **equipmentとshop**: 所持品の「装備/外す」からweapon/armor/accessoryを変更します。中央safe camp markerから6m以内、非戦闘中にbuy/sellできます。治癒杖、布の防具、感知の護符などの補正は自己能力・感知へ反映し、装備変更でcurrent HP/MPは回復しません。使用/購入/売却/習得は拒否理由を画面へ表示します。
 - **save/load**: 画面上部の「保存」「読込」「backup復元」「新規開始」を使います。保存先は表示されるWindows user data内の`user://HealerDuty/save.json`で、同じ場所に直前backupを保持します。通常fieldの非戦闘・tick完了境界だけ保存/読込でき、active combat・未解決cast・未処理request・practice状態は保存しません。status/pulse/盾/CD/respawn/corpseや現在のHP/MP、KO、party/world状態は保持し、アプリ終了中はtickを進めません。読込・backup復元・新規開始は未保存進捗を失うことを確認してから実行します。壊れたprimaryは通常読込で拒否し、backup復元は明示操作です。新規開始は既存slotとbackupを変更しません。ロード後の空間同期に失敗するとtickを停止し、再読込または新規開始で復旧できます。練習panelの自由tier/全skill設定は明示practice fixtureだけに閉じ、通常fieldの戦闘・報酬・成長をresetしません。
 - **HUD入力**: 開いている結果/ログ/練習panel上のホイールは内容のscroll、フィールド上のホイールはcamera zoomです。Escapeは開いたpanelを閉じ、panelが閉じているときは詠唱を中断します。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
-- **Windows GUI手動チェック**: 実機で起動し、初回案内の表示/閉じる/再表示、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、結果panel・休憩・撤退・再戦、育成dockのscroll/Escape/配分・skill習得・locked表示・tier変化・薬/装備/中央shop、load/new gameの確認dialogと失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
+- **Windows GUI手動チェック**: 実機で起動し、初回案内の表示/閉じる/再表示、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、cameraの左右/斜め/停止/方向転換時のbasisと追従、zoom/reset、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、KO中の救援理由・撤退後の帰還、結果panel・休憩・撤退・再戦、育成dockのscroll/Escape/配分・skill習得・locked表示・tier変化・薬/装備/中央shop、load/new gameの確認dialogと失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
 - **Phase 8手動GUI起動**: Visual Studio x64 Native Tools PowerShellでrepository rootへ移動し、`& .\godot\export\HealerDuty.exe`を実行します。exportを作り直す場合は`& .\scripts\export-windows.ps1`を実行します。現在のexport path/sizeと未実施の手動確認は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 
 ### Phase 8 MVP 初回プレイと敗北復帰
@@ -150,7 +152,11 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 4. safe campの中央商店付近で薬・杖・護符等を購入し、必要なら素材を売却します。「所持品」から薬を使い、weapon/armor/accessoryを装備します。装備でcurrent HP/MPは回復しません。
 5. partyを整えて狼/毒蜘蛛/術師へ挑戦し、公開telegraphから移動して範囲攻撃を避け、毒は`0`（浄化）などで解除します。感知の習得で味方の許可情報が増えます。guardianは北の守護者エリアで選択して`F5`、3phaseと召喚に対応しながら勝利を目指します。
 6. 戦闘外のtick完了時に「保存」を使います。次回起動時に「読込」または明示的な「backup復元」で再開できます。save schemaはv1で、停止中の時間/HP/MP/報酬は進みません。
-7. Defeat後、KOした味方がいる戦闘外ならHUDの「救援帰還」を選べます。敗北report/現成長/所持品は維持し、KO memberは1 HP/0 MP、健在memberのHP/MPは維持してcampへ戻り、Restに入ります。戦闘中・未解決cast中には使えません。`H`で自律狩りを明示的に再開できます。Save/load後も進行を続け、終了はwindowを閉じます。
+7. KOした味方がいる場合、CommandPanelの「救援帰還」が利用できます。救援buttonは常に表示され、戦闘中・未解決cast・request処理中・KOなし等の利用不可理由も表示します。戦闘中にKOした場合は撤退完了後に使えます。帰還後はKO memberが1 HP/0 MPで復帰し、健在memberのHP/MPと敗北/撤退report、成長、装備、所持金、所持品は維持され、partyはRestになります。`H`で自律狩りを明示的に再開できます。Save/load後も進行を続け、終了はwindowを閉じます。
+
+### Phase 8E カメラ・救援帰還
+
+カメラの初期配置・load/new game・通常追従でtarget高さとworld offsetを共通にし、俯瞰basisを保ったまま位置を描画frameで補間します。救援帰還は既存core条件を保ち、利用可否と理由を同じcore判定経路から表示します。空間同期中/失敗中は帰還buttonをdisabledにして同期状態を示します。`verify-field.ps1`、`verify-hud.ps1`、`verify-camp-recovery.ps1`、`verify-save.ps1`、`verify-field-roster.ps1`、`verify-boss.ps1`とworkspace testsはPASSしました。Windows GUI目視、OS mouse、実機render FPSは`NOT_RUN`です。確定契約と自動受入結果は[Phase 8E設計契約](docs/design/phase8e-camera-camp-recovery.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録しています。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 
@@ -173,6 +179,7 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - Phase 7成長/報酬/skill tree/inventory/equipment/shopの受入確認: & .\scripts\verify-progression.ps1（実main sceneで通常field報酬、locked拒否→技能習得→通常skill使用、5軸感知tier、装備補助/解除、薬使用、safe-camp購入、INT配分、report/休憩/複数sessionを有限physics frameで検証）
 - Phase 7 save/loadの受入確認: & .\scripts\verify-save.ps1（実main sceneで通常field保存、直前backup、破損primary時の非破壊拒否/backup復元、party/monster body・ID・HUD再構築、停止中tick維持、復元後の通常戦闘を検証）
 - Phase 8C/D balance/救援帰還の受入確認: & .\scripts\verify-balance.ps1（通常progression、4種のsolo/pair比較、実報酬によるguardian勝利、決定的replay、敗北後Rest/Search再開をCLIで検証）。& .\scripts\verify-save.ps1はactive combat中の直接load/backup/new-game拒否とbackup snapshot単一readも確認します。
+- Phase 8E通常fieldのKO→撤退→救援帰還UI・camera snap確認: & .\scripts\verify-camp-recovery.ps1。& .\scripts\verify-field.ps1は初期camera offset、固定basis、追従、zoom、snapを、& .\scripts\verify-hud.ps1はKOなし/active combat時の常時表示・拒否理由と既存raycast選択を確認します。
 - Phase 8A/Bの性能・初回案内・操作導線・save failure recoveryのheadless受入は`& .\scripts\verify-boss.ps1`、`& .\scripts\verify-hud.ps1`、`& .\scripts\verify-save.ps1`を使います。測定は手動physics callback、core tick、HUD projection、Nav/LOS/query、save/load stageを区別し、Windowsの描画FPSやGUI目視とは扱いません。
 - Windows GUI手動チェックでは、guardianの選択/F5、phase表示、円形/扇形予兆、partyの防護/回復/毒浄化/範囲回避、終了report、F6撤退と再挑戦buttonも確認してください。実施記録がない場合は`NOT_RUN`のままです。
 

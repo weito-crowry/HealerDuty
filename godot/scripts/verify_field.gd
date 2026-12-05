@@ -64,6 +64,24 @@ func _verify_main_scene() -> void:
 		_fail("main scene must use an orthographic Camera3D")
 		_finish(1)
 		return
+	var camera_target := player.global_position + Vector3(0.0, 0.75, 0.0)
+	var expected_camera_offset := Vector3(0.0, 24.0, 24.0)
+	if camera.global_position.distance_to(camera_target + expected_camera_offset) > 0.001:
+		_fail("initial camera position should use the shared target height and fixed overhead offset")
+		_finish(1)
+		return
+	var camera_basis_before_motion := camera.global_basis
+	var camera_motion_origin := player.global_position
+	for offset in [Vector3(4.0, 0.0, 0.0), Vector3(0.0, 0.0, 4.0), Vector3(-4.0, 0.0, -4.0), Vector3.ZERO]:
+		player.global_position = camera_motion_origin + offset
+		main.call("_process", 1.0 / 60.0)
+		var camera_basis := camera.global_basis
+		if camera_basis.x.angle_to(camera_basis_before_motion.x) > 0.001 or camera_basis.y.angle_to(camera_basis_before_motion.y) > 0.001 or camera_basis.z.angle_to(camera_basis_before_motion.z) > 0.001:
+			_fail("camera orientation should keep its fixed overhead basis while following lateral movement")
+			_finish(1)
+			return
+	player.global_position = camera_motion_origin
+	main.call("_sync_camera_to_player")
 
 	for action in ["move_forward", "move_back", "move_left", "move_right", "zoom_in", "zoom_out"]:
 		if not InputMap.has_action(action):
@@ -136,11 +154,12 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	var camera_offset_before: Vector3 = camera.global_position - player.global_position
+	var camera_position_before := camera.global_position
 	Input.action_press("move_forward")
 	Input.action_press("move_right")
 	var diagonal_start: Vector3 = player.global_position
 	await _wait_physics_frames(12)
+	var camera_position_during_motion := camera.global_position
 	Input.action_release("move_forward")
 	Input.action_release("move_right")
 	var diagonal_motion: Vector3 = player.global_position - diagonal_start
@@ -158,10 +177,14 @@ func _verify_main_scene() -> void:
 		_fail("WASD movement must follow the camera's horizontal basis")
 		_finish(1)
 		return
+	if camera_position_before.distance_to(camera_position_during_motion) < 0.1:
+		_fail("camera position should follow the moving player while retaining its fixed basis")
+		_finish(1)
+		return
 	await _wait_physics_frames(30)
-	var camera_offset_after: Vector3 = camera.global_position - player.global_position
-	if camera_offset_before.distance_to(camera_offset_after) < 0.1:
-		_fail("camera should smoothly follow the moving player")
+	var settled_target := player.global_position + Vector3.UP * 0.75
+	if (camera.global_position - settled_target).distance_to(expected_camera_offset) > 0.1:
+		_fail("camera should settle at the shared overhead offset after the player stops")
 		_finish(1)
 		return
 

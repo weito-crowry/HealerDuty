@@ -285,16 +285,7 @@ impl HealerCore {
 
     #[func]
     fn save_allowed(&self) -> bool {
-        self.field_mode
-            && !self.practice_fixture_mode
-            && self.pending_requests.is_empty()
-            && self.pending_training_commands.is_empty()
-            && self.simulation.combat_session_summary().is_none()
-            && self.simulation.world().entities().iter().all(|entity| {
-                self.simulation
-                    .combat_status(entity.id())
-                    .is_none_or(|status| status.cast().is_none())
-            })
+        self.save_boundary_blocking_reason().is_none()
     }
 
     #[func]
@@ -1784,19 +1775,20 @@ impl HealerCore {
 
     #[func]
     fn camp_recovery_available(&self) -> bool {
-        self.camp_recovery_boundary_open()
-            && self
-                .content
-                .as_ref()
-                .is_some_and(|content| self.simulation.can_return_party_to_camp(content))
+        self.camp_recovery_blocking_reason().is_empty()
+    }
+
+    #[func]
+    fn camp_recovery_reason(&self) -> GString {
+        let reason = self.camp_recovery_blocking_reason();
+        GString::from(reason.as_str())
     }
 
     #[func]
     fn return_party_to_camp(&mut self) -> VarDictionary {
-        if !self.camp_recovery_boundary_open() {
-            self.last_error = Some(
-                "戦闘・詠唱・未処理request・練習操作がないtick境界で救援帰還できます。".to_owned(),
-            );
+        let blocking_reason = self.camp_recovery_blocking_reason();
+        if !blocking_reason.is_empty() {
+            self.last_error = Some(blocking_reason);
             return VarDictionary::new();
         }
         let Some(content) = self.content.clone() else {
@@ -2975,8 +2967,42 @@ impl HealerCore {
 }
 
 impl HealerCore {
-    fn camp_recovery_boundary_open(&self) -> bool {
-        self.save_allowed()
+    fn save_boundary_blocking_reason(&self) -> Option<&'static str> {
+        if !self.field_mode {
+            return Some("通常フィールドが初期化されていません。");
+        }
+        if self.practice_fixture_mode {
+            return Some("練習fixtureでは利用できません。");
+        }
+        if !self.pending_requests.is_empty() {
+            return Some("未処理の戦闘requestを処理した後に救援帰還できます。");
+        }
+        if !self.pending_training_commands.is_empty() {
+            return Some("練習操作の処理後に救援帰還できます。");
+        }
+        if self.simulation.combat_session_summary().is_some() {
+            return Some("戦闘終了後に救援帰還できます。");
+        }
+        if self.simulation.world().entities().iter().any(|entity| {
+            self.simulation
+                .combat_status(entity.id())
+                .is_some_and(|status| status.cast().is_some())
+        }) {
+            return Some("詠唱の解決後に救援帰還できます。");
+        }
+        None
+    }
+
+    fn camp_recovery_blocking_reason(&self) -> String {
+        if let Some(reason) = self.save_boundary_blocking_reason() {
+            return reason.to_owned();
+        }
+        let Some(content) = self.content.as_ref() else {
+            return "field contentが初期化されていません。".to_owned();
+        };
+        self.simulation
+            .camp_recovery_blocking_error(content)
+            .map_or_else(String::new, |error| error.to_string())
     }
 
     fn clear_observation_history(&mut self) {
@@ -3729,8 +3755,13 @@ mod phase8cd_tests {
         };
 
         assert!(core.camp_recovery_available());
+        assert_eq!(core.camp_recovery_blocking_reason(), "");
         core.pending_requests
             .push(CombatRequest::use_skill(tank, tank, "basic_heal"));
         assert!(!core.camp_recovery_available());
+        assert_eq!(
+            core.camp_recovery_blocking_reason(),
+            "未処理の戦闘requestを処理した後に救援帰還できます。"
+        );
     }
 }

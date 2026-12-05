@@ -17,16 +17,37 @@ use super::{FieldActorRegistration, Simulation};
 
 impl Simulation {
     pub fn can_return_party_to_camp(&self, content: &ContentPack) -> bool {
-        !self.practice_access
-            && self.combat_session.rosters().is_none()
-            && !self.combatants.values().any(|state| state.cast.is_some())
-            && !self.party_roster.is_empty()
-            && content.shop("safe_camp").is_some()
-            && self.camp_recovery_member_ids().iter().any(|actor| {
-                self.world
-                    .entity(*actor)
-                    .is_some_and(|entity| !entity.is_alive())
-            })
+        self.camp_recovery_blocking_error(content).is_none()
+    }
+
+    pub fn camp_recovery_blocking_error(&self, content: &ContentPack) -> Option<CampRecoveryError> {
+        if self.practice_access {
+            return Some(CampRecoveryError::PracticeAccess);
+        }
+        if self.combat_session.rosters().is_some() {
+            return Some(CampRecoveryError::ActiveCombat);
+        }
+        if self.combatants.values().any(|state| state.cast.is_some()) {
+            return Some(CampRecoveryError::UnresolvedCast);
+        }
+        if self.party_roster.is_empty() {
+            return Some(CampRecoveryError::NoConfiguredRoster);
+        }
+        if content.shop("safe_camp").is_none() {
+            return Some(CampRecoveryError::MissingSafeCamp);
+        }
+        let members = self.camp_recovery_member_ids();
+        if members.is_empty() {
+            return Some(CampRecoveryError::NoConfiguredRoster);
+        }
+        if !members.iter().any(|actor| {
+            self.world
+                .entity(*actor)
+                .is_some_and(|entity| !entity.is_alive())
+        }) {
+            return Some(CampRecoveryError::NoKnockedOutMember);
+        }
+        None
     }
 
     /// Moves a defeated party to safe camp. KO actors return at 1 HP and 0 MP;
@@ -36,33 +57,14 @@ impl Simulation {
         &mut self,
         content: &ContentPack,
     ) -> Result<CampRecoverySummary, CampRecoveryError> {
-        if self.practice_access {
-            return Err(CampRecoveryError::PracticeAccess);
-        }
-        if self.combat_session.rosters().is_some() {
-            return Err(CampRecoveryError::ActiveCombat);
-        }
-        if self.combatants.values().any(|state| state.cast.is_some()) {
-            return Err(CampRecoveryError::UnresolvedCast);
-        }
-        if self.party_roster.is_empty() {
-            return Err(CampRecoveryError::NoConfiguredRoster);
+        if let Some(error) = self.camp_recovery_blocking_error(content) {
+            return Err(error);
         }
         let camp = content
             .shop("safe_camp")
             .map(crate::ShopDefinition::position)
-            .ok_or(CampRecoveryError::MissingSafeCamp)?;
+            .expect("safe-camp presence was validated");
         let members = self.camp_recovery_member_ids();
-        if members.is_empty() {
-            return Err(CampRecoveryError::NoConfiguredRoster);
-        }
-        if !members.iter().any(|actor| {
-            self.world
-                .entity(*actor)
-                .is_some_and(|entity| !entity.is_alive())
-        }) {
-            return Err(CampRecoveryError::NoKnockedOutMember);
-        }
 
         let mut revived_members = 0_u8;
         let mut cleansed_statuses = 0_u16;

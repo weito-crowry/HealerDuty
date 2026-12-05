@@ -184,7 +184,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/Orders/WaitButton.pressed.connect(_emit_order.bind("wait"))
 	$Layout/CommandPanel/Content/Orders/GatherButton.pressed.connect(_emit_order.bind("gather"))
 	$Layout/CommandPanel/Content/Orders/RestButton.pressed.connect(_emit_order.bind("rest"))
-	$Layout/CommandPanel/Content/Orders/CampRescueButton.pressed.connect(func(): camp_rescue_requested.emit())
+	$Layout/CommandPanel/Content/CampRescueRow/CampRescueButton.pressed.connect(func(): camp_rescue_requested.emit())
 	$Layout/CommandPanel/Content/HuntingModes/CampButton.pressed.connect(_emit_hunting_mode.bind("camp"))
 	$Layout/CommandPanel/Content/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
 	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
@@ -1023,8 +1023,15 @@ func set_boss_rechallenge_available(available: bool) -> void:
 	boss_rechallenge_button.visible = available
 
 
-func set_camp_recovery_available(available: bool) -> void:
-	$Layout/CommandPanel/Content/Orders/CampRescueButton.visible = available
+func set_camp_recovery_state(available: bool, reason: String) -> void:
+	var button := $Layout/CommandPanel/Content/CampRescueRow/CampRescueButton as Button
+	var reason_label := $Layout/CommandPanel/Content/CampRescueReason as Label
+	button.disabled = not available
+	button.tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
+	if not available and not reason.is_empty():
+		button.tooltip_text += "\n" + reason
+	reason_label.text = reason
+	reason_label.visible = not available and not reason.is_empty()
 
 
 func append_combat_feedback(event: Dictionary) -> String:

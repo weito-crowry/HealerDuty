@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランスと8Dの統合受入・配布へ引き継ぐ。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還改善へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)に記録する。
 
 ## 境界
 
@@ -8,6 +8,7 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8B: 通常起動案内、save/load/new gameの説明、実scene操作競合、局所HUD改善、通常exportの起動確認。
 - 8C: 戦闘難易度/育成/報酬バランス。8A/B中に戦闘係数や進行曲線を調整しない。
 - 8D: 8A-CをまとめたMVP統合受入と配布手順。
+- 8E: camera follow/snapと救援帰還buttonの可視性・理由を改善する。戦闘/成長条件は変更しない。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -109,3 +110,29 @@ Windows exportはGodot 4.7.2 Standard、Windows x86_64で作成。export成果�
 ローカル候補は`D:\HealerDuty-MVP-8CD-2026-12-05`（47 files、非圧縮合計117,254,112 bytes）と`D:\HealerDuty-MVP-8CD-2026-12-05.zip`（41,721,881 bytes）。EXE 109,127,680 bytes / SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`、ZIP SHA-256 `63293FCAAF2DE36E7696E2FE81082A6D43F2F95696E3522F052B083A09EF66EA`。Game artifact source commitは`3492f04c4536a3294700f6f2d8417d2e6cf3e6fe`。同梱物はEXE/PCK/GDExtension DLL、依存するMSVC `VCRUNTIME140.dll`、日本語HOW_TO_PLAY、build SHAとSHA256SUMS、HealerDuty/Godot/Cargo dependency license notices。EXE単体probeはmissing PCKでexit 1、release PCK内のGodot verifier名は検出されず、展開ZIPからのheadless smokeはexit 0。隔離APPDATAにはGodot logのみが作成され、配布版自体のsave/loadは`NOT_RUN`（source main-scene `verify-save.ps1`はPASS）。ソース/projectファイルはZIPに含めていない。
 
 Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer UseによるGUI起動拒否は回避しない。人手確認はREADMEのchecklistへ引き継ぐ。Phase 9/10、本格Camp釣り戻し、クリック移動は後続。既存P0/8A性能履歴（3run p99 median 54.403→44.066ms、max median 90.498→104.093ms、別run max 73.656ms、過去最悪294.623ms）は保持し、8C/Dで追加最適化していない。
+
+## 8E カメラ・救援帰還
+
+### 現象と原因
+
+- **#172の原因確認**：通常追従はカメラ位置を指数補間する一方で、各描画frameに物理60Hz更新の直後位置へ`look_at`していた。追従残差に応じてcamera basisが変わる。初期camera位置もtarget高さを含まず、同期後のpositionと一致していなかった。
+- **#174の原因確認**：`game_hud.gd`は`camp_recovery_available`がfalseのときbutton自体を非表示にしていた。active combat中のKO、KOなし、pending request/cast、practice、空間同期中等で、buttonと拒否理由の両方が見えない構造だった。
+- **実機症状**：ユーザーから複数報告されたが、Windows GUI/OS mouseによる再現は未実施。該当UI構造をコードで確認し、正常fieldの実main-scene testへ対象状態を追加した。実機症状を再現したとは扱わない。
+
+### 8E実装・自動受入
+
+- カメラtarget高さ0.75m、offset `(0, 24, 24)`を初期化・同期・追従で共有する。位置のみ描画frameで指数補間し、smoothed anchorから固定俯瞰basisを保つ。物理位置の追加補間は重ねず、既存Orthographic/zoom、raycast/遮蔽/選択を維持する。load/new gameは空間同期後、救援後はroster/body同期後にcameraをsnapする。
+- 救援の可否理由はGDExtensionの共通boundaryとcoreの共通`CampRecoveryError`判定から返す。UIへ条件を複製せず、既存の同期中/失敗停止も可視理由として表示する。CommandPanel内のbuttonは常時表示し、利用不可時disabledにする。
+- `verify-field.ps1`のcamera回帰、`verify-hud.ps1`のKOなし/active combat表示・理由、`verify-camp-recovery.ps1`の通常field KO→Retreat→button帰還、関連verifierとworkspace testsの実行結果をcloseoutで記録する。
+- Windows GUI目視、OS mouse、描画FPSは自動受入から推定しない。未実施は`NOT_RUN`。Phase 8F〜8J、HUD tab再設計、pause、visual/配布改善は今回対象外。
+
+### 8E受入結果
+
+- `& .\scripts\verify-field.ps1`：PASS。初期offset、斜め移動中のcamera追従、固定basis、停止後offset、zoom、raycast/地形遮蔽を確認した。
+- `& .\scripts\verify-hud.ps1`：PASS。通常fieldのKOなし・active combat・撤退後no-KOでbuttonが常時表示され、disabled時はcoreが返す理由labelが可視であることを確認した。既存の選択、14 hotbar、感知/ログprivacy、3 viewport回帰もPASS。
+- `& .\scripts\verify-camp-recovery.ps1`：PASS。通常森林のwolfを選択してF5、通常戦闘経路でparty KO、KO中の救援不可理由、通常Retreat完了、救援button経由の帰還を確認した。reportと成長/装備/所持金/所持品、健在者HP/MPを保持し、KOはHP1/MP0、Rest、自律狩り停止、roster同期後camera snapとなる。帰還後も現存field enemyのGodot body/role/EntityId ring mappingを保持する。
+- `crates/game-core/tests/phase8cd.rs`：生存memberを含むparty recoveryでKO memberがHP1/MP0、生存memberのHP/MPとplayerのfull progression/inventory/equipment/wallet、敗北reportが維持されることをcore integrationで確認した。
+- `& .\scripts\verify-save.ps1`：PASS。backup restore中の`空間同期中`、postcommit位置同期失敗の理由とworld停止、復旧後のload/new gameを確認した。各同期中・失敗中に救援buttonはvisible/disabled。
+- `& .\scripts\verify-field-roster.ps1`、`& .\scripts\verify-boss.ps1`：PASS。既存field actor/EntityId選択ring/respawnとguardian/report/rechallenge regressionを確認した。
+- `cargo test --workspace --quiet`：260 passed / 0 failed。`cargo fmt --all -- --check`、`git diff --check`、`scripts/build-godot.ps1`もPASS。
+- headlessではユーザー報告のGUI症状を再現したとは扱わない。Windows GUI目視、OS mouse、実機render FPSは`NOT_RUN`。

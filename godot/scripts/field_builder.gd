@@ -1,6 +1,9 @@
 extends RefCounted
 class_name FieldBuilder
 
+const CAMERA_TARGET_HEIGHT := 0.75
+const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
+
 const WORLD_SIZE := 64.0
 const NAVIGATION_SOURCE_GROUP := &"navigation_mesh_source_group"
 
@@ -242,9 +245,10 @@ static func create_camera(root: Node3D, follow_position: Vector3) -> Camera3D:
 	camera.name = "Camera3D"
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 26.0
-	camera.position = follow_position + Vector3(0.0, 24.0, 24.0)
+	var target := follow_position + Vector3.UP * CAMERA_TARGET_HEIGHT
+	camera.position = target + CAMERA_OFFSET
 	root.add_child(camera)
-	camera.look_at(follow_position + Vector3(0.0, 0.75, 0.0), Vector3.UP)
+	camera.look_at(target, Vector3.UP)
 	camera.current = true
 	return camera
 

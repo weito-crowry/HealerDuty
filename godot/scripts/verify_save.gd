@@ -46,6 +46,8 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
+	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton") as Button
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueReason") as Label
 	hud.close_open_dock()
 	var save_controls := hud.get_node("Layout/SaveControls") as Control
 	var save_button := save_controls.get_child(0).get_child(0).get_child(0) as Button
@@ -223,6 +225,10 @@ func _verify_save() -> void:
 		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
 		_finish(1)
 		return
+	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or not rescue_reason.text.contains("空間同期中"):
+		_fail("rescue should remain visible and report that field synchronization is in progress")
+		_finish(1)
+		return
 	if FileAccess.get_file_as_bytes(test_save_path) != staged_backup_snapshot:
 		_fail("backup restore did not promote the exact snapshot staged before its source changed")
 		_finish(1)
@@ -245,6 +251,10 @@ func _verify_save() -> void:
 			break
 	if bool(main.get("_load_sync_pending")):
 		_fail("restored party and NavigationAgent positions did not synchronize")
+		_finish(1)
+		return
+	if not _camera_is_snapped(main):
+		_fail("backup restore should snap the camera to the restored player after spatial synchronization")
 		_finish(1)
 		return
 	core = main.get("core") as Object
@@ -304,9 +314,8 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var fresh_camera := main.get("camera") as Camera3D
-	var expected_camera_position := fresh_player.global_position + Vector3(0.0, 0.75, 0.0) + Vector3(0.0, 24.0, 24.0)
-	if fresh_camera == null or fresh_camera.global_position.distance_to(expected_camera_position) > 0.01 or FileAccess.get_file_as_string(test_save_path) != primary_before_new_game or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_new_game:
-		_fail("New Game did not sync the camera immediately or changed the existing save slot/backup")
+	if fresh_camera == null or FileAccess.get_file_as_string(test_save_path) != primary_before_new_game or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_new_game:
+		_fail("New Game removed the camera or changed the existing save slot/backup")
 		_finish(1)
 		return
 	for _frame in range(8):
@@ -314,8 +323,8 @@ func _verify_save() -> void:
 		main.call("_physics_process", 1.0 / 60.0)
 		if not bool(main.get("_load_sync_pending")):
 			break
-	if bool(main.get("_load_sync_pending")) or int(fresh_core.call("current_tick")) != 0:
-		_fail("New Game did not finish its fresh Navigation/spawn sync at tick zero")
+	if bool(main.get("_load_sync_pending")) or int(fresh_core.call("current_tick")) != 0 or not _camera_is_snapped(main):
+		_fail("New Game did not finish its fresh Navigation/spawn sync and snap the camera at tick zero")
 		_finish(1)
 		return
 	live_nav_cache[Vector3(780.0, 0.0, 780.0)] = Vector3(780.0, 0.0, 780.0)
@@ -337,6 +346,10 @@ func _verify_save() -> void:
 	var load_sync_elapsed_usec := Time.get_ticks_usec() - load_sync_started_usec
 	if bool(main.get("_load_sync_pending")):
 		_fail("saved field did not reload after the New Game transition")
+		_finish(1)
+		return
+	if not _camera_is_snapped(main):
+		_fail("primary load should snap the camera to the loaded player after spatial synchronization")
 		_finish(1)
 		return
 	print("SAVE_VERIFY_PERF scope=normal_main_scene_load stage_ms=%.3f adapter_sync_ms=%.3f adapter_sync_frames=%d" % [float(load_stage_elapsed_usec) / 1000.0, float(load_sync_elapsed_usec) / 1000.0, load_sync_frames])
@@ -364,6 +377,10 @@ func _verify_save() -> void:
 		_fail("post-commit sync failure should stay paused while exposing load/new-game recovery")
 		_finish(1)
 		return
+	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or not rescue_reason.text.contains("position同期"):
+		_fail("rescue should remain disabled and show the spatial-sync failure reason until recovery")
+		_finish(1)
+		return
 	if FileAccess.get_file_as_string(test_save_path) != primary_before_sync_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_sync_failure:
 		_fail("post-commit sync failure should not rewrite the current save or backup")
 		_finish(1)
@@ -380,7 +397,7 @@ func _verify_save() -> void:
 		main.call("_physics_process", 1.0 / 60.0)
 		if not bool(main.get("_load_sync_pending")):
 			break
-	if recovered_core == null or bool(main.get("_load_sync_pending")) or not str(main.get("_load_sync_error")).is_empty() or int(recovered_core.call("current_tick")) != 0 or FileAccess.get_file_as_string(test_save_path) != primary_before_sync_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_sync_failure:
+	if recovered_core == null or bool(main.get("_load_sync_pending")) or not str(main.get("_load_sync_error")).is_empty() or int(recovered_core.call("current_tick")) != 0 or not _camera_is_snapped(main) or FileAccess.get_file_as_string(test_save_path) != primary_before_sync_failure or FileAccess.get_file_as_string(test_save_path + ".bak") != backup_before_sync_failure:
 		_fail("New Game recovery should restore a running tick-zero field and preserve both saved files")
 		_finish(1)
 		return
@@ -392,6 +409,10 @@ func _verify_save() -> void:
 			break
 	if bool(main.get("_load_sync_pending")):
 		_fail("saved field did not reload after sync-failure recovery")
+		_finish(1)
+		return
+	if not _camera_is_snapped(main):
+		_fail("post-failure primary reload should snap the camera after synchronization")
 		_finish(1)
 		return
 	core = main.get("core") as Object
@@ -477,6 +498,18 @@ func _wait_for_navigation(main: Node) -> bool:
 		if NavigationServer3D.map_get_iteration_id(navigation_region.get_navigation_map()) > 0:
 			return true
 	return false
+
+
+func _camera_is_snapped(main: Node) -> bool:
+	var player := main.get("player") as Node3D
+	var camera := main.get("camera") as Camera3D
+	if player == null or camera == null:
+		return false
+	var target := player.global_position + Vector3.UP * 0.75
+	var offset := Vector3(0.0, 24.0, 24.0)
+	var expected_forward := -offset.normalized()
+	var actual_forward := -camera.global_basis.z
+	return camera.global_position.distance_to(target + offset) <= 0.001 and actual_forward.angle_to(expected_forward) <= 0.001
 
 
 func _advance_one_tick(main: Node) -> bool:

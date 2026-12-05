@@ -8,7 +8,6 @@ const FIELD_REGION_ID := "forest"
 const SAVE_SLOT_URI := "user://HealerDuty/save.json"
 const PLAYER_SPEED := 4.5
 const GRAVITY := 24.0
-const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
 const CAMERA_FOLLOW_RATE := 5.0
 const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
@@ -355,7 +354,6 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 	_clear_nav_closest_point_cache()
 	_load_sync_pending = true
 	_load_sync_error = ""
-	_sync_camera_to_player()
 	_refresh_hud()
 	_refresh_telegraphs()
 
@@ -363,8 +361,8 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 func _sync_camera_to_player() -> void:
 	if player == null or camera == null:
 		return
-	var target := player.global_position + Vector3(0.0, 0.75, 0.0)
-	camera.global_position = target + CAMERA_OFFSET
+	var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
+	camera.global_position = target + FieldBuilder.CAMERA_OFFSET
 	camera.look_at(target, Vector3.UP)
 
 
@@ -398,6 +396,7 @@ func _load_sync_failed(reason: String) -> void:
 	_load_sync_error = reason
 	hud.set_feedback("fieldは空間同期に失敗したため停止中です。読込を再試行するか、新規開始で復旧できます。%s" % reason)
 	_update_save_controls()
+	_refresh_camp_recovery_state()
 
 
 func _start_new_game() -> void:
@@ -432,10 +431,10 @@ func _disable_hud_focus(node: Node) -> void:
 func _process(delta: float) -> void:
 	if player == null or camera == null:
 		return
-	var target := player.global_position + Vector3(0.0, 0.75, 0.0)
+	var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
 	var smoothing := 1.0 - exp(-CAMERA_FOLLOW_RATE * delta)
-	camera.global_position = camera.global_position.lerp(target + CAMERA_OFFSET, smoothing)
-	camera.look_at(target, Vector3.UP)
+	camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
+	camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
 
 
 func _physics_process(delta: float) -> void:
@@ -463,6 +462,7 @@ func _physics_process(delta: float) -> void:
 		if is_instance_valid(_pending_loaded_stage_root):
 			_pending_loaded_stage_root.visible = true
 		_pending_loaded_stage_root = null
+		_sync_camera_to_player()
 		_load_sync_pending = false
 		_load_sync_error = ""
 		combat_frame_accumulator = 0
@@ -824,9 +824,19 @@ func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 	if roster.size() != PARTY_ROLES.size():
 		hud.set_feedback("core party entityとGodot bodyの人数が一致しません。")
 		return false
+	var previous_entity_ids_by_role: Dictionary = entity_ids_by_role.duplicate()
+	var selection_rings_by_role: Dictionary = {}
+	for role in PARTY_ROLES:
+		var previous_entity_id := int(previous_entity_ids_by_role.get(role, -1))
+		var ring: Variant = selection_ring_nodes.get(previous_entity_id)
+		if ring == null:
+			ring = selection_ring_nodes.get(role)
+		if ring != null:
+			selection_rings_by_role[role] = ring
+		if previous_entity_id >= 0:
+			actor_nodes_by_id.erase(previous_entity_id)
+			actor_roles_by_id.erase(previous_entity_id)
 	entity_ids_by_role.clear()
-	actor_nodes_by_id.clear()
-	actor_roles_by_id.clear()
 	for member in roster:
 		if not member is Dictionary:
 			hud.set_feedback("core demo mappingが不正です。")
@@ -856,9 +866,14 @@ func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 			if not is_instance_valid(body):
 				return false
 			body.global_position = stored_party_positions[index]
-	var rings_by_entity_id: Dictionary = {}
+	var rings_by_entity_id: Dictionary = selection_ring_nodes.duplicate()
 	for role in PARTY_ROLES:
-		rings_by_entity_id[int(entity_ids_by_role[role])] = selection_ring_nodes[role]
+		rings_by_entity_id.erase(role)
+		rings_by_entity_id.erase(int(previous_entity_ids_by_role.get(role, -1)))
+		var entity_id := int(entity_ids_by_role[role])
+		var ring: Variant = selection_rings_by_role.get(role)
+		if ring != null:
+			rings_by_entity_id[entity_id] = ring
 	selection_ring_nodes = rings_by_entity_id
 	return _commit_demo_positions()
 
@@ -876,6 +891,8 @@ func _enable_training_fixture_for_verification() -> bool:
 			var old_body := actor_nodes_by_id[actor_id] as CharacterBody3D
 			if is_instance_valid(old_body):
 				old_body.queue_free()
+	actor_nodes_by_id.clear()
+	actor_roles_by_id.clear()
 	core = ClassDB.instantiate(&"HealerCore")
 	if core == null or not core.call("initialize_demo"):
 		hud.set_feedback("明示練習fixtureを初期化できませんでした。")
@@ -1901,14 +1918,24 @@ func _refresh_hud() -> void:
 	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)
 	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
-	hud.set_camp_recovery_available(
-		not _load_sync_pending and bool(core.call("camp_recovery_available"))
-	)
+	_refresh_camp_recovery_state()
 	hud.set_save_availability(
 		bool(core.call("save_allowed")) and not _load_sync_pending,
 		_load_sync_pending and not _load_sync_error.is_empty()
 	)
 	_refresh_npc_ai()
+
+
+func _refresh_camp_recovery_state() -> void:
+	if core == null or not is_instance_valid(hud):
+		return
+	var available := not _load_sync_pending and bool(core.call("camp_recovery_available"))
+	var reason := ""
+	if _load_sync_pending:
+		reason = _load_sync_error if not _load_sync_error.is_empty() else "空間同期中は救援帰還を利用できません。"
+	else:
+		reason = str(core.call("camp_recovery_reason"))
+	hud.set_camp_recovery_state(available, reason)
 
 
 func _perception_tiers_were_lowered(previous: Dictionary, current: Dictionary) -> bool:
@@ -1971,7 +1998,9 @@ func _return_party_to_camp() -> void:
 		_load_sync_error = "camp救援後のactor同期に失敗しました。読込または新規開始で復旧できます。"
 		hud.set_feedback("camp救援後の空間同期に失敗したため停止中です。")
 		_update_save_controls()
+		_refresh_camp_recovery_state()
 		return
+	_sync_camera_to_player()
 	_clear_telegraphs()
 	hud.set_feedback(
 		"安全なcampへ帰還しました。KO %d人をHP1/MP0で復帰し、所持品と成長を保持しました。Rest Bで回復できます。"

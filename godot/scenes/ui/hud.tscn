@@ -154,7 +154,7 @@ anchor_right = 1.0
 offset_left = -302.0
 offset_top = 16.0
 offset_right = -16.0
-offset_bottom = 258.0
+offset_bottom = 310.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/CommandPanel"]
 layout_mode = 2
@@ -226,13 +226,25 @@ layout_mode = 2
 focus_mode = 0
 text = "Rest B"
 
-[node name="CampRescueButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
-custom_minimum_size = Vector2(92, 32)
+[node name="CampRescueRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="CampRescueButton" type="Button" parent="Layout/CommandPanel/Content/CampRescueRow"]
+custom_minimum_size = Vector2(98, 32)
 layout_mode = 2
 focus_mode = 0
-visible = false
 text = "救援帰還"
 tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
+
+[node name="CampRescueReason" type="Label" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = ""
+autowrap_mode = 3
+mouse_filter = 2
 
 [node name="HuntingModes" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
 layout_mode = 2

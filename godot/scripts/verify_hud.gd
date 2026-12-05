@@ -8,6 +8,8 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/TargetPanel/Content/IdentityRow/TargetName",
 	"HUD/Layout/TargetPanel/Content/TargetHealthRow/TargetHealthBar",
 	"HUD/Layout/CommandPanel/Content/CombatState",
+	"HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton",
+	"HUD/Layout/CommandPanel/Content/CampRescueReason",
 	"HUD/Layout/HotbarPanel/Content/SkillSlots",
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
@@ -62,6 +64,46 @@ func _verify_main_scene() -> void:
 	var main := packed_scene.instantiate()
 	root.add_child(main)
 	await _wait_physics_frames(5)
+	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton") as Button
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueReason") as Label
+	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or rescue_reason.text.is_empty():
+		_fail("camp rescue should remain visible and explain why it is disabled when no party member is KO")
+		_finish(1)
+		return
+	var normal_core: Object = main.get("core")
+	if rescue_reason.text != str(normal_core.call("camp_recovery_reason")):
+		_fail("the disabled rescue reason should come from the same core rule that reports availability")
+		_finish(1)
+		return
+	var normal_enemy_id := -1
+	for _frame in range(240):
+		for entity in normal_core.call("perception_view").get("entities", []):
+			if entity is Dictionary and str(entity.get("faction", "")) == "enemy" and bool(entity.get("alive", true)):
+				normal_enemy_id = int(entity.get("id", -1))
+				break
+		if normal_enemy_id >= 0:
+			break
+		await physics_frame
+	if normal_enemy_id < 0:
+		_fail("normal field should provide a live enemy for the recovery availability boundary check")
+		_finish(1)
+		return
+	main.call("_select_entity", normal_enemy_id)
+	main.call("_start_combat_session")
+	if not normal_core.call("combat_session_summary").get("active", false) or not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or rescue_reason.text != str(normal_core.call("camp_recovery_reason")) or not rescue_reason.text.contains("戦闘終了後"):
+		_fail("normal field combat should keep rescue visible, disabled, and explain that combat must end first")
+		_finish(1)
+		return
+	main.call("_retreat_combat_session")
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("normal field session should complete through the ordinary Retreat request")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or rescue_reason.text != str(normal_core.call("camp_recovery_reason")) or not rescue_reason.text.contains("戦闘不能"):
+		_fail("after a no-KO retreat, the always-visible rescue button should explain that there is no KO member")
+		_finish(1)
+		return
 	if not main.call("_enable_training_fixture_for_verification"):
 		_fail("explicit training fixture could not be activated for the legacy HUD checks")
 		_finish(1)
