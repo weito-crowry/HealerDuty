@@ -7,9 +7,13 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/PartyPanel/Content/PartyRows",
 	"HUD/Layout/TargetPanel/Content/IdentityRow/TargetName",
 	"HUD/Layout/TargetPanel/Content/TargetHealthRow/TargetHealthBar",
-	"HUD/Layout/CommandPanel/Content/CombatState",
-	"HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton",
-	"HUD/Layout/CommandPanel/Content/CampRescueReason",
+	"HUD/Layout/SelfPanel/Content/SelfHealthRow/SelfHealthBar",
+	"HUD/Layout/SelfPanel/Content/SelfManaRow/SelfManaBar",
+	"HUD/Layout/SelfPanel/Content/SelfStatus",
+	"HUD/Layout/CommandPanel/Content/StatusRow/CombatState",
+	"HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton",
+	"HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason",
+	"HUD/Layout/PauseMenu",
 	"HUD/Layout/HotbarPanel/Content/SkillSlots",
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
@@ -64,8 +68,8 @@ func _verify_main_scene() -> void:
 	var main := packed_scene.instantiate()
 	root.add_child(main)
 	await _wait_physics_frames(5)
-	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueReason") as Label
+	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
 	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or rescue_reason.text.is_empty():
 		_fail("camp rescue should remain visible and explain why it is disabled when no party member is KO")
 		_finish(1)
@@ -121,8 +125,8 @@ func _verify_main_scene() -> void:
 	var hud := main.get_node("HUD") as CanvasLayer
 	var first_run_help := hud.get_node_or_null("Layout/FirstRunHelp") as Control
 	var first_run_help_text := hud.get_node_or_null("Layout/FirstRunHelp/Content/HelpScroll/HelpText") as Label
-	if first_run_help == null or not first_run_help.visible or first_run_help_text == null:
-		_fail("normal field start should show a closable first-run controls guide")
+	if first_run_help == null or first_run_help.visible or first_run_help_text == null:
+		_fail("the controls guide should be available from the pause menu without covering the initial field")
 		_finish(1)
 		return
 	for topic in ["WASD", "F5", "F6", "自律狩り", "14", "感知", "所持品", "save", "load"]:
@@ -130,13 +134,24 @@ func _verify_main_scene() -> void:
 			_fail("first-run guide is missing %s" % topic)
 			_finish(1)
 			return
-	if not hud.has_method("show_first_run_help") or not hud.has_method("is_help_open") or not bool(hud.call("is_help_open")):
-		_fail("help guide should stay available and take Escape before cast cancellation")
+	if not hud.has_method("show_first_run_help") or not hud.has_method("is_help_open") or hud.call("is_help_open"):
+		_fail("the controls guide should start closed and stay available from the pause menu")
+		_finish(1)
+		return
+	main.call("_pause_game")
+	hud.call("_on_pause_menu_action", "help")
+	if not paused or not bool(hud.call("is_help_open")):
+		_fail("the pause menu should open the controls guide while the world is paused")
 		_finish(1)
 		return
 	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
-	if bool(hud.call("is_help_open")):
-		_fail("Escape should close the startup guide before sending gameplay input")
+	if bool(hud.call("is_help_open")) or not hud.call("is_pause_menu_open"):
+		_fail("Escape should return from the controls guide to the pause menu")
+		_finish(1)
+		return
+	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+	if paused:
+		_fail("Escape at the pause menu should resume the field")
 		_finish(1)
 		return
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
@@ -181,11 +196,11 @@ func _verify_main_scene() -> void:
 		_fail("main scene should initialize the four party members and training enemy")
 		_finish(1)
 		return
-	if party_rows.get_child_count() != 4:
-		_fail("party list should render one row for each current ally")
+	if party_rows.get_child_count() != 3:
+		_fail("the right party list should show companions while self HP/MP stays in the upper-left panel")
 		_finish(1)
 		return
-	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as HBoxContainer
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as GridContainer
 	var auxiliary_slots := hud.get_node("Layout/HotbarPanel/Content/AuxiliarySlots") as HBoxContainer
 	if skill_slots.get_child_count() != EXPECTED_SKILLS.size() or auxiliary_slots.get_child_count() != EXPECTED_AUXILIARY_SKILLS.size():
 		_fail("hotbar should instantiate all 10 numbered and 4 auxiliary content slots")
@@ -262,14 +277,14 @@ func _verify_main_scene() -> void:
 		return
 	var player_row := hud.call("party_row_for", player_id) as Control
 	var tank_row := hud.call("party_row_for", tank_id) as Control
-	if player_row == null or tank_row == null:
-		_fail("party rows should be indexed by EntityId")
+	if player_row != null or tank_row == null:
+		_fail("the self should stay in its dedicated panel while companion rows remain indexed by EntityId")
 		_finish(1)
 		return
-	var player_mana_row := player_row.get_node("Content/ManaRow") as Control
-	var player_health_text := str(player_row.get_node("Content/HealthRow/HealthText").text)
+	var player_mana_row := hud.get_node("Layout/SelfPanel/Content/SelfManaRow") as Control
+	var player_health_text := str(hud.get_node("Layout/SelfPanel/Content/SelfHealthRow/SelfHealthText").text)
 	if not player_mana_row.visible or not _contains_digits(player_health_text):
-		_fail("self row should show exact HP and MP")
+		_fail("the dedicated self panel should show exact HP and MP")
 		_finish(1)
 		return
 	var target_health_bar := hud.get_node("Layout/TargetPanel/Content/TargetHealthRow/TargetHealthBar") as ProgressBar
@@ -440,12 +455,12 @@ func _verify_main_scene() -> void:
 				_fail("cast progress and per-skill cooldown overlay should update from CombatStatus")
 				_finish(1)
 				return
-			var escape_event := InputEventKey.new()
-			escape_event.pressed = true
-			escape_event.keycode = KEY_ESCAPE
-			main.call("_unhandled_input", escape_event)
+			var cancel_event := InputEventKey.new()
+			cancel_event.pressed = true
+			cancel_event.keycode = KEY_X
+			main.call("_unhandled_input", cancel_event)
 			if int(main.call("_advance_core_combat_tick")) < 0:
-				_fail("Esc cancellation should flow through the core")
+				_fail("X cancellation should flow through the core")
 				_finish(1)
 				return
 			main.call("_refresh_hud")
@@ -551,7 +566,7 @@ func _verify_main_scene() -> void:
 		_fail("party row click signal should select its EntityId")
 		_finish(1)
 		return
-	var wait_button := hud.get_node("Layout/CommandPanel/Content/Orders/WaitButton") as Button
+	var wait_button := hud.get_node("Layout/CommandPanel/Content/MainActionRow/Orders/WaitButton") as Button
 	for pressed in [true, false]:
 		var order_click := InputEventMouseButton.new()
 		order_click.button_index = MOUSE_BUTTON_LEFT
@@ -565,12 +580,12 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.call("_set_camp_mode")
-	if not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("狩り: 定点"):
+	if not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/PartyMode").text).contains("狩り: 定点"):
 		_fail("the accepted Camp mode should appear in the ordinary party status row")
 		_finish(1)
 		return
 	main.call("_set_mobile_mode")
-	if not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("狩り: 移動"):
+	if not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/PartyMode").text).contains("狩り: 移動"):
 		_fail("the accepted MoveWithPlayer mode should appear in the ordinary party status row")
 		_finish(1)
 		return
@@ -937,7 +952,7 @@ func _verify_main_scene() -> void:
 		return
 	main.call("_reset_training")
 	main.call("_start_combat_session")
-	if not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("party_state").get("target_id", -1)) != enemy_id or not core.call("combat_report").is_empty() or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("戦闘中") or not str(hud.get_node("Layout/CommandPanel/Content/PartyMode").text).contains("訓練敵"):
+	if not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("party_state").get("target_id", -1)) != enemy_id or not core.call("combat_report").is_empty() or not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/CombatState").text).contains("戦闘中") or not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/PartyMode").text).contains("訓練敵"):
 		_fail("F5 on a living party member should use the documented training enemy fallback and hide any prior report during combat")
 		_finish(1)
 		return
@@ -947,7 +962,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.call("_retreat_combat_session")
-	if not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("撤退中"):
+	if not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/CombatState").text).contains("撤退中"):
 		_fail("F6 should expose the core-accepted Retreat order in the party state row")
 		_finish(1)
 		return
@@ -985,7 +1000,7 @@ func _verify_main_scene() -> void:
 			_fail("rest after combat should continue through the existing core tick")
 			_finish(1)
 			return
-	if core.call("combat_report") != frozen_report or not str(hud.get_node("Layout/CommandPanel/Content/CombatState").text).contains("休憩中") or not hud.call("report_is_open"):
+	if core.call("combat_report") != frozen_report or not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/CombatState").text).contains("休憩中") or not hud.call("report_is_open"):
 		_fail("rest outside combat should show the current Rest state and keep the frozen result panel available")
 		_finish(1)
 		return
@@ -1019,7 +1034,7 @@ func _verify_main_scene() -> void:
 	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
 		main.call("_set_perception_axis", axis, "precise")
 	main.call("_refresh_hud")
-	main.set_physics_process(false)
+	main.get_node("PauseCoordinator").set_physics_process(false)
 	var progression_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/ProgressionToggle") as Button
 	var progression_scroll := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll") as ScrollContainer
 	var progression_fixture: Dictionary = core.call("player_progression")
@@ -1046,6 +1061,7 @@ func _verify_main_scene() -> void:
 		hud.apply_view(layout_view, int(main.get("selected_entity_id")), core.call("combat_session_summary"), layout_report, core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 		var width := float(window.size.x)
 		var height := float(window.size.y)
+		var self_rect := (hud.get_node("Layout/SelfPanel") as Control).get_global_rect()
 		var party_rect := (hud.get_node("Layout/PartyPanel") as Control).get_global_rect()
 		var command_rect := (hud.get_node("Layout/CommandPanel") as Control).get_global_rect()
 		var target_rect := (hud.get_node("Layout/TargetPanel") as Control).get_global_rect()
@@ -1061,7 +1077,7 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 		if report_rect.intersects(hotbar_rect):
-			_fail("report panel should preserve the hotbar clear area at %dx%d" % [requested_size.x, requested_size.y])
+			_fail("report panel should preserve the hotbar clear area at %dx%d: report=%s hotbar=%s" % [requested_size.x, requested_size.y, str(report_rect), str(hotbar_rect)])
 			_finish(1)
 			return
 		hud.call("apply_progression_view", progression_fixture)
@@ -1151,8 +1167,8 @@ func _verify_main_scene() -> void:
 				_fail("hotbar slot %s should stay inside its panel at %dx%d" % [slot.get("slot_key"), requested_size.x, requested_size.y])
 				_finish(1)
 				return
-		var central_width := command_rect.position.x - party_rect.end.x
-		var central_height := hotbar_rect.position.y - target_rect.end.y
+		var central_width := party_rect.position.x - self_rect.end.x
+		var central_height := command_rect.position.y - hotbar_rect.end.y
 		if central_width < 320.0 or central_height < 180.0:
 			_fail("layout should preserve a useful central field view at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)

@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還改善へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menuへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)に記録する。
 
 ## 境界
 
@@ -9,6 +9,7 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8C: 戦闘難易度/育成/報酬バランス。8A/B中に戦闘係数や進行曲線を調整しない。
 - 8D: 8A-CをまとめたMVP統合受入と配布手順。
 - 8E: camera follow/snapと救援帰還buttonの可視性・理由を改善する。戦闘/成長条件は変更しない。
+- 8F: HUDを自己/skill/仲間/操作領域へ再配置し、SceneTree pause、Esc/X操作、管理menu、独立settingsを実装する。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -136,3 +137,31 @@ Godot GUI目視、OS mouse、実機render FPSは`NOT_RUN`。Computer Useによ�
 - `& .\scripts\verify-field-roster.ps1`、`& .\scripts\verify-boss.ps1`：PASS。既存field actor/EntityId選択ring/respawnとguardian/report/rechallenge regressionを確認した。
 - `cargo test --workspace --quiet`：260 passed / 0 failed。`cargo fmt --all -- --check`、`git diff --check`、`scripts/build-godot.ps1`もPASS。
 - headlessではユーザー報告のGUI症状を再現したとは扱わない。Windows GUI目視、OS mouse、実機render FPSは`NOT_RUN`。
+
+## 8F HUD基盤・ポーズメニュー
+
+### 実装内容
+
+- 8E統合後の`4291fd3994671e1f5decd9249f0bcbae535d17de`をbaseに、`codex/phase8f-hud-pause`で作業した。mainへの再統合はこのPhase 8Fレビュー後に行う。
+- HUDを左上自己情報、上中央14slot skill、右上3人の仲間、中央field、下中央操作へ再配置した。自己HP/MPの重複をなくし、対象詳細は「対象情報」から開く。通常fieldの練習導線は隠し、fixture限定を維持する。救援・report/log・成長・skill tree・inventory/equipment/shopは下部操作またはpause menuから到達する既存機能を保つ。
+- SceneTree pauseを単一のgameplay停止境界にした。別Nodeのcoordinatorがpaused中もHUD入力とload空間同期を進め、`game_demo`はpending同期を処理した後にtickへ進まずreturnする。pause/再開境界で固定tick accumulatorをclearする。通常skill/指示/移動/zoom/world pickは停止する。Escはdialog/dock/settingsから順に戻り、最上位で再開する。従来の詠唱中断はXへ移した。
+- save利用不可理由はGDExtensionの`save_blocking_reason()`が既存のsave boundary判定結果から用途別文言へ変換する。可否条件をUIへ複製しない。同期中と同期失敗を表示し、同期失敗時はpause menuからload/new gameで復旧できる。
+- 操作設定はsave schema v1と独立した`user://HealerDuty/settings.cfg`に保存する。window mode、30/60/120/unlimited FPS、camera追従速度/zoom感度を適用し、HP警告閾値は10%表示のみで「8G実装待ち・未使用」と明記する。
+
+### 自動受入結果
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-pause.ps1` | PASS。Mainの二重callbackなし、paused中12 physics frameのcore tick、party/body位置、HP/MP/status、cast/CD、selection、camera不変。pause/resume時のtick accumulator clear、Esc階層、X cancel、settings persistence/live FPS-camera値、management routes、save boundary、3 viewport確認。 |
+| `& .\scripts\verify-hud.ps1` | PASS。1024x640/1280x720/1920x1080、重複なしself表示、14 skill、target on-demand、party tier privacy、選択/遮蔽、report/growth/log/fixture dock scrollと中央field領域を確認。 |
+| `& .\scripts\verify-save.ps1` | PASS。save/load/backup/new game、未保存確認、active combat直接load拒否、paused空間同期、postcommit同期失敗停止・復旧、通常戦闘再開。 |
+| `& .\scripts\verify-camp-recovery.ps1`, `verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-progression.ps1` | PASS。救援帰還、camera/field input、roster/boss、通常progression/reportを維持。 |
+| `& .\scripts\verify-godot.ps1`, `& .\scripts\verify-balance.ps1` | PASS。GDExtension projection、通常field progression/recovery/guardianと決定的replay。 |
+| `cargo test --workspace` | PASS: 260 passed / 0 failed。 |
+| `cargo fmt --all --check` / `& .\scripts\build-godot.ps1` | PASS。Windows x64 Release GDExtension buildを実行し、`godot/bin/healer_duty_gdextension.dll`を更新。 |
+
+`verify-boss.ps1`のheadless manual-callback単一runはVictory/582 tick、median 12.223 ms、p95 24.294 ms、p99 32.068 ms、max 72.196 ms、50 ms超過1回だった。これはGodot GUI render FPSではなく、8Fで新たな最適化を追加していない。自動入力とheadless受入の成功は、手動操作/描画性能の証明として扱わない。
+
+### 未実施
+
+Windows GUI目視、OS mouse event、実描画FPS、fullscreen/window modeの実機切替は`NOT_RUN`。操作手順とchecklistは[README](../../README.md)へ更新した。画面素材・最終icon/頭上表示は8I、右側支援表示は8G、本格tab/log統合は8Hで扱う。Phase 9、save v1変更、既存core規則変更は対象外。

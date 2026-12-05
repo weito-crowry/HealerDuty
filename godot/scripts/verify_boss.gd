@@ -53,7 +53,7 @@ func _verify_boss() -> void:
 		return
 	var main := packed_scene.instantiate()
 	root.add_child(main)
-	main.set_physics_process(false)
+	main.get_node("PauseCoordinator").set_physics_process(false)
 	var core: Object = main.get("core")
 	if core == null or not bool(main.get("field_mode")):
 		_fail("normal forest scene did not initialize the Rust field core")

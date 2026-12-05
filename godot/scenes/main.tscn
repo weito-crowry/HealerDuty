@@ -1,9 +1,14 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/game_demo.gd" id="1_demo"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="2_hud"]
+[ext_resource type="Script" path="res://scripts/game_loop_runner.gd" id="3_loop"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_demo")
 
 [node name="HUD" parent="." instance=ExtResource("2_hud")]
+
+[node name="PauseCoordinator" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("3_loop")

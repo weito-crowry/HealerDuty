@@ -15,12 +15,109 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="PartyPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(254, 0)
+[node name="SelfPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(248, 0)
 anchors_preset = 0
 offset_left = 16.0
 offset_top = 16.0
-offset_right = 270.0
+offset_right = 264.0
+offset_bottom = 188.0
+
+[node name="Content" type="VBoxContainer" parent="Layout/SelfPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="IdentityRow" type="HBoxContainer" parent="Layout/SelfPanel/Content"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="SelfName" type="Label" parent="Layout/SelfPanel/Content/IdentityRow"]
+size_flags_horizontal = 3
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "ヒーラー"
+
+[node name="SelfLevel" type="Label" parent="Layout/SelfPanel/Content/IdentityRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "Base 1 / Job 1"
+
+[node name="SelfHealthRow" type="HBoxContainer" parent="Layout/SelfPanel/Content"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="SelfHealthTitle" type="Label" parent="Layout/SelfPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(24, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "HP"
+
+[node name="SelfHealthBar" type="ProgressBar" parent="Layout/SelfPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(70, 14)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+
+[node name="SelfHealthText" type="Label" parent="Layout/SelfPanel/Content/SelfHealthRow"]
+custom_minimum_size = Vector2(88, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "HP -- / --"
+horizontal_alignment = 2
+
+[node name="SelfManaRow" type="HBoxContainer" parent="Layout/SelfPanel/Content"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="SelfManaTitle" type="Label" parent="Layout/SelfPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(24, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "MP"
+
+[node name="SelfManaBar" type="ProgressBar" parent="Layout/SelfPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(70, 14)
+layout_mode = 2
+size_flags_horizontal = 3
+show_percentage = false
+
+[node name="SelfManaText" type="Label" parent="Layout/SelfPanel/Content/SelfManaRow"]
+custom_minimum_size = Vector2(88, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "MP -- / --"
+horizontal_alignment = 2
+
+[node name="SelfStatus" type="Label" parent="Layout/SelfPanel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "状態なし"
+autowrap_mode = 3
+
+[node name="SelectionRow" type="HBoxContainer" parent="Layout/SelfPanel/Content"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="SelectSelfButton" type="Button" parent="Layout/SelfPanel/Content/SelectionRow"]
+custom_minimum_size = Vector2(92, 28)
+layout_mode = 2
+focus_mode = 0
+text = "自分を選択 F1"
+
+[node name="TargetInfoButton" type="Button" parent="Layout/SelfPanel/Content/SelectionRow"]
+custom_minimum_size = Vector2(112, 28)
+layout_mode = 2
+focus_mode = 0
+text = "対象情報"
+
+[node name="PartyPanel" type="PanelContainer" parent="Layout"]
+custom_minimum_size = Vector2(250, 0)
+anchors_preset = 0
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -266.0
+offset_top = 16.0
+offset_right = -16.0
 offset_bottom = 284.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/PartyPanel"]
@@ -40,14 +137,15 @@ mouse_filter = 2
 theme_override_constants/separation = 3
 
 [node name="TargetPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(360, 0)
+visible = false
+custom_minimum_size = Vector2(420, 0)
 anchors_preset = 0
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -180.0
-offset_top = 16.0
-offset_right = 180.0
-offset_bottom = 178.0
+offset_left = -210.0
+offset_top = 226.0
+offset_right = 210.0
+offset_bottom = 448.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/TargetPanel"]
 layout_mode = 2
@@ -147,98 +245,112 @@ autowrap_mode = 3
 mouse_filter = 2
 
 [node name="CommandPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(286, 0)
+custom_minimum_size = Vector2(0, 0)
 anchors_preset = 0
-anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -302.0
-offset_top = 16.0
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -182.0
 offset_right = -16.0
-offset_bottom = 310.0
+offset_bottom = -12.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/CommandPanel"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 5
 
-[node name="CombatState" type="Label" parent="Layout/CommandPanel/Content"]
+[node name="StatusRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 16
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="CombatState" type="Label" parent="Layout/CommandPanel/Content/StatusRow"]
+custom_minimum_size = Vector2(92, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
 text = "戦闘待機"
 mouse_filter = 2
 
-[node name="PartyMode" type="Label" parent="Layout/CommandPanel/Content"]
+[node name="PartyMode" type="Label" parent="Layout/CommandPanel/Content/StatusRow"]
+size_flags_horizontal = 3
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "指示: Follow　狩り: 移動"
 mouse_filter = 2
 
-[node name="HuntingStatus" type="Label" parent="Layout/CommandPanel/Content"]
+[node name="HuntingStatus" type="Label" parent="Layout/CommandPanel/Content/StatusRow"]
+size_flags_horizontal = 3
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "自律狩り: OFF / idle"
 mouse_filter = 2
 
-[node name="CombatButtons" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+[node name="MainActionRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="CombatButtons" type="HBoxContainer" parent="Layout/CommandPanel/Content/MainActionRow"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 5
 
-[node name="StartCombatButton" type="Button" parent="Layout/CommandPanel/Content/CombatButtons"]
+[node name="StartCombatButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CombatButtons"]
 custom_minimum_size = Vector2(128, 34)
 layout_mode = 2
 focus_mode = 0
 text = "戦闘開始 F5"
 tooltip_text = "選択中の敵へAttackを指示します。"
 
-[node name="RetreatButton" type="Button" parent="Layout/CommandPanel/Content/CombatButtons"]
+[node name="RetreatButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CombatButtons"]
 custom_minimum_size = Vector2(112, 34)
 layout_mode = 2
 focus_mode = 0
 text = "撤退 F6"
 
-[node name="Orders" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+[node name="Orders" type="HBoxContainer" parent="Layout/CommandPanel/Content/MainActionRow"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="FollowButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+[node name="FollowButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
 custom_minimum_size = Vector2(62, 32)
 layout_mode = 2
 focus_mode = 0
 text = "Follow J"
 
-[node name="WaitButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+[node name="WaitButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
 custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
 text = "Wait K"
 
-[node name="GatherButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+[node name="GatherButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
 custom_minimum_size = Vector2(70, 32)
 layout_mode = 2
 focus_mode = 0
 text = "Gather G"
 
-[node name="RestButton" type="Button" parent="Layout/CommandPanel/Content/Orders"]
+[node name="RestButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
 custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
 text = "Rest B"
 
-[node name="CampRescueRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+[node name="CampRescueRow" type="HBoxContainer" parent="Layout/CommandPanel/Content/MainActionRow"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 6
 
-[node name="CampRescueButton" type="Button" parent="Layout/CommandPanel/Content/CampRescueRow"]
+[node name="CampRescueButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CampRescueRow"]
 custom_minimum_size = Vector2(98, 32)
 layout_mode = 2
 focus_mode = 0
 text = "救援帰還"
 tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
 
-[node name="CampRescueReason" type="Label" parent="Layout/CommandPanel/Content"]
+[node name="CampRescueReason" type="Label" parent="Layout/CommandPanel/Content/StatusRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 11
@@ -246,28 +358,33 @@ text = ""
 autowrap_mode = 3
 mouse_filter = 2
 
-[node name="HuntingModes" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+[node name="HuntingRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="HuntingModes" type="HBoxContainer" parent="Layout/CommandPanel/Content/HuntingRow"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="CampButton" type="Button" parent="Layout/CommandPanel/Content/HuntingModes"]
+[node name="CampButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingModes"]
 custom_minimum_size = Vector2(120, 32)
 layout_mode = 2
 focus_mode = 0
 text = "定点 C"
 
-[node name="MobileButton" type="Button" parent="Layout/CommandPanel/Content/HuntingModes"]
+[node name="MobileButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingModes"]
 custom_minimum_size = Vector2(130, 32)
 layout_mode = 2
 focus_mode = 0
 text = "移動 P"
 
-[node name="HuntingControl" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+[node name="HuntingControl" type="HBoxContainer" parent="Layout/CommandPanel/Content/HuntingRow"]
 layout_mode = 2
 mouse_filter = 2
 
-[node name="AutonomousHuntingButton" type="Button" parent="Layout/CommandPanel/Content/HuntingControl"]
+[node name="AutonomousHuntingButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingControl"]
 custom_minimum_size = Vector2(254, 32)
 layout_mode = 2
 focus_mode = 0
@@ -280,6 +397,7 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="PracticeToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+visible = false
 custom_minimum_size = Vector2(58, 32)
 layout_mode = 2
 focus_mode = 0
@@ -303,6 +421,12 @@ layout_mode = 2
 focus_mode = 0
 text = "育成"
 
+[node name="PauseToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+custom_minimum_size = Vector2(86, 32)
+layout_mode = 2
+focus_mode = 0
+text = "ポーズ Esc"
+
 [node name="BossRechallengeButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
 visible = false
 custom_minimum_size = Vector2(58, 32)
@@ -312,71 +436,19 @@ text = "再戦"
 tooltip_text = "守護者を初期状態で再配置します。交戦開始には選択後F5を押してください。"
 
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(980, 0)
+custom_minimum_size = Vector2(488, 0)
 anchors_preset = 0
 anchor_left = 0.5
 anchor_right = 0.5
-anchor_top = 1.0
-anchor_bottom = 1.0
-offset_left = -490.0
-offset_top = -254.0
-offset_right = 490.0
-offset_bottom = -12.0
+offset_left = -244.0
+offset_top = 16.0
+offset_right = 244.0
+offset_bottom = 230.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/HotbarPanel"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 4
-
-[node name="SelfHealthRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 8
-
-[node name="SelfHealthTitle" type="Label" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
-custom_minimum_size = Vector2(38, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "HP"
-mouse_filter = 2
-
-[node name="SelfHealthBar" type="ProgressBar" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
-custom_minimum_size = Vector2(150, 16)
-layout_mode = 2
-show_percentage = false
-mouse_filter = 2
-
-[node name="SelfHealthText" type="Label" parent="Layout/HotbarPanel/Content/SelfHealthRow"]
-custom_minimum_size = Vector2(100, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "HP --"
-mouse_filter = 2
-
-[node name="SelfManaRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 8
-
-[node name="SelfManaTitle" type="Label" parent="Layout/HotbarPanel/Content/SelfManaRow"]
-custom_minimum_size = Vector2(38, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "MP"
-mouse_filter = 2
-
-[node name="SelfManaBar" type="ProgressBar" parent="Layout/HotbarPanel/Content/SelfManaRow"]
-custom_minimum_size = Vector2(150, 14)
-layout_mode = 2
-show_percentage = false
-mouse_filter = 2
-
-[node name="SelfManaText" type="Label" parent="Layout/HotbarPanel/Content/SelfManaRow"]
-custom_minimum_size = Vector2(100, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "MP --"
-mouse_filter = 2
 
 [node name="CastRow" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
 layout_mode = 2
@@ -409,9 +481,10 @@ theme_override_font_sizes/font_size = 11
 text = "感知: HP -- / MP -- / 状態 -- / 敵意 -- / 予兆 --"
 mouse_filter = 2
 
-[node name="SkillSlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
+[node name="SkillSlots" type="GridContainer" parent="Layout/HotbarPanel/Content"]
 layout_mode = 2
 mouse_filter = 2
+columns = 5
 theme_override_constants/separation = 3
 
 [node name="AuxiliarySlots" type="HBoxContainer" parent="Layout/HotbarPanel/Content"]
@@ -429,13 +502,11 @@ mouse_filter = 2
 [node name="PracticePanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(410, 0)
 anchors_preset = 0
-anchor_left = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -426.0
-offset_top = 218.0
-offset_right = -16.0
-offset_bottom = -270.0
+offset_left = 16.0
+offset_top = 270.0
+offset_right = 426.0
+offset_bottom = -194.0
 visible = false
 
 [node name="Content" type="ScrollContainer" parent="Layout/PracticePanel"]
@@ -651,13 +722,11 @@ mouse_filter = 2
 [node name="ProgressionPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(410, 0)
 anchors_preset = 0
-anchor_left = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -426.0
-offset_top = 218.0
-offset_right = -16.0
-offset_bottom = -270.0
+offset_left = 16.0
+offset_top = 270.0
+offset_right = 426.0
+offset_bottom = -194.0
 visible = false
 
 [node name="Content" type="VBoxContainer" parent="Layout/ProgressionPanel"]
@@ -790,13 +859,11 @@ mouse_filter = 2
 [node name="CombatLogPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(410, 0)
 anchors_preset = 0
-anchor_left = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -426.0
-offset_top = 218.0
-offset_right = -16.0
-offset_bottom = -270.0
+offset_left = 16.0
+offset_top = 270.0
+offset_right = 426.0
+offset_bottom = -194.0
 visible = false
 
 [node name="Content" type="VBoxContainer" parent="Layout/CombatLogPanel"]

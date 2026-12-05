@@ -2,13 +2,13 @@ extends Node3D
 
 const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
 const FieldBuilder = preload("res://scripts/field_builder.gd")
+const GameSettings = preload("res://scripts/game_settings.gd")
 const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
 const SAVE_SLOT_URI := "user://HealerDuty/save.json"
 const PLAYER_SPEED := 4.5
 const GRAVITY := 24.0
-const CAMERA_FOLLOW_RATE := 5.0
 const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
 const CAMERA_ZOOM_MAX := 36.0
@@ -62,10 +62,21 @@ var _pending_loaded_bodies: Array[CharacterBody3D] = []
 var _nav_closest_point_cache: Dictionary = {}
 var _nav_closest_point_cache_map := RID()
 var _nav_closest_point_cache_iteration_id := 0
+var _settings_store: Object
+var _active_settings: Dictionary = {}
+var _camera_follow_rate := 5.0
+var _zoom_sensitivity := 2.0
 
 
 func _ready() -> void:
+	set_process(false)
+	set_physics_process(false)
+	set_process_unhandled_input(false)
 	_save_slot_path = ProjectSettings.globalize_path(SAVE_SLOT_URI)
+	_settings_store = GameSettings.new()
+	_active_settings = _settings_store.load_settings()
+	hud.set_settings(_active_settings)
+	_apply_game_settings(_active_settings)
 	navigation_region = FieldBuilder.build(self)
 	_create_demo_entities()
 	_create_selection_rings()
@@ -120,20 +131,72 @@ func _connect_hud() -> void:
 	hud.load_requested.connect(_load_game)
 	hud.backup_restore_requested.connect(_restore_backup)
 	hud.new_game_requested.connect(_start_new_game)
+	hud.pause_requested.connect(_pause_game)
+	hud.pause_action_requested.connect(_handle_pause_action)
+	hud.settings_changed.connect(_save_and_apply_settings)
 
 
 func _update_save_controls() -> void:
 	if core == null or not is_instance_valid(hud):
 		return
-	var allowed := bool(core.call("save_allowed")) and not _load_sync_pending
+	var reason := str(core.call("save_blocking_reason"))
+	if _load_sync_pending:
+		reason = _load_sync_error if not _load_sync_error.is_empty() else "空間同期完了後に保存・読込操作を利用できます。"
+	var allowed := reason.is_empty() and not _load_sync_pending
 	var recovery_available := _load_sync_pending and not _load_sync_error.is_empty()
 	hud.set_save_slot_state(
 		_save_slot_path,
 		bool(core.call("save_file_exists", _save_slot_path)),
 		bool(core.call("save_backup_exists", _save_slot_path)),
 		allowed,
-		recovery_available
+		recovery_available,
+		reason,
+		_load_sync_pending,
+		_load_sync_error
 	)
+
+
+func _pause_game() -> void:
+	combat_frame_accumulator = 0.0
+	if get_tree().paused:
+		hud.close_open_dock()
+		hud.open_pause_menu()
+		return
+	get_tree().paused = true
+	hud.set_gameplay_paused(true)
+	hud.open_pause_menu()
+
+
+func _resume_game() -> void:
+	combat_frame_accumulator = 0.0
+	hud.close_pause_menu()
+	hud.set_gameplay_paused(false)
+	get_tree().paused = false
+
+
+func _handle_pause_action(action: String) -> void:
+	if action == "quit_confirmed":
+		get_tree().quit()
+
+
+func _save_and_apply_settings(settings: Dictionary) -> void:
+	if not bool(_settings_store.save_settings(GameSettings.SETTINGS_PATH, settings)):
+		hud.set_settings_feedback("設定を保存できません。入力値を確認し、既存設定を維持しました。")
+		hud.set_settings(_active_settings)
+		return
+	_active_settings = settings.duplicate(true)
+	_apply_game_settings(_active_settings)
+	hud.set_settings_feedback("設定を保存しました。")
+
+
+func _apply_game_settings(settings: Dictionary) -> void:
+	_camera_follow_rate = float(settings.get("camera_follow_rate", 5.0))
+	_zoom_sensitivity = float(settings.get("zoom_sensitivity", 2.0))
+	Engine.max_fps = int(settings.get("fps_limit", 60))
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(
+			DisplayServer.WINDOW_MODE_FULLSCREEN if bool(settings.get("fullscreen", false)) else DisplayServer.WINDOW_MODE_WINDOWED
+		)
 
 
 func _save_game() -> void:
@@ -160,7 +223,7 @@ func _load_from_slot(restore_backup: bool) -> void:
 	if core == null:
 		return
 	if not bool(core.call("save_allowed")):
-		hud.set_feedback("戦闘終了後、未処理request・詠唱・練習操作がないときに読込できます。")
+		hud.set_feedback("読込できません: " + str(core.call("save_blocking_reason")))
 		_update_save_controls()
 		return
 	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
@@ -401,7 +464,7 @@ func _load_sync_failed(reason: String) -> void:
 
 func _start_new_game() -> void:
 	if core == null or not bool(core.call("save_allowed")):
-		hud.set_feedback("戦闘終了後、未処理requestがないときに新規開始できます。")
+		hud.set_feedback("新規開始できません: " + str(core.call("save_blocking_reason")))
 		return
 	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
 	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
@@ -429,10 +492,10 @@ func _disable_hud_focus(node: Node) -> void:
 
 
 func _process(delta: float) -> void:
-	if player == null or camera == null:
+	if get_tree().paused or player == null or camera == null:
 		return
 	var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
-	var smoothing := 1.0 - exp(-CAMERA_FOLLOW_RATE * delta)
+	var smoothing := 1.0 - exp(-_camera_follow_rate * delta)
 	camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
 	camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
 
@@ -468,6 +531,8 @@ func _physics_process(delta: float) -> void:
 		combat_frame_accumulator = 0
 		_update_save_controls()
 		return
+	if get_tree().paused:
+		return
 	_move_player(delta)
 	_move_followers(delta)
 	if not _commit_demo_positions():
@@ -489,9 +554,23 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if hud.is_help_open():
-		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-			hud.close_open_dock()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			if not hud.handle_escape():
+				if get_tree().paused:
+					_resume_game()
+				else:
+					_pause_game()
+			get_viewport().set_input_as_handled()
+			return
+		if get_tree().paused:
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_X:
+			_cancel_cast()
+			get_viewport().set_input_as_handled()
+			return
+	if get_tree().paused:
 		get_viewport().set_input_as_handled()
 		return
 	if hud.handle_scroll_wheel(event):
@@ -594,12 +673,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_P:
 				_set_mobile_mode()
 				get_viewport().set_input_as_handled()
-			KEY_ESCAPE:
-				if not hud.close_open_dock():
-					_cancel_cast()
-				get_viewport().set_input_as_handled()
-
-
 func _movement_input_direction() -> Vector3:
 	if camera == null or hud.is_help_open() or get_viewport().gui_get_focus_owner() != null:
 		return Vector3.ZERO
@@ -1485,7 +1558,7 @@ func query_line_of_sight(source_role: String, target_role: String, max_distance_
 
 func _adjust_camera_zoom(amount: float) -> void:
 	if camera != null:
-		camera.size = clampf(camera.size + amount, CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX)
+		camera.size = clampf(camera.size + amount * (_zoom_sensitivity / 2.0), CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX)
 
 
 func _load_core() -> bool:
@@ -1919,10 +1992,7 @@ func _refresh_hud() -> void:
 	hud.apply_shop_view(core.call("shop_view"))
 	hud.set_boss_rechallenge_available(bool(core.call("can_rechallenge_boss", "forest_guardian")))
 	_refresh_camp_recovery_state()
-	hud.set_save_availability(
-		bool(core.call("save_allowed")) and not _load_sync_pending,
-		_load_sync_pending and not _load_sync_error.is_empty()
-	)
+	_update_save_controls()
 	_refresh_npc_ai()
 
 

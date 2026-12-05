@@ -28,10 +28,14 @@ signal save_requested
 signal load_requested
 signal backup_restore_requested
 signal new_game_requested
+signal pause_requested
+signal pause_action_requested(action: String)
+signal settings_changed(settings: Dictionary)
 
 const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
 const SkillSlot = preload("res://scripts/ui/skill_slot.gd")
+const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
 const NUMBERED_SKILLS := [
 	["1", "basic_heal"], ["2", "quick_heal"], ["3", "greater_heal"], ["4", "magic_bolt"],
 	["5", "regen"], ["6", "barrier"], ["7", "blessing"], ["8", "protection"],
@@ -61,9 +65,9 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var target_mana_text: Label = $Layout/TargetPanel/Content/TargetManaRow/TargetManaText
 @onready var target_status: Label = $Layout/TargetPanel/Content/TargetStatus
 @onready var threat_target: Label = $Layout/TargetPanel/Content/ThreatTarget
-@onready var combat_state: Label = $Layout/CommandPanel/Content/CombatState
-@onready var party_mode: Label = $Layout/CommandPanel/Content/PartyMode
-@onready var hunting_status: Label = $Layout/CommandPanel/Content/HuntingStatus
+@onready var combat_state: Label = $Layout/CommandPanel/Content/StatusRow/CombatState
+@onready var party_mode: Label = $Layout/CommandPanel/Content/StatusRow/PartyMode
+@onready var hunting_status: Label = $Layout/CommandPanel/Content/StatusRow/HuntingStatus
 @onready var practice_panel: PanelContainer = $Layout/PracticePanel
 @onready var report_panel: PanelContainer = $Layout/ReportPanel
 @onready var combat_log_panel: PanelContainer = $Layout/CombatLogPanel
@@ -91,10 +95,14 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var progression_items_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ItemsLabel
 @onready var progression_items: VBoxContainer = $Layout/ProgressionPanel/Content/ProgressionScroll/Items
 @onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
-@onready var self_health_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthBar
-@onready var self_health_text: Label = $Layout/HotbarPanel/Content/SelfHealthRow/SelfHealthText
-@onready var self_mana_bar: ProgressBar = $Layout/HotbarPanel/Content/SelfManaRow/SelfManaBar
-@onready var self_mana_text: Label = $Layout/HotbarPanel/Content/SelfManaRow/SelfManaText
+@onready var self_name: Label = $Layout/SelfPanel/Content/IdentityRow/SelfName
+@onready var self_level: Label = $Layout/SelfPanel/Content/IdentityRow/SelfLevel
+@onready var self_health_bar: ProgressBar = $Layout/SelfPanel/Content/SelfHealthRow/SelfHealthBar
+@onready var self_health_text: Label = $Layout/SelfPanel/Content/SelfHealthRow/SelfHealthText
+@onready var self_mana_row: HBoxContainer = $Layout/SelfPanel/Content/SelfManaRow
+@onready var self_mana_bar: ProgressBar = $Layout/SelfPanel/Content/SelfManaRow/SelfManaBar
+@onready var self_mana_text: Label = $Layout/SelfPanel/Content/SelfManaRow/SelfManaText
+@onready var self_status: Label = $Layout/SelfPanel/Content/SelfStatus
 @onready var cast_status: Label = $Layout/HotbarPanel/Content/CastRow/CastStatus
 @onready var cast_progress: ProgressBar = $Layout/HotbarPanel/Content/CastRow/CastProgress
 @onready var cooldown_summary: Label = $Layout/HotbarPanel/Content/CooldownSummary
@@ -129,14 +137,10 @@ var _log_pending_follow := false
 var _log_pending_restore := 0.0
 var _applying_log_scroll := false
 var _practice_fixture_mode := false
-var _save_button: Button
-var _load_button: Button
-var _backup_button: Button
-var _new_game_button: Button
-var _help_button: Button
-var _save_path_label: Label
+var _gameplay_paused := false
 var _save_has_primary := false
 var _save_has_backup := false
+var _pause_menu: Control
 var _help_panel: PanelContainer
 var _help_scroll: ScrollContainer
 var _save_action_dialog: ConfirmationDialog
@@ -144,14 +148,18 @@ var _pending_save_action := ""
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_disable_focus(ui_root)
 	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_apply_hud_theme()
 	practice_panel.hide()
+	practice_toggle.hide()
 	report_panel.hide()
 	combat_log_panel.hide()
 	progression_panel.hide()
 	report_toggle.hide()
 	log_latest_button.hide()
+	target_panel.hide()
 	target_health_bar.show_percentage = false
 	target_mana_bar.show_percentage = false
 	self_health_bar.show_percentage = false
@@ -160,35 +168,38 @@ func _ready() -> void:
 	cast_progress.hide()
 	_apply_panel_style(party_panel)
 	_apply_panel_style(target_panel)
+	_apply_panel_style($Layout/SelfPanel)
 	_apply_panel_style($Layout/CommandPanel)
 	_apply_panel_style($Layout/HotbarPanel)
 	_apply_panel_style(practice_panel)
 	_apply_panel_style(report_panel)
 	_apply_panel_style(combat_log_panel)
 	_apply_panel_style(progression_panel)
-	_create_save_controls()
 	_create_help_controls()
+	_create_pause_menu()
 	_create_save_action_dialog()
 	_connect_controls()
 	_configure_perception_controls()
 	_configure_progression_controls()
 	_create_progression_extra_views()
 	set_practice_fixture_mode(false)
-	show_first_run_help()
 
 
 func _connect_controls() -> void:
-	$Layout/CommandPanel/Content/CombatButtons/StartCombatButton.pressed.connect(func(): combat_start_requested.emit())
-	$Layout/CommandPanel/Content/CombatButtons/RetreatButton.pressed.connect(func(): combat_retreat_requested.emit())
-	$Layout/CommandPanel/Content/Orders/FollowButton.pressed.connect(_emit_order.bind("follow"))
-	$Layout/CommandPanel/Content/Orders/WaitButton.pressed.connect(_emit_order.bind("wait"))
-	$Layout/CommandPanel/Content/Orders/GatherButton.pressed.connect(_emit_order.bind("gather"))
-	$Layout/CommandPanel/Content/Orders/RestButton.pressed.connect(_emit_order.bind("rest"))
-	$Layout/CommandPanel/Content/CampRescueRow/CampRescueButton.pressed.connect(func(): camp_rescue_requested.emit())
-	$Layout/CommandPanel/Content/HuntingModes/CampButton.pressed.connect(_emit_hunting_mode.bind("camp"))
-	$Layout/CommandPanel/Content/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
-	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
+	$Layout/CommandPanel/Content/MainActionRow/CombatButtons/StartCombatButton.pressed.connect(func(): combat_start_requested.emit())
+	$Layout/CommandPanel/Content/MainActionRow/CombatButtons/RetreatButton.pressed.connect(func(): combat_retreat_requested.emit())
+	$Layout/CommandPanel/Content/MainActionRow/Orders/FollowButton.pressed.connect(_emit_order.bind("follow"))
+	$Layout/CommandPanel/Content/MainActionRow/Orders/WaitButton.pressed.connect(_emit_order.bind("wait"))
+	$Layout/CommandPanel/Content/MainActionRow/Orders/GatherButton.pressed.connect(_emit_order.bind("gather"))
+	$Layout/CommandPanel/Content/MainActionRow/Orders/RestButton.pressed.connect(_emit_order.bind("rest"))
+	$Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton.pressed.connect(func(): camp_rescue_requested.emit())
+	$Layout/CommandPanel/Content/HuntingRow/HuntingModes/CampButton.pressed.connect(_emit_hunting_mode.bind("camp"))
+	$Layout/CommandPanel/Content/HuntingRow/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
+	$Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
+	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.pressed.connect(func(): pause_requested.emit())
+	$Layout/SelfPanel/Content/SelectionRow/SelectSelfButton.pressed.connect(_select_self)
+	$Layout/SelfPanel/Content/SelectionRow/TargetInfoButton.pressed.connect(_toggle_target_info)
 	report_toggle.pressed.connect(_toggle_report)
 	boss_rechallenge_button.pressed.connect(func(): boss_rechallenge_requested.emit())
 	$Layout/PracticePanel/Content/Items/SenseButton.pressed.connect(func(): sense_requested.emit())
@@ -203,52 +214,14 @@ func _connect_controls() -> void:
 	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(_toggle_progression)
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
-	_save_button.pressed.connect(func(): save_requested.emit())
-	_load_button.pressed.connect(_request_save_action_confirmation.bind("load"))
-	_backup_button.pressed.connect(_request_save_action_confirmation.bind("backup"))
-	_new_game_button.pressed.connect(_request_save_action_confirmation.bind("new_game"))
-	_help_button.pressed.connect(_toggle_help)
+	_pause_menu.action_requested.connect(_on_pause_menu_action)
+	_pause_menu.settings_changed.connect(func(settings: Dictionary): settings_changed.emit(settings))
 
 
-func _create_save_controls() -> void:
-	var panel := PanelContainer.new()
-	panel.name = "SaveControls"
-	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	panel.offset_left = -190.0
-	panel.offset_top = 184.0
-	panel.offset_right = 190.0
-	panel.offset_bottom = 254.0
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	_apply_panel_style(panel)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 2)
-	panel.add_child(column)
-	var row := HBoxContainer.new()
-	row.name = "Actions"
-	row.add_theme_constant_override("separation", 3)
-	column.add_child(row)
-	_save_button = _save_control_button("保存", "非戦闘のtick境界で通常fieldを保存します。")
-	_save_button.name = "SaveButton"
-	_load_button = _save_control_button("読込", "保存slotから通常fieldを復元します。")
-	_load_button.name = "LoadButton"
-	_backup_button = _save_control_button("backup復元", "primaryが壊れている場合にだけ直前backupを明示復元します。")
-	_backup_button.name = "BackupButton"
-	_new_game_button = _save_control_button("新規開始", "新しい通常fieldを開始します。保存slotは変更しません。")
-	_new_game_button.name = "NewGameButton"
-	_help_button = _save_control_button("案内", "ゲームの目的、操作、育成、感知、save/loadの案内を開きます。")
-	_help_button.name = "HelpButton"
-	_help_button.custom_minimum_size = Vector2(46, 30)
-	row.add_child(_save_button)
-	row.add_child(_load_button)
-	row.add_child(_backup_button)
-	row.add_child(_new_game_button)
-	row.add_child(_help_button)
-	_save_path_label = Label.new()
-	_save_path_label.add_theme_font_size_override("font_size", 9)
-	_save_path_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_save_path_label.mouse_filter = Control.MOUSE_FILTER_STOP
-	column.add_child(_save_path_label)
-	ui_root.add_child(panel)
+func _create_pause_menu() -> void:
+	_pause_menu = PauseMenu.new()
+	_pause_menu.name = "PauseMenu"
+	ui_root.add_child(_pause_menu)
 
 
 func _create_help_controls() -> void:
@@ -289,14 +262,14 @@ func _create_help_controls() -> void:
 	guide.name = "HelpText"
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: hotbarは14枠です。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。\\n\\n成長と感知: 勝利後に「育成」を開いて能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: 育成dockの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: 「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。終了中はgame tickが進みません。\\n\\n戦闘外はBの休憩で回復できます。結果・戦闘ログ・育成は右上の各dockから開きます。練習/診断は明示的な練習操作に限られます。"
+	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にEscapeの「育成・スキル」から能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。結果・戦闘ログは画面下のbuttonから開けます。通常fieldに練習・診断導線はありません。"
 	_help_scroll.add_child(guide)
 	var close_button := Button.new()
 	close_button.name = "CloseButton"
 	close_button.text = "案内を閉じる"
 	close_button.custom_minimum_size = Vector2(0, 34)
 	close_button.focus_mode = Control.FOCUS_NONE
-	close_button.pressed.connect(_toggle_help)
+	close_button.pressed.connect(close_open_dock)
 	content.add_child(close_button)
 	_help_panel.set_meta("backdrop", backdrop)
 
@@ -346,36 +319,101 @@ func is_help_open() -> bool:
 	return _active_dock == "help"
 
 
-func _toggle_help() -> void:
-	_toggle_dock("help")
+func open_pause_menu() -> void:
+	_pause_menu.call("open_for_pause")
 
 
-func _save_control_button(text_value: String, tooltip: String) -> Button:
-	var button := Button.new()
-	button.custom_minimum_size = Vector2(78, 30)
-	button.text = text_value
-	button.tooltip_text = tooltip
-	button.focus_mode = Control.FOCUS_NONE
-	return button
+func close_pause_menu() -> void:
+	_pause_menu.call("close_pause_menu")
 
 
-func set_save_slot_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool = false) -> void:
-	if _save_path_label == null:
-		return
+func is_pause_menu_open() -> bool:
+	return bool(_pause_menu.call("is_pause_active")) and _pause_menu.visible
+
+
+func handle_escape() -> bool:
+	if _save_action_dialog.visible:
+		_save_action_dialog.hide()
+		_pending_save_action = ""
+		return true
+	if not _active_dock.is_empty():
+		close_open_dock()
+		return true
+	if bool(_pause_menu.call("is_pause_active")):
+		return bool(_pause_menu.call("handle_escape"))
+	return false
+
+
+func open_external_management(section: String) -> void:
+	_pause_menu.call("open_external_view")
+	match section:
+		"inventory": _open_management_section("inventory")
+		"shop": _open_management_section("shop")
+		_: _open_management_section("progression")
+
+
+func set_settings(settings: Dictionary) -> void:
+	_pause_menu.call("set_settings", settings)
+
+
+func set_settings_feedback(message: String) -> void:
+	_pause_menu.call("set_settings_feedback", message)
+
+
+func set_pause_save_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool, reason: String, sync_pending: bool, sync_error: String) -> void:
+	_pause_menu.call("set_save_state", path, has_primary, has_backup, allowed, recovery_available, reason, sync_pending, sync_error)
+
+
+func _on_pause_menu_action(action: String) -> void:
+	match action:
+		"save": save_requested.emit()
+		"load": _request_save_action_confirmation("load")
+		"backup": _request_save_action_confirmation("backup")
+		"new_game": _request_save_action_confirmation("new_game")
+		"help":
+			_pause_menu.call("open_external_view")
+			_set_open_dock("help")
+		"progression": open_external_management("progression")
+		"inventory": open_external_management("inventory")
+		"shop": open_external_management("shop")
+		"quit_confirmed": pause_action_requested.emit("quit_confirmed")
+
+
+func _open_inventory() -> void:
+	open_external_management("inventory")
+
+
+func _open_shop() -> void:
+	open_external_management("shop")
+
+
+func _open_management_section(section: String) -> void:
+	_set_open_dock("progression")
+	var target: Control = progression_class_label
+	match section:
+		"skills": target = _skill_tree_rows
+		"inventory": target = _inventory_rows
+		"shop": target = _shop_rows
+	progression_scroll.ensure_control_visible(target)
+
+
+func _select_self() -> void:
+	entity_selected.emit(int(_current_view.get("observer", -1)))
+
+
+func _toggle_target_info() -> void:
+	_toggle_dock("target")
+
+
+func set_save_slot_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool = false, reason: String = "", sync_pending: bool = false, sync_error: String = "") -> void:
 	_save_has_primary = has_primary
 	_save_has_backup = has_backup
-	_save_path_label.text = "保存先: " + path
-	_save_path_label.tooltip_text = path
-	set_save_availability(allowed, recovery_available)
+	_pause_menu.call("set_save_state", path, has_primary, has_backup, allowed, recovery_available, reason, sync_pending, sync_error)
 
 
 func set_save_availability(allowed: bool, recovery_available: bool = false) -> void:
-	if _save_button == null:
-		return
-	_save_button.disabled = not allowed
-	_load_button.disabled = not (allowed or recovery_available) or not _save_has_primary
-	_backup_button.disabled = not (allowed or recovery_available) or not _save_has_backup
-	_new_game_button.disabled = not (allowed or recovery_available)
+	if _pause_menu != null:
+		_pause_menu.call("set_save_state", "", _save_has_primary, _save_has_backup, allowed, recovery_available, "", false, "")
 
 
 func _configure_progression_controls() -> void:
@@ -396,6 +434,7 @@ func _configure_progression_controls() -> void:
 
 func set_practice_fixture_mode(enabled: bool) -> void:
 	_practice_fixture_mode = enabled
+	practice_toggle.visible = enabled
 	var controls := [
 		$Layout/PracticePanel/Content/Items/SenseButton,
 		$Layout/PracticePanel/Content/Items/PracticeDamageButton,
@@ -412,6 +451,43 @@ func set_practice_fixture_mode(enabled: bool) -> void:
 		(row.get_node("Reset") as Button).disabled = not enabled
 	$Layout/PracticePanel/Content/Items/PerceptionAxes.visible = enabled
 	$Layout/PracticePanel/Content/Items/SenseButton.visible = enabled
+	_apply_pause_state_to_controls()
+
+
+func set_gameplay_paused(paused: bool) -> void:
+	_gameplay_paused = paused
+	_apply_pause_state_to_controls()
+
+
+func _apply_pause_state_to_controls() -> void:
+	var gameplay_roots: Array[Node] = [
+		$Layout/SelfPanel,
+		$Layout/PartyPanel,
+		$Layout/HotbarPanel,
+		$Layout/CommandPanel/Content/MainActionRow,
+		$Layout/CommandPanel/Content/HuntingRow,
+	]
+	for root_node in gameplay_roots:
+		_set_controls_paused_recursive(root_node, _gameplay_paused)
+	var practice_button := $Layout/CommandPanel/Content/UtilityRow/PracticeToggle as Button
+	practice_button.disabled = _gameplay_paused or not _practice_fixture_mode
+	var boss_button := boss_rechallenge_button
+	boss_button.disabled = _gameplay_paused
+	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.text = "pause menu Esc" if _gameplay_paused else "ポーズ Esc"
+
+
+func _set_controls_paused_recursive(node: Node, paused: bool) -> void:
+	if node is BaseButton:
+		var button := node as BaseButton
+		if paused:
+			if not button.has_meta("gameplay_disabled_before_pause"):
+				button.set_meta("gameplay_disabled_before_pause", button.disabled)
+			button.disabled = true
+		elif button.has_meta("gameplay_disabled_before_pause"):
+			button.disabled = bool(button.get_meta("gameplay_disabled_before_pause"))
+			button.remove_meta("gameplay_disabled_before_pause")
+	for child in node.get_children():
+		_set_controls_paused_recursive(child, paused)
 
 
 func _create_progression_extra_views() -> void:
@@ -455,6 +531,7 @@ func apply_progression_view(state: Dictionary) -> void:
 	_progression_state = state.duplicate(true)
 	progression_toggle.disabled = state.is_empty()
 	if state.is_empty():
+		self_level.text = "Base Lv.-- / Job Lv.--"
 		progression_class_label.text = "成長データなし"
 		progression_base_label.text = "Base XP --"
 		progression_job_label.text = "Job XP --"
@@ -469,6 +546,7 @@ func apply_progression_view(state: Dictionary) -> void:
 		int(state.get("base_level", 1)),
 		int(state.get("job_level", 1)),
 	]
+	self_level.text = "Base Lv.%d / Job Lv.%d" % [int(state.get("base_level", 1)), int(state.get("job_level", 1))]
 	_apply_xp_gauge(
 		progression_base_label,
 		progression_base_bar,
@@ -867,7 +945,7 @@ func configure_skills(presentations: Array) -> bool:
 		[$Layout/HotbarPanel/Content/AuxiliarySlots, AUXILIARY_SKILLS],
 	]
 	for group in groups:
-		var container := group[0] as HBoxContainer
+		var container := group[0] as Container
 		var assignments: Array = group[1]
 		for assignment in assignments:
 			var slot_key := str(assignment[0])
@@ -1021,12 +1099,13 @@ func set_feedback(message: String) -> void:
 
 func set_boss_rechallenge_available(available: bool) -> void:
 	boss_rechallenge_button.visible = available
+	boss_rechallenge_button.disabled = _gameplay_paused
 
 
 func set_camp_recovery_state(available: bool, reason: String) -> void:
-	var button := $Layout/CommandPanel/Content/CampRescueRow/CampRescueButton as Button
-	var reason_label := $Layout/CommandPanel/Content/CampRescueReason as Label
-	button.disabled = not available
+	var button := $Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton as Button
+	var reason_label := $Layout/CommandPanel/Content/StatusRow/CampRescueReason as Label
+	button.disabled = not available or _gameplay_paused
 	button.tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
 	if not available and not reason.is_empty():
 		button.tooltip_text += "\n" + reason
@@ -1282,17 +1361,22 @@ func party_row_for(entity_id: int) -> Control:
 
 
 func _update_party_rows(allies: Array[Dictionary], entities: Array) -> void:
-	while party_rows.get_child_count() > allies.size():
+	var companion_entities: Array[Dictionary] = []
+	var observer_id := int(_current_view.get("observer", -1))
+	for entity in allies:
+		if int(entity.get("id", -1)) != observer_id:
+			companion_entities.append(entity)
+	while party_rows.get_child_count() > companion_entities.size():
 		var old_row := party_rows.get_child(party_rows.get_child_count() - 1)
 		party_rows.remove_child(old_row)
 		old_row.queue_free()
-	while party_rows.get_child_count() < allies.size():
+	while party_rows.get_child_count() < companion_entities.size():
 		var row := PARTY_ROW_SCENE.instantiate()
 		party_rows.add_child(row)
 		row.entity_selected.connect(_on_entity_selected)
-	for index in range(allies.size()):
+	for index in range(companion_entities.size()):
 		var row := party_rows.get_child(index)
-		var entity := allies[index].duplicate(true)
+		var entity := companion_entities[index].duplicate(true)
 		var threat_rank := _party_threat_rank(entities, int(entity.get("id", -1)))
 		if threat_rank.is_empty():
 			entity.erase("threat_rank")
@@ -1467,24 +1551,32 @@ func _update_self_resources(entities: Array) -> void:
 			break
 	if player_view.is_empty():
 		self_health_bar.value = 0.0
-		self_health_text.text = "HP --"
-		self_mana_bar.hide()
-		self_mana_text.text = "MP --"
+		self_health_text.text = "-- / --"
+		self_mana_row.hide()
+		self_mana_bar.value = 0.0
+		self_mana_text.text = "-- / --"
+		self_name.text = "プレイヤー"
+		self_status.text = "状態不明"
 		return
+	self_name.text = str(player_view.get("name", _role_name(str(player_view.get("role", "player")))))
+	var self_status_projection := _status_display(player_view)
+	self_status.text = str(self_status_projection.get("text", "状態なし"))
+	self_status.tooltip_text = str(self_status_projection.get("tooltip", ""))
 	var current_hp := int(player_view.get("current_hp", 0))
 	var maximum_hp := int(player_view.get("maximum_hp", 0))
 	self_health_bar.value = 100.0 * float(current_hp) / float(maximum_hp) if maximum_hp > 0 else 0.0
-	self_health_text.text = "HP %d / %d" % [current_hp, maximum_hp]
+	self_health_text.text = "%d / %d" % [current_hp, maximum_hp]
 	var has_mana := player_view.has("current_mp") and player_view.has("maximum_mp")
+	self_mana_row.visible = has_mana
 	self_mana_bar.visible = has_mana
 	if has_mana:
 		var current_mp := int(player_view["current_mp"])
 		var maximum_mp := int(player_view["maximum_mp"])
 		self_mana_bar.value = 100.0 * float(current_mp) / float(maximum_mp) if maximum_mp > 0 else 0.0
-		self_mana_text.text = "MP %d / %d" % [current_mp, maximum_mp]
+		self_mana_text.text = "%d / %d" % [current_mp, maximum_mp]
 	else:
 		self_mana_bar.value = 0.0
-		self_mana_text.text = "MP --"
+		self_mana_text.text = "-- / --"
 
 
 func _update_combat_and_party_state(session: Dictionary, report: Dictionary, party: Dictionary) -> void:
@@ -1513,7 +1605,7 @@ func _update_combat_and_party_state(session: Dictionary, report: Dictionary, par
 	var hunting_target_name := _entity_name(_current_view.get("entities", []), hunting_target) if hunting_target >= 0 else ""
 	hunting_status.text = "自律狩り: %s / %s%s" % ["ON" if hunting_enabled else "OFF", hunting_state, " → " + hunting_target_name if not hunting_target_name.is_empty() else ""]
 	hunting_status.tooltip_text = str(party.get("hunting_reason", ""))
-	$Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton.text = "自律狩り停止 H" if hunting_enabled else "自律狩り開始 H"
+	$Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton.text = "自律狩り停止 H" if hunting_enabled else "自律狩り開始 H"
 	var previous_report_key := str(report_panel.call("report_key"))
 	var report_changed := bool(report_panel.call("apply_report", report))
 	if report.is_empty():
@@ -1557,7 +1649,7 @@ func _toggle_combat_log() -> void:
 
 func _toggle_dock(name: String) -> void:
 	if _active_dock == name:
-		_set_open_dock("")
+		close_open_dock()
 	else:
 		_set_open_dock(name)
 
@@ -1567,11 +1659,14 @@ func _set_open_dock(name: String) -> void:
 		name = ""
 	if name == "progression" and _progression_state.is_empty():
 		name = ""
+	if name == "practice" and not _practice_fixture_mode:
+		name = ""
 	_active_dock = name
 	practice_panel.visible = name == "practice"
 	report_panel.visible = name == "report"
 	combat_log_panel.visible = name == "log"
 	progression_panel.visible = name == "progression"
+	target_panel.visible = name == "target"
 	_help_panel.visible = name == "help"
 	var help_backdrop := _help_panel.get_meta("backdrop") as ColorRect
 	if help_backdrop != null:
@@ -1585,13 +1680,15 @@ func _set_open_dock(name: String) -> void:
 
 func _close_report() -> void:
 	if _active_dock == "report":
-		_set_open_dock("")
+		close_open_dock()
 
 
 func close_open_dock() -> bool:
 	if _active_dock.is_empty():
 		return false
 	_set_open_dock("")
+	if bool(_pause_menu.call("is_pause_active")):
+		_pause_menu.call("return_to_pause_menu")
 	return true
 
 
@@ -1617,9 +1714,9 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 
 
 func _refresh_dock_buttons() -> void:
-	_help_button.text = "閉じる" if _active_dock == "help" else "案内"
 	practice_toggle.text = "閉じる" if _active_dock == "practice" else "練習"
 	progression_toggle.text = "閉じる" if _active_dock == "progression" else "育成"
+	$Layout/SelfPanel/Content/SelectionRow/TargetInfoButton.text = "対象情報を閉じる" if _active_dock == "target" else "対象情報"
 	var current_report_key := str(report_panel.call("report_key"))
 	if current_report_key.is_empty():
 		report_toggle.text = "結果"
@@ -1652,6 +1749,36 @@ func _apply_panel_style(panel: PanelContainer) -> void:
 	style.content_margin_top = 7.0
 	style.content_margin_bottom = 7.0
 	panel.add_theme_stylebox_override("panel", style)
+
+
+func _apply_hud_theme() -> void:
+	var hud_theme := Theme.new()
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.075, 0.12, 0.15, 0.9)
+	normal.border_color = Color(0.4, 0.58, 0.62, 0.72)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(5)
+	normal.content_margin_left = 7.0
+	normal.content_margin_right = 7.0
+	normal.content_margin_top = 4.0
+	normal.content_margin_bottom = 4.0
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.12, 0.2, 0.23, 0.96)
+	hover.border_color = Color(0.68, 0.84, 0.82, 0.9)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.04, 0.09, 0.11, 0.96)
+	var disabled := normal.duplicate() as StyleBoxFlat
+	disabled.bg_color = Color(0.045, 0.07, 0.085, 0.82)
+	disabled.border_color = Color(0.23, 0.31, 0.33, 0.55)
+	hud_theme.set_stylebox("normal", "Button", normal)
+	hud_theme.set_stylebox("hover", "Button", hover)
+	hud_theme.set_stylebox("pressed", "Button", pressed)
+	hud_theme.set_stylebox("disabled", "Button", disabled)
+	hud_theme.set_color("font_color", "Button", Color(0.9, 0.95, 0.94, 1.0))
+	hud_theme.set_color("font_hover_color", "Button", Color(1.0, 1.0, 1.0, 1.0))
+	hud_theme.set_color("font_pressed_color", "Button", Color(0.78, 0.91, 0.88, 1.0))
+	hud_theme.set_color("font_disabled_color", "Button", Color(0.55, 0.62, 0.62, 0.86))
+	ui_root.theme = hud_theme
 
 
 func _disable_focus(node: Node) -> void:

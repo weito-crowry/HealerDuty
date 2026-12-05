@@ -28,6 +28,7 @@
 | Phase 8A/B | 性能・初回案内・save/load操作性の実装と自動受入済み。Windows GUI目視/OS mouseはNOT_RUN |
 | Phase 8C/D | 通常progressionのbalance自動受入、敗北復帰、MVP Windows local配布を完了。実機GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8E | カメラ追従と救援帰還UIを改善し、通常fieldの自動受入済み。Windows GUI/OS mouse/render FPSはNOT_RUN |
+| Phase 8F | HUD領域とpause menu、独立操作設定を実装し、既存Godot/Rust自動受入済み。Windows GUI/OS mouse/render FPSはNOT_RUN |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -59,6 +60,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 8 MVP ロードマップ](docs/roadmap/phase8-mvp.md)
 - [Phase 8A/B 性能・操作性契約](docs/design/phase8ab-performance-playability.md)
 - [Phase 8E カメラ・救援帰還契約](docs/design/phase8e-camera-camp-recovery.md)
+- [Phase 8F HUD基盤・ポーズメニュー契約](docs/design/phase8f-hud-pause-menu.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -124,24 +126,24 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --path .\godot
 ```
 
-- **画面サイズ**: 1280x720を基準にし、1024x640〜1920x1080でHUD配置を検証しています。左上にparty list、上中央に選択対象、右上に戦闘/party操作、下中央に自己HP/MP・詠唱・hotbarを表示し、中央のフィールドを空けています。
+- **画面サイズ / HUD**: 1280x720を基準に、1024x640/1280x720/1920x1080で配置を検証しています。左上に自己名・Base/Job・HP/MP・状態、上中央に14slot skill、右上に仲間、中央にfield、下中央に戦闘・指示・救援・結果/logへの操作を置きます。自己HP/MPは左上に一度だけ表示します。選択中actorの詳細は左上の「対象情報」で開閉します。
 - **WASD / マウスホイール**: 固定俯瞰basisに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。カメラ位置だけを描画frameで追従補間し、向きは固定します。
 - **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
-- **対象情報**: 自分のHP/MPは数値で表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは未習得時に隠し、Basicで割合bar、Preciseでcurrent/maxを表示します。他者statusは未習得時に有無、Basicで状態名/分類、Preciseで許可された残りtick/stack/盾量を表示します。敵意は現在の注目対象と感知tierに応じた順位/数値を分けて表示します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。
-- **起動案内 / 案内button**: 起動時に目的、WASD、対象選択、F5/F6、仲間の指示、自律狩り、14枠、成長/感知/所持品/shop、save/loadを短く案内します。上部の「案内」からいつでも再表示でき、Escapeまたは「案内を閉じる」で閉じます。
-- **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。開いた案内/dockがあればEscapeで先に閉じ、panelが閉じているときは自己詠唱を中断します。
+- **自己・仲間・対象情報**: 自分のHP/MPは左上で数値表示します。右上は自分を除く仲間3人を表示します。他者HPは未習得時に定性的状態、生命感知時に数値ラベルのないbar、精密感知時に数値/barを表示します。他者MPは未習得時に隠し、Basicで割合bar、Preciseでcurrent/maxを表示します。他者statusは未習得時に有無、Basicで状態名/分類、Preciseで許可された残りtick/stack/盾量を表示します。敵意は現在の注目対象と感知tierに応じた順位/数値を分けて表示します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。tierが低下すると許可外の値をclearします。
+- **Escape pause menu / 操作案内**: 起動時に案内dialogは出ません。Escapeでpause menuを開き、再開、保存/読込/backup復元/新規開始、設定、操作案内、育成/skill tree、所持品/装備、shop、終了を選びます。操作案内はmenuからいつでも開けます。load/backup/new game/終了は確認dialogが出ます。
+- **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。`X`で詠唱中断を要求し、`Escape`はpause menuを開閉します。
 - **F（明示practice fixtureのみ）**: HP感知段階を切り替えます。「練習・開発」panelのHP/MP/状態/敵意/予兆ごとの自由設定もpractice fixture内だけで有効です。通常森林fieldではこれらのcontrolを無効化し、coreも変更要求を拒否します。訓練damage/poisonと練習リセットも明示的な単一敵training fixture用です。現在の各tierはhotbar上に簡潔に表示し、通常HUDにはAI内部理由やraw tickを常時表示しません。
 - **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。C / PはCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）を切り替えます。
-- **H / 自律狩り**: 初期OFFです。Hまたは右上のbuttonで開始/停止します。Campではanchor近辺、MoveWithPlayerではplayer近辺からtankが到達可能な敵を選び、戦闘後はparty状態に応じ休憩または次戦へ進みます。playerの移動/skill/healは手動です。Wait/Rest/Retreatは新しいpullを止めます。KOした味方は自動蘇生せず、蘇生後に再開してください。
+- **H / 自律狩り**: 初期OFFです。Hまたは下部操作領域のbuttonで開始/停止します。Campではanchor近辺、MoveWithPlayerではplayer近辺からtankが到達可能な敵を選び、戦闘後はparty状態に応じ休憩または次戦へ進みます。playerの移動/skill/healは手動です。Wait/Rest/Retreatは新しいpullを止めます。KOした味方は自動蘇生せず、蘇生後に再開してください。
 - **F5 / F6**: 選択した生存敵との戦闘開始 / 撤退。通常森林fieldで敵を選んでいない場合は選択を促し、味方/KO/不正EntityIdを選んだ場合はcoreの理由を表示します。別の敵やtraining fixtureへ自動切替しません。Wait/Gather/Follow中も戦闘と危険回避を続け、予兆は地面の形状で表示します。
 - **forest guardian**: 北側の「守護者エリア」で選択しF5を押すと専用sessionを開始します。phase通知は「毒気」「激昂」の公開名のみです。終了後はreportを確認でき、撤退後のcleanupと死体40 tick退役・spawn点確認が済むと表示される「守護者に再挑戦」buttonから新しいEntityIdで再戦できます。guardianはH自律狩りや通常8体のrespawn cycleには入りません。
 - **森林の敵spawn/行動**: 初期配置はスライム、森林狼、毒蜘蛛、術師を各2体（計8体）、field内最大12体です。spawn地点はcontent定義の候補からNavigationMeshと物理adapterで確認します。KO後40 game tickでbodyを消し、200 game tick後に新EntityIdで再spawnします。core 20Hz tickで進み、アプリ終了中は進みません。スライムは非先攻、狼は視界内LOSで先攻し同種へ連携、毒蜘蛛は毒skill、術師は距離を取る詠唱とMP不足時の近接fallbackを使います。各敵は小さく巡回し、leashでhomeへ戻ります。通常森林fieldは練習リセットで全敵を初期化しません。
-- **戦闘ログ/結果**: 右上の「戦闘ログ」で投影済みfeedbackを開閉し、scrollして確認できます。表示履歴は最大150件です。新着は末尾付近を表示中だけ自動追従し、過去行を読んでいる間は位置を保ちます。「新着を表示」で末尾へ戻れます。戦闘終了後は右上の「新着」または「結果」から日本語の勝敗/撤退/中断、経過時間、自分/味方/actor別の終了reportを開けます。reportは最新1戦のみで、休憩中も固定されます。新しい戦闘または練習リセットで消えます。
-- **育成・skill tree・所持品**: 「育成」dockのscroll領域にBase/Job level、XP、能力/skill point、7基礎stat、6系統のnodeと前提、5軸の現在tier、所持品・装備、中央camp shopを表示します。利用可能nodeの「習得」はJob level/前提/pointと非戦闘状態をcoreが確認します。未習得skillは14slot hotbarにlocked表示され、通常のCombatRequestもcoreで拒否されます。skill barの割当キーは既存の1-0、U/M/T/Rを維持します。感知はHP/MP/status/threat/telegraphごとに独立し、装備の感知補助を外すと学習tierへ戻ります。HP/MP薬は所持品の「使う」から、通常戦闘requestとして使用します。
+- **戦闘ログ/結果**: 下部操作領域の「ログ」「結果」から投影済みfeedback/終了reportを開き、scrollして確認できます。表示履歴は最大150件です。新着は末尾付近を表示中だけ自動追従し、過去行を読んでいる間は位置を保ちます。「新着を表示」で末尾へ戻れます。reportは最新1戦のみで、休憩中も固定されます。新しい戦闘または練習リセットで消えます。
+- **育成・skill tree・所持品**: Escape pause menuから「育成・スキル」を開くと、Base/Job level、XP、能力/skill point、7基礎stat、6系統のnodeと前提、5軸の現在tier、所持品・装備、中央camp shopを既存dockに表示します。利用可能nodeの「習得」はJob level/前提/pointと非戦闘状態をcoreが確認します。未習得skillは14slot hotbarにlocked表示され、通常のCombatRequestもcoreで拒否されます。skill barの割当キーは既存の1-0、U/M/T/Rを維持します。感知はHP/MP/status/threat/telegraphごとに独立し、装備の感知補助を外すと学習tierへ戻ります。HP/MP薬は「所持品・装備」の「使う」から、通常戦闘requestとして使用します。
 - **equipmentとshop**: 所持品の「装備/外す」からweapon/armor/accessoryを変更します。中央safe camp markerから6m以内、非戦闘中にbuy/sellできます。治癒杖、布の防具、感知の護符などの補正は自己能力・感知へ反映し、装備変更でcurrent HP/MPは回復しません。使用/購入/売却/習得は拒否理由を画面へ表示します。
-- **save/load**: 画面上部の「保存」「読込」「backup復元」「新規開始」を使います。保存先は表示されるWindows user data内の`user://HealerDuty/save.json`で、同じ場所に直前backupを保持します。通常fieldの非戦闘・tick完了境界だけ保存/読込でき、active combat・未解決cast・未処理request・practice状態は保存しません。status/pulse/盾/CD/respawn/corpseや現在のHP/MP、KO、party/world状態は保持し、アプリ終了中はtickを進めません。読込・backup復元・新規開始は未保存進捗を失うことを確認してから実行します。壊れたprimaryは通常読込で拒否し、backup復元は明示操作です。新規開始は既存slotとbackupを変更しません。ロード後の空間同期に失敗するとtickを停止し、再読込または新規開始で復旧できます。練習panelの自由tier/全skill設定は明示practice fixtureだけに閉じ、通常fieldの戦闘・報酬・成長をresetしません。
-- **HUD入力**: 開いている結果/ログ/練習panel上のホイールは内容のscroll、フィールド上のホイールはcamera zoomです。Escapeは開いたpanelを閉じ、panelが閉じているときは詠唱を中断します。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
-- **Windows GUI手動チェック**: 実機で起動し、初回案内の表示/閉じる/再表示、1024x640/1280x720/1920x1080の表示、HP未習得/生命/精密、対象クリックと地形遮蔽、14 hotbar・cast・MP、WASDとfield wheel、cameraの左右/斜め/停止/方向転換時のbasisと追従、zoom/reset、log過去行/新着復帰、戦闘・回復/AoE回避/蘇生、KO中の救援理由・撤退後の帰還、結果panel・休憩・撤退・再戦、育成dockのscroll/Escape/配分・skill習得・locked表示・tier変化・薬/装備/中央shop、load/new gameの確認dialogと失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
+- **save/load**: Escape pause menuの保存/読込/backup復元/新規開始を使います。保存先はmenu内だけに表示するWindows user data内の`user://HealerDuty/save.json`で、同じ場所に直前backupを保持します。通常fieldの非戦闘・tick完了境界だけ保存/読込でき、active combat・未解決cast・未処理request・practice状態は保存しません。status/pulse/盾/CD/respawn/corpseや現在のHP/MP、KO、party/world状態は保持し、アプリ終了中はtickを進めません。読込・backup復元・新規開始は未保存進捗を失うことを確認してから実行します。壊れたprimaryは通常読込で拒否し、backup復元は明示操作です。新規開始は既存slotとbackupを変更しません。pause中のロード後空間同期はtickを止めたまま完了し、失敗時は管理menuからload/new gameで復旧できます。練習panelの自由tier/全skill設定は明示practice fixtureだけに閉じ、通常fieldの戦闘・報酬・成長をresetしません。
+- **HUD入力とpause**: open dock/dialogがあればEscapeで最前面から閉じ、pause menu/settingsへ順に戻ります。pause menu最上位のEscapeまたは「再開」でfieldへ戻ります。pause中はworld tick・移動・詠唱/CD・status・natural recovery/respawnを止めます。`X`は自己詠唱の中断要求です。dock上のホイールは内容のscroll、field上はcamera zoomです。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
+- **Windows GUI手動チェック**: 実機で起動し、3 viewport size、左上自己HP/MPの単一表示、仲間/対象情報のtier変化とclear、14 hotbar・cast・MP、WASDとfield wheel、cameraの左右/斜め/停止/方向転換時のbasisと追従、log過去行/新着復帰、戦闘・救援理由と撤退後の帰還、結果/report、休憩・再戦、育成/skill/薬/装備/shop、Escape/X操作、pause中の時間停止、settings値保存と実display mode、paused save/load/new gameの確認・同期・失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
 - **Phase 8手動GUI起動**: Visual Studio x64 Native Tools PowerShellでrepository rootへ移動し、`& .\godot\export\HealerDuty.exe`を実行します。exportを作り直す場合は`& .\scripts\export-windows.ps1`を実行します。現在のexport path/sizeと未実施の手動確認は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 
 ### Phase 8 MVP 初回プレイと敗北復帰
@@ -157,6 +159,16 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 ### Phase 8E カメラ・救援帰還
 
 カメラの初期配置・load/new game・通常追従でtarget高さとworld offsetを共通にし、俯瞰basisを保ったまま位置を描画frameで補間します。救援帰還は既存core条件を保ち、利用可否と理由を同じcore判定経路から表示します。空間同期中/失敗中は帰還buttonをdisabledにして同期状態を示します。`verify-field.ps1`、`verify-hud.ps1`、`verify-camp-recovery.ps1`、`verify-save.ps1`、`verify-field-roster.ps1`、`verify-boss.ps1`とworkspace testsはPASSしました。Windows GUI目視、OS mouse、実機render FPSは`NOT_RUN`です。確定契約と自動受入結果は[Phase 8E設計契約](docs/design/phase8e-camera-camp-recovery.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録しています。
+
+### Phase 8F HUD基盤・ポーズメニュー
+
+HUDを左上の自己情報、上中央の14slot skill、右側の仲間、中央field、下部中央の操作へ配置しています。旧常設対象詳細はなく、左上の「対象情報」で必要時に開きます。救援、結果/log、育成、skill tree、所持品/装備、shopは既存dockを下部操作またはEscape menuから開きます。通常fieldでは練習/診断buttonを表示しません。最終icon・頭上表示は8G/8I、本格tab/log統合は8Hの対象です。
+
+`Escape`でpause menuを開きます。再開、保存、読込、backup復元、新規開始、設定、操作説明、育成・skill、所持品・装備、shop、終了を選べます。保存先はpause menu内にのみ表示されます。load/backup/new game/終了は確認dialogを表示します。dialog・dock・settingsが開いているときのEscapeは上位画面へ戻り、pause menu最上位で再開します。従来の詠唱中断は`X`へ移しました。pause中はworld tick、物理移動、詠唱/CD/status/回復/respawnが停止し、load後の空間同期もtickを止めて完了します。失敗したときはpause menuからloadまたは新規開始で復旧できます。
+
+設定はsave v1とは独立した`user://HealerDuty/settings.cfg`へ保存します。windowed/fullscreen、FPS上限30/60/120/unlimited、camera追従速度、zoom感度を変更できます。HP警告閾値は10%を表示しますが、8G実装待ちで現在は編集・警告に使いません。音量やkey remap、解像度選択は含みません。
+
+自動受入は`& .\scripts\verify-pause.ps1`、`& .\scripts\verify-hud.ps1`、`& .\scripts\verify-save.ps1`と既存field/recovery/roster/boss/progression/GDExtension/balance verifier、および`cargo test --workspace`で実行できます。今回のworkspace testは260 passed / 0 failedでした。Windows GUI目視、OS mouse event、実描画FPS、実機window mode切替は`NOT_RUN`です。確定範囲と結果は[8F設計契約](docs/design/phase8f-hud-pause-menu.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)を参照してください。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 

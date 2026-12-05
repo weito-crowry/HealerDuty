@@ -31,8 +31,8 @@ func _verify_main_scene() -> void:
 	await _wait_physics_frames(5)
 	var core: Object = main.get("core")
 	var hud := main.get_node("HUD") as CanvasLayer
-	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueReason") as Label
+	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
 	if core == null or bool(core.call("is_practice_fixture_mode")):
 		_fail("rescue recovery test must use the normal initialized field")
 		_finish(1)
@@ -53,7 +53,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.call("_select_entity", wolf_id)
-	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/StartCombatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CombatButtons/StartCombatButton").pressed.emit()
 	if not core.call("combat_session_summary").get("active", false):
 		_fail("selecting a normal forest wolf and pressing F5 should start the normal field session: %s" % str(core.call("last_error")))
 		_finish(1)
@@ -76,7 +76,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	main.get_node("HUD/Layout/CommandPanel/Content/CombatButtons/RetreatButton").pressed.emit()
+	main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CombatButtons/RetreatButton").pressed.emit()
 	for _frame in range(30):
 		await physics_frame
 		if not core.call("combat_session_summary").get("active", false):

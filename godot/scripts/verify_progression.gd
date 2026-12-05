@@ -38,7 +38,7 @@ func _verify_progression() -> void:
 		return
 	var main := packed_scene.instantiate()
 	root.add_child(main)
-	main.set_physics_process(false)
+	main.get_node("PauseCoordinator").set_physics_process(false)
 	var core: Object = main.get("core")
 	if core == null or not bool(main.get("field_mode")) or bool(main.get("training_fixture_mode")):
 		_fail("the normal forest main scene did not initialize the field core")
@@ -73,7 +73,7 @@ func _verify_progression() -> void:
 		return
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))
 	var locked_barrier: Dictionary = hud.call("skill_presentation", "barrier")
-	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as HBoxContainer
+	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlots") as GridContainer
 	var locked_barrier_visible := false
 	for slot in skill_slots.get_children():
 		if str(slot.get("skill_id")) == "barrier":
@@ -113,9 +113,9 @@ func _verify_progression() -> void:
 		_fail("the actual post-fight report did not display the reward summary separately")
 		_finish(1)
 		return
-	var first_player_row := hud.call("party_row_for", player_id) as Control
-	if first_player_row == null or not str(first_player_row.get_node("Content/IdentityRow/NameRole").text).contains("Lv%d" % int(first_growth.get("base_level", 1))):
-		_fail("party level projection did not keep the published player level visible")
+	var self_level := str(hud.get_node("Layout/SelfPanel/Content/IdentityRow/SelfLevel").text)
+	if not self_level.contains("Base Lv.%d" % int(first_growth.get("base_level", 1))):
+		_fail("dedicated self panel did not keep the published player level visible")
 		_finish(1)
 		return
 	if not await _rest_party(main, 1):

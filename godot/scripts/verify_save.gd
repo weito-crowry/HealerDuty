@@ -35,7 +35,7 @@ func _verify_save() -> void:
 		return
 	var main := packed_scene.instantiate()
 	root.add_child(main)
-	main.set_physics_process(false)
+	main.get_node("PauseCoordinator").set_physics_process(false)
 	var core: Object = main.get("core")
 	if core == null or not bool(main.get("field_mode")) or bool(main.get("training_fixture_mode")):
 		_fail("normal forest main scene did not initialize")
@@ -46,22 +46,23 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
-	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/CampRescueReason") as Label
+	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
 	hud.close_open_dock()
-	var save_controls := hud.get_node("Layout/SaveControls") as Control
-	var save_button := save_controls.get_child(0).get_child(0).get_child(0) as Button
-	var load_button := save_controls.get_child(0).get_child(0).get_child(1) as Button
-	var backup_button := save_controls.get_child(0).get_child(0).get_child(2) as Button
-	var save_actions := save_controls.get_child(0).get_child(0) as HBoxContainer
-	var save_path_label := save_controls.get_child(0).get_child(1) as Label
+	var pause_menu := hud.get_node("Layout/PauseMenu") as Control
+	var save_actions := pause_menu.get_node("Panel/Pages/Main/Actions") as GridContainer
+	var save_button := save_actions.get_node("SaveButton") as Button
+	var load_button := save_actions.get_node("LoadButton") as Button
+	var backup_button := save_actions.get_node("BackupButton") as Button
+	var new_game_button := save_actions.get_node("NewGameButton") as Button
+	var save_path_label := pause_menu.get_node("Panel/Pages/Main/SavePath") as Label
 	if save_button == null or load_button == null or backup_button == null:
-		_fail("main scene save controls are missing")
+		_fail("pause menu save controls are missing")
 		_finish(1)
 		return
 	var application_save_path := ProjectSettings.globalize_path("user://HealerDuty/save.json")
-	if not save_path_label.text.contains(application_save_path):
-		_fail("normal HUD does not display the application save slot")
+	if not save_path_label.text.contains(application_save_path) or save_path_label.is_visible_in_tree():
+		_fail("save path should be stored in the manager menu and hidden during field play")
 		_finish(1)
 		return
 	if save_button.focus_mode != Control.FOCUS_NONE or load_button.focus_mode != Control.FOCUS_NONE:
@@ -119,8 +120,13 @@ func _verify_save() -> void:
 			_finish(1)
 			return
 	# Drive the same signals as the visible HUD buttons. The verifier uses a separate slot.
+	main.call("_pause_game")
+	if not paused or not pause_menu.visible:
+		_fail("the manager menu should pause the world before exposing save operations")
+		_finish(1)
+		return
 	var save_started_usec := Time.get_ticks_usec()
-	hud.save_requested.emit()
+	save_button.pressed.emit()
 	var save_elapsed_usec := Time.get_ticks_usec() - save_started_usec
 	print("SAVE_VERIFY_PERF scope=test_slot_sync_io operation=save elapsed_us=%d bytes=%d" % [save_elapsed_usec, FileAccess.get_file_as_bytes(test_save_path).size()])
 	if not FileAccess.file_exists(test_save_path) or not bool(core.call("save_file_exists", test_save_path)):
@@ -130,12 +136,21 @@ func _verify_save() -> void:
 	var confirmation := hud.get_node("SaveActionConfirmation") as ConfirmationDialog
 	var primary_before_load_confirmation := FileAccess.get_file_as_string(test_save_path)
 	var positions_before_load_confirmation: PackedVector3Array = core.call("party_positions")
-	(save_actions.get_node("LoadButton") as Button).pressed.emit()
+	load_button.pressed.emit()
 	if not confirmation.visible or not confirmation.dialog_text.contains("未保存進捗") or core.call("party_positions") != positions_before_load_confirmation or FileAccess.get_file_as_string(test_save_path) != primary_before_load_confirmation:
 		_fail("Load should explain unsaved progress and wait for confirmation without changing the current world/slot")
 		_finish(1)
 		return
-	confirmation.hide()
+	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+	if confirmation.visible or not paused:
+		_fail("Escape should dismiss the save confirmation before it can resume the field")
+		_finish(1)
+		return
+	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+	if paused or pause_menu.visible:
+		_fail("Escape at the pause menu should resume the field")
+		_finish(1)
+		return
 	if int(core.call("current_tick")) != saved_tick:
 		_fail("saving advanced world time")
 		_finish(1)
@@ -213,6 +228,7 @@ func _verify_save() -> void:
 
 	# Explicit backup restore invalidates cached Nav results before its fresh adapter sync.
 	live_nav_cache[Vector3(778.0, 0.0, 778.0)] = Vector3(778.0, 0.0, 778.0)
+	main.call("_pause_game")
 	backup_button.pressed.emit()
 	if not confirmation.visible or not confirmation.dialog_text.contains("未保存進捗") or not confirmation.dialog_text.contains("primaryもbackup内容へ復元"):
 		_fail("Backup Restore should explain the primary replacement and require confirmation")
@@ -220,7 +236,7 @@ func _verify_save() -> void:
 		return
 	var staged_backup_snapshot := FileAccess.get_file_as_bytes(test_save_path + ".bak")
 	main.set("_load_failure_injection", "remove_backup_after_stage")
-	confirmation.confirmed.emit()
+	confirmation.get_ok_button().pressed.emit()
 	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
 		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
 		_finish(1)
@@ -302,7 +318,7 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	live_nav_cache[Vector3(779.0, 0.0, 779.0)] = Vector3(779.0, 0.0, 779.0)
-	confirmation.confirmed.emit()
+	confirmation.get_ok_button().pressed.emit()
 	var fresh_core: Object = main.get("core")
 	var fresh_player := main.get("player") as CharacterBody3D
 	if fresh_core == null or fresh_core.get_instance_id() == core.get_instance_id() or fresh_player == null or fresh_player == old_player or int(main.get("selected_entity_id")) != int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)) or int(main.get("combat_frame_accumulator")) != 0 or not (main.get("last_follow_targets") as Dictionary).is_empty() or not live_nav_cache.is_empty():
@@ -329,7 +345,12 @@ func _verify_save() -> void:
 		return
 	live_nav_cache[Vector3(780.0, 0.0, 780.0)] = Vector3(780.0, 0.0, 780.0)
 	var load_stage_started_usec := Time.get_ticks_usec()
-	main.call("_load_from_slot", false)
+	load_button.pressed.emit()
+	if not confirmation.visible:
+		_fail("paused Load after recovery should require its normal confirmation")
+		_finish(1)
+		return
+	confirmation.get_ok_button().pressed.emit()
 	var load_stage_elapsed_usec := Time.get_ticks_usec() - load_stage_started_usec
 	if not live_nav_cache.is_empty():
 		_fail("primary load did not invalidate cached Nav closest points")
@@ -390,7 +411,7 @@ func _verify_save() -> void:
 		_fail("sync-failure recovery New Game should show its normal confirmation")
 		_finish(1)
 		return
-	confirmation.confirmed.emit()
+	confirmation.get_ok_button().pressed.emit()
 	var recovered_core: Object = main.get("core")
 	for _frame in range(8):
 		await physics_frame
@@ -427,6 +448,17 @@ func _verify_save() -> void:
 	hud.combat_start_requested.emit()
 	if not bool(core.call("combat_session_summary").get("active", false)) or bool(core.call("save_allowed")):
 		_fail("restored field could not start ordinary combat or remained saveable during combat")
+		_finish(1)
+		return
+	main.call("_pause_game")
+	var save_reason := pause_menu.get_node("Panel/Pages/Main/SaveBoundaryReason") as Label
+	if not paused or not pause_menu.visible or not save_button.disabled or not load_button.disabled or save_reason.text != str(core.call("save_blocking_reason")) or not save_reason.text.contains("戦闘終了後"):
+		_fail("pause menu should show the core's save boundary reason and disable save/load during combat")
+		_finish(1)
+		return
+	main.call("_unhandled_input", _key_event(KEY_ESCAPE))
+	if paused:
+		_fail("Escape should resume before ordinary combat boundary regressions continue")
 		_finish(1)
 		return
 	if not save_button.disabled or not load_button.disabled:
@@ -476,10 +508,12 @@ func _verify_save() -> void:
 			break
 	print("SAVE_VERIFY_PERF scope=headless_manual_main_physics_process mode=ordinary_field_combat outcome=%s callbacks=%d p50_us=%d p95_us=%d max_us=%d over_16_7ms=%d" % [str(core.call("combat_report").get("outcome", "active")), field_combat_callback_usec.size(), _percentile_usec(field_combat_callback_usec, 0.50), _percentile_usec(field_combat_callback_usec, 0.95), _max_usec(field_combat_callback_usec), _count_over_budget(field_combat_callback_usec, 16700)])
 
+	main.call("_pause_game")
+	var menu_panel := pause_menu.get_node("Panel") as Control
 	for viewport_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = viewport_size
 		await process_frame
-		var rect := save_controls.get_global_rect()
+		var rect := menu_panel.get_global_rect()
 		if rect.position.x < 0.0 or rect.position.y < 0.0 or rect.end.x > viewport_size.x or rect.end.y > viewport_size.y:
 			_fail("save controls exceed viewport bounds at %s" % str(viewport_size))
 			_finish(1)
@@ -498,6 +532,13 @@ func _wait_for_navigation(main: Node) -> bool:
 		if NavigationServer3D.map_get_iteration_id(navigation_region.get_navigation_map()) > 0:
 			return true
 	return false
+
+
+func _key_event(keycode: Key) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.pressed = true
+	event.keycode = keycode
+	return event
 
 
 func _camera_is_snapped(main: Node) -> bool:

@@ -297,7 +297,7 @@ func _verify_field_roster() -> void:
 		return
 
 	main.call("_apply_party_order", "rest")
-	var combat_state := main.get_node("HUD/Layout/CommandPanel/Content/CombatState") as Label
+	var combat_state := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CombatState") as Label
 	if combat_state.text != "休憩中" or core.call("combat_report").is_empty():
 		_fail("latest result notification replaced the current Rest state or report")
 		_finish(1)
@@ -579,7 +579,7 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 	main.call("_toggle_autonomous_hunting")
-	var hunting_button := main.get_node("HUD/Layout/CommandPanel/Content/HuntingControl/AutonomousHuntingButton") as Button
+	var hunting_button := main.get_node("HUD/Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton") as Button
 	if not bool(core.call("party_state").get("autonomous_hunting", false)) or not hunting_button.text.contains("停止"):
 		_fail("H control did not start autonomous hunting or update the HUD")
 		_finish(1)

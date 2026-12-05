@@ -1,0 +1,401 @@
+extends Control
+
+signal action_requested(action: String)
+signal settings_changed(settings: Dictionary)
+
+var _main_page: VBoxContainer
+var _settings_page: VBoxContainer
+var _save_button: Button
+var _load_button: Button
+var _backup_button: Button
+var _new_game_button: Button
+var _save_reason: Label
+var _sync_status: Label
+var _save_path: Label
+var _settings_feedback: Label
+var _fullscreen_toggle: CheckButton
+var _fps_option: OptionButton
+var _follow_rate: HSlider
+var _follow_rate_value: Label
+var _zoom_sensitivity: HSlider
+var _zoom_sensitivity_value: Label
+var _hp_warning_threshold: Label
+var _exit_confirmation: ConfirmationDialog
+var _settings: Dictionary = {}
+var _settings_page_open := false
+var _pause_active := false
+var _syncing_settings := false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_settings = {
+		"fullscreen": false,
+		"fps_limit": 60,
+		"camera_follow_rate": 5.0,
+		"zoom_sensitivity": 2.0,
+		"hp_warning_threshold": 10,
+	}
+	_build_ui()
+	hide()
+
+
+func _build_ui() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	var backdrop := ColorRect.new()
+	backdrop.name = "Backdrop"
+	backdrop.color = Color(0.015, 0.025, 0.04, 0.68)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(backdrop)
+
+	var panel := PanelContainer.new()
+	panel.name = "Panel"
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -288.0
+	panel.offset_top = -248.0
+	panel.offset_right = 288.0
+	panel.offset_bottom = 248.0
+	_apply_panel_style(panel)
+	add_child(panel)
+	var pages := VBoxContainer.new()
+	pages.name = "Pages"
+	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pages.add_theme_constant_override("separation", 8)
+	panel.add_child(pages)
+
+	_main_page = VBoxContainer.new()
+	_main_page.name = "Main"
+	_main_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_main_page.add_theme_constant_override("separation", 6)
+	pages.add_child(_main_page)
+	var title := Label.new()
+	title.text = "ポーズ"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	_main_page.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "Escapeで戻る"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 11)
+	subtitle.add_theme_color_override("font_color", Color(0.72, 0.8, 0.82, 1.0))
+	_main_page.add_child(subtitle)
+	var actions := GridContainer.new()
+	actions.name = "Actions"
+	actions.columns = 2
+	actions.add_theme_constant_override("h_separation", 6)
+	actions.add_theme_constant_override("v_separation", 4)
+	_main_page.add_child(actions)
+	_save_button = _menu_button(actions, "SaveButton", "保存", "save")
+	_load_button = _menu_button(actions, "LoadButton", "読込", "load")
+	_backup_button = _menu_button(actions, "BackupButton", "backup復元", "backup")
+	_new_game_button = _menu_button(actions, "NewGameButton", "新規開始", "new_game")
+	_menu_button(actions, "SettingsButton", "設定", "settings")
+	_menu_button(actions, "HelpButton", "操作説明", "help")
+	_menu_button(actions, "ProgressionButton", "育成・スキル", "progression")
+	_menu_button(actions, "InventoryButton", "所持品・装備", "inventory")
+	_menu_button(actions, "ShopButton", "商店", "shop")
+	_menu_button(actions, "ExitButton", "終了", "exit")
+	_sync_status = Label.new()
+	_sync_status.name = "SpatialSyncStatus"
+	_sync_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sync_status.add_theme_font_size_override("font_size", 11)
+	_sync_status.add_theme_color_override("font_color", Color("#ffd19b"))
+	_sync_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_main_page.add_child(_sync_status)
+	_save_reason = Label.new()
+	_save_reason.name = "SaveBoundaryReason"
+	_save_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_save_reason.add_theme_font_size_override("font_size", 11)
+	_save_reason.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_main_page.add_child(_save_reason)
+	_save_path = Label.new()
+	_save_path.name = "SavePath"
+	_save_path.add_theme_font_size_override("font_size", 9)
+	_save_path.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_save_path.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_main_page.add_child(_save_path)
+
+	_settings_page = VBoxContainer.new()
+	_settings_page.name = "Settings"
+	_settings_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_settings_page.add_theme_constant_override("separation", 8)
+	_settings_page.hide()
+	pages.add_child(_settings_page)
+	var settings_title := Label.new()
+	settings_title.text = "設定"
+	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	settings_title.add_theme_font_size_override("font_size", 20)
+	_settings_page.add_child(settings_title)
+	var window_row := HBoxContainer.new()
+	window_row.add_child(_setting_label("表示モード", 180))
+	_fullscreen_toggle = CheckButton.new()
+	_fullscreen_toggle.name = "FullscreenToggle"
+	_fullscreen_toggle.text = "フルスクリーン"
+	_fullscreen_toggle.focus_mode = Control.FOCUS_NONE
+	_fullscreen_toggle.toggled.connect(_on_fullscreen_toggled)
+	window_row.add_child(_fullscreen_toggle)
+	_settings_page.add_child(window_row)
+	var fps_row := HBoxContainer.new()
+	fps_row.add_child(_setting_label("FPS上限", 180))
+	_fps_option = OptionButton.new()
+	_fps_option.name = "FpsLimit"
+	_fps_option.custom_minimum_size = Vector2(170, 32)
+	_fps_option.focus_mode = Control.FOCUS_NONE
+	for limit in [30, 60, 120, 0]:
+		_fps_option.add_item("無制限" if limit == 0 else "%d FPS" % limit)
+		_fps_option.set_item_metadata(_fps_option.item_count - 1, limit)
+	_fps_option.item_selected.connect(_on_fps_selected)
+	fps_row.add_child(_fps_option)
+	_settings_page.add_child(fps_row)
+	var follow_row := HBoxContainer.new()
+	follow_row.add_child(_setting_label("カメラ追従速度", 180))
+	_follow_rate = _setting_slider(1.0, 10.0, 0.5, "CameraFollowRate")
+	_follow_rate.value_changed.connect(_on_follow_rate_changed)
+	follow_row.add_child(_follow_rate)
+	_follow_rate_value = _setting_value_label()
+	follow_row.add_child(_follow_rate_value)
+	_settings_page.add_child(follow_row)
+	var zoom_row := HBoxContainer.new()
+	zoom_row.add_child(_setting_label("ズーム感度", 180))
+	_zoom_sensitivity = _setting_slider(0.5, 5.0, 0.5, "ZoomSensitivity")
+	_zoom_sensitivity.value_changed.connect(_on_zoom_sensitivity_changed)
+	zoom_row.add_child(_zoom_sensitivity)
+	_zoom_sensitivity_value = _setting_value_label()
+	zoom_row.add_child(_zoom_sensitivity_value)
+	_settings_page.add_child(zoom_row)
+	var hp_row := HBoxContainer.new()
+	hp_row.add_child(_setting_label("HP警告閾値", 180))
+	_hp_warning_threshold = Label.new()
+	_hp_warning_threshold.name = "HpWarningThreshold"
+	_hp_warning_threshold.custom_minimum_size = Vector2(70, 0)
+	_hp_warning_threshold.text = "10%"
+	_hp_warning_threshold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_warning_threshold.tooltip_text = "8Gで利用予定です。現時点では警告動作に使われません。"
+	hp_row.add_child(_hp_warning_threshold)
+	var hp_note := Label.new()
+	hp_note.text = "8G実装待ち・未使用"
+	hp_note.add_theme_font_size_override("font_size", 10)
+	hp_row.add_child(hp_note)
+	_settings_page.add_child(hp_row)
+	_settings_feedback = Label.new()
+	_settings_feedback.name = "SettingsFeedback"
+	_settings_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_settings_page.add_child(_settings_feedback)
+	var settings_buttons := HBoxContainer.new()
+	var back_button := _plain_button("SettingsBackButton", "戻る")
+	back_button.pressed.connect(show_main)
+	settings_buttons.add_child(back_button)
+	_settings_page.add_child(settings_buttons)
+
+	_exit_confirmation = ConfirmationDialog.new()
+	_exit_confirmation.name = "ExitConfirmation"
+	_exit_confirmation.title = "終了確認"
+	_exit_confirmation.dialog_text = "HealerDutyを終了しますか？保存していない進捗は失われます。"
+	_exit_confirmation.confirmed.connect(func(): action_requested.emit("quit_confirmed"))
+	_exit_confirmation.get_ok_button().text = "終了"
+	var cancel_button := _exit_confirmation.get_cancel_button()
+	if cancel_button != null:
+		cancel_button.text = "戻る"
+	add_child(_exit_confirmation)
+
+
+func _menu_button(parent: GridContainer, node_name: String, text_value: String, action: String) -> Button:
+	var button := _plain_button(node_name, text_value)
+	button.custom_minimum_size = Vector2(260, 34)
+	button.pressed.connect(_on_menu_action.bind(action))
+	parent.add_child(button)
+	return button
+
+
+func _plain_button(node_name: String, text_value: String) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.text = text_value
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return button
+
+
+func _setting_label(text_value: String, minimum_width: float) -> Label:
+	var label := Label.new()
+	label.text = text_value
+	label.custom_minimum_size.x = minimum_width
+	return label
+
+
+func _setting_slider(minimum: float, maximum: float, step: float, node_name: String) -> HSlider:
+	var slider := HSlider.new()
+	slider.name = node_name
+	slider.min_value = minimum
+	slider.max_value = maximum
+	slider.step = step
+	slider.custom_minimum_size = Vector2(220, 28)
+	slider.focus_mode = Control.FOCUS_NONE
+	return slider
+
+
+func _setting_value_label() -> Label:
+	var label := Label.new()
+	label.custom_minimum_size.x = 48
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return label
+
+
+func set_settings(settings: Dictionary) -> void:
+	_settings = settings.duplicate(true)
+	_syncing_settings = true
+	_fullscreen_toggle.button_pressed = bool(_settings.get("fullscreen", false))
+	var fps_limit := int(_settings.get("fps_limit", 60))
+	for index in _fps_option.item_count:
+		if int(_fps_option.get_item_metadata(index)) == fps_limit:
+			_fps_option.select(index)
+	_follow_rate.value = float(_settings.get("camera_follow_rate", 5.0))
+	_follow_rate_value.text = "%.1f" % _follow_rate.value
+	_zoom_sensitivity.value = float(_settings.get("zoom_sensitivity", 2.0))
+	_zoom_sensitivity_value.text = "%.1f" % _zoom_sensitivity.value
+	_hp_warning_threshold.text = "%d%%" % int(_settings.get("hp_warning_threshold", 10))
+	_syncing_settings = false
+
+
+func set_save_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool, reason: String, sync_pending: bool, sync_error: String) -> void:
+	var can_manage := allowed or recovery_available
+	_save_button.disabled = not allowed
+	_load_button.disabled = not can_manage or not has_primary
+	_backup_button.disabled = not can_manage or not has_backup
+	_new_game_button.disabled = not can_manage
+	_save_reason.text = reason if not reason.is_empty() else "保存は通常fieldの非戦闘tick境界で利用できます。"
+	_save_path.text = "保存先: " + path if not path.is_empty() else ""
+	_save_path.visible = not path.is_empty()
+	_sync_status.visible = sync_pending
+	if sync_pending:
+		_sync_status.text = sync_error if not sync_error.is_empty() else "空間同期中です。worldの時間は止まっています。"
+		_save_reason.text = "空間同期完了後に保存・読込操作を利用できます。"
+	if not allowed:
+		_save_button.tooltip_text = reason
+		_load_button.tooltip_text = reason
+		_backup_button.tooltip_text = reason
+		_new_game_button.tooltip_text = reason
+	else:
+		_save_button.tooltip_text = "通常fieldを保存します。"
+		_load_button.tooltip_text = "保存slotからfieldを復元します。"
+		_backup_button.tooltip_text = "直前backupをfieldへ復元します。"
+		_new_game_button.tooltip_text = "既存save slotを保持したまま新しいfieldを開始します。"
+
+
+func set_settings_feedback(message: String) -> void:
+	_settings_feedback.text = message
+
+
+func open_for_pause() -> void:
+	_pause_active = true
+	show_main()
+
+
+func close_pause_menu() -> void:
+	_pause_active = false
+	_settings_page_open = false
+	hide()
+	_main_page.show()
+	_settings_page.hide()
+
+
+func open_external_view() -> void:
+	_pause_active = true
+	hide()
+
+
+func return_to_pause_menu() -> void:
+	if _pause_active:
+		show_main()
+
+
+func show_main() -> void:
+	_settings_page_open = false
+	_main_page.show()
+	_settings_page.hide()
+	show()
+
+
+func show_settings() -> void:
+	_settings_page_open = true
+	_main_page.hide()
+	_settings_page.show()
+	show()
+
+
+func is_pause_active() -> bool:
+	return _pause_active
+
+
+func is_settings_open() -> bool:
+	return _settings_page_open
+
+
+func has_exit_confirmation() -> bool:
+	return _exit_confirmation.visible
+
+
+func handle_escape() -> bool:
+	if _exit_confirmation.visible:
+		_exit_confirmation.hide()
+		return true
+	if _settings_page_open:
+		show_main()
+		return true
+	return false
+
+
+func cancel_exit_confirmation() -> void:
+	_exit_confirmation.hide()
+
+
+func _on_menu_action(action: String) -> void:
+	match action:
+		"settings":
+			show_settings()
+		"exit":
+			_exit_confirmation.popup_centered(Vector2i(480, 170))
+		_:
+			action_requested.emit(action)
+
+
+func _on_fullscreen_toggled(value: bool) -> void:
+	_update_setting("fullscreen", value)
+
+
+func _on_fps_selected(index: int) -> void:
+	if index >= 0 and index < _fps_option.item_count:
+		_update_setting("fps_limit", int(_fps_option.get_item_metadata(index)))
+
+
+func _on_follow_rate_changed(value: float) -> void:
+	_follow_rate_value.text = "%.1f" % value
+	_update_setting("camera_follow_rate", value)
+
+
+func _on_zoom_sensitivity_changed(value: float) -> void:
+	_zoom_sensitivity_value.text = "%.1f" % value
+	_update_setting("zoom_sensitivity", value)
+
+
+func _update_setting(key: String, value: Variant) -> void:
+	if _syncing_settings:
+		return
+	_settings[key] = value
+	settings_changed.emit(_settings.duplicate(true))
+
+
+func _apply_panel_style(panel: PanelContainer) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.055, 0.075, 0.94)
+	style.border_color = Color(0.54, 0.7, 0.73, 0.82)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 14.0
+	style.content_margin_top = 12.0
+	style.content_margin_bottom = 12.0
+	panel.add_theme_stylebox_override("panel", style)

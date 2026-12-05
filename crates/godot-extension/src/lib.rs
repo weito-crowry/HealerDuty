@@ -289,6 +289,25 @@ impl HealerCore {
     }
 
     #[func]
+    fn save_blocking_reason(&self) -> GString {
+        let reason = match self.save_boundary_blocking_reason() {
+            Some("未処理の戦闘requestを処理した後に救援帰還できます。") => {
+                "未処理の戦闘requestを処理した後に保存できます。"
+            }
+            Some("練習操作の処理後に救援帰還できます。") => {
+                "練習操作の処理後に保存できます。"
+            }
+            Some("戦闘終了後に救援帰還できます。") => "戦闘終了後に保存できます。",
+            Some("詠唱の解決後に救援帰還できます。") => {
+                "詠唱の解決後に保存できます。"
+            }
+            Some(reason) => reason,
+            None => "",
+        };
+        GString::from(reason)
+    }
+
+    #[func]
     fn save_file_exists(&self, path: GString) -> bool {
         save_storage::save_exists(&PathBuf::from(path.to_string()))
     }
@@ -3756,9 +3775,14 @@ mod phase8cd_tests {
 
         assert!(core.camp_recovery_available());
         assert_eq!(core.camp_recovery_blocking_reason(), "");
+        assert_eq!(core.save_boundary_blocking_reason(), None);
         core.pending_requests
             .push(CombatRequest::use_skill(tank, tank, "basic_heal"));
         assert!(!core.camp_recovery_available());
+        assert_eq!(
+            core.save_boundary_blocking_reason(),
+            Some("未処理の戦闘requestを処理した後に救援帰還できます。")
+        );
         assert_eq!(
             core.camp_recovery_blocking_reason(),
             "未処理の戦闘requestを処理した後に救援帰還できます。"
