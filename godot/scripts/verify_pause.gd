@@ -101,6 +101,8 @@ func _verify_main_scene() -> void:
 	var follow_slider := pause_menu.find_child("CameraFollowRate", true, false) as HSlider
 	var zoom_slider := pause_menu.find_child("ZoomSensitivity", true, false) as HSlider
 	var hp_warning_slider := pause_menu.find_child("HpWarningThreshold", true, false) as HSlider
+	var sfx_volume_slider := pause_menu.find_child("SfxVolume", true, false) as HSlider
+	var sfx_muted_toggle := pause_menu.find_child("SfxMuted", true, false) as CheckButton
 	fullscreen_toggle.set_pressed_no_signal(true)
 	fullscreen_toggle.toggled.emit(true)
 	fps_option.select(2)
@@ -111,10 +113,14 @@ func _verify_main_scene() -> void:
 	zoom_slider.value_changed.emit(3.5)
 	hp_warning_slider.set_value_no_signal(18.0)
 	hp_warning_slider.value_changed.emit(18.0)
+	sfx_volume_slider.set_value_no_signal(75.0)
+	sfx_volume_slider.value_changed.emit(75.0)
+	sfx_muted_toggle.set_pressed_no_signal(true)
+	sfx_muted_toggle.toggled.emit(true)
 	var camera := main.get("camera") as Camera3D
 	var zoom_before := camera.size
 	main.call("_adjust_camera_zoom", 2.0)
-	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18}
+	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18, "sfx_volume": 75, "sfx_muted": true}
 	if settings_probe.saved_path != "user://HealerDuty/settings.cfg" or settings_probe.saved_settings != expected_settings or Engine.max_fps != 120 or not is_equal_approx(float(main.get("_camera_follow_rate")), 8.0) or not is_equal_approx(camera.size, zoom_before + 3.5) or int(hud.get("_hp_warning_threshold")) != 18:
 		_fail("settings controls should persist through the independent settings store and change live FPS/camera/HUD threshold behavior")
 		_finish(1)
@@ -332,7 +338,7 @@ func _verify_settings_store() -> bool:
 		return false
 	var store: Object = settings_script.new()
 	var defaults: Dictionary = store.call("default_settings")
-	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 5.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10}:
+	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 5.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10, "sfx_volume": 50, "sfx_muted": false}:
 		_fail("settings defaults should match the 8F contract")
 		return false
 	var path := "user://HealerDuty/pause-settings-verify.cfg"
@@ -341,6 +347,8 @@ func _verify_settings_store() -> bool:
 	changed["fps_limit"] = 120
 	changed["camera_follow_rate"] = 8.0
 	changed["zoom_sensitivity"] = 3.5
+	changed["sfx_volume"] = 73
+	changed["sfx_muted"] = false
 	if not bool(store.call("save_settings", path, changed)) or store.call("load_settings", path) != changed:
 		_fail("window, fps, camera, and zoom settings should persist independently of the game save")
 		return false

@@ -17,6 +17,8 @@ func default_settings() -> Dictionary:
 		"camera_follow_rate": 5.0,
 		"zoom_sensitivity": 2.0,
 		"hp_warning_threshold": 10,
+		"sfx_volume": 50,
+		"sfx_muted": false,
 	}
 
 
@@ -41,6 +43,12 @@ func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
 	var hp_warning_threshold: Variant = config.get_value("hud", "hp_warning_threshold", settings["hp_warning_threshold"])
 	if typeof(hp_warning_threshold) == TYPE_INT and hp_warning_threshold >= HP_WARNING_MIN and hp_warning_threshold <= HP_WARNING_MAX:
 		settings["hp_warning_threshold"] = hp_warning_threshold
+	var sfx_volume: Variant = config.get_value("audio", "sfx_volume", settings["sfx_volume"])
+	if typeof(sfx_volume) == TYPE_INT and sfx_volume >= 0 and sfx_volume <= 100:
+		settings["sfx_volume"] = sfx_volume
+	var sfx_muted: Variant = config.get_value("audio", "sfx_muted", settings["sfx_muted"])
+	if typeof(sfx_muted) == TYPE_BOOL:
+		settings["sfx_muted"] = sfx_muted
 	return settings
 
 
@@ -56,11 +64,13 @@ func save_settings(path: String, settings: Dictionary) -> bool:
 	config.set_value("camera", "follow_rate", settings["camera_follow_rate"])
 	config.set_value("camera", "zoom_sensitivity", settings["zoom_sensitivity"])
 	config.set_value("hud", "hp_warning_threshold", settings["hp_warning_threshold"])
+	config.set_value("audio", "sfx_volume", settings["sfx_volume"])
+	config.set_value("audio", "sfx_muted", settings["sfx_muted"])
 	return config.save(path) == OK
 
 
 func _settings_are_valid(settings: Dictionary) -> bool:
-	if not settings.has_all(["fullscreen", "fps_limit", "camera_follow_rate", "zoom_sensitivity", "hp_warning_threshold"]):
+	if not settings.has_all(["fullscreen", "fps_limit", "camera_follow_rate", "zoom_sensitivity", "hp_warning_threshold", "sfx_volume", "sfx_muted"]):
 		return false
 	return typeof(settings["fullscreen"]) == TYPE_BOOL \
 		and typeof(settings["fps_limit"]) == TYPE_INT \
@@ -75,7 +85,11 @@ func _settings_are_valid(settings: Dictionary) -> bool:
 		and float(settings["zoom_sensitivity"]) <= ZOOM_SENSITIVITY_MAX \
 		and typeof(settings["hp_warning_threshold"]) == TYPE_INT \
 		and settings["hp_warning_threshold"] >= HP_WARNING_MIN \
-		and settings["hp_warning_threshold"] <= HP_WARNING_MAX
+		and settings["hp_warning_threshold"] <= HP_WARNING_MAX \
+		and typeof(settings["sfx_volume"]) == TYPE_INT \
+		and settings["sfx_volume"] >= 0 \
+		and settings["sfx_volume"] <= 100 \
+		and typeof(settings["sfx_muted"]) == TYPE_BOOL
 
 
 func _is_number(value: Variant) -> bool:

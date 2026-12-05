@@ -139,7 +139,7 @@ func add_ruin_visual(body: StaticBody3D, size: Vector3, stone_tone: Color) -> vo
 	var trim_size := Vector3(size.x * 0.96, trim_height, size.z * 0.96)
 	_append_box_geometry(stone_surface, Vector3(0.0, size.y * 0.5 - trim_height * 0.5, 0.0), trim_size, stone_tone.lightened(0.09))
 	_append_box_geometry(stone_surface, Vector3(0.0, -size.y * 0.5 + trim_height * 0.5, 0.0), trim_size, stone_tone.darkened(0.12))
-	stone_surface.generate_normals()
+	stone_surface.generate_normals(true)
 	var stonework := MeshInstance3D.new()
 	stonework.name = "Stonework"
 	stonework.mesh = stone_surface.commit()
@@ -394,14 +394,14 @@ func _build_rock_mesh() -> ArrayMesh:
 		Vector3(-0.36, 0.16, -0.34), Vector3(0.34, 0.43, -0.30), Vector3(0.39, 0.30, 0.28), Vector3(-0.29, 0.48, 0.33),
 	]
 	var faces := [
-		[0, 2, 1], [0, 3, 2], [4, 5, 1], [4, 1, 0], [5, 6, 2], [5, 2, 1],
+		[0, 1, 2], [0, 2, 3], [4, 5, 1], [4, 1, 0], [5, 6, 2], [5, 2, 1],
 		[6, 7, 3], [6, 3, 2], [7, 4, 0], [7, 0, 3], [4, 7, 6], [4, 6, 5],
 	]
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for face in faces:
 		_append_triangle(surface, points[int(face[0])], points[int(face[1])], points[int(face[2])])
-	surface.generate_normals()
+	surface.generate_normals(true)
 	return surface.commit() as ArrayMesh
 
 

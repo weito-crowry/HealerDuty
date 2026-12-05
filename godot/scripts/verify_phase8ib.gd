@@ -157,6 +157,17 @@ func _verify_ground_mesh(ground_visual: MeshInstance3D) -> bool:
 		minimum_y = minf(minimum_y, vertices[index].y)
 		maximum_y = maxf(maximum_y, vertices[index].y)
 		distinct_colors[colors[index].to_html(true)] = true
+	var mesh_normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	if mesh_normals.size() != vertices.size():
+		return _fail("ground normals should be supplied for every vertex")
+	for triangle_start in range(0, vertices.size(), 3):
+		var a := vertices[triangle_start]
+		var b := vertices[triangle_start + 1]
+		var c := vertices[triangle_start + 2]
+		var face_normal := (b - a).cross(c - a).normalized()
+		# From above, this +Y normal has Godot's documented clockwise front-face winding.
+		if face_normal.dot(Vector3.UP) < 0.999 or mesh_normals[triangle_start].dot(face_normal) < 0.999:
+			return _fail("ground triangle winding and supplied normals should face up consistently")
 	if not is_equal_approx(minimum_y, 0.0) or not is_equal_approx(maximum_y, 0.0) or not is_equal_approx(ground_visual.global_position.y, 0.004):
 		return _fail("the field ground must stay visually level at the existing y=0 walking surface")
 	if distinct_colors.size() < 20:
@@ -259,6 +270,8 @@ func _verify_tree_rock_and_ruin_visuals(main: Node) -> bool:
 			var rock_mesh := rock as MeshInstance3D
 			if rock_mesh == null or rock_mesh.mesh is not ArrayMesh:
 				return _fail("rock clusters should reuse the faceted low-poly source mesh: %s" % rock_name)
+			if not _verify_outward_mesh(rock_mesh.mesh as ArrayMesh, Vector3.ZERO):
+				return _fail("rock triangles should wind outward with matching generated normals: %s" % rock_name)
 		var rock_body := main.get_node_or_null(rock_name) as StaticBody3D
 		if rock_body == null or not _visuals_fit_body_collider(rock_body):
 			return _fail("boulder visuals should stay inside the existing rock collider: %s" % rock_name)
@@ -268,10 +281,71 @@ func _verify_tree_rock_and_ruin_visuals(main: Node) -> bool:
 		var stone_mesh := stones.mesh as ArrayMesh if stones != null else null
 		if stone_mesh == null or stone_mesh.get_surface_count() != 1 or stone_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() < 8 * 36:
 			return _fail("existing ruin collider should be visibly covered by reusable stacked stone courses: %s" % ruin_name)
+		if not _verify_box_mesh_winding(stone_mesh):
+			return _fail("stonework triangles should have outward winding and normals for each generated box: %s" % ruin_name)
 		if ruin.get_node_or_null("MossTrim") == null:
 			return _fail("existing ruin should have an in-bounds cap/edge or moss detail: %s" % ruin_name)
 		if not _visuals_fit_body_collider(ruin):
 			return _fail("stonework and trim should stay within the existing ruin collider bounds: %s" % ruin_name)
+	return true
+
+
+func _verify_outward_mesh(mesh: ArrayMesh, center: Vector3) -> bool:
+	if mesh == null or mesh.get_surface_count() != 1:
+		return false
+	var arrays := mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	if vertices.size() % 3 != 0 or normals.size() != vertices.size():
+		return false
+	for triangle_start in range(0, vertices.size(), 3):
+		var a := vertices[triangle_start]
+		var b := vertices[triangle_start + 1]
+		var c := vertices[triangle_start + 2]
+		var cross := (b - a).cross(c - a)
+		if cross.length_squared() < 0.000001:
+			return false
+		var face_normal := cross.normalized()
+		var centroid := (a + b + c) / 3.0
+		if face_normal.dot(centroid - center) <= 0.0:
+			print("ROCK_WINDING triangle=%d dot=%.4f" % [triangle_start / 3, face_normal.dot(centroid - center)])
+			return false
+		for vertex_index in range(triangle_start, triangle_start + 3):
+			if normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
+				print("ROCK_NORMAL triangle=%d vertex=%d dot=%.4f normal=%s position=%s" % [triangle_start / 3, vertex_index, normals[vertex_index].dot(vertices[vertex_index] - center), str(normals[vertex_index]), str(vertices[vertex_index])])
+				return false
+	return true
+
+
+func _verify_box_mesh_winding(mesh: ArrayMesh) -> bool:
+	if mesh == null or mesh.get_surface_count() != 1:
+		return false
+	var arrays := mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	if vertices.size() % 36 != 0 or normals.size() != vertices.size():
+		return false
+	for box_start in range(0, vertices.size(), 36):
+		var minimum := Vector3(INF, INF, INF)
+		var maximum := Vector3(-INF, -INF, -INF)
+		for index in range(box_start, box_start + 36):
+			minimum = minimum.min(vertices[index])
+			maximum = maximum.max(vertices[index])
+		var center := (minimum + maximum) * 0.5
+		for triangle_start in range(box_start, box_start + 36, 3):
+			var a := vertices[triangle_start]
+			var b := vertices[triangle_start + 1]
+			var c := vertices[triangle_start + 2]
+			var cross := (b - a).cross(c - a)
+			if cross.length_squared() < 0.000001:
+				return false
+			var face_normal := cross.normalized()
+			var centroid := (a + b + c) / 3.0
+			if face_normal.dot(centroid - center) <= 0.0:
+				return false
+			for vertex_index in range(triangle_start, triangle_start + 3):
+				if normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
+					return false
 	return true
 
 

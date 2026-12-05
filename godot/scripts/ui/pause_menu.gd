@@ -21,6 +21,9 @@ var _zoom_sensitivity: HSlider
 var _zoom_sensitivity_value: Label
 var _hp_warning_threshold: HSlider
 var _hp_warning_value: Label
+var _sfx_volume: HSlider
+var _sfx_volume_value: Label
+var _sfx_muted: CheckButton
 var _exit_confirmation: ConfirmationDialog
 var _settings: Dictionary = {}
 var _settings_page_open := false
@@ -36,6 +39,8 @@ func _ready() -> void:
 		"camera_follow_rate": 5.0,
 		"zoom_sensitivity": 2.0,
 		"hp_warning_threshold": 10,
+		"sfx_volume": 50,
+		"sfx_muted": false,
 	}
 	_build_ui()
 	hide()
@@ -185,6 +190,23 @@ func _build_ui() -> void:
 	hp_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hp_row.add_child(hp_note)
 	_settings_page.add_child(hp_row)
+	var sfx_row := HBoxContainer.new()
+	sfx_row.add_child(_setting_label("効果音音量", 160))
+	_sfx_volume = _setting_slider(0.0, 100.0, 1.0, "SfxVolume")
+	_sfx_volume.name = "SfxVolume"
+	_sfx_volume.tooltip_text = "戦闘効果音の音量。0%で無音になります。"
+	_sfx_volume.value_changed.connect(_on_sfx_volume_changed)
+	sfx_row.add_child(_sfx_volume)
+	_sfx_volume_value = _setting_value_label()
+	_sfx_volume_value.name = "SfxVolumeValue"
+	sfx_row.add_child(_sfx_volume_value)
+	_settings_page.add_child(sfx_row)
+	_sfx_muted = CheckButton.new()
+	_sfx_muted.name = "SfxMuted"
+	_sfx_muted.text = "効果音をミュート"
+	_sfx_muted.focus_mode = Control.FOCUS_NONE
+	_sfx_muted.toggled.connect(_on_sfx_muted_toggled)
+	_settings_page.add_child(_sfx_muted)
 	_settings_feedback = Label.new()
 	_settings_feedback.name = "SettingsFeedback"
 	_settings_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -263,6 +285,9 @@ func set_settings(settings: Dictionary) -> void:
 	_zoom_sensitivity_value.text = "%.1f" % _zoom_sensitivity.value
 	_hp_warning_threshold.set_value_no_signal(int(_settings.get("hp_warning_threshold", 10)))
 	_hp_warning_value.text = "%d%%" % int(_hp_warning_threshold.value)
+	_sfx_volume.set_value_no_signal(int(_settings.get("sfx_volume", 50)))
+	_sfx_volume_value.text = "%d%%" % int(_sfx_volume.value)
+	_sfx_muted.set_pressed_no_signal(bool(_settings.get("sfx_muted", false)))
 	_syncing_settings = false
 
 
@@ -390,6 +415,15 @@ func _on_zoom_sensitivity_changed(value: float) -> void:
 func _on_hp_warning_threshold_changed(value: float) -> void:
 	_hp_warning_value.text = "%d%%" % int(value)
 	_update_setting("hp_warning_threshold", int(value))
+
+
+func _on_sfx_volume_changed(value: float) -> void:
+	_sfx_volume_value.text = "%d%%" % int(value)
+	_update_setting("sfx_volume", int(value))
+
+
+func _on_sfx_muted_toggled(value: bool) -> void:
+	_update_setting("sfx_muted", value)
 
 
 func _update_setting(key: String, value: Variant) -> void:

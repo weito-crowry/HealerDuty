@@ -282,3 +282,32 @@ Windows GUI目視、OS mouse、実描画FPS、実画面captureは`NOT_RUN`。hea
 ### 手動確認と対象外
 
 Windows GUI目視/OS mouse/実描画FPS/実画面captureは`NOT_RUN`。Headless有限frameとinstance layoutは描画品質・実機FPSを証明しない。環境mesh/material/node数はverifierの診断値として記録し、headless callback時間を描画FPS扱いしない。8I-Cのanimation/magic/audio、8J配布、Phase 9/10は後続。確定契約と素材・仮値は[8I-B設計契約](../design/phase8ib-forest-environment.md)を参照。
+
+## Phase 8I-C モーション・戦闘エフェクト・効果音
+
+### 実装範囲
+
+- 8I-B統合SHA `7bc58db2a15cc5fd4a4dea78fa16d8072409f860`をbaseに、`codex/phase8ic-combat-motion-effects`で実装した。8I-Cのmain統合はChatGPTレビュー後に行う。
+- `ActorVisualAdapter`が既存`ModelPose`部品を水平velocityに合わせて動かす。humanoid/wolf/spider/slimeの歩行または揺れ、短いcast/strike/hit motion、KO固定と復帰時の基準transform復元を行い、物理root/collision/Nav/core timingは変えない。同値alive状態の再同期でmotionをリセットしない。
+- `CombatPresentation`は投影済みfeedbackのkind/actor IDだけから一時visualを作り、heal/barrier/rescue/impact/cast/statusを既存経路で表示する。最大10 effect slot、最大3 audio voiceを再利用する。状態の分類・量・残tick・stack等を見た目や音へ反映せず、戦闘log/messageへの重複登録は行わない。
+- 効果音はコード生成の22.05kHz mono 16-bit PCMを使用し、短いkind別再要求抑制、pause stop/resume時再生なしを実装した。音量0〜100%とmuteは独立settings.cfgへ保存し、旧設定fileは50%/unmuted defaultを補う。save schema v1は不変。
+- 8I-Bレビュー修正を併記し、rock底面triangle windingとrock/stonework法線生成を数値検査する。修正は面向きの整合確認であり、GUIで欠けて見える問題があったとの主張ではない。
+- 素材はGodot primitive, 自作geometry/palette, コード生成toneのみ。外部モデル/audio素材やBlender projectは追加していない。仮のmotion/effect/audio時間・音量は[8I-C設計契約](../design/phase8ic-combat-motion-effects.md)に記録した。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8ic.ps1` | PASS。main sceneの4職/5 monster appearance/explicit training fixture、移動・idle・KO・復帰、anchor/role label、cast/cancel、優先順位、単一feedback routing、heal/barrier/cleanse/revive/cast/hitのkind mapping、generic status privacy、同種SEの連続抑制、10枠/3 voice上限、寿命/pause/sync/load・reset clear、旧settings default・値検証・即時反映とPCM生成を確認。ヘッドレスでは音源生成/再生要求を確認し、実際の聴取とは扱わない。 |
+| `& .\scripts\verify-phase8ib.ps1` | PASS。18 static body/Nav source、environment counts（grass 373、pebbles 174、visual nodes 115、unique meshes 16、materials 28、MultiMesh 2）とGround/Rock/Stoneworkのtriangle winding/normal方向を確認。 |
+| `& .\scripts\verify-phase8g.ps1`, `verify-phase8h.ps1`, `verify-hud.ps1`, `verify-pause.ps1` | すべてPASS。skill/perception/privacy、overlay、tab/message/log、選択/入力、pause停止・設定・3 viewportを確認。 |
+| `& .\scripts\verify-phase8ia.ps1`, `verify-save.ps1`, `verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-progression.ps1`, `verify-balance.ps1` | すべてPASS。actor/model、staged load、通常field/roster/boss/camp救援、progression/balanceを確認。通常GUI練習操作ではなく既存fixture/verifierを使用。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace --quiet` | PASS。26 test targets / 260 passed / 0 failed / 0 ignored。Rust source変更なし。 |
+| `& .\scripts\build-godot.ps1`; `& .\scripts\verify-godot.ps1` | PASS。通常PowerShellは`link.exe`未設定でcompile前に停止。Visual Studio 2022 Communityの`VsDevCmd.bat -arch=x64 -host_arch=x64`配下でRelease GDExtension build/copy後、Godot 4.7.2のextension load/API projectionを確認。 |
+| `git diff --check` | PASS。 |
+
+既存`verify-boss.ps1`の今回headless single runはVictory/582 tick。manual main physics callbackはp99 37.997ms/max 225.457ms、`game_demo._physics_process`全体はp99 61.058ms/max 225.457msだった。これは単発headless診断で`visual_nodes=0`、GUI描画や今回のeffect render負荷を測った値ではない。8I-B記録のp99 36.368ms/max 54.363msとの差を因果や最適化根拠として扱わない。
+
+### 手動確認と対象外
+
+Windows GUI目視、OS mouse、実描画FPS、実画面capture、実際の効果音聴取は`NOT_RUN`。capture artifactはない。headless検証は視覚品質・実機性能・音の聞こえ方を証明しない。8J配布、Phase 9/10、BGM/voice、ゲームbalance変更は対象外。確定範囲と暫定値は[8I-C設計契約](../design/phase8ic-combat-motion-effects.md)を参照する。

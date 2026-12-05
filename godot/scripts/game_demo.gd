@@ -4,6 +4,7 @@ const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
 const FieldBuilder = preload("res://scripts/field_builder.gd")
 const GameSettings = preload("res://scripts/game_settings.gd")
 const ActorVisualAdapter = preload("res://scripts/actor_visual_adapter.gd")
+const CombatPresentation = preload("res://scripts/combat_presentation.gd")
 const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
@@ -30,6 +31,7 @@ const DEMO_SPAWN_POSITIONS := {
 
 @onready var hud: CanvasLayer = $HUD
 
+var combat_presentation: Node
 var core: Object
 var player: CharacterBody3D
 var camera: Camera3D
@@ -76,6 +78,10 @@ func _ready() -> void:
 	_save_slot_path = ProjectSettings.globalize_path(SAVE_SLOT_URI)
 	_settings_store = GameSettings.new()
 	_active_settings = _settings_store.load_settings()
+	combat_presentation = CombatPresentation.new()
+	combat_presentation.name = "CombatPresentation"
+	add_child(combat_presentation)
+	combat_presentation.set_audio_settings(int(_active_settings.get("sfx_volume", 50)), bool(_active_settings.get("sfx_muted", false)))
 	hud.set_settings(_active_settings)
 	_apply_game_settings(_active_settings)
 	navigation_region = FieldBuilder.build(self)
@@ -159,6 +165,8 @@ func _update_save_controls() -> void:
 
 func _pause_game() -> void:
 	combat_frame_accumulator = 0.0
+	if is_instance_valid(combat_presentation):
+		combat_presentation.set_gameplay_paused(true)
 	if get_tree().paused:
 		hud.close_open_dock()
 		hud.open_pause_menu()
@@ -173,6 +181,8 @@ func _resume_game() -> void:
 	hud.close_pause_menu()
 	hud.set_gameplay_paused(false)
 	get_tree().paused = false
+	if is_instance_valid(combat_presentation):
+		combat_presentation.set_gameplay_paused(false)
 
 
 func _handle_pause_action(action: String) -> void:
@@ -195,6 +205,8 @@ func _apply_game_settings(settings: Dictionary) -> void:
 	_camera_follow_rate = float(settings.get("camera_follow_rate", 5.0))
 	_zoom_sensitivity = float(settings.get("zoom_sensitivity", 2.0))
 	Engine.max_fps = int(settings.get("fps_limit", 60))
+	if is_instance_valid(combat_presentation):
+		combat_presentation.set_audio_settings(int(settings.get("sfx_volume", 50)), bool(settings.get("sfx_muted", false)))
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_mode(
 			DisplayServer.WINDOW_MODE_FULLSCREEN if bool(settings.get("fullscreen", false)) else DisplayServer.WINDOW_MODE_WINDOWED
@@ -380,6 +392,7 @@ func _discard_staged_field_scene(staged_scene: Dictionary) -> void:
 
 
 func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary, selected_role: String) -> void:
+	_clear_combat_presentations()
 	_clear_telegraphs()
 	_clear_floating_numbers()
 	hud.clear_combat_log()
@@ -460,6 +473,7 @@ func _enable_staged_actor_collisions(body: CharacterBody3D) -> void:
 func _load_sync_failed(reason: String) -> void:
 	if _load_sync_error == reason:
 		return
+	_clear_combat_presentations()
 	_load_sync_error = reason
 	hud.set_feedback("fieldは空間同期に失敗したため停止中です。読込を再試行するか、新規開始で復旧できます。%s" % reason)
 	_update_save_controls()
@@ -484,6 +498,7 @@ func _start_new_game() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_combat_presentations()
 	_clear_telegraphs()
 	_clear_floating_numbers()
 
@@ -496,13 +511,15 @@ func _disable_hud_focus(node: Node) -> void:
 
 
 func _process(delta: float) -> void:
-	if not get_tree().paused and player != null and camera != null:
+	if not get_tree().paused and not _load_sync_pending and player != null and camera != null:
 		var target := player.global_position + Vector3.UP * FieldBuilder.CAMERA_TARGET_HEIGHT
 		var smoothing := 1.0 - exp(-_camera_follow_rate * delta)
 		camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
 		camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
 		_advance_actor_visuals(delta)
 		hud.advance_combat_feedback_preview(delta)
+		if is_instance_valid(combat_presentation):
+			combat_presentation.advance(delta, actor_nodes_by_id)
 	if camera != null and is_instance_valid(camera) and is_instance_valid(hud):
 		var overlay_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		hud.update_world_overlay_positions(camera, actor_nodes_by_id)
@@ -1166,7 +1183,10 @@ func _apply_field_lifecycle_events() -> void:
 			_create_actor_selection_ring(body, actor_id)
 		else:
 			var old_body := actor_nodes_by_id.get(actor_id) as CharacterBody3D
+			if is_instance_valid(combat_presentation):
+				combat_presentation.clear_actor(actor_id)
 			if is_instance_valid(old_body):
+				ActorVisualAdapter.clear_transient(old_body)
 				old_body.queue_free()
 			actor_nodes_by_id.erase(actor_id)
 			actor_roles_by_id.erase(actor_id)
@@ -1784,6 +1804,7 @@ func _reset_training() -> void:
 	if not core.call("reset_training"):
 		hud.set_feedback(_core_feedback("森林フィールドでは練習リセットを使えません。"))
 		return
+	_clear_combat_presentations()
 	hud.clear_combat_log()
 	hud.clear_messages()
 	hud.clear_combat_feedback_preview()
@@ -1972,6 +1993,7 @@ func _refresh_hud() -> void:
 	var view: Dictionary = core.call("perception_view")
 	var current_tiers: Dictionary = view.get("perception_tiers", {})
 	if not last_perception_tiers.is_empty() and _perception_tiers_were_lowered(last_perception_tiers, current_tiers):
+		_clear_combat_presentations()
 		hud.clear_combat_log()
 		hud.clear_messages()
 		hud.clear_combat_feedback_preview()
@@ -2083,6 +2105,8 @@ func _return_party_to_camp() -> void:
 		hud.set_feedback(_core_feedback("camp救援を受け付けられませんでした。"))
 		_refresh_hud()
 		return
+	_clear_combat_presentations()
+	_clear_floating_numbers()
 	if not _sync_core_roster(true):
 		_load_sync_pending = true
 		_load_sync_error = "camp救援後のactor同期に失敗しました。読込または新規開始で復旧できます。"
@@ -2177,6 +2201,8 @@ func _consume_combat_feedback() -> void:
 
 
 func _route_combat_feedback_event(event: Dictionary) -> void:
+	if _load_sync_pending:
+		return
 	var message: String = str(hud.append_combat_feedback(event))
 	var kind := str(event.get("kind", ""))
 	var source_id := int(event.get("source_id", -1))
@@ -2185,6 +2211,8 @@ func _route_combat_feedback_event(event: Dictionary) -> void:
 	var is_player_rejection := kind == "request_rejected" and source_id == player_id
 	if not message.is_empty() and (is_player_cast or is_player_rejection or kind == "boss_phase_changed"):
 		hud.show_combat_feedback_preview(message)
+	if is_instance_valid(combat_presentation):
+		combat_presentation.route_projected_event(event, actor_nodes_by_id)
 	_show_combat_event_visual(event)
 
 
@@ -2273,6 +2301,15 @@ func _clear_floating_numbers() -> void:
 		if is_instance_valid(label):
 			label.queue_free()
 	floating_number_nodes.clear()
+
+
+func _clear_combat_presentations() -> void:
+	if is_instance_valid(combat_presentation):
+		combat_presentation.clear_all()
+	for body_value in actor_nodes_by_id.values():
+		var body := body_value as CharacterBody3D
+		if is_instance_valid(body):
+			ActorVisualAdapter.clear_transient(body)
 
 
 func _role_text(role: String) -> String:
