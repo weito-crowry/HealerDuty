@@ -47,7 +47,7 @@ func _verify_save() -> void:
 		return
 	var hud := main.get_node("HUD") as CanvasLayer
 	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueReason") as Label
 	hud.close_open_dock()
 	var pause_menu := hud.get_node("Layout/PauseMenu") as Control
 	var save_actions := pause_menu.get_node("Panel/Pages/Main/Actions") as GridContainer
@@ -211,9 +211,10 @@ func _verify_save() -> void:
 	corrupt_file.close()
 	var failed_load_tick := int(core.call("current_tick"))
 	var failed_load_positions: PackedVector3Array = core.call("party_positions")
+	hud.set_feedback("failed-load-retains-fixture")
 	hud.load_requested.emit()
 	var after_failed_load: PackedVector3Array = core.call("party_positions")
-	if int(core.call("current_tick")) != failed_load_tick or after_failed_load != failed_load_positions:
+	if int(core.call("current_tick")) != failed_load_tick or after_failed_load != failed_load_positions or not _message_history_contains(hud, "failed-load-retains-fixture"):
 		_fail("corrupt primary load changed the current core simulation")
 		_finish(1)
 		return
@@ -235,6 +236,7 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var staged_backup_snapshot := FileAccess.get_file_as_bytes(test_save_path + ".bak")
+	hud.set_feedback("restore-clear-fixture")
 	main.set("_load_failure_injection", "remove_backup_after_stage")
 	confirmation.get_ok_button().pressed.emit()
 	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
@@ -307,6 +309,10 @@ func _verify_save() -> void:
 		_fail("load advanced time before the first post-load combat tick")
 		_finish(1)
 		return
+	if _message_history_contains(hud, "restore-clear-fixture"):
+		_fail("successful backup restore should clear old-world notifications")
+		_finish(1)
+		return
 
 	var old_player := main.get("player") as CharacterBody3D
 	var restored_actor_nodes: Dictionary = (main.get("actor_nodes_by_id") as Dictionary).duplicate()
@@ -318,6 +324,7 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	live_nav_cache[Vector3(779.0, 0.0, 779.0)] = Vector3(779.0, 0.0, 779.0)
+	hud.set_feedback("newgame-clear-fixture")
 	confirmation.get_ok_button().pressed.emit()
 	var fresh_core: Object = main.get("core")
 	var fresh_player := main.get("player") as CharacterBody3D
@@ -341,6 +348,10 @@ func _verify_save() -> void:
 			break
 	if bool(main.get("_load_sync_pending")) or int(fresh_core.call("current_tick")) != 0 or not _camera_is_snapped(main):
 		_fail("New Game did not finish its fresh Navigation/spawn sync and snap the camera at tick zero")
+		_finish(1)
+		return
+	if _message_history_contains(hud, "newgame-clear-fixture"):
+		_fail("successful New Game should clear previous-world notifications")
 		_finish(1)
 		return
 	live_nav_cache[Vector3(780.0, 0.0, 780.0)] = Vector3(780.0, 0.0, 780.0)
@@ -593,6 +604,13 @@ func _actor_projection_map(actors: Array) -> Dictionary:
 		if actor is Dictionary:
 			result[int(actor.get("id", -1))] = actor
 	return result
+
+
+func _message_history_contains(hud: CanvasLayer, fragment: String) -> bool:
+	for record in hud.call("messages"):
+		if record is Dictionary and str(record.get("message", "")).contains(fragment):
+			return true
+	return false
 
 
 func _remove_test_save_files() -> void:

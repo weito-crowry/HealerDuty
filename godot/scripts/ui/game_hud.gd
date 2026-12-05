@@ -53,6 +53,20 @@ const PERCEPTION_AXIS_ROWS := {
 }
 
 @onready var ui_root: Control = $Layout
+@onready var command_panel: PanelContainer = $Layout/CommandPanel
+@onready var command_content: VBoxContainer = $Layout/CommandPanel/Content
+@onready var command_tab_header: HBoxContainer = $Layout/CommandPanel/Content/TabHeader
+@onready var operation_tab_button: Button = $Layout/CommandPanel/Content/TabHeader/OperationTab
+@onready var messages_tab_button: Button = $Layout/CommandPanel/Content/TabHeader/MessagesTab
+@onready var combat_log_tab_button: Button = $Layout/CommandPanel/Content/TabHeader/CombatLogTab
+@onready var command_status_summary: Label = $Layout/CommandPanel/Content/TabHeader/StatusSummary
+@onready var message_preview: Label = $Layout/CommandPanel/Content/TabHeader/MessagePreview
+@onready var fold_command_button: Button = $Layout/CommandPanel/Content/TabHeader/FoldButton
+@onready var messages_page: VBoxContainer = $Layout/CommandPanel/Content/MessagesPage
+@onready var message_rows: VBoxContainer = $Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll/Rows
+@onready var message_scroll: ScrollContainer = $Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll
+@onready var message_latest_button: Button = $Layout/CommandPanel/Content/MessagesPage/LatestEntries
+@onready var combat_log_page: VBoxContainer = $Layout/CommandPanel/Content/CombatLogPage
 @onready var party_panel: PanelContainer = $Layout/PartyPanel
 @onready var party_rows: VBoxContainer = $Layout/PartyPanel/Content/PartyRows
 @onready var world_overlay_layer: Control = $Layout/WorldOverlayLayer
@@ -72,15 +86,13 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var hunting_status: Label = $Layout/CommandPanel/Content/StatusRow/HuntingStatus
 @onready var practice_panel: PanelContainer = $Layout/PracticePanel
 @onready var report_panel: PanelContainer = $Layout/ReportPanel
-@onready var combat_log_panel: PanelContainer = $Layout/CombatLogPanel
 @onready var progression_panel: PanelContainer = $Layout/ProgressionPanel
 @onready var report_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ReportToggle
 @onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
-@onready var combat_log_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/CombatLogToggle
 @onready var progression_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ProgressionToggle
 @onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
-@onready var combat_log_rows: VBoxContainer = $Layout/CombatLogPanel/Content/LogScroll/Rows
-@onready var combat_log_scroll: ScrollContainer = $Layout/CombatLogPanel/Content/LogScroll
+@onready var combat_log_rows: VBoxContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows
+@onready var combat_log_scroll: ScrollContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll
 @onready var progression_scroll: ScrollContainer = $Layout/ProgressionPanel/Content/ProgressionScroll
 @onready var progression_class_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel
 @onready var progression_base_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/BaseXpLabel
@@ -96,7 +108,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var progression_wallet_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/WalletLabel
 @onready var progression_items_label: Label = $Layout/ProgressionPanel/Content/ProgressionScroll/Items/ItemsLabel
 @onready var progression_items: VBoxContainer = $Layout/ProgressionPanel/Content/ProgressionScroll/Items
-@onready var log_latest_button: Button = $Layout/CombatLogPanel/Content/LatestEntries
+@onready var log_latest_button: Button = $Layout/CommandPanel/Content/CombatLogPage/LatestEntries
 @onready var self_name: Label = $Layout/SelfPanel/Content/IdentityRow/SelfName
 @onready var self_level: Label = $Layout/SelfPanel/Content/IdentityRow/SelfLevel
 @onready var self_health_bar: ProgressBar = $Layout/SelfPanel/Content/SelfHealthRow/SelfHealthBar
@@ -110,17 +122,17 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var cooldown_summary: Label = $Layout/HotbarPanel/Content/CooldownSummary
 @onready var perception_summary: Label = $Layout/HotbarPanel/Content/PerceptionSummary
 @onready var telegraph_summary: Label = $Layout/TargetPanel/Content/TelegraphSummary
-@onready var feedback_label: Label = $Layout/HotbarPanel/Content/Feedback
-
 var _current_view: Dictionary = {}
 var _selected_entity_id := -1
 var _skills_by_id: Dictionary = {}
 var _skill_slots: Array[Control] = []
 var _combat_log_messages: Array[String] = []
+var _messages: Array[Dictionary] = []
 var _last_combat_log_repeat := 1
 var _next_log_row_id := 0
 var _last_rejection_key := ""
 var _active_dock := ""
+var _active_command_tab := "operation"
 var _report_seen_key := ""
 var _progression_state: Dictionary = {}
 var _skill_tree_signature := ""
@@ -134,6 +146,15 @@ var _inventory_rows: VBoxContainer
 var _shop_rows: VBoxContainer
 var _log_following_latest := true
 var _log_unread_count := 0
+var _message_following_latest := true
+var _message_unread_count := 0
+var _message_scroll_update_pending := false
+var _message_pending_follow := false
+var _message_pending_restore := 0.0
+var _applying_message_scroll := false
+var _command_panel_collapsed := false
+var _camp_recovery_available := false
+var _camp_recovery_reason := ""
 var _log_scroll_update_pending := false
 var _log_pending_follow := false
 var _log_pending_restore := 0.0
@@ -158,10 +179,10 @@ func _ready() -> void:
 	practice_panel.hide()
 	practice_toggle.hide()
 	report_panel.hide()
-	combat_log_panel.hide()
 	progression_panel.hide()
 	report_toggle.hide()
 	log_latest_button.hide()
+	message_latest_button.hide()
 	target_panel.hide()
 	target_health_bar.show_percentage = false
 	target_mana_bar.show_percentage = false
@@ -176,7 +197,6 @@ func _ready() -> void:
 	_apply_panel_style($Layout/HotbarPanel)
 	_apply_panel_style(practice_panel)
 	_apply_panel_style(report_panel)
-	_apply_panel_style(combat_log_panel)
 	_apply_panel_style(progression_panel)
 	_create_help_controls()
 	_create_pause_menu()
@@ -186,6 +206,11 @@ func _ready() -> void:
 	_configure_progression_controls()
 	_create_progression_extra_views()
 	set_practice_fixture_mode(false)
+	command_content.add_theme_constant_override("separation", 1)
+	get_viewport().size_changed.connect(_update_command_panel_layout)
+	_update_command_panel_layout()
+	_apply_command_panel_state()
+	_update_command_tab_labels()
 
 
 func _connect_controls() -> void:
@@ -201,6 +226,12 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
 	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.pressed.connect(func(): pause_requested.emit())
+	operation_tab_button.pressed.connect(func(): select_command_tab("operation"))
+	messages_tab_button.pressed.connect(func(): select_command_tab("messages"))
+	combat_log_tab_button.pressed.connect(func(): select_command_tab("combat_log"))
+	fold_command_button.pressed.connect(func(): set_command_panel_collapsed(not _command_panel_collapsed))
+	message_latest_button.pressed.connect(scroll_messages_to_latest)
+	log_latest_button.pressed.connect(scroll_combat_log_to_latest)
 	$Layout/SelfPanel/Content/SelectionRow/SelectSelfButton.pressed.connect(_select_self)
 	$Layout/SelfPanel/Content/SelectionRow/TargetInfoButton.pressed.connect(_toggle_target_info)
 	report_toggle.pressed.connect(_toggle_report)
@@ -210,15 +241,232 @@ func _connect_controls() -> void:
 	$Layout/PracticePanel/Content/Items/PracticePoisonButton.pressed.connect(func(): practice_poison_requested.emit())
 	$Layout/PracticePanel/Content/Items/ResetButton.pressed.connect(func(): training_reset_requested.emit())
 	report_panel.connect("close_requested", _close_report)
-	combat_log_toggle.pressed.connect(_toggle_combat_log)
-	log_latest_button.pressed.connect(scroll_combat_log_to_latest)
-	$Layout/CombatLogPanel/Content/CloseButton.pressed.connect(_toggle_combat_log)
 	progression_toggle.pressed.connect(_toggle_progression)
 	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(_toggle_progression)
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
+	message_scroll.get_v_scroll_bar().value_changed.connect(_on_message_scroll_value_changed)
 	_pause_menu.action_requested.connect(_on_pause_menu_action)
 	_pause_menu.settings_changed.connect(func(settings: Dictionary): settings_changed.emit(settings))
+
+
+func _update_command_panel_layout() -> void:
+	if not is_instance_valid(command_panel):
+		return
+	var viewport_height := get_viewport().get_visible_rect().size.y
+	var desired_height := clampf(viewport_height * 0.20, 132.0, 216.0)
+	var panel_height := 40.0 if _command_panel_collapsed else desired_height
+	command_panel.offset_top = -(panel_height + 12.0)
+	command_panel.offset_bottom = -12.0
+
+
+func _apply_command_panel_state() -> void:
+	if not is_instance_valid(command_content):
+		return
+	var show_operation := not _command_panel_collapsed and _active_command_tab == "operation"
+	$Layout/CommandPanel/Content/StatusRow.hide()
+	$Layout/CommandPanel/Content/MainActionRow.visible = show_operation
+	$Layout/CommandPanel/Content/HuntingRow.visible = show_operation
+	$Layout/CommandPanel/Content/UtilityRow.visible = show_operation
+	messages_page.visible = not _command_panel_collapsed and _active_command_tab == "messages"
+	combat_log_page.visible = not _command_panel_collapsed and _active_command_tab == "combat_log"
+	command_tab_header.show()
+	fold_command_button.text = "展" if _command_panel_collapsed else "折"
+	fold_command_button.tooltip_text = "下部操作panelを展開します。" if _command_panel_collapsed else "下部操作panelを折り畳みます。"
+	_update_command_tab_labels()
+	_update_command_panel_layout()
+
+
+func select_command_tab(tab_id: String) -> void:
+	if tab_id not in ["operation", "messages", "combat_log"]:
+		return
+	if tab_id == "combat_log" and _active_dock == "practice":
+		close_open_dock()
+	_active_command_tab = tab_id
+	_apply_command_panel_state()
+	if not _command_panel_collapsed and tab_id == "messages" and _message_following_latest:
+		_message_unread_count = 0
+		_update_command_tab_labels()
+		_queue_message_scroll_update(true, 0.0)
+	if not _command_panel_collapsed and tab_id == "combat_log" and _log_following_latest:
+		_log_unread_count = 0
+		_update_latest_button()
+		_update_command_tab_labels()
+		_queue_log_scroll_update(true, 0.0)
+
+
+func active_command_tab() -> String:
+	return _active_command_tab
+
+
+func set_command_panel_collapsed(collapsed: bool) -> void:
+	if _command_panel_collapsed == collapsed:
+		return
+	_command_panel_collapsed = collapsed
+	_apply_command_panel_state()
+	if not collapsed and _active_command_tab == "messages" and _message_following_latest:
+		_message_unread_count = 0
+		_update_message_latest_button()
+		_update_command_tab_labels()
+		_queue_message_scroll_update(true, 0.0)
+	if not collapsed and _active_command_tab == "combat_log" and _log_following_latest:
+		_log_unread_count = 0
+		_update_latest_button()
+		_update_command_tab_labels()
+		_queue_log_scroll_update(true, 0.0)
+
+
+func is_command_panel_collapsed() -> bool:
+	return _command_panel_collapsed
+
+
+func _update_command_tab_labels() -> void:
+	if not is_instance_valid(operation_tab_button):
+		return
+	operation_tab_button.button_pressed = _active_command_tab == "operation"
+	messages_tab_button.button_pressed = _active_command_tab == "messages"
+	combat_log_tab_button.button_pressed = _active_command_tab == "combat_log"
+	messages_tab_button.text = "メッセージ" if _message_unread_count <= 0 else "メッセージ（未読%d）" % _message_unread_count
+	combat_log_tab_button.text = "戦闘ログ" if _log_unread_count <= 0 else "戦闘ログ（新着%d）" % _log_unread_count
+	if _messages.is_empty():
+		message_preview.text = ""
+		message_preview.tooltip_text = ""
+	else:
+		var latest: Dictionary = _messages[-1]
+		message_preview.text = "%s: %s" % [str(latest.get("category", "通知")), str(latest.get("message", ""))]
+		message_preview.tooltip_text = "%s / %s: %s" % [str(latest.get("speaker", "system")), str(latest.get("category", "通知")), str(latest.get("message", ""))]
+	command_status_summary.text = "%s · %s · %s" % [combat_state.text, party_mode.text, hunting_status.text]
+	command_status_summary.tooltip_text = "%s\n%s\n%s" % [combat_state.text, party_mode.text, hunting_status.text]
+
+
+func command_panel_rect() -> Rect2:
+	return command_panel.get_global_rect()
+
+
+func append_message(speaker: String, category: String, message: String) -> bool:
+	var safe_speaker := speaker.strip_edges()
+	var safe_category := category.strip_edges()
+	var safe_message := _sanitize_message(message).strip_edges()
+	if safe_speaker.is_empty() or safe_category.is_empty() or safe_message.is_empty():
+		return false
+	var record := {"speaker": safe_speaker, "category": safe_category, "message": safe_message}
+	if not _messages.is_empty() and _messages[-1] == record:
+		return false
+	var reading_latest := _active_command_tab == "messages" and not _command_panel_collapsed and _message_following_latest and _is_message_near_bottom()
+	var scroll_before := message_scroll.scroll_vertical
+	_messages.append(record)
+	var row := Label.new()
+	row.name = "Message%d" % _messages.size()
+	row.text = "%s [%s]　%s" % [safe_speaker, safe_category, safe_message]
+	row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_font_size_override("font_size", 11)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	message_rows.add_child(row)
+	var removed_height := 0.0
+	while _messages.size() > MAX_COMBAT_LOG_ENTRIES:
+		_messages.pop_front()
+		var oldest := message_rows.get_child(0) as Control
+		removed_height += oldest.get_combined_minimum_size().y + message_rows.get_theme_constant("separation")
+		message_rows.remove_child(oldest)
+		oldest.queue_free()
+	if reading_latest:
+		_message_following_latest = true
+		_message_unread_count = 0
+	else:
+		_message_unread_count += 1
+	_queue_message_scroll_update(reading_latest, maxf(0.0, scroll_before - removed_height))
+	_update_command_tab_labels()
+	_update_message_latest_button()
+	return true
+
+
+func messages() -> Array[Dictionary]:
+	return _messages.duplicate(true)
+
+
+func message_unread_count() -> int:
+	return _message_unread_count
+
+
+func clear_messages() -> void:
+	_messages.clear()
+	_message_following_latest = true
+	_message_unread_count = 0
+	for row in message_rows.get_children():
+		message_rows.remove_child(row)
+		row.queue_free()
+	_applying_message_scroll = true
+	message_scroll.scroll_vertical = 0
+	_applying_message_scroll = false
+	_update_message_latest_button()
+	_update_command_tab_labels()
+
+
+func scroll_messages_to_latest() -> void:
+	_message_following_latest = true
+	_message_unread_count = 0
+	_update_message_latest_button()
+	_update_command_tab_labels()
+	_queue_message_scroll_update(true, 0.0)
+
+
+func _sanitize_message(message: String) -> String:
+	var result := message
+	var path_pattern := RegEx.new()
+	if path_pattern.compile("[A-Za-z]:[/\\\\][^\\s]+") == OK:
+		result = path_pattern.sub(result, "[path]", true)
+	if path_pattern.compile("user://[^\\s]+") == OK:
+		result = path_pattern.sub(result, "[path]", true)
+	return result
+
+
+func _is_message_near_bottom() -> bool:
+	var scroll_bar := message_scroll.get_v_scroll_bar()
+	return scroll_bar.max_value - scroll_bar.page - message_scroll.scroll_vertical <= 20.0
+
+
+func _queue_message_scroll_update(follow_latest: bool, restore_value: float) -> void:
+	_message_pending_follow = follow_latest
+	_message_pending_restore = restore_value
+	if _message_scroll_update_pending:
+		return
+	_message_scroll_update_pending = true
+	_apply_pending_message_scroll.call_deferred()
+
+
+func _apply_pending_message_scroll() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_applying_message_scroll = true
+	for _layout_pass in range(2):
+		var scroll_bar := message_scroll.get_v_scroll_bar()
+		var scroll_limit := maxf(0.0, scroll_bar.max_value - scroll_bar.page)
+		if _message_pending_follow:
+			message_scroll.scroll_vertical = int(scroll_limit)
+		else:
+			message_scroll.scroll_vertical = int(minf(_message_pending_restore, scroll_limit))
+		await get_tree().process_frame
+	_applying_message_scroll = false
+	_message_scroll_update_pending = false
+
+
+func _on_message_scroll_value_changed(value: float) -> void:
+	if _applying_message_scroll:
+		return
+	var scroll_bar := message_scroll.get_v_scroll_bar()
+	_message_following_latest = scroll_bar.max_value - scroll_bar.page - value <= 20.0
+	_message_pending_follow = _message_following_latest
+	_message_pending_restore = value
+	if _message_following_latest and _active_command_tab == "messages" and not _command_panel_collapsed:
+		_message_unread_count = 0
+	_update_message_latest_button()
+	_update_command_tab_labels()
+
+
+func _update_message_latest_button() -> void:
+	message_latest_button.visible = _message_unread_count > 0
+	message_latest_button.text = "新着%d件　最新へ" % _message_unread_count
 
 
 func _create_pause_menu() -> void:
@@ -265,7 +513,7 @@ func _create_help_controls() -> void:
 	guide.name = "HelpText"
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にEscapeの「育成・スキル」から能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。結果・戦闘ログは画面下のbuttonから開けます。通常fieldに練習・診断導線はありません。"
+	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にEscapeの「育成・スキル」から能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。画面下の「操作」「メッセージ」「戦闘ログ」tabを切り替え、右端のbuttonで折り畳めます。通常fieldに練習・診断導線はありません。"
 	_help_scroll.add_child(guide)
 	var close_button := Button.new()
 	close_button.name = "CloseButton"
@@ -518,6 +766,7 @@ func _apply_pause_state_to_controls() -> void:
 	var boss_button := boss_rechallenge_button
 	boss_button.disabled = _gameplay_paused
 	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.text = "pause menu Esc" if _gameplay_paused else "ポーズ Esc"
+	_update_camp_recovery_reason()
 
 
 func _set_controls_paused_recursive(node: Node, paused: bool) -> void:
@@ -1137,8 +1386,7 @@ func apply_diagnostics(actions: Array, current_tick: int) -> void:
 
 
 func set_feedback(message: String) -> void:
-	feedback_label.text = message
-	feedback_label.visible = not message.is_empty()
+	append_message("system", "通知", message)
 
 
 func set_boss_rechallenge_available(available: bool) -> void:
@@ -1147,14 +1395,27 @@ func set_boss_rechallenge_available(available: bool) -> void:
 
 
 func set_camp_recovery_state(available: bool, reason: String) -> void:
+	_camp_recovery_available = available
+	_camp_recovery_reason = reason
 	var button := $Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton as Button
-	var reason_label := $Layout/CommandPanel/Content/StatusRow/CampRescueReason as Label
 	button.disabled = not available or _gameplay_paused
 	button.tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
 	if not available and not reason.is_empty():
 		button.tooltip_text += "\n" + reason
-	reason_label.text = reason
-	reason_label.visible = not available and not reason.is_empty()
+	_update_camp_recovery_reason()
+
+
+func _update_camp_recovery_reason() -> void:
+	var reason_label := $Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueReason as Label
+	if not _camp_recovery_available and not _camp_recovery_reason.is_empty():
+		reason_label.text = _camp_recovery_reason
+		reason_label.visible = true
+	elif _gameplay_paused:
+		reason_label.text = "ポーズ中は利用できません。"
+		reason_label.visible = true
+	else:
+		reason_label.text = ""
+		reason_label.visible = false
 
 
 func append_combat_feedback(event: Dictionary) -> String:
@@ -1206,6 +1467,7 @@ func clear_combat_log() -> void:
 	_applying_log_scroll = true
 	combat_log_scroll.scroll_vertical = 0
 	_applying_log_scroll = false
+	_update_command_tab_labels()
 
 
 func combat_log_messages() -> Array[String]:
@@ -1216,17 +1478,22 @@ func scroll_combat_log_to_latest() -> void:
 	_log_following_latest = true
 	_log_unread_count = 0
 	_update_latest_button()
+	_update_command_tab_labels()
 	_queue_log_scroll_update(true, 0.0)
 
 
 func _after_log_change(was_following_latest: bool, scroll_before: float, removed_height: float) -> void:
 	if was_following_latest:
 		_log_following_latest = true
-		_log_unread_count = 0
+		if _active_command_tab == "combat_log" and not _command_panel_collapsed:
+			_log_unread_count = 0
+		else:
+			_log_unread_count += 1
 	else:
 		_log_following_latest = false
 		_log_unread_count += 1
 	_update_latest_button()
+	_update_command_tab_labels()
 	_queue_log_scroll_update(was_following_latest, maxf(0.0, scroll_before - removed_height))
 
 
@@ -1268,9 +1535,10 @@ func _on_log_scroll_value_changed(value: float) -> void:
 	_log_following_latest = scroll_bar.max_value - scroll_bar.page - value <= 20.0
 	_log_pending_follow = _log_following_latest
 	_log_pending_restore = value
-	if _log_following_latest:
+	if _log_following_latest and _active_command_tab == "combat_log" and not _command_panel_collapsed:
 		_log_unread_count = 0
 	_update_latest_button()
+	_update_command_tab_labels()
 
 
 func _update_latest_button() -> void:
@@ -1390,7 +1658,7 @@ func is_practice_open() -> bool:
 
 
 func combat_log_is_open() -> bool:
-	return combat_log_panel.visible
+	return not _command_panel_collapsed and _active_command_tab == "combat_log"
 
 
 func report_is_open() -> bool:
@@ -1666,6 +1934,7 @@ func _update_combat_and_party_state(session: Dictionary, report: Dictionary, par
 		report_toggle.visible = true
 		if report_changed and str(report_panel.call("report_key")) != previous_report_key:
 			_report_seen_key = ""
+	_update_command_tab_labels()
 	_refresh_dock_buttons()
 
 
@@ -1693,10 +1962,6 @@ func _toggle_progression() -> void:
 	_toggle_dock("progression")
 
 
-func _toggle_combat_log() -> void:
-	_toggle_dock("log")
-
-
 func _toggle_dock(name: String) -> void:
 	if _active_dock == name:
 		close_open_dock()
@@ -1705,6 +1970,9 @@ func _toggle_dock(name: String) -> void:
 
 
 func _set_open_dock(name: String) -> void:
+	if name == "log":
+		select_command_tab("combat_log")
+		return
 	if name == "report" and not bool(report_panel.call("has_report")):
 		name = ""
 	if name == "progression" and _progression_state.is_empty():
@@ -1714,7 +1982,6 @@ func _set_open_dock(name: String) -> void:
 	_active_dock = name
 	practice_panel.visible = name == "practice"
 	report_panel.visible = name == "report"
-	combat_log_panel.visible = name == "log"
 	progression_panel.visible = name == "progression"
 	target_panel.visible = name == "target"
 	_help_panel.visible = name == "help"
@@ -1723,8 +1990,6 @@ func _set_open_dock(name: String) -> void:
 		help_backdrop.visible = name == "help"
 	if name == "report":
 		_report_seen_key = str(report_panel.call("report_key"))
-	if name == "log":
-		scroll_combat_log_to_latest()
 	_refresh_dock_buttons()
 
 
@@ -1748,6 +2013,7 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 	var scroll_controls: Array[ScrollContainer] = [
 		$Layout/PracticePanel/Content,
 		report_panel.get_node("Content/ReportScroll"),
+		message_scroll,
 		combat_log_scroll,
 		progression_scroll,
 		_help_scroll,
@@ -1780,12 +2046,7 @@ func _refresh_dock_buttons() -> void:
 	else:
 		report_toggle.text = "結果"
 		report_toggle.visible = true
-	if _active_dock == "log":
-		combat_log_toggle.text = "閉じる"
-	elif _log_unread_count > 0:
-		combat_log_toggle.text = "新着%d" % _log_unread_count
-	else:
-		combat_log_toggle.text = "ログ"
+	_update_command_tab_labels()
 
 
 func _apply_panel_style(panel: PanelContainer) -> void:

@@ -151,7 +151,7 @@ func _verify_field_roster() -> void:
 		return
 	main.set("selected_entity_id", player_id)
 	main.call("_start_combat_session")
-	if not core.call("combat_session_summary").is_empty() or not str(main.get_node("HUD/Layout/HotbarPanel/Content/Feedback").text).contains("生存中の敵"):
+	if not core.call("combat_session_summary").is_empty() or not str(main.get_node("HUD/Layout/CommandPanel/Content/TabHeader/MessagePreview").text).contains("生存中の敵"):
 		_fail("normal-field F5 accepted an ally selection or silently fell back to another enemy")
 		_finish(1)
 		return

@@ -591,7 +591,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/Orders/RestButton").pressed.emit()
-	if core.call("party_state").get("order") == "rest" or not str(main.get_node("HUD/Layout/HotbarPanel/Content/Feedback").text).contains("休憩"):
+	if core.call("party_state").get("order") == "rest" or not str(main.get_node("HUD/Layout/CommandPanel/Content/TabHeader/MessagePreview").text).contains("休憩"):
 		_fail("Rest should be rejected with a visible reason during combat")
 		_finish(1)
 		return

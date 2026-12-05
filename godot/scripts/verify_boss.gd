@@ -118,7 +118,7 @@ func _verify_boss() -> void:
 		_fail("could not configure precise HP/status and shape-only telegraph observations for the scene fixture")
 		_finish(1)
 		return
-	var default_feedback := str(main.get_node("HUD/Layout/HotbarPanel/Content/Feedback").text)
+	var default_feedback := str(main.get_node("HUD/Layout/CommandPanel/Content/TabHeader/MessagePreview").text)
 	if default_feedback.contains("50%") or default_feedback.contains("20%"):
 		_fail("default phase presentation disclosed a threshold")
 		_finish(1)
@@ -432,7 +432,7 @@ func _observe_tick(main: Node, core: Object, guardian_id: int, player_id: int) -
 			var phase_name := str(event.get("phase_name", ""))
 			if phase_name not in observed_phases:
 				observed_phases.append(phase_name)
-			var phase_feedback := str(main.get_node("HUD/Layout/HotbarPanel/Content/Feedback").text)
+			var phase_feedback := str(main.get_node("HUD/Layout/CommandPanel/Content/TabHeader/MessagePreview").text)
 			if phase_feedback.contains("50%") or phase_feedback.contains("20%") or phase_feedback.contains("HP"):
 				_fail("phase notification included hidden HP threshold data: %s" % phase_feedback)
 		var skill := str(event.get("skill_id", ""))

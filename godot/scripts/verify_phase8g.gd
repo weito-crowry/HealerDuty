@@ -481,12 +481,53 @@ func _verify_main_scene() -> void:
 			_fail("dense overlay placement should be deterministic for the same camera and actor positions")
 			_finish(1)
 			return
+	var selected_ally_id := int(entity_ids.get("melee_dps", -1))
+	_apply_view(hud, core, view, selected_ally_id, player_id)
+	(overlay_layer as Node).call("update_positions", camera, actor_nodes_by_id, no_reserved_rects)
+	var selected_ally_entry := overlay_layer.call("entry_for", selected_ally_id) as Control
+	var selected_ally_body := actor_nodes_by_id[selected_ally_id] as Node3D
+	var selected_ally_size := selected_ally_entry.get_combined_minimum_size()
+	var selected_ally_screen := camera.unproject_position((overlay_layer as Node).call("_world_head_anchor", selected_ally_body))
+	var selected_ally_expected := selected_ally_screen - Vector2(selected_ally_size.x * 0.5, selected_ally_size.y + 8.0)
+	selected_ally_expected.x = clampf(selected_ally_expected.x, 4.0, float(window.size.x) - selected_ally_size.x - 4.0)
+	selected_ally_expected.y = clampf(selected_ally_expected.y, 4.0, float(window.size.y) - selected_ally_size.y - 4.0)
+	if not selected_ally_entry.visible or not selected_ally_entry.position.is_equal_approx(selected_ally_expected):
+		_fail("a selected companion should receive the first dense-layout placement just like a selected enemy")
+		_finish(1)
+		return
+	_apply_view(hud, core, view, enemy_id, player_id)
 	for actor_id_value in saved_actor_positions:
 		var restored_actor_body := actor_nodes_by_id[int(actor_id_value)] as Node3D
 		restored_actor_body.global_position = saved_actor_positions[actor_id_value]
 	_apply_view(hud, core, view, enemy_id, player_id)
 
 	var space_state: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
+	var profession_body := tank_body.get_node("ProfessionBody") as MeshInstance3D
+	var body_anchor: Vector3 = (overlay_layer as Node).call("_world_head_anchor", tank_body)
+	var accessory := MeshInstance3D.new()
+	accessory.name = "Phase8GOffsetAccessoryFixture"
+	var accessory_mesh := BoxMesh.new()
+	accessory_mesh.size = Vector3(0.8, 0.8, 0.8)
+	accessory.mesh = accessory_mesh
+	accessory.position = Vector3(8.0, 12.0, -7.0)
+	tank_body.add_child(accessory)
+	var accessory_anchor: Vector3 = (overlay_layer as Node).call("_world_head_anchor", tank_body)
+	if not is_equal_approx(accessory_anchor.x, profession_body.global_position.x) or not is_equal_approx(accessory_anchor.z, profession_body.global_position.z) or not is_equal_approx(accessory_anchor.y, body_anchor.y):
+		_fail("a tall off-center sibling accessory should not shift the ProfessionBody head anchor")
+		_finish(1)
+		return
+	accessory.queue_free()
+	var explicit_head_anchor := Node3D.new()
+	explicit_head_anchor.name = "HeadAnchor"
+	explicit_head_anchor.position = Vector3(1.25, 3.2, -0.8)
+	tank_body.add_child(explicit_head_anchor)
+	var explicit_anchor_world := explicit_head_anchor.global_position
+	var selected_anchor: Vector3 = (overlay_layer as Node).call("_world_head_anchor", tank_body)
+	if selected_anchor != explicit_anchor_world:
+		_fail("an explicit HeadAnchor should take priority over ProfessionBody bounds")
+		_finish(1)
+		return
+	explicit_head_anchor.queue_free()
 	(overlay_layer as Node).call("refresh_occlusion", camera, actor_nodes_by_id, space_state)
 	var first_query_count := int((overlay_layer as Node).call("occlusion_query_count"))
 	(overlay_layer as Node).call("refresh_occlusion", camera, actor_nodes_by_id, space_state)

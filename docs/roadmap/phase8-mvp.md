@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menuへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menu、8Gのskill/party overlay、8Hの下部tab操作・通知・戦闘logへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)に記録する。
 
 ## 境界
 
@@ -10,6 +10,8 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8D: 8A-CをまとめたMVP統合受入と配布手順。
 - 8E: camera follow/snapと救援帰還buttonの可視性・理由を改善する。戦闘/成長条件は変更しない。
 - 8F: HUDを自己/skill/仲間/操作領域へ再配置し、SceneTree pause、Esc/X操作、管理menu、独立settingsを実装する。
+- 8G: 14 skill icon、許可済み頭上HP/MP、右側party status iconを追加し、選択overlay配置とbody anchorを維持する。
+- 8H: CommandPanel内の操作/メッセージ/戦闘ログtabを実装し、型付き通知と既存投影combat logを統合する。save v1/core/perception境界は維持する。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -192,3 +194,35 @@ Windows GUI目視、OS mouse event、実描画FPS、fullscreen/window modeの実
 ### 手動確認と対象外
 
 Windows GUI目視、OS mouse event、実描画FPS、実機fullscreen切替は`NOT_RUN`。headless合成入力/配置検査から視覚的な快適さやrender FPSを推定しない。8Hの下部tab、8Iの3D model/material、Phase 9、save v1変更、感知tier/API境界変更は対象外。確定契約・ closeoutの詳細は[8G設計契約](../design/phase8g-skill-party-overlays.md)を参照する。
+
+## Phase 8H 下部tab式操作・メッセージ・戦闘ログ
+
+### 実装範囲
+
+- 8G統合SHA `5c581f0e23f45e161df99f76d8d3df8a9642c1b0`をbaseに、`codex/phase8h-tabbed-command-log`で実装した。mainへの統合は8Hレビュー後に行う。
+- 既存CommandPanelを単一の下部領域として使い、`操作` / `メッセージ` / `戦闘ログ` tab、初期操作、折畳み/再展開、tab外の新着表示を追加した。viewport基準の高さは640で141px、720で144px、1080で216px。表示中のpanel rectをworld overlay reserved rectへ渡す。
+- 操作tabはF5/F6、J/K/G/B、C/P/H、常時表示する救援帰還とcore理由、result、育成、pause、boss再挑戦を維持する。救援のpause時説明を加え、空間同期理由はpause表示に上書きしない。練習/診断は明示fixture内だけで表示する。
+- 独立CombatLogPanel、Log開閉button、旧hotbar feedback labelを撤去した。戦闘logは従来の最大150件、連続rejection集約、past scroll保持、eviction/latest復帰、`consume_combat_feedback`単一消費をtabへ移した。`set_feedback`は型付き`system/通知/message`として独立した最大150件historyへ蓄積し、pathを伏せ、同じ連続通知は重複追加しない。戦闘eventはmessageへ複製しない。
+- tier低下、成功load/newgame、training resetはcombat logと通知履歴をclearする。失敗したloadは現worldとともにmessageを保持する。Escape/dock/pause、既存操作shortcut、report/latest1戦、save v1、core可否/感知境界を維持した。
+- 8Gレビュー軽微修正として、選択中companionも頭上配置優先対象とし、anchorは明示`HeadAnchor`、続いて`ProfessionBody`を使う。高い位置にある武器/ringなどの兄弟meshは頭上中央をずらさない。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8h.ps1` | PASS。実main sceneで三tab/単一表示/折畳み、実GUI合成clickによるtab切替とworld選択非伝播、折畳み中の未読、型付きmessage 150上限/連続通知集約/path除去、past scroll位置とeviction/latest復帰、message/combat非重複、operation導線、救援理由、scroll/wheel、3 viewport/overlay reserved rectを確認。 |
+| `& .\scripts\verify-hud.ps1` | PASS。既存selection/privacy/hotbar/combat log 150件/rejection集約/past scroll/latest復帰/field wheel/report/dock/3 viewportを新layoutへ適合して維持。tier低下/resetのmessage clearも追加確認。 |
+| `& .\scripts\verify-phase8g.ps1` | PASS。既存skill/perception/roster/overlay受入に、dense overlay中のselected ally優先、offset sibling accessoryでanchor不変、明示HeadAnchor優先を追加。8H検証中の2 runはoverlay update平均581/216 µs、occlusion平均109/83 µs、各physics ray 4回だった。headless単発値の差から最適化は追加しない。 |
+| `& .\scripts\verify-save.ps1` | PASS。save/load/backup/staged sync/failed load/new game既存境界を維持し、失敗loadでmessage保持、成功backup restore/new gameで旧world message clearを確認。 |
+| `& .\scripts\verify-pause.ps1` | PASS。pause中のcore/world/cast/CD/status/resource停止、Esc階層、X詠唱中断、管理導線、save境界と3 viewportを確認。 |
+| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1` | PASS。camera/field input、EntityId roster/aggro/respawn/hunting、guardian/retreat/rechallenge、通常KO→撤退→救援/報告/成長/restを維持。今回のboss headless runはp99 42.086ms/max 175.994ms（manual physics callback、582 tick、1 run）。描画FPSではなく、単発の揺れを最適化理由にしない。 |
+| `& .\scripts\verify-progression.ps1`, `verify-balance.ps1` | PASS。通常報酬/成長/装備/shop/技能/guardian、16 fixtureの決定的replayと復帰境界を確認。独立勝率測定ではない。 |
+| `& .\scripts\build-godot.ps1`, `verify-godot.ps1` | PASS。Visual Studio 2022 x64 Developer環境でRelease GDExtensionをbuild/copy後、Godot 4.7.2からloadしAPI回帰を確認。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace` | PASS。Rust format clean、26 test targetsで260 passed / 0 failed / 0 ignored。Rustソース変更はないがworkspace回帰を実行。 |
+| `git diff --check` | PASS。 |
+
+Windows GUI目視、OS mouse、実描画FPSはheadless自動受入と区別し、未実施を`NOT_RUN`とする。
+
+### 手動確認と対象外
+
+Windows GUI目視、OS mouse event、render FPS、実window-modeは`NOT_RUN`。tab/input synthetic testは実OS mouseや実描画体験の証明ではない。8I 3D model/material、8J配布、Phase 9、save schema変更、core/API/感知規則変更は対象外。契約は[8H設計契約](../design/phase8h-tabbed-command-log.md)を参照する。

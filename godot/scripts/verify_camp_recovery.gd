@@ -32,7 +32,7 @@ func _verify_main_scene() -> void:
 	var core: Object = main.get("core")
 	var hud := main.get_node("HUD") as CanvasLayer
 	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueReason") as Label
 	if core == null or bool(core.call("is_practice_fixture_mode")):
 		_fail("rescue recovery test must use the normal initialized field")
 		_finish(1)

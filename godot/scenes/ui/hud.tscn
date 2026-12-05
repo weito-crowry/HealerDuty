@@ -262,7 +262,7 @@ anchor_right = 1.0
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 16.0
-offset_top = -182.0
+offset_top = -152.0
 offset_right = -16.0
 offset_bottom = -12.0
 
@@ -270,6 +270,55 @@ offset_bottom = -12.0
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 5
+
+[node name="TabHeader" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 4
+
+[node name="OperationTab" type="Button" parent="Layout/CommandPanel/Content/TabHeader"]
+custom_minimum_size = Vector2(74, 26)
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+text = "操作"
+
+[node name="MessagesTab" type="Button" parent="Layout/CommandPanel/Content/TabHeader"]
+custom_minimum_size = Vector2(88, 26)
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+text = "メッセージ"
+
+[node name="CombatLogTab" type="Button" parent="Layout/CommandPanel/Content/TabHeader"]
+custom_minimum_size = Vector2(88, 26)
+layout_mode = 2
+focus_mode = 0
+toggle_mode = true
+text = "戦闘ログ"
+
+[node name="StatusSummary" type="Label" parent="Layout/CommandPanel/Content/TabHeader"]
+custom_minimum_size = Vector2(190, 0)
+size_flags_horizontal = 3
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = "追従中 / 指示: Follow"
+clip_text = true
+
+[node name="MessagePreview" type="Label" parent="Layout/CommandPanel/Content/TabHeader"]
+size_flags_horizontal = 3
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = ""
+clip_text = true
+tooltip_text = ""
+
+[node name="FoldButton" type="Button" parent="Layout/CommandPanel/Content/TabHeader"]
+custom_minimum_size = Vector2(32, 26)
+layout_mode = 2
+focus_mode = 0
+text = "折"
+tooltip_text = "下部操作panelを折り畳みます。"
 
 [node name="StatusRow" type="HBoxContainer" parent="Layout/CommandPanel/Content"]
 layout_mode = 2
@@ -308,14 +357,14 @@ mouse_filter = 2
 theme_override_constants/separation = 5
 
 [node name="StartCombatButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CombatButtons"]
-custom_minimum_size = Vector2(128, 34)
+custom_minimum_size = Vector2(128, 28)
 layout_mode = 2
 focus_mode = 0
 text = "戦闘開始 F5"
 tooltip_text = "選択中の敵へAttackを指示します。"
 
 [node name="RetreatButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CombatButtons"]
-custom_minimum_size = Vector2(112, 34)
+custom_minimum_size = Vector2(112, 28)
 layout_mode = 2
 focus_mode = 0
 text = "撤退 F6"
@@ -326,45 +375,46 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="FollowButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
-custom_minimum_size = Vector2(62, 32)
+custom_minimum_size = Vector2(62, 28)
 layout_mode = 2
 focus_mode = 0
 text = "Follow J"
 
 [node name="WaitButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(58, 28)
 layout_mode = 2
 focus_mode = 0
 text = "Wait K"
 
 [node name="GatherButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
-custom_minimum_size = Vector2(70, 32)
+custom_minimum_size = Vector2(70, 28)
 layout_mode = 2
 focus_mode = 0
 text = "Gather G"
 
 [node name="RestButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/Orders"]
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(58, 28)
 layout_mode = 2
 focus_mode = 0
 text = "Rest B"
 
 [node name="CampRescueRow" type="HBoxContainer" parent="Layout/CommandPanel/Content/MainActionRow"]
 layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 6
 
 [node name="CampRescueButton" type="Button" parent="Layout/CommandPanel/Content/MainActionRow/CampRescueRow"]
-custom_minimum_size = Vector2(98, 32)
+custom_minimum_size = Vector2(98, 28)
 layout_mode = 2
 focus_mode = 0
 text = "救援帰還"
 tooltip_text = "非戦闘中、戦闘不能の仲間がいる場合に安全なcampへ戻ります。KOはHP1/MP0で復帰し、生存者のHP/MPと進捗は維持します。帰還後はRestになります。"
 
-[node name="CampRescueReason" type="Label" parent="Layout/CommandPanel/Content/StatusRow"]
+[node name="CampRescueReason" type="Label" parent="Layout/CommandPanel/Content/MainActionRow/CampRescueRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 10
 text = ""
 autowrap_mode = 3
 mouse_filter = 2
@@ -380,13 +430,13 @@ mouse_filter = 2
 theme_override_constants/separation = 4
 
 [node name="CampButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingModes"]
-custom_minimum_size = Vector2(120, 32)
+custom_minimum_size = Vector2(120, 28)
 layout_mode = 2
 focus_mode = 0
 text = "定点 C"
 
 [node name="MobileButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingModes"]
-custom_minimum_size = Vector2(130, 32)
+custom_minimum_size = Vector2(130, 28)
 layout_mode = 2
 focus_mode = 0
 text = "移動 P"
@@ -396,7 +446,7 @@ layout_mode = 2
 mouse_filter = 2
 
 [node name="AutonomousHuntingButton" type="Button" parent="Layout/CommandPanel/Content/HuntingRow/HuntingControl"]
-custom_minimum_size = Vector2(254, 32)
+custom_minimum_size = Vector2(254, 28)
 layout_mode = 2
 focus_mode = 0
 text = "自律狩り開始 H"
@@ -409,42 +459,108 @@ theme_override_constants/separation = 4
 
 [node name="PracticeToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
 visible = false
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(58, 28)
 layout_mode = 2
 focus_mode = 0
 text = "練習"
 
 [node name="ReportToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(58, 28)
 layout_mode = 2
 focus_mode = 0
 text = "結果"
 
-[node name="CombatLogToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(58, 32)
-layout_mode = 2
-focus_mode = 0
-text = "ログ"
-
 [node name="ProgressionToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(58, 28)
 layout_mode = 2
 focus_mode = 0
 text = "育成"
 
 [node name="PauseToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
-custom_minimum_size = Vector2(86, 32)
+custom_minimum_size = Vector2(86, 28)
 layout_mode = 2
 focus_mode = 0
 text = "ポーズ Esc"
 
 [node name="BossRechallengeButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
 visible = false
-custom_minimum_size = Vector2(58, 32)
+custom_minimum_size = Vector2(70, 28)
 layout_mode = 2
 focus_mode = 0
 text = "再戦"
 tooltip_text = "守護者を初期状態で再配置します。交戦開始には選択後F5を押してください。"
+
+[node name="MessagesPage" type="VBoxContainer" parent="Layout/CommandPanel/Content"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 2
+
+[node name="LatestEntries" type="Button" parent="Layout/CommandPanel/Content/MessagesPage"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+focus_mode = 0
+text = "新着を表示"
+visible = false
+
+[node name="MessageViewport" type="Control" parent="Layout/CommandPanel/Content/MessagesPage"]
+layout_mode = 2
+size_flags_vertical = 3
+clip_contents = true
+
+[node name="MessageScroll" type="ScrollContainer" parent="Layout/CommandPanel/Content/MessagesPage/MessageViewport"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+focus_mode = 0
+mouse_filter = 0
+
+[node name="Rows" type="VBoxContainer" parent="Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="CombatLogPage" type="VBoxContainer" parent="Layout/CommandPanel/Content"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 2
+
+[node name="LatestEntries" type="Button" parent="Layout/CommandPanel/Content/CombatLogPage"]
+custom_minimum_size = Vector2(0, 24)
+layout_mode = 2
+focus_mode = 0
+text = "新着を表示"
+visible = false
+
+[node name="LogViewport" type="Control" parent="Layout/CommandPanel/Content/CombatLogPage"]
+layout_mode = 2
+size_flags_vertical = 3
+clip_contents = true
+
+[node name="LogScroll" type="ScrollContainer" parent="Layout/CommandPanel/Content/CombatLogPage/LogViewport"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 1
+focus_mode = 0
+mouse_filter = 0
+
+[node name="Rows" type="VBoxContainer" parent="Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
 
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(488, 0)
@@ -502,13 +618,6 @@ size_flags_horizontal = 4
 mouse_filter = 2
 columns = 7
 theme_override_constants/separation = 3
-
-[node name="Feedback" type="Label" parent="Layout/HotbarPanel/Content"]
-visible = false
-layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = ""
-mouse_filter = 2
 
 [node name="PracticePanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(410, 0)
@@ -866,46 +975,3 @@ text = "通常fieldは保存slotへ保存できます。戦闘中・未解決cas
 autowrap_mode = 3
 theme_override_colors/font_color = Color(0.74, 0.79, 0.81, 1)
 mouse_filter = 2
-
-[node name="CombatLogPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(410, 0)
-anchors_preset = 0
-anchor_bottom = 1.0
-offset_left = 16.0
-offset_top = 270.0
-offset_right = 426.0
-offset_bottom = -194.0
-visible = false
-
-[node name="Content" type="VBoxContainer" parent="Layout/CombatLogPanel"]
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="Title" type="Label" parent="Layout/CombatLogPanel/Content"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "戦闘ログ"
-
-[node name="LatestEntries" type="Button" parent="Layout/CombatLogPanel/Content"]
-custom_minimum_size = Vector2(0, 28)
-layout_mode = 2
-focus_mode = 0
-text = "新着を表示"
-visible = false
-
-[node name="LogScroll" type="ScrollContainer" parent="Layout/CombatLogPanel/Content"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-vertical_scroll_mode = 1
-
-[node name="Rows" type="VBoxContainer" parent="Layout/CombatLogPanel/Content/LogScroll"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="CloseButton" type="Button" parent="Layout/CombatLogPanel/Content"]
-custom_minimum_size = Vector2(0, 28)
-layout_mode = 2
-focus_mode = 0
-text = "閉じる"

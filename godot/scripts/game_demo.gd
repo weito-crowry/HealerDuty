@@ -382,6 +382,7 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 	_clear_telegraphs()
 	_clear_floating_numbers()
 	hud.clear_combat_log()
+	hud.clear_messages()
 	var old_bodies: Dictionary = {}
 	for body_value in party_nodes.values() + actor_nodes_by_id.values():
 		var body := body_value as CharacterBody3D
@@ -1778,6 +1779,7 @@ func _reset_training() -> void:
 		hud.set_feedback(_core_feedback("森林フィールドでは練習リセットを使えません。"))
 		return
 	hud.clear_combat_log()
+	hud.clear_messages()
 	_clear_floating_numbers()
 	_clear_telegraphs()
 	last_perception_tiers = core.call("perception_tiers")
@@ -1964,6 +1966,7 @@ func _refresh_hud() -> void:
 	var current_tiers: Dictionary = view.get("perception_tiers", {})
 	if not last_perception_tiers.is_empty() and _perception_tiers_were_lowered(last_perception_tiers, current_tiers):
 		hud.clear_combat_log()
+		hud.clear_messages()
 		_clear_floating_numbers()
 		_refresh_telegraphs()
 	last_perception_tiers = current_tiers.duplicate(true)
@@ -2185,11 +2188,8 @@ func _consume_combat_feedback() -> void:
 	for event in events:
 		if not event is Dictionary:
 			continue
-		var message := str(hud.append_combat_feedback(event))
+		hud.append_combat_feedback(event)
 		_show_combat_event_visual(event)
-		var kind := str(event.get("kind", ""))
-		if kind in ["request_rejected", "boss_phase_changed"] or (str(event.get("source_role", "")) == "player" and kind in ["cast_started", "cast_completed", "cast_cancelled"]):
-			hud.set_feedback(message)
 
 
 func _show_combat_event_visual(event: Dictionary) -> void:

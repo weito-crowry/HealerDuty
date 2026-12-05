@@ -43,7 +43,11 @@ func apply_projection(view: Dictionary, selected_entity_id: int, hp_warning_thre
 		var is_companion := faction == "ally" and entity_id != observer_id
 		var is_selected_enemy := faction == "enemy" and entity_id == selected_entity_id
 		if entity_id >= 0 and (is_companion or is_selected_enemy):
-			desired[entity_id] = {"entity": value.duplicate(true), "selected_enemy": is_selected_enemy}
+			desired[entity_id] = {
+				"entity": value.duplicate(true),
+				"selected_enemy": is_selected_enemy,
+				"selected_entity": entity_id == selected_entity_id,
+			}
 	for existing_id in _entries.keys():
 		if desired.has(existing_id):
 			continue
@@ -72,10 +76,10 @@ func update_positions(camera: Camera3D, actor_nodes_by_id: Dictionary, reserved_
 	var occupied := reserved_rects.duplicate()
 	var ordered_ids: Array = _entries.keys()
 	ordered_ids.sort_custom(func(first: int, second: int) -> bool:
-		var first_enemy := bool(_projected_entities.get(first, {}).get("selected_enemy", false))
-		var second_enemy := bool(_projected_entities.get(second, {}).get("selected_enemy", false))
-		if first_enemy != second_enemy:
-			return first_enemy
+		var first_selected := bool(_projected_entities.get(first, {}).get("selected_entity", false))
+		var second_selected := bool(_projected_entities.get(second, {}).get("selected_entity", false))
+		if first_selected != second_selected:
+			return first_selected
 		return first < second
 	)
 	for value in ordered_ids:
@@ -164,6 +168,14 @@ func occlusion_query_count() -> int:
 
 
 func _world_head_anchor(body: Node3D) -> Vector3:
+	var explicit_anchor := body.find_child("HeadAnchor", true, false) as Node3D
+	if explicit_anchor != null:
+		return explicit_anchor.global_position
+	var profession_body := body.get_node_or_null("ProfessionBody") as Node3D
+	if profession_body != null:
+		var profession_top := _subtree_top_y(profession_body)
+		if is_finite(profession_top):
+			return Vector3(profession_body.global_position.x, profession_top + 0.16, profession_body.global_position.z)
 	var highest_y := -INF
 	var highest_position := body.global_position
 	var stack: Array[Node] = [body]
@@ -189,6 +201,26 @@ func _world_head_anchor(body: Node3D) -> Vector3:
 	if is_inf(highest_y):
 		return body.global_position + Vector3.UP * 1.8
 	return Vector3(highest_position.x, highest_y + 0.16, highest_position.z)
+
+
+func _subtree_top_y(root_node: Node3D) -> float:
+	var highest_y := -INF
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children():
+			stack.append(child)
+		if not node is MeshInstance3D:
+			continue
+		var mesh_instance := node as MeshInstance3D
+		if not mesh_instance.visible or mesh_instance.mesh == null:
+			continue
+		var bounds := mesh_instance.get_aabb()
+		for x in [bounds.position.x, bounds.end.x]:
+			for y in [bounds.position.y, bounds.end.y]:
+				for z in [bounds.position.z, bounds.end.z]:
+					highest_y = maxf(highest_y, mesh_instance.to_global(Vector3(x, y, z)).y)
+	return highest_y
 
 
 func _rect_overlaps_any(candidate: Rect2, rectangles: Array) -> bool:

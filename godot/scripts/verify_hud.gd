@@ -12,7 +12,7 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/SelfPanel/Content/SelfStatus",
 	"HUD/Layout/CommandPanel/Content/StatusRow/CombatState",
 	"HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton",
-	"HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason",
+	"HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueReason",
 	"HUD/Layout/PauseMenu",
 	"HUD/Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots",
 	"HUD/Layout/PracticePanel",
@@ -24,9 +24,10 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/AllocateButton",
 	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote",
 	"HUD/Layout/HotbarPanel/Content/PerceptionSummary",
-	"HUD/Layout/CommandPanel/Content/UtilityRow/CombatLogToggle",
-	"HUD/Layout/CombatLogPanel/Content/LatestEntries",
-	"HUD/Layout/CombatLogPanel/Content/LogScroll/Rows",
+	"HUD/Layout/CommandPanel/Content/TabHeader/CombatLogTab",
+	"HUD/Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll/Rows",
+	"HUD/Layout/CommandPanel/Content/CombatLogPage/LatestEntries",
+	"HUD/Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows",
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/HpAxisRow/Tier",
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/ManaAxisRow/Tier",
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/StatusesAxisRow/Tier",
@@ -69,7 +70,7 @@ func _verify_main_scene() -> void:
 	root.add_child(main)
 	await _wait_physics_frames(5)
 	var rescue_button := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueButton") as Button
-	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/StatusRow/CampRescueReason") as Label
+	var rescue_reason := main.get_node("HUD/Layout/CommandPanel/Content/MainActionRow/CampRescueRow/CampRescueReason") as Label
 	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or rescue_reason.text.is_empty():
 		_fail("camp rescue should remain visible and explain why it is disabled when no party member is KO")
 		_finish(1)
@@ -637,6 +638,7 @@ func _verify_main_scene() -> void:
 			return
 		if axis == "mana":
 			hud.append_combat_feedback({"kind": "damage", "target_role": "tank"})
+			hud.set_feedback("tier-clear-private-fixture")
 		(axis_row.get_node("Reset") as Button).pressed.emit()
 		tier_snapshot = core.call("perception_tiers")
 		if str(tier_snapshot.get(axis, "")) != "none":
@@ -645,6 +647,10 @@ func _verify_main_scene() -> void:
 			return
 		if axis == "mana" and not hud.combat_log_messages().is_empty():
 			_fail("lowering a perception tier should clear historical combat log entries")
+			_finish(1)
+			return
+		if axis == "mana" and _message_history_contains(hud, "tier-clear-private-fixture"):
+			_fail("lowering a perception tier should clear old system notifications with the combat history")
 			_finish(1)
 			return
 	var perception_summary := hud.get_node("Layout/HotbarPanel/Content/PerceptionSummary") as Label
@@ -658,7 +664,7 @@ func _verify_main_scene() -> void:
 		_fail("HUD buttons should not retain keyboard focus")
 		_finish(1)
 		return
-	var log_toggle := hud.get_node("Layout/CommandPanel/Content/UtilityRow/CombatLogToggle") as Button
+	var log_toggle := hud.get_node("Layout/CommandPanel/Content/TabHeader/CombatLogTab") as Button
 	log_toggle.pressed.emit()
 	if not hud.call("combat_log_is_open") or hud.call("is_practice_open"):
 		_fail("the combat log should open on demand and replace the practice panel")
@@ -713,15 +719,15 @@ func _verify_main_scene() -> void:
 	log_toggle.pressed.emit()
 	for _frame in range(5):
 		await process_frame
-	var log_scroll := hud.get_node("Layout/CombatLogPanel/Content/LogScroll") as ScrollContainer
+	var log_scroll := hud.get_node("Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll") as ScrollContainer
 	if not hud.call("combat_log_is_open") or log_scroll.get_v_scroll_bar().max_value <= 0.0:
 		_fail("combat history should remain scrollable when it reaches the retention limit")
 		_finish(1)
 		return
 	await process_frame
 	var log_bar := log_scroll.get_v_scroll_bar()
-	var log_rows := hud.get_node("Layout/CombatLogPanel/Content/LogScroll/Rows") as VBoxContainer
-	var latest_entries := hud.get_node("Layout/CombatLogPanel/Content/LatestEntries") as Button
+	var log_rows := hud.get_node("Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows") as VBoxContainer
+	var latest_entries := hud.get_node("Layout/CommandPanel/Content/CombatLogPage/LatestEntries") as Button
 	log_scroll.scroll_vertical = int(log_bar.max_value / 2.0)
 	for _frame in range(5):
 		await process_frame
@@ -763,7 +769,7 @@ func _verify_main_scene() -> void:
 		_fail("wheel input over the combat log should scroll its history without changing camera zoom: zoom %s->%s, scroll %s->%s, rect=%s" % [str(zoom_before_log_wheel), str((main.get("camera") as Camera3D).size), str(log_scroll_before_wheel), str(log_scroll.scroll_vertical), str(log_scroll.get_global_rect())])
 		_finish(1)
 		return
-	log_toggle.pressed.emit()
+	hud.call("select_command_tab", "operation")
 	var field_wheel := InputEventMouseButton.new()
 	field_wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
 	field_wheel.pressed = true
@@ -773,7 +779,7 @@ func _verify_main_scene() -> void:
 	get_root().push_input(field_wheel)
 	await process_frame
 	if not is_equal_approx((main.get("camera") as Camera3D).size, zoom_before_field_wheel + 2.0):
-		_fail("wheel input over the open field should reach camera zoom after GUI controls consume their own events")
+		_fail("wheel input over the open field should reach camera zoom after GUI controls consume their own events zoom=%s->%s command=%s log=%s active=%s paused=%s game_paused=%s hovered=%s" % [str(zoom_before_field_wheel), str((main.get("camera") as Camera3D).size), str(hud.get_node("Layout/CommandPanel").get_global_rect()), str(log_scroll.get_global_rect()), str(hud.call("active_command_tab")), str(paused), str(hud.get("_gameplay_paused")), str(get_root().gui_get_hovered_control())])
 		_finish(1)
 		return
 	var before_empty_consume: int = hud.combat_log_messages().size()
@@ -951,18 +957,23 @@ func _verify_main_scene() -> void:
 		return
 	print("HUD_VERIFY_SELECTION_OK entity_id=true invalid_fallback=true hotkeys=true world_pick=true terrain_occlusion=true empty_click=preserved ko_select=true ui_filters=ignore+consume")
 	main.call("_start_combat_session")
-	if not core.call("combat_session_summary").is_empty() or not str(hud.get_node("Layout/HotbarPanel/Content/Feedback").text).contains("生存中の敵"):
+	if not core.call("combat_session_summary").is_empty() or not str(hud.get_node("Layout/CommandPanel/Content/TabHeader/MessagePreview").text).contains("生存中の敵"):
 		_fail("F5 on an explicitly selected KO ally should show the core reason without falling back to the training enemy")
 		_finish(1)
 		return
+	hud.set_feedback("reset-clear-private-fixture")
 	main.call("_reset_training")
+	if _message_history_contains(hud, "reset-clear-private-fixture"):
+		_fail("training reset should clear messages from its previous field state")
+		_finish(1)
+		return
 	main.call("_start_combat_session")
 	if not bool(core.call("combat_session_summary").get("active", false)) or int(core.call("party_state").get("target_id", -1)) != enemy_id or not core.call("combat_report").is_empty() or not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/CombatState").text).contains("戦闘中") or not str(hud.get_node("Layout/CommandPanel/Content/StatusRow/PartyMode").text).contains("訓練敵"):
 		_fail("F5 on a living party member should use the documented training enemy fallback and hide any prior report during combat")
 		_finish(1)
 		return
 	main.call("_order_rest")
-	if not str(hud.get_node("Layout/HotbarPanel/Content/Feedback").text).contains("戦闘中は休憩できません") or str(core.call("party_state").get("order", "")) != "attack":
+	if not str(hud.get_node("Layout/CommandPanel/Content/TabHeader/MessagePreview").text).contains("戦闘中は休憩できません") or str(core.call("party_state").get("order", "")) != "attack":
 		_fail("a rejected Rest command should show the core reason and leave the accepted Attack order unchanged")
 		_finish(1)
 		return
@@ -1050,6 +1061,7 @@ func _verify_main_scene() -> void:
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
 		window.size = requested_size
 		await process_frame
+		hud.call("select_command_tab", "operation")
 		hud.call("show_first_run_help")
 		await process_frame
 		var help_rect := first_run_help.get_global_rect()
@@ -1161,7 +1173,7 @@ func _verify_main_scene() -> void:
 			return
 		practice_toggle.pressed.emit()
 		log_toggle.pressed.emit()
-		var combat_log_rect := (hud.get_node("Layout/CombatLogPanel") as Control).get_global_rect()
+		var combat_log_rect := (hud.get_node("Layout/CommandPanel") as Control).get_global_rect()
 		if not hud.call("combat_log_is_open") or hud.call("is_practice_open") or hud.call("report_is_open") or not _inside_viewport(combat_log_rect, width, height) or combat_log_rect.intersects(hotbar_rect):
 			_fail("combat log should fit above the hotbar at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
@@ -1196,6 +1208,13 @@ func _entity_by_id(view: Dictionary, entity_id: int) -> Dictionary:
 		if entity is Dictionary and int(entity.get("id", -1)) == entity_id:
 			return entity
 	return {}
+
+
+func _message_history_contains(hud: CanvasLayer, fragment: String) -> bool:
+	for record in hud.call("messages"):
+		if record is Dictionary and str(record.get("message", "")).contains(fragment):
+			return true
+	return false
 
 
 func _contains_digits(text: String) -> bool:
