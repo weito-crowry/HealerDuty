@@ -139,7 +139,7 @@ func add_ruin_visual(body: StaticBody3D, size: Vector3, stone_tone: Color) -> vo
 	var trim_size := Vector3(size.x * 0.96, trim_height, size.z * 0.96)
 	_append_box_geometry(stone_surface, Vector3(0.0, size.y * 0.5 - trim_height * 0.5, 0.0), trim_size, stone_tone.lightened(0.09))
 	_append_box_geometry(stone_surface, Vector3(0.0, -size.y * 0.5 + trim_height * 0.5, 0.0), trim_size, stone_tone.darkened(0.12))
-	stone_surface.generate_normals(true)
+	stone_surface.generate_normals(false)
 	var stonework := MeshInstance3D.new()
 	stonework.name = "Stonework"
 	stonework.mesh = stone_surface.commit()
@@ -208,8 +208,7 @@ func add_small_detail_batches(root: Node3D) -> void:
 	var grass_colors: Array[Color] = layout["grass_colors"]
 	var pebble_transforms: Array[Transform3D] = layout["pebble_transforms"]
 	var pebble_colors: Array[Color] = layout["pebble_colors"]
-	var grass_material := _material(Color.WHITE, true)
-	grass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var grass_material := _material(Color.WHITE, true, BaseMaterial3D.CULL_DISABLED)
 	_add_multimesh(decoration_root, "FieldGrassTufts", _grass_mesh, grass_material, grass_transforms, grass_colors, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	_add_multimesh(decoration_root, "FieldPebbles", _unit_box, _material(Color.WHITE, true), pebble_transforms, pebble_colors, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
@@ -338,14 +337,15 @@ func _box_mesh(size: Vector3) -> BoxMesh:
 	return mesh
 
 
-func _material(color: Color, vertex_color_as_albedo: bool = false) -> StandardMaterial3D:
-	var key := "%s:%s" % [color.to_html(true), str(vertex_color_as_albedo)]
+func _material(color: Color, vertex_color_as_albedo: bool = false, cull_mode: int = BaseMaterial3D.CULL_BACK) -> StandardMaterial3D:
+	var key := "%s:%s:%d" % [color.to_html(true), str(vertex_color_as_albedo), cull_mode]
 	if _materials.has(key):
 		return _materials[key] as StandardMaterial3D
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = 0.9
 	material.vertex_color_use_as_albedo = vertex_color_as_albedo
+	material.cull_mode = cull_mode
 	_materials[key] = material
 	return material
 
@@ -366,7 +366,7 @@ func _build_ground_mesh() -> ArrayMesh:
 			var z0 := -FIELD_HALF_SIZE + float(z_cell) * cell_size
 			var z1 := z0 + cell_size
 			var color := _terrain_color(x_cell, z_cell)
-			for vertex in [Vector3(x0, 0.0, z0), Vector3(x0, 0.0, z1), Vector3(x1, 0.0, z1), Vector3(x0, 0.0, z0), Vector3(x1, 0.0, z1), Vector3(x1, 0.0, z0)]:
+			for vertex in [Vector3(x0, 0.0, z0), Vector3(x1, 0.0, z1), Vector3(x0, 0.0, z1), Vector3(x0, 0.0, z0), Vector3(x1, 0.0, z0), Vector3(x1, 0.0, z1)]:
 				vertices.append(vertex)
 				normals.append(Vector3.UP)
 				colors.append(color)
@@ -400,8 +400,8 @@ func _build_rock_mesh() -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for face in faces:
-		_append_triangle(surface, points[int(face[0])], points[int(face[1])], points[int(face[2])])
-	surface.generate_normals(true)
+		_append_triangle(surface, points[int(face[0])], points[int(face[2])], points[int(face[1])])
+	surface.generate_normals(false)
 	return surface.commit() as ArrayMesh
 
 
@@ -440,8 +440,8 @@ func _append_box_geometry(surface: SurfaceTool, center: Vector3, size: Vector3, 
 	for face in faces:
 		surface.set_color(color)
 		surface.add_vertex(points[int(face[0])])
-		surface.add_vertex(points[int(face[1])])
 		surface.add_vertex(points[int(face[2])])
+		surface.add_vertex(points[int(face[1])])
 
 
 func _hash_cell(x_cell: int, z_cell: int, seed: int) -> int:

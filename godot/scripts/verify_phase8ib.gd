@@ -68,6 +68,9 @@ func _verify_main_scene() -> void:
 	if not _verify_static_layout_and_navigation(main):
 		_finish(1)
 		return
+	if not _verify_surface_cull_modes(main):
+		_finish(1)
+		return
 	var ground := main.get_node_or_null("Ground") as StaticBody3D
 	var ground_visual := main.get_node_or_null("Ground/Visual") as MeshInstance3D
 	if ground == null or ground_visual == null:
@@ -102,6 +105,25 @@ func _verify_main_scene() -> void:
 	var metrics := _environment_metrics(main)
 	print("PHASE8IB_VERIFY_OK static_bodies=%d nav_sources=%d grass=%d pebbles=%d visual_nodes=%d unique_meshes=%d materials=%d multimeshes=%d" % [metrics.static_bodies, metrics.nav_sources, grass.multimesh.instance_count, pebbles.multimesh.instance_count, metrics.visual_nodes, metrics.unique_meshes, metrics.materials, metrics.multimeshes])
 	_finish(0)
+
+
+func _verify_surface_cull_modes(main: Node) -> bool:
+	var ground := main.get_node_or_null("Ground/Visual") as MeshInstance3D
+	var rock := main.get_node_or_null("RockClusterNorth/RockVisuals/Boulder0") as MeshInstance3D
+	var stone := main.get_node_or_null("RuinWallMain/Stonework") as MeshInstance3D
+	var grass := main.get_node_or_null("FieldDecorations/FieldGrassTufts") as MultiMeshInstance3D
+	var ground_material := ground.material_override as StandardMaterial3D if ground != null else null
+	var rock_material := rock.material_override as StandardMaterial3D if rock != null else null
+	var stone_material := stone.material_override as StandardMaterial3D if stone != null else null
+	var grass_material := grass.material_override as StandardMaterial3D if grass != null else null
+	if ground_material == null or rock_material == null or stone_material == null or grass_material == null:
+		return _fail("ground, rock, stonework, and grass should have explicit standard materials")
+	print("PHASE8IB_CULL_MODES ground=%d rock=%d stonework=%d grass=%d" % [ground_material.cull_mode, rock_material.cull_mode, stone_material.cull_mode, grass_material.cull_mode])
+	if ground_material.cull_mode != BaseMaterial3D.CULL_BACK or rock_material.cull_mode != BaseMaterial3D.CULL_BACK or stone_material.cull_mode != BaseMaterial3D.CULL_BACK:
+		return _fail("ground, rock, and stonework should use CULL_BACK; only grass should be double-sided")
+	if grass_material.cull_mode != BaseMaterial3D.CULL_DISABLED:
+		return _fail("grass blade material should keep its intentionally double-sided CULL_DISABLED mode")
+	return true
 
 
 func _verify_static_layout_and_navigation(main: Node) -> bool:
@@ -164,10 +186,10 @@ func _verify_ground_mesh(ground_visual: MeshInstance3D) -> bool:
 		var a := vertices[triangle_start]
 		var b := vertices[triangle_start + 1]
 		var c := vertices[triangle_start + 2]
-		var face_normal := (b - a).cross(c - a).normalized()
-		# From above, this +Y normal has Godot's documented clockwise front-face winding.
+		var face_normal := (c - a).cross(b - a).normalized()
+		# Godot's clockwise front-face geometric normal reverses the usual right-handed cross order.
 		if face_normal.dot(Vector3.UP) < 0.999 or mesh_normals[triangle_start].dot(face_normal) < 0.999:
-			return _fail("ground triangle winding and supplied normals should face up consistently")
+			return _fail("ground triangle clockwise front face and supplied normal should face up consistently")
 	if not is_equal_approx(minimum_y, 0.0) or not is_equal_approx(maximum_y, 0.0) or not is_equal_approx(ground_visual.global_position.y, 0.004):
 		return _fail("the field ground must stay visually level at the existing y=0 walking surface")
 	if distinct_colors.size() < 20:
@@ -175,6 +197,8 @@ func _verify_ground_mesh(ground_visual: MeshInstance3D) -> bool:
 	var material := ground_visual.material_override as StandardMaterial3D
 	if material == null or not material.vertex_color_use_as_albedo or material.roughness < 0.8:
 		return _fail("the ground mesh must use a muted rough vertex-color material")
+	if material.cull_mode != BaseMaterial3D.CULL_BACK:
+		return _fail("ground material cull mode %d should remain CULL_BACK (%d)" % [material.cull_mode, BaseMaterial3D.CULL_BACK])
 	return true
 
 
@@ -270,8 +294,11 @@ func _verify_tree_rock_and_ruin_visuals(main: Node) -> bool:
 			var rock_mesh := rock as MeshInstance3D
 			if rock_mesh == null or rock_mesh.mesh is not ArrayMesh:
 				return _fail("rock clusters should reuse the faceted low-poly source mesh: %s" % rock_name)
-			if not _verify_outward_mesh(rock_mesh.mesh as ArrayMesh, Vector3.ZERO):
-				return _fail("rock triangles should wind outward with matching generated normals: %s" % rock_name)
+			if not _verify_clockwise_outward_mesh(rock_mesh.mesh as ArrayMesh, Vector3.ZERO):
+				return _fail("rock clockwise front faces and generated normals should point outward: %s" % rock_name)
+			var rock_material := rock_mesh.material_override as StandardMaterial3D
+			if rock_material == null or rock_material.cull_mode != BaseMaterial3D.CULL_BACK:
+				return _fail("rock geometry should retain back-face surface culling: %s" % rock_name)
 		var rock_body := main.get_node_or_null(rock_name) as StaticBody3D
 		if rock_body == null or not _visuals_fit_body_collider(rock_body):
 			return _fail("boulder visuals should stay inside the existing rock collider: %s" % rock_name)
@@ -282,7 +309,10 @@ func _verify_tree_rock_and_ruin_visuals(main: Node) -> bool:
 		if stone_mesh == null or stone_mesh.get_surface_count() != 1 or stone_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() < 8 * 36:
 			return _fail("existing ruin collider should be visibly covered by reusable stacked stone courses: %s" % ruin_name)
 		if not _verify_box_mesh_winding(stone_mesh):
-			return _fail("stonework triangles should have outward winding and normals for each generated box: %s" % ruin_name)
+			return _fail("stonework clockwise front faces and normals should point outward for every box: %s" % ruin_name)
+		var stone_material := stones.material_override as StandardMaterial3D
+		if stone_material == null or stone_material.cull_mode != BaseMaterial3D.CULL_BACK:
+			return _fail("stonework should retain back-face surface culling: %s" % ruin_name)
 		if ruin.get_node_or_null("MossTrim") == null:
 			return _fail("existing ruin should have an in-bounds cap/edge or moss detail: %s" % ruin_name)
 		if not _visuals_fit_body_collider(ruin):
@@ -290,7 +320,7 @@ func _verify_tree_rock_and_ruin_visuals(main: Node) -> bool:
 	return true
 
 
-func _verify_outward_mesh(mesh: ArrayMesh, center: Vector3) -> bool:
+func _verify_clockwise_outward_mesh(mesh: ArrayMesh, center: Vector3) -> bool:
 	if mesh == null or mesh.get_surface_count() != 1:
 		return false
 	var arrays := mesh.surface_get_arrays(0)
@@ -302,16 +332,16 @@ func _verify_outward_mesh(mesh: ArrayMesh, center: Vector3) -> bool:
 		var a := vertices[triangle_start]
 		var b := vertices[triangle_start + 1]
 		var c := vertices[triangle_start + 2]
-		var cross := (b - a).cross(c - a)
+		var cross := (c - a).cross(b - a)
 		if cross.length_squared() < 0.000001:
 			return false
 		var face_normal := cross.normalized()
 		var centroid := (a + b + c) / 3.0
 		if face_normal.dot(centroid - center) <= 0.0:
-			print("ROCK_WINDING triangle=%d dot=%.4f" % [triangle_start / 3, face_normal.dot(centroid - center)])
+			print("ROCK_CLOCKWISE_WINDING triangle=%d dot=%.4f" % [triangle_start / 3, face_normal.dot(centroid - center)])
 			return false
 		for vertex_index in range(triangle_start, triangle_start + 3):
-			if normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
+			if normals[vertex_index].dot(face_normal) <= 0.0 or normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
 				print("ROCK_NORMAL triangle=%d vertex=%d dot=%.4f normal=%s position=%s" % [triangle_start / 3, vertex_index, normals[vertex_index].dot(vertices[vertex_index] - center), str(normals[vertex_index]), str(vertices[vertex_index])])
 				return false
 	return true
@@ -336,15 +366,17 @@ func _verify_box_mesh_winding(mesh: ArrayMesh) -> bool:
 			var a := vertices[triangle_start]
 			var b := vertices[triangle_start + 1]
 			var c := vertices[triangle_start + 2]
-			var cross := (b - a).cross(c - a)
+			var cross := (c - a).cross(b - a)
 			if cross.length_squared() < 0.000001:
 				return false
 			var face_normal := cross.normalized()
 			var centroid := (a + b + c) / 3.0
 			if face_normal.dot(centroid - center) <= 0.0:
+				print("STONE_CLOCKWISE_WINDING box=%d triangle=%d dot=%.4f" % [box_start / 36, triangle_start / 3, face_normal.dot(centroid - center)])
 				return false
 			for vertex_index in range(triangle_start, triangle_start + 3):
-				if normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
+				if normals[vertex_index].dot(face_normal) <= 0.0 or normals[vertex_index].dot(vertices[vertex_index] - center) <= 0.0:
+					print("STONE_NORMAL box=%d triangle=%d vertex=%d dot=%.4f normal=%s position=%s" % [box_start / 36, triangle_start / 3, vertex_index, normals[vertex_index].dot(vertices[vertex_index] - center), str(normals[vertex_index]), str(vertices[vertex_index])])
 					return false
 	return true
 
