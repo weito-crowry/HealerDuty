@@ -74,11 +74,17 @@ func _verify_field_roster() -> void:
 		_fail("separate guardian is missing its ordinary field actor registration or NavigationAgent")
 		_finish(1)
 		return
+	if not _actor_visual_is_valid(guardian_body, "forest_guardian"):
+		_finish(1)
+		return
 	var appearance_keys: Dictionary = {}
 	for actor_id in enemy_ids:
 		var body := actor_nodes.get(actor_id) as CharacterBody3D
 		if body == null or body.get_node_or_null("NavigationAgent3D") == null:
 			_fail("EntityId %d has no body or NavigationAgent3D" % actor_id)
+			_finish(1)
+			return
+		if not _actor_visual_is_valid(body, str(body.get_meta("appearance_key", ""))):
 			_finish(1)
 			return
 		if str(core.call("field_actor_kind", actor_id)) != "monster":
@@ -552,6 +558,10 @@ func _verify_field_roster() -> void:
 		_fail("respawn did not attach a fresh Monster field registration")
 		_finish(1)
 		return
+	var respawn_body := actor_nodes[respawn_ids.max()] as CharacterBody3D
+	if not _actor_visual_is_valid(respawn_body, str(respawn_body.get_meta("appearance_key", ""))):
+		_finish(1)
+		return
 
 	# Move the party to a passive slime's home and keep every other monster outside its search radius.
 	var hunting_target := enemy_ids[1]
@@ -639,6 +649,17 @@ func _report_has_actor(report: Dictionary, actor_id: int) -> bool:
 		if actor is Dictionary and int(actor.get("actor_id", -1)) == actor_id:
 			return true
 	return false
+
+
+func _actor_visual_is_valid(body: CharacterBody3D, archetype: String) -> bool:
+	var visual := body.get_node_or_null("ProfessionBody") as Node3D
+	if visual == null or visual.get_class() != "Node3D" or str(visual.get_meta("visual_archetype", "")) != archetype:
+		_fail("EntityId %d lost its %s visual root" % [int(body.get_meta("entity_id", -1)), archetype])
+		return false
+	if visual.get_node_or_null("ModelPose/HeadAnchor") == null or visual.get_node_or_null("ModelPose/WeaponAnchor") == null or visual.get_node_or_null("ModelPose/OffhandAnchor") == null or visual.find_children("*", "MeshInstance3D", true, false).size() < 5:
+		_fail("EntityId %d lost its model parts or stable anchors" % int(body.get_meta("entity_id", -1)))
+		return false
+	return true
 
 
 func _report_actor_name(report: Dictionary, actor_id: int) -> String:

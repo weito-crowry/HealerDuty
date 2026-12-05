@@ -237,10 +237,19 @@ func _verify_save() -> void:
 		return
 	var staged_backup_snapshot := FileAccess.get_file_as_bytes(test_save_path + ".bak")
 	hud.set_feedback("restore-clear-fixture")
+	hud.call("show_combat_feedback_preview", "restore-preview-clear-fixture")
 	main.set("_load_failure_injection", "remove_backup_after_stage")
 	confirmation.get_ok_button().pressed.emit()
 	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
 		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
+		_finish(1)
+		return
+	if not _actor_models_are_valid(main.get("_pending_loaded_bodies") as Array):
+		_fail("staged backup actors should have generated models and anchors before spatial commit")
+		_finish(1)
+		return
+	if (hud.get_node("Layout/CommandPanel/Content/CombatFeedbackPreview") as Label).visible:
+		_fail("committing a loaded world should clear its temporary combat preview")
 		_finish(1)
 		return
 	if not rescue_button.visible or not rescue_button.disabled or not rescue_reason.visible or not rescue_reason.text.contains("空間同期中"):
@@ -303,6 +312,10 @@ func _verify_save() -> void:
 		return
 	if (main.get("actor_nodes_by_id") as Dictionary).size() != restored_actors.size():
 		_fail("load did not rebuild a Godot body for each persisted field actor")
+		_finish(1)
+		return
+	if not _actor_models_are_valid((main.get("actor_nodes_by_id") as Dictionary).values()):
+		_fail("restored save actors should retain their visual hierarchy and equipment anchors")
 		_finish(1)
 		return
 	if int(core.call("current_tick")) != saved_tick:
@@ -388,6 +401,10 @@ func _verify_save() -> void:
 	core = main.get("core") as Object
 	if core == null or core.call("party_positions") != saved_positions or (main.get("actor_nodes_by_id") as Dictionary).size() != restored_actor_nodes.size():
 		_fail("primary reload after New Game did not reconstruct the saved actors and positions")
+		_finish(1)
+		return
+	if not _actor_models_are_valid((main.get("actor_nodes_by_id") as Dictionary).values()):
+		_fail("primary reload after New Game should recreate every saved actor visual")
 		_finish(1)
 		return
 	var primary_before_sync_failure := FileAccess.get_file_as_string(test_save_path)
@@ -604,6 +621,17 @@ func _actor_projection_map(actors: Array) -> Dictionary:
 		if actor is Dictionary:
 			result[int(actor.get("id", -1))] = actor
 	return result
+
+
+func _actor_models_are_valid(actor_values: Array) -> bool:
+	for actor_value in actor_values:
+		var body := actor_value as CharacterBody3D
+		if body == null:
+			return false
+		var visual := body.get_node_or_null("ProfessionBody") as Node3D
+		if visual == null or visual.get_class() != "Node3D" or visual.get_node_or_null("ModelPose/HeadAnchor") == null or visual.get_node_or_null("ModelPose/WeaponAnchor") == null or visual.get_node_or_null("ModelPose/OffhandAnchor") == null or visual.find_children("*", "MeshInstance3D", true, false).size() < 5:
+			return false
+	return true
 
 
 func _message_history_contains(hud: CanvasLayer, fragment: String) -> bool:

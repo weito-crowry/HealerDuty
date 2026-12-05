@@ -61,6 +61,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var combat_log_tab_button: Button = $Layout/CommandPanel/Content/TabHeader/CombatLogTab
 @onready var command_status_summary: Label = $Layout/CommandPanel/Content/TabHeader/StatusSummary
 @onready var message_preview: Label = $Layout/CommandPanel/Content/TabHeader/MessagePreview
+@onready var combat_feedback_preview: Label = $Layout/CommandPanel/Content/CombatFeedbackPreview
 @onready var fold_command_button: Button = $Layout/CommandPanel/Content/TabHeader/FoldButton
 @onready var messages_page: VBoxContainer = $Layout/CommandPanel/Content/MessagesPage
 @onready var message_rows: VBoxContainer = $Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll/Rows
@@ -153,6 +154,7 @@ var _message_pending_follow := false
 var _message_pending_restore := 0.0
 var _applying_message_scroll := false
 var _command_panel_collapsed := false
+var _combat_feedback_preview_remaining := 0.0
 var _camp_recovery_available := false
 var _camp_recovery_reason := ""
 var _log_scroll_update_pending := false
@@ -271,6 +273,7 @@ func _apply_command_panel_state() -> void:
 	messages_page.visible = not _command_panel_collapsed and _active_command_tab == "messages"
 	combat_log_page.visible = not _command_panel_collapsed and _active_command_tab == "combat_log"
 	command_tab_header.show()
+	_update_combat_feedback_preview_visibility()
 	fold_command_button.text = "展" if _command_panel_collapsed else "折"
 	fold_command_button.tooltip_text = "下部操作panelを展開します。" if _command_panel_collapsed else "下部操作panelを折り畳みます。"
 	_update_command_tab_labels()
@@ -1387,6 +1390,40 @@ func apply_diagnostics(actions: Array, current_tick: int) -> void:
 
 func set_feedback(message: String) -> void:
 	append_message("system", "通知", message)
+
+
+func show_combat_feedback_preview(message: String, duration_seconds: float = 3.5) -> void:
+	var safe_message := _sanitize_message(message).strip_edges()
+	if safe_message.is_empty():
+		clear_combat_feedback_preview()
+		return
+	combat_feedback_preview.text = "戦闘: %s" % safe_message
+	combat_feedback_preview.tooltip_text = safe_message
+	_combat_feedback_preview_remaining = maxf(0.1, duration_seconds)
+	_update_combat_feedback_preview_visibility()
+
+
+func clear_combat_feedback_preview() -> void:
+	_combat_feedback_preview_remaining = 0.0
+	if is_instance_valid(combat_feedback_preview):
+		combat_feedback_preview.text = ""
+		combat_feedback_preview.tooltip_text = ""
+		combat_feedback_preview.visible = false
+
+
+func advance_combat_feedback_preview(delta: float) -> void:
+	if _gameplay_paused or not is_instance_valid(combat_feedback_preview) or _combat_feedback_preview_remaining <= 0.0:
+		return
+	_combat_feedback_preview_remaining = maxf(0.0, _combat_feedback_preview_remaining - maxf(0.0, delta))
+	if _combat_feedback_preview_remaining <= 0.0:
+		clear_combat_feedback_preview()
+	else:
+		_update_combat_feedback_preview_visibility()
+
+
+func _update_combat_feedback_preview_visibility() -> void:
+	if is_instance_valid(combat_feedback_preview):
+		combat_feedback_preview.visible = _combat_feedback_preview_remaining > 0.0 and not _command_panel_collapsed
 
 
 func set_boss_rechallenge_available(available: bool) -> void:

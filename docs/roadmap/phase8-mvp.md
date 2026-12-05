@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menu、8Gのskill/party overlay、8Hの下部tab操作・通知・戦闘logへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8Cの実戦バランス、8Dの統合受入・配布、8Eのカメラ・救援帰還、8FのHUD基盤・pause menu、8Gのskill/party overlay、8Hの下部tab操作・通知・戦闘log、8I-Aのprimitive actor modelへ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)に記録する。
 
 ## 境界
 
@@ -12,6 +12,8 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8F: HUDを自己/skill/仲間/操作領域へ再配置し、SceneTree pause、Esc/X操作、管理menu、独立settingsを実装する。
 - 8G: 14 skill icon、許可済み頭上HP/MP、右側party status iconを追加し、選択overlay配置とbody anchorを維持する。
 - 8H: CommandPanel内の操作/メッセージ/戦闘ログtabを実装し、型付き通知と既存投影combat logを統合する。save v1/core/perception境界は維持する。
+- 8I-A: primitive meshで役割別partyとappearance別monsterを造形し、KO/flash/yaw/head anchorを共通visual adapterへ移す。操作・collision/Nav・core規則は変えない。
+- 8I-B/C: 森林/環境とアニメーション/魔法/必要最小音を別段階として扱う。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -226,3 +228,31 @@ Windows GUI目視、OS mouse、実描画FPSはheadless自動受入と区別し�
 ### 手動確認と対象外
 
 Windows GUI目視、OS mouse event、render FPS、実window-modeは`NOT_RUN`。tab/input synthetic testは実OS mouseや実描画体験の証明ではない。8I 3D model/material、8J配布、Phase 9、save schema変更、core/API/感知規則変更は対象外。契約は[8H設計契約](../design/phase8h-tabbed-command-log.md)を参照する。
+
+## Phase 8I-A ボクセル風キャラクター・モンスターモデル
+
+### 実装範囲
+
+- 8H統合SHA `5721d9086e895078ec844114d4cab9b4703a5671`をbaseに、`codex/phase8ia-voxel-actors`で実装した。8I-Aはレビュー後にmainへ統合する。
+- `ActorVisualFactory`でHealer/Tank/Melee/Mage/training fixtureとslime/wolf/spider/caster/guardianの低ポリprimitive modelを生成する。未知appearanceは既存fallbackへ通す。Godot組込みBox/Cylinder/Sphere meshとリポジトリ内の自作色・配置だけを使用し、外部素材やBlender projectは含めない。
+- `ProfessionBody`をNode3D visual rootへ変更し、`ModelPose`、`HeadAnchor`、`WeaponAnchor`、`OffhandAnchor`を追加した。body/collision/layer/mask/Nav/EntityId/world placement、選択ring/raycast、save/load staging、roster/core規則は維持する。装備形状はvisual anchorに置き、equipment instance/statとは結び付けない。
+- 共通visual adapterはActor単位のmaterial paletteを使い、KO時に全身poseを倒して暗くし、復帰時に基準pose/materialを復元する。flash時刻はgameplay deltaで進みpause中は止まる。移動yawはvisual rootだけへ適用する。head label/8G overlayはHeadAnchorへ揃える。
+- 8Hの投影済み戦闘logへ一度だけ記録したplayer拒否/cast/boss phaseの短いfeedbackを、操作tab用previewへ表示する。message historyへの複製はしない。tier低下/load/reset/救援でpreviewを消す。
+- save schema v1/core/perception boundaryは変更していない。8I-Bの森林・環境、8I-Cのanimation・魔法・音、Phase 9/10と性能最適化は対象外。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8ia.ps1` | PASS。main sceneの4職、training fixture、5通常monster appearance、guardian、unknown fallback、部品/anchor/足元、既存collision/Nav寸法、Actor別material、pause中flash停止、KO/復帰、移動yaw、feedback previewとmessage/log非重複・clearを確認。Release build後にも再実行してPASS。 |
+| `& .\scripts\verify-phase8g.ps1`, `verify-hud.ps1`, `verify-phase8h.ps1` | PASS。skill/overlay/privacy、tab/notification/log/操作入力を既存契約のまま確認。 |
+| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-camp-recovery.ps1` | PASS。camera/selection、monster respawn、KO救援後のvisual復元とEntityId/rosterを確認。 |
+| `& .\scripts\verify-save.ps1`, `verify-pause.ps1` | PASS。staged load/backup/new game後のmodel再生成、preview clear、pause中のworld/gameplay停止と復旧を確認。 |
+| `& .\scripts\verify-boss.ps1`, `verify-progression.ps1`, `verify-balance.ps1` | PASS。guardian/rechallenge、通常progression、balance fixture回帰を確認。boss headless single runはp99 33.005 ms/max 70.508 ms。8H single-run p99 42.086 ms/max 175.994 msとの差から表示負荷の因果関係を推定せず、追加最適化はしていない。どちらもGUI render FPSではない。 |
+| `& .\scripts\verify-godot.ps1` | PASS。Release GDExtensionを再buildした後、Godot 4.7.2でload/API projectionを確認。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace --quiet` | PASS。Rust変更はないがworkspace回帰を実施し、26 targets / 260 passed / 0 failed。 |
+| `& .\scripts\build-godot.ps1`; `git diff --check` | PASS。Visual Studio 2022 x64 Developer環境でRelease GDExtensionをbuild/copyした。 |
+
+### 手動確認と対象外
+
+Windows GUI目視、OS mouse、実描画FPS、実画面captureは`NOT_RUN`。headless検査は造形の視覚的品質を証明しない。今回はOS GUI操作を行わず、capture artifactも作成していない。8I-B/8I-C、8J配布、Phase 9/10は後続。確定範囲と暫定寸法・素材出所は[8I-A設計契約](../design/phase8ia-voxel-actors.md)を参照する。

@@ -128,6 +128,17 @@ func _verify_main_scene() -> void:
 	var recovered_actor_nodes: Dictionary = main.get("actor_nodes_by_id")
 	var recovered_actor_roles: Dictionary = main.get("actor_roles_by_id")
 	var recovered_selection_rings: Dictionary = main.get("selection_ring_nodes")
+	var party_nodes: Dictionary = main.get("party_nodes")
+	for role in ["player", "tank", "melee_dps", "magic_dps"]:
+		var body := party_nodes.get(role) as CharacterBody3D
+		var visual := body.get_node_or_null("ProfessionBody") as Node3D if body != null else null
+		var pose := visual.get_node_or_null("ModelPose") as Node3D if visual != null else null
+		var head_anchor := visual.get_node_or_null("ModelPose/HeadAnchor") as Node3D if visual != null else null
+		var role_label := body.get_node_or_null("RoleLabel") as Label3D if body != null else null
+		if body == null or visual == null or visual.get_class() != "Node3D" or pose == null or head_anchor == null or role_label == null or role_label.text.ends_with("[KO]") or pose.position != pose.get_meta("base_position", Vector3.ZERO) or pose.rotation != pose.get_meta("base_rotation", Vector3.ZERO):
+			_fail("camp rescue should restore the %s visual pose, head anchor, and label" % role)
+			_finish(1)
+			return
 	for actor_id in field_enemy_nodes:
 		if recovered_actor_nodes.get(actor_id) != field_enemy_nodes[actor_id] or str(recovered_actor_roles.get(actor_id, "")) != "enemy" or not recovered_selection_rings.has(actor_id):
 			_fail("camp roster sync should preserve each field enemy body, role, and EntityId selection ring: %d" % int(actor_id))

@@ -502,7 +502,7 @@ func _verify_main_scene() -> void:
 	_apply_view(hud, core, view, enemy_id, player_id)
 
 	var space_state: PhysicsDirectSpaceState3D = main.get_world_3d().direct_space_state
-	var profession_body := tank_body.get_node("ProfessionBody") as MeshInstance3D
+	var profession_body := tank_body.get_node("ProfessionBody") as Node3D
 	var body_anchor: Vector3 = (overlay_layer as Node).call("_world_head_anchor", tank_body)
 	var accessory := MeshInstance3D.new()
 	accessory.name = "Phase8GOffsetAccessoryFixture"
@@ -517,17 +517,16 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	accessory.queue_free()
-	var explicit_head_anchor := Node3D.new()
-	explicit_head_anchor.name = "HeadAnchor"
+	var explicit_head_anchor := tank_body.get_node("ProfessionBody/ModelPose/HeadAnchor") as Node3D
+	var original_head_anchor_position := explicit_head_anchor.position
 	explicit_head_anchor.position = Vector3(1.25, 3.2, -0.8)
-	tank_body.add_child(explicit_head_anchor)
 	var explicit_anchor_world := explicit_head_anchor.global_position
 	var selected_anchor: Vector3 = (overlay_layer as Node).call("_world_head_anchor", tank_body)
 	if selected_anchor != explicit_anchor_world:
 		_fail("an explicit HeadAnchor should take priority over ProfessionBody bounds")
 		_finish(1)
 		return
-	explicit_head_anchor.queue_free()
+	explicit_head_anchor.position = original_head_anchor_position
 	(overlay_layer as Node).call("refresh_occlusion", camera, actor_nodes_by_id, space_state)
 	var first_query_count := int((overlay_layer as Node).call("occlusion_query_count"))
 	(overlay_layer as Node).call("refresh_occlusion", camera, actor_nodes_by_id, space_state)

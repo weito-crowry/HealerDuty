@@ -3,6 +3,8 @@ class_name FieldBuilder
 
 const CAMERA_TARGET_HEIGHT := 0.75
 const CAMERA_OFFSET := Vector3(0.0, 24.0, 24.0)
+const ActorVisualFactory = preload("res://scripts/actor_visual_factory.gd")
+const ActorVisualAdapter = preload("res://scripts/actor_visual_adapter.gd")
 
 const WORLD_SIZE := 64.0
 const NAVIGATION_SOURCE_GROUP := &"navigation_mesh_source_group"
@@ -49,6 +51,8 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	actor.collision_mask = 1
 	actor.floor_snap_length = 0.2
 	actor.safe_margin = 0.02
+	actor.set_meta("role", role)
+	actor.set_meta("appearance_key", _party_appearance_key(role))
 
 	var collision := CollisionShape3D.new()
 	collision.name = "CollisionShape3D"
@@ -58,55 +62,7 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	collision.position.y = 0.86
 	actor.add_child(collision)
 
-	var body_mesh := MeshInstance3D.new()
-	body_mesh.name = "ProfessionBody"
-	var material := StandardMaterial3D.new()
-	material.roughness = 0.82
-	match role:
-		"player":
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(0.64, 1.45, 0.64)
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.22, 0.68, 0.82)
-		"tank":
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(0.92, 1.38, 0.88)
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.82, 0.32, 0.25)
-		"melee_dps":
-			var mesh := CapsuleMesh.new()
-			mesh.radius = 0.34
-			mesh.height = 1.48
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.92, 0.62, 0.2)
-		"magic_dps":
-			var mesh := CylinderMesh.new()
-			mesh.top_radius = 0.16
-			mesh.bottom_radius = 0.42
-			mesh.height = 1.42
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.62, 0.4, 0.9)
-		"training_enemy":
-			var mesh := CapsuleMesh.new()
-			mesh.radius = 0.46
-			mesh.height = 1.5
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.78, 0.16, 0.12)
-		_:
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(0.65, 1.4, 0.65)
-			body_mesh.mesh = mesh
-			material.albedo_color = Color(0.8, 0.8, 0.8)
-	body_mesh.material_override = material
-	body_mesh.position.y = 0.84
-	actor.add_child(body_mesh)
-
-	if role == "tank":
-		_add_actor_detail(actor, "Shield", Vector3(0.55, 0.88, -0.02), Vector3(0.22, 0.86, 0.9), Color(0.94, 0.78, 0.68))
-	elif role == "melee_dps":
-		_add_actor_detail(actor, "Blade", Vector3(0.5, 0.92, -0.08), Vector3(0.12, 1.0, 0.16), Color(0.95, 0.88, 0.56))
-	elif role == "magic_dps":
-		_add_actor_detail(actor, "Staff", Vector3(0.5, 0.88, -0.08), Vector3(0.12, 1.56, 0.12), Color(0.83, 0.75, 1.0))
+	ActorVisualFactory.create_party_visual(actor, role)
 
 	var role_label := Label3D.new()
 	role_label.name = "RoleLabel"
@@ -117,6 +73,7 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	role_label.outline_size = 5
 	role_label.modulate = Color(0.96, 0.98, 1.0)
 	actor.add_child(role_label)
+	ActorVisualAdapter.initialize_actor(actor)
 	if role != "player":
 		var navigation_agent := NavigationAgent3D.new()
 		navigation_agent.name = "NavigationAgent3D"
@@ -165,57 +122,8 @@ static func create_monster(
 	collision.position.y = body_height * 0.5
 	actor.add_child(collision)
 
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "ProfessionBody"
-	var material := StandardMaterial3D.new()
-	material.roughness = 0.82
-	match appearance_key:
-		"slime":
-			var mesh := SphereMesh.new()
-			mesh.radius = 0.55
-			mesh.height = 1.0
-			mesh_instance.mesh = mesh
-			material.albedo_color = Color(0.24, 0.78, 0.48)
-			mesh_instance.position.y = 0.48
-		"forest_wolf":
-			var mesh := CapsuleMesh.new()
-			mesh.radius = 0.4
-			mesh.height = 1.3
-			mesh_instance.mesh = mesh
-			mesh_instance.rotation_degrees.x = 90.0
-			material.albedo_color = Color(0.46, 0.34, 0.25)
-			mesh_instance.position.y = 0.55
-		"poison_spider":
-			var mesh := SphereMesh.new()
-			mesh.radius = 0.43
-			mesh.height = 0.75
-			mesh_instance.mesh = mesh
-			material.albedo_color = Color(0.48, 0.2, 0.63)
-			mesh_instance.position.y = 0.52
-		"forest_caster":
-			var mesh := CylinderMesh.new()
-			mesh.top_radius = 0.18
-			mesh.bottom_radius = 0.4
-			mesh.height = 1.38
-			mesh_instance.mesh = mesh
-			material.albedo_color = Color(0.37, 0.52, 0.76)
-			mesh_instance.position.y = 0.72
-		"forest_guardian":
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(1.75, 2.5, 1.75)
-			mesh_instance.mesh = mesh
-			material.albedo_color = Color(0.22, 0.42, 0.31)
-			material.metallic = 0.18
-			mesh_instance.position.y = 1.25
-		_:
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(0.72, 1.3, 0.72)
-			mesh_instance.mesh = mesh
-			material.albedo_color = Color(0.7, 0.28, 0.2)
-			mesh_instance.position.y = 0.68
-	mesh_instance.material_override = material
-	mesh_instance.set_meta("entity_id", entity_id)
-	actor.add_child(mesh_instance)
+	var profession_body := ActorVisualFactory.create_monster_visual(actor, appearance_key)
+	profession_body.set_meta("entity_id", entity_id)
 
 	var label := Label3D.new()
 	label.name = "RoleLabel"
@@ -226,6 +134,7 @@ static func create_monster(
 	label.outline_size = 5
 	label.modulate = Color(0.98, 0.96, 0.88)
 	actor.add_child(label)
+	ActorVisualAdapter.initialize_actor(actor)
 
 	var navigation_agent := NavigationAgent3D.new()
 	navigation_agent.name = "NavigationAgent3D"
@@ -433,3 +342,13 @@ static func _role_node_name(role: String) -> String:
 		"magic_dps": return "MagicDPS"
 		"training_enemy": return "TrainingEnemy"
 		_: return role
+
+
+static func _party_appearance_key(role: String) -> String:
+	match role:
+		"player": return "healer"
+		"tank": return "tank"
+		"melee_dps": return "melee_dps"
+		"magic_dps": return "mage"
+		"training_enemy": return "training_enemy"
+		_: return "fallback"

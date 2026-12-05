@@ -3,6 +3,7 @@ extends Node3D
 const EXTENSION_RESOURCE := "res://healer_duty.gdextension"
 const FieldBuilder = preload("res://scripts/field_builder.gd")
 const GameSettings = preload("res://scripts/game_settings.gd")
+const ActorVisualAdapter = preload("res://scripts/actor_visual_adapter.gd")
 const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
@@ -383,6 +384,7 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 	_clear_floating_numbers()
 	hud.clear_combat_log()
 	hud.clear_messages()
+	hud.clear_combat_feedback_preview()
 	var old_bodies: Dictionary = {}
 	for body_value in party_nodes.values() + actor_nodes_by_id.values():
 		var body := body_value as CharacterBody3D
@@ -499,6 +501,8 @@ func _process(delta: float) -> void:
 		var smoothing := 1.0 - exp(-_camera_follow_rate * delta)
 		camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
 		camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
+		_advance_actor_visuals(delta)
+		hud.advance_combat_feedback_preview(delta)
 	if camera != null and is_instance_valid(camera) and is_instance_valid(hud):
 		var overlay_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		hud.update_world_overlay_positions(camera, actor_nodes_by_id)
@@ -1603,6 +1607,7 @@ func _set_perception_axis(axis: String, tier: String) -> void:
 	if not core.call("set_perception_axis", axis, tier):
 		hud.set_feedback("%s感知を変更できませんでした。" % _perception_axis_text(axis))
 		return
+	hud.clear_combat_feedback_preview()
 	hud.set_feedback("%s感知を%sにしました。" % [_perception_axis_text(axis), _perception_tier_text(axis, tier)])
 	_refresh_hud()
 
@@ -1624,6 +1629,7 @@ func _reset_perception_axis(axis: String) -> void:
 	if not core.call("reset_perception_axis", axis):
 		hud.set_feedback("%s感知を初期化できませんでした。" % _perception_axis_text(axis))
 		return
+	hud.clear_combat_feedback_preview()
 	hud.set_feedback("%s感知だけを初期化しました。" % _perception_axis_text(axis))
 	_refresh_hud()
 
@@ -1780,6 +1786,7 @@ func _reset_training() -> void:
 		return
 	hud.clear_combat_log()
 	hud.clear_messages()
+	hud.clear_combat_feedback_preview()
 	_clear_floating_numbers()
 	_clear_telegraphs()
 	last_perception_tiers = core.call("perception_tiers")
@@ -1967,6 +1974,7 @@ func _refresh_hud() -> void:
 	if not last_perception_tiers.is_empty() and _perception_tiers_were_lowered(last_perception_tiers, current_tiers):
 		hud.clear_combat_log()
 		hud.clear_messages()
+		hud.clear_combat_feedback_preview()
 		_clear_floating_numbers()
 		_refresh_telegraphs()
 	last_perception_tiers = current_tiers.duplicate(true)
@@ -2084,6 +2092,7 @@ func _return_party_to_camp() -> void:
 		return
 	_sync_camera_to_player()
 	_clear_telegraphs()
+	hud.clear_combat_feedback_preview()
 	hud.set_feedback(
 		"安全なcampへ帰還しました。KO %d人をHP1/MP0で復帰し、所持品と成長を保持しました。Rest Bで回復できます。"
 		% int(recovery.get("revived_members", 0))
@@ -2151,34 +2160,10 @@ func _update_knockout_actor_visual(actor_id: int, knocked_out: bool) -> void:
 	if not actor_nodes_by_id.has(actor_id):
 		return
 	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
-	var body_mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
-	if body_mesh != null and body_mesh.material_override is StandardMaterial3D:
-		var material := body_mesh.material_override as StandardMaterial3D
-		if not body_mesh.has_meta("alive_color"):
-			body_mesh.set_meta("alive_color", material.albedo_color)
-		var flash_active := body_mesh.has_meta("feedback_flash_until") and int(body_mesh.get_meta("feedback_flash_until")) > Time.get_ticks_msec()
-		if knocked_out:
-			material.albedo_color = Color(0.34, 0.36, 0.38)
-		elif flash_active:
-			material.albedo_color = body_mesh.get_meta("feedback_flash_color", body_mesh.get_meta("alive_color"))
-		else:
-			material.albedo_color = body_mesh.get_meta("alive_color")
-			if body_mesh.has_meta("feedback_flash_until"):
-				body_mesh.remove_meta("feedback_flash_until")
-				body_mesh.remove_meta("feedback_flash_color")
-		body_mesh.rotation.z = PI / 2.0 if knocked_out else 0.0
-		body_mesh.position.y = 0.46 if knocked_out else 0.84
+	ActorVisualAdapter.set_knocked_out(body, knocked_out)
 	var role_label := body.get_node_or_null("RoleLabel") as Label3D
 	if role_label != null:
-		if not role_label.has_meta("base_label"):
-			role_label.set_meta("base_label", role_label.text)
-		var base_label := str(role_label.get_meta("base_label"))
-		role_label.text = "%s [KO]" % base_label if knocked_out else base_label
-		role_label.position.y = 1.05 if knocked_out else 1.75 if body.has_meta("appearance_key") else 2.05
-	for detail_name in ["Shield", "Blade", "Staff"]:
-		var detail := body.get_node_or_null(detail_name)
-		if detail != null:
-			detail.visible = not knocked_out
+		role_label.visible = true
 
 
 func _consume_combat_feedback() -> void:
@@ -2188,8 +2173,34 @@ func _consume_combat_feedback() -> void:
 	for event in events:
 		if not event is Dictionary:
 			continue
-		hud.append_combat_feedback(event)
-		_show_combat_event_visual(event)
+		_route_combat_feedback_event(event)
+
+
+func _route_combat_feedback_event(event: Dictionary) -> void:
+	var message: String = str(hud.append_combat_feedback(event))
+	var kind := str(event.get("kind", ""))
+	var source_id := int(event.get("source_id", -1))
+	var player_id := int(entity_ids_by_role.get("player", -2))
+	var is_player_cast := kind in ["cast_started", "cast_completed", "cast_cancelled"] and source_id == player_id
+	var is_player_rejection := kind == "request_rejected" and source_id == player_id
+	if not message.is_empty() and (is_player_cast or is_player_rejection or kind == "boss_phase_changed"):
+		hud.show_combat_feedback_preview(message)
+	_show_combat_event_visual(event)
+
+
+func _advance_actor_visuals(delta: float) -> void:
+	if get_tree().paused:
+		return
+	for body_value in actor_nodes_by_id.values():
+		var body := body_value as CharacterBody3D
+		if body == null or not is_instance_valid(body):
+			continue
+		ActorVisualAdapter.advance(body, delta)
+		ActorVisualAdapter.face_velocity(body)
+
+
+func _update_actor_visual_yaw(body: CharacterBody3D) -> void:
+	ActorVisualAdapter.face_velocity(body)
 
 
 func _show_combat_event_visual(event: Dictionary) -> void:
@@ -2225,16 +2236,7 @@ func _flash_actor(actor_id: int, tint: Color) -> void:
 	if not actor_nodes_by_id.has(actor_id):
 		return
 	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
-	var mesh := body.get_node_or_null("ProfessionBody") as MeshInstance3D
-	if mesh == null or not mesh.material_override is StandardMaterial3D:
-		return
-	if not mesh.has_meta("alive_color"):
-		mesh.set_meta("alive_color", (mesh.material_override as StandardMaterial3D).albedo_color)
-	if not mesh.has_meta("feedback_material_local"):
-		mesh.material_override = (mesh.material_override as StandardMaterial3D).duplicate()
-		mesh.set_meta("feedback_material_local", true)
-	mesh.set_meta("feedback_flash_color", tint)
-	mesh.set_meta("feedback_flash_until", Time.get_ticks_msec() + 360)
+	ActorVisualAdapter.flash(body, tint)
 
 
 func _spawn_floating_number(actor_id: int, text: String, color: Color, sequence: int) -> void:

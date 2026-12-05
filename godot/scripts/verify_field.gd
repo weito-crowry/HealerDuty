@@ -471,7 +471,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.call("_refresh_hud")
-	var tank_visual := tank.get_node("ProfessionBody") as MeshInstance3D
+	var tank_visual := tank.get_node("ProfessionBody/ModelPose") as Node3D
 	var tank_label := tank.get_node("RoleLabel") as Label3D
 	if core.call("combat_report").size() != 0 or core.call("combat_session_summary").get("active", false) != true:
 		_fail("the real scene must hide actor detail while its report is in progress")

@@ -313,6 +313,15 @@ text = ""
 clip_text = true
 tooltip_text = ""
 
+[node name="CombatFeedbackPreview" type="Label" parent="Layout/CommandPanel/Content"]
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 10
+text = ""
+clip_text = true
+mouse_filter = 2
+tooltip_text = ""
+
 [node name="FoldButton" type="Button" parent="Layout/CommandPanel/Content/TabHeader"]
 custom_minimum_size = Vector2(32, 26)
 layout_mode = 2
