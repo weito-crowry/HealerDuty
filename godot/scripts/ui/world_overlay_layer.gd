@@ -12,10 +12,8 @@ const PLACEMENT_OFFSETS := [
 	Vector2(0.0, -66.0),
 	Vector2(-34.0, 0.0),
 	Vector2(34.0, 0.0),
-	Vector2(0.0, 22.0),
-	Vector2(0.0, 44.0),
 ]
-const NAME_OFFSETS := [Vector2(0.0, 8.0), Vector2(0.0, 24.0), Vector2(0.0, -22.0), Vector2(-30.0, 12.0), Vector2(30.0, 12.0), Vector2(0.0, 42.0)]
+const NAME_OFFSETS := [Vector2.ZERO, Vector2(0.0, 8.0), Vector2(0.0, 24.0), Vector2(-30.0, 0.0), Vector2(30.0, 0.0), Vector2(-30.0, 12.0), Vector2(30.0, 12.0), Vector2(0.0, 42.0)]
 
 var _entries: Dictionary = {}
 var _name_labels: Dictionary = {}
@@ -144,17 +142,27 @@ func update_positions(camera: Camera3D, actor_nodes_by_id: Dictionary, reserved_
 
 
 func _place_control(control: Control, screen_position: Vector2, size: Vector2, viewport_rect: Rect2, occupied: Array, offsets: Array, anchor_gap: float, place_above: bool) -> Rect2:
-		for offset in offsets:
-			var base := screen_position - Vector2(size.x * 0.5, size.y + anchor_gap) if place_above else screen_position - Vector2(size.x * 0.5, 0.0)
-			var candidate_position: Vector2 = base + offset
-			candidate_position.x = clampf(candidate_position.x, viewport_rect.position.x + 4.0, viewport_rect.end.x - size.x - 4.0)
-			candidate_position.y = clampf(candidate_position.y, viewport_rect.position.y + 4.0, viewport_rect.end.y - size.y - 4.0)
-			var candidate_rect := Rect2(candidate_position, size)
-			if _rect_overlaps_any(candidate_rect, occupied):
-				continue
-			control.position = candidate_position
-			return candidate_rect
+	var min_x := viewport_rect.position.x + 4.0
+	var max_x := viewport_rect.end.x - size.x - 4.0
+	var min_y := viewport_rect.position.y + 4.0
+	var max_y := viewport_rect.end.y - size.y - 4.0
+	if place_above:
+		max_y = minf(max_y, screen_position.y - size.y - anchor_gap)
+	else:
+		min_y = maxf(min_y, screen_position.y)
+	if max_x < min_x or max_y < min_y:
 		return Rect2()
+	for offset in offsets:
+		var base := screen_position - Vector2(size.x * 0.5, size.y + anchor_gap) if place_above else screen_position - Vector2(size.x * 0.5, 0.0)
+		var candidate_position: Vector2 = base + offset
+		candidate_position.x = clampf(candidate_position.x, min_x, max_x)
+		candidate_position.y = clampf(candidate_position.y, min_y, max_y)
+		var candidate_rect := Rect2(candidate_position, size)
+		if _rect_overlaps_any(candidate_rect, occupied):
+			continue
+		control.position = candidate_position
+		return candidate_rect
+	return Rect2()
 
 
 func _ordered_entity_ids() -> Array:

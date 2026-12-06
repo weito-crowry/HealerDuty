@@ -150,6 +150,9 @@ func _verify_phase8k() -> void:
 		_fail("self foot label should stay readable, outlined, and mouse-ignored")
 		_finish(1)
 		return
+	if not _verify_overlay_side_constraints(overlay, player_entry, player_name):
+		_finish(1)
+		return
 	var unavailable_id := "barrier"
 	var unavailable_button := node_buttons.get(unavailable_id) as Button
 	if unavailable_button == null or graph.call("can_learn", unavailable_id):
@@ -242,3 +245,61 @@ func _finish(exit_code: int) -> void:
 	else:
 		printerr("PHASE8K_VERIFY_END FAIL")
 	quit(exit_code)
+
+
+func _verify_overlay_side_constraints(overlay: Control, entry: Control, foot_label: Label) -> bool:
+	var constants: Dictionary = overlay.get_script().get_script_constant_map()
+	var bar_offsets: Array = constants.get("PLACEMENT_OFFSETS", [])
+	var name_offsets: Array = constants.get("NAME_OFFSETS", [])
+	for offset in bar_offsets:
+		if (offset as Vector2).y > 0.0:
+			_fail("head bars must not use a downward placement offset")
+			return false
+	for offset in name_offsets:
+		if (offset as Vector2).y < 0.0:
+			_fail("foot names must not use an upward placement offset")
+			return false
+	var place_control := Callable(overlay, "_place_control")
+	var bar_size := entry.get_combined_minimum_size()
+	var name_size := foot_label.get_combined_minimum_size()
+	if bar_size.x <= 0.0 or bar_size.y <= 0.0 or name_size.x <= 0.0 or name_size.y <= 0.0:
+		_fail("overlay controls need finite dimensions for screen placement")
+		return false
+	for requested_size in VIEWPORTS:
+		var viewport_rect := Rect2(Vector2.ZERO, Vector2(requested_size))
+		var center_x := float(requested_size.x) * 0.5
+		var center_y := float(requested_size.y) * 0.5
+		var top_bar: Rect2 = place_control.call(entry, Vector2(center_x, 3.0), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
+		if not top_bar.size.is_zero_approx():
+			_fail("head bar must hide when there is no room above the actor at %s" % str(requested_size))
+			return false
+		var edge_bar: Rect2 = place_control.call(entry, Vector2(2.0, center_y), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
+		if edge_bar.size.is_zero_approx() or not viewport_rect.encloses(edge_bar) or edge_bar.end.y > center_y - 8.0:
+			_fail("head bar should remain above its anchor and inside the left viewport edge at %s" % str(requested_size))
+			return false
+		var right_edge_bar: Rect2 = place_control.call(entry, Vector2(float(requested_size.x) - 2.0, center_y), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
+		if right_edge_bar.size.is_zero_approx() or not viewport_rect.encloses(right_edge_bar) or right_edge_bar.end.y > center_y - 8.0:
+			_fail("head bar should remain above its anchor and inside the right viewport edge at %s" % str(requested_size))
+			return false
+		var crowded_bar_obstacle := Rect2(Vector2(center_x - bar_size.x * 0.5, center_y - bar_size.y - 8.0), bar_size)
+		var crowded_bar: Rect2 = place_control.call(entry, Vector2(center_x, center_y), bar_size, viewport_rect, [crowded_bar_obstacle], bar_offsets, 8.0, true)
+		if crowded_bar.size.is_zero_approx() or crowded_bar.intersects(crowded_bar_obstacle) or crowded_bar.end.y > center_y - 8.0:
+			_fail("dense placement should choose another overhead location or suppress the bar at %s" % str(requested_size))
+			return false
+		var crowded_name_obstacle := Rect2(Vector2(center_x - name_size.x * 0.5, center_y), name_size)
+		var crowded_name: Rect2 = place_control.call(foot_label, Vector2(center_x, center_y), name_size, viewport_rect, [crowded_name_obstacle], name_offsets, 0.0, false)
+		if crowded_name.size.is_zero_approx() or crowded_name.intersects(crowded_name_obstacle) or crowded_name.position.y < center_y:
+			_fail("dense placement should keep the name at/below the foot anchor at %s" % str(requested_size))
+			return false
+		var bottom_name: Rect2 = place_control.call(foot_label, Vector2(center_x, float(requested_size.y) - 2.0), name_size, viewport_rect, [], name_offsets, 0.0, false)
+		if not bottom_name.size.is_zero_approx():
+			_fail("foot name must hide rather than move above the anchor at the bottom viewport edge %s" % str(requested_size))
+			return false
+		var fully_occluded: Array[Rect2] = [viewport_rect]
+		var suppressed_bar: Rect2 = place_control.call(entry, Vector2(center_x, center_y), bar_size, viewport_rect, fully_occluded, bar_offsets, 8.0, true)
+		var suppressed_name: Rect2 = place_control.call(foot_label, Vector2(center_x, center_y), name_size, viewport_rect, fully_occluded, name_offsets, 0.0, false)
+		if not suppressed_bar.size.is_zero_approx() or not suppressed_name.size.is_zero_approx():
+			_fail("fully crowded or reserved regions should suppress lower-priority overlays at %s" % str(requested_size))
+			return false
+	print("PHASE8K_OVERLAY_SIDE_OK viewports=%d dense=true edges=true bar=above name=at-or-below" % VIEWPORTS.size())
+	return true
