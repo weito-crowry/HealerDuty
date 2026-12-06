@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補、8K試遊後UI改善へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)、8K契約は[試遊後UI改善](../design/phase8k-playtest-ui-refinement.md)に記録する。
 
 ## 境界
 
@@ -14,6 +14,8 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8H: CommandPanel内の操作/メッセージ/戦闘ログtabを実装し、型付き通知と既存投影combat logを統合する。save v1/core/perception境界は維持する。
 - 8I-A: primitive meshで役割別partyとappearance別monsterを造形し、KO/flash/yaw/head anchorを共通visual adapterへ移す。操作・collision/Nav・core規則は変えない。
 - 8I-B/C: 森林/環境とアニメーション/魔法/必要最小音を別段階として扱う。
+- 8J: winding/culling verifierを修正し、改善版Windows試遊候補を作成する。
+- 8K: 試遊後の指摘に合わせてskill tree/modalとhead overlay、上部skill/右partyの寸法を調整する。core、perception、既存操作/save v1は維持する。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -344,3 +346,29 @@ Windows GUI目視、OS mouse、実描画FPS、実画面capture、実際の効果
 - EXEの絶対pathは`D:\HealerDuty-MVP-8J-2026-12-06\HealerDuty.exe`。操作説明、manifest/checksum、HealerDuty/Godot/Rust license noticesを同梱した。旧8C/D package directory/ZIPは上書きしていない。GitHub release/tagなし。
 
 Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴、package GUI save/load/restartは`NOT_RUN`。repoに既存の通常viewport capture手段は見つからなかった。headless outputは人手受入の代替ではない。操作説明と手動checklistは[README](../../README.md)およびpackageの`HOW_TO_PLAY.txt`に記録した。8Jの確定修正/配布契約は[Phase 8J design](../design/phase8j-windows-playtest-package.md)を参照する。
+
+## Phase 8K 試遊後UI改善
+
+8J試遊の画面指摘を受け、育成一覧、頭上表示、上部skill/右party panelの余白を調整する。設計契約は[Phase 8K UI refinement](../design/phase8k-playtest-ui-refinement.md)。
+
+### 実装
+
+- 育成/スキルbuttonとpause menuから中央85%暗色modalを開く。初期表示はskill tree、既存能力配分/所持品・装備/shopはtabで維持する。通常fieldから開くとpauseし、閉じるとresume。pause階層から開いた場合はpause menuへ戻す。
+- `player_skill_tree()`全24 nodeのID/branch/前提/Job Lv/cost/利用可否を使い、branchとDAG depthによる決定配置、前提edge、skill SVGと感知iconを表示する。利用可能nodeカードのclickだけでcore取得要求を送り、二重clickをまとめる。条件と効果の詳細は既存projection/presentationに限定。
+- 自己/party/選択enemyの頭上はalpha0背景と細いtier別HP/MP bar。数値や感知/生命状態の文字列はbarから除き、名前を足元に固定pixel Label（14px以上、2px dark outline）で表示。RoleLabel3Dは隠す。選択優先、画面外/遮蔽/HUD reserved rect/重複時のclearとマウス透過を維持。
+- 上部skillは5/11/14 slotに応じた中央実寸とし、左右HUDに収まらない場合だけwrap。cast/GCD/recoveryは短いstatus rowへまとめ、長い感知表示は除いた。右partyは3行へ高さ追従する。
+- save v1、core/perception境界、習得条件、既存入力、8J配布物に変更なし。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8k.ps1` | PASS。1024x640/1280x720/1920x1080、初期5/途中11/全14 skill、24 node/前提edge、取得可否・hover・既存tab・pause/Escape、上部/party寸法、head overlay/名前・tier privacyを実main sceneで確認。1024x640ではtreeの縦scroll 718px、modal boundsは各viewportの82〜88%。 |
+| HUD/8G/8H/8I-A/B/C/pause/progression/save/field/roster/boss/camp/balance verifier | PASS。新layoutへ期待値を更新し、既存projection/privacy/選択/入力/save復旧/通常成長・買物/戦闘の検査を維持。 |
+| `cargo fmt --all -- --check`; `cargo test --workspace --quiet` | PASS。Rust source変更なし。260 passed、0 failed。 |
+| `& .\scripts\verify-godot.ps1` | PASS。既存Release GDExtension load/API projectionを確認。Rust/GDExtension sourceに変更なしのため再buildなし。 |
+| `git diff --check` | PASS。 |
+
+Godot通常rendererでmain sceneの起動1 frameを`--write-movie`から1280x720 PNGへ出力し目視した: `C:\Users\weito\AppData\Local\Temp\healer-duty-phase8k-d0132e7a8232498485f852f6918aa8fe00000000.png` (218,034 bytes)。これは通常rendererの単一frame captureであり、対話操作・各環境のフォント品質は検証していない。Windows GUI操作、OS mouse、実描画FPSは`NOT_RUN`。
+
+8J packageを再exportせず、既存directory/ZIPは読み取り確認のみ。ZIP SHA-256は`D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`、`BUILD_INFO.txt`のexport source SHAは`530f006a97011a9b0c4cc058861a972132c38110`。通常save/settingsは変更していない。Phase 9/10は開始しない。GUI/OS mouse/FPSを含む人手確認は次回playtestへ引き継ぐ。

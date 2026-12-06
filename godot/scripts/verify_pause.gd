@@ -87,8 +87,10 @@ func _verify_main_scene() -> void:
 			hud.call("_set_open_dock", "progression")
 			await process_frame
 			var progression_rect := (hud.get_node("Layout/ProgressionPanel") as Control).get_global_rect()
-			if not _inside_viewport(progression_rect, width, height) or progression_rect.intersects(self_rect) or progression_rect.intersects(hotbar_rect) or progression_rect.intersects(party_rect) or progression_rect.intersects(command_rect):
-				_fail("the compact management dock should stay inside the 1024x640 viewport without covering HUD controls: dock=%s self=%s party=%s hotbar=%s command=%s" % [str(progression_rect), str(self_rect), str(party_rect), str(hotbar_rect), str(command_rect)])
+			var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
+			var progression_backdrop := hud.find_child("ProgressionBackdrop", true, false) as Control
+			if not _inside_viewport(progression_rect, width, height) or progression_rect.size.x < width * 0.82 or progression_rect.size.y < height * 0.82 or progression_rect.size.x > width * 0.88 or progression_rect.size.y > height * 0.88 or progression_panel.mouse_filter != Control.MOUSE_FILTER_STOP or progression_backdrop == null or not progression_backdrop.visible or progression_backdrop.mouse_filter != Control.MOUSE_FILTER_STOP:
+				_fail("the centered 85 percent progression modal and input-blocking backdrop should fit the 1024x640 viewport: dock=%s self=%s party=%s hotbar=%s command=%s" % [str(progression_rect), str(self_rect), str(party_rect), str(hotbar_rect), str(command_rect)])
 				_finish(1)
 				return
 			hud.call("_set_open_dock", "")

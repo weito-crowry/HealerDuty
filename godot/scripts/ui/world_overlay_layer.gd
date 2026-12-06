@@ -1,7 +1,6 @@
 extends Control
 
 const OVERHEAD_SCENE := preload("res://scenes/ui/actor_overhead.tscn")
-
 const WORLD_COLLISION_MASK := 1
 const OCCLUSION_RECHECK_MSEC := 140
 const OCCLUSION_ACTOR_MOVE_DISTANCE := 0.45
@@ -16,11 +15,14 @@ const PLACEMENT_OFFSETS := [
 	Vector2(0.0, 22.0),
 	Vector2(0.0, 44.0),
 ]
+const NAME_OFFSETS := [Vector2(0.0, 8.0), Vector2(0.0, 24.0), Vector2(0.0, -22.0), Vector2(-30.0, 12.0), Vector2(30.0, 12.0), Vector2(0.0, 42.0)]
 
 var _entries: Dictionary = {}
+var _name_labels: Dictionary = {}
 var _projected_entities: Dictionary = {}
 var _occlusion: Dictionary = {}
 var _selected_entity_id := -1
+var _observer_id := -1
 var _occlusion_query_count := 0
 
 
@@ -33,20 +35,23 @@ func _ready() -> void:
 
 func apply_projection(view: Dictionary, selected_entity_id: int, hp_warning_threshold: int) -> void:
 	_selected_entity_id = selected_entity_id
-	var observer_id := int(view.get("observer", -1))
+	_observer_id = int(view.get("observer", -1))
 	var desired: Dictionary = {}
 	for value in view.get("entities", []):
 		if not value is Dictionary:
 			continue
 		var entity_id := int(value.get("id", -1))
 		var faction := str(value.get("faction", ""))
-		var is_companion := faction == "ally" and entity_id != observer_id
+		var is_self := entity_id == _observer_id and faction == "ally"
+		var is_companion := faction == "ally" and not is_self
 		var is_selected_enemy := faction == "enemy" and entity_id == selected_entity_id
-		if entity_id >= 0 and (is_companion or is_selected_enemy):
+		if entity_id >= 0 and (is_self or is_companion or is_selected_enemy):
 			desired[entity_id] = {
 				"entity": value.duplicate(true),
 				"selected_enemy": is_selected_enemy,
 				"selected_entity": entity_id == selected_entity_id,
+				"is_self": is_self,
+				"is_companion": is_companion,
 			}
 	for existing_id in _entries.keys():
 		if desired.has(existing_id):
@@ -56,6 +61,12 @@ func apply_projection(view: Dictionary, selected_entity_id: int, hp_warning_thre
 			old_entry.call("clear_projection")
 			old_entry.queue_free()
 		_entries.erase(existing_id)
+		var old_label := _name_labels.get(existing_id) as Label
+		if is_instance_valid(old_label):
+			old_label.text = ""
+			old_label.tooltip_text = ""
+			old_label.queue_free()
+		_name_labels.erase(existing_id)
 		_occlusion.erase(existing_id)
 	_projected_entities = desired
 	for entity_id in desired:
@@ -65,58 +76,103 @@ func apply_projection(view: Dictionary, selected_entity_id: int, hp_warning_thre
 			entry.name = "ActorOverhead_%d" % int(entity_id)
 			add_child(entry)
 			_entries[entity_id] = entry
+		var foot_label: Label = _name_labels.get(entity_id)
+		if not is_instance_valid(foot_label):
+			foot_label = _make_foot_label(int(entity_id))
+			add_child(foot_label)
+			_name_labels[entity_id] = foot_label
 		var record: Dictionary = desired[entity_id]
-		entry.call("apply_projection", record["entity"], hp_warning_threshold, bool(record["selected_enemy"]))
+		var entity: Dictionary = record["entity"]
+		entry.call("apply_projection", entity, hp_warning_threshold, bool(record["selected_enemy"]))
+		foot_label.text = str(entity.get("name", "")) + ("（KO）" if not bool(entity.get("alive", true)) else "")
+		foot_label.tooltip_text = ""
+		foot_label.visible = false
 
 
 func update_positions(camera: Camera3D, actor_nodes_by_id: Dictionary, reserved_rects: Array[Rect2]) -> void:
 	if camera == null or not is_instance_valid(camera):
 		return
+	for body in actor_nodes_by_id.values():
+		_set_role_label_for_body(body, false)
 	var viewport_rect := get_viewport().get_visible_rect()
 	var occupied := reserved_rects.duplicate()
-	var ordered_ids: Array = _entries.keys()
-	ordered_ids.sort_custom(func(first: int, second: int) -> bool:
-		var first_selected := bool(_projected_entities.get(first, {}).get("selected_entity", false))
-		var second_selected := bool(_projected_entities.get(second, {}).get("selected_entity", false))
-		if first_selected != second_selected:
-			return first_selected
-		return first < second
-	)
+	var ordered_ids := _ordered_entity_ids()
+	var visible_bodies: Dictionary = {}
 	for value in ordered_ids:
 		var entity_id := int(value)
 		var entry := _entries[entity_id] as Control
 		var body: Variant = actor_nodes_by_id.get(entity_id)
 		if not is_instance_valid(body) or not body is Node3D:
 			entry.hide()
-			_set_role_label_visible(body, entity_id, false)
+			_name_labels[entity_id].hide()
 			continue
 		var anchor := _world_head_anchor(body as Node3D)
 		if camera.is_position_behind(anchor) or not viewport_rect.has_point(camera.unproject_position(anchor)) or not bool(_occlusion.get(entity_id, {}).get("visible", true)):
 			entry.hide()
-			_set_role_label_visible(body, entity_id, false)
+			_name_labels[entity_id].hide()
 			continue
+		visible_bodies[entity_id] = body
 		var screen_position := camera.unproject_position(anchor)
 		var entry_size := entry.get_combined_minimum_size()
 		if entry_size.x <= 0.0 or entry_size.y <= 0.0:
-			entry_size = Vector2(190.0, 60.0)
+			entry_size = Vector2(62.0, 15.0)
 		entry.size = entry_size
-		var placed := false
-		var placed_rect := Rect2()
-		for offset in PLACEMENT_OFFSETS:
-			var candidate_position: Vector2 = screen_position - Vector2(entry_size.x * 0.5, entry_size.y + 8.0) + offset
-			candidate_position.x = clampf(candidate_position.x, viewport_rect.position.x + 4.0, viewport_rect.end.x - entry_size.x - 4.0)
-			candidate_position.y = clampf(candidate_position.y, viewport_rect.position.y + 4.0, viewport_rect.end.y - entry_size.y - 4.0)
-			var candidate_rect := Rect2(candidate_position, entry_size)
+		var placed_rect := _place_control(entry, screen_position, entry_size, viewport_rect, occupied, PLACEMENT_OFFSETS, 8.0, true)
+		entry.visible = not placed_rect.size.is_zero_approx()
+		if entry.visible:
+			occupied.append(placed_rect)
+	for value in ordered_ids:
+		var entity_id := int(value)
+		var foot_label := _name_labels[entity_id] as Label
+		if not visible_bodies.has(entity_id):
+			foot_label.hide()
+			continue
+		var body := visible_bodies[entity_id] as Node3D
+		var foot_anchor := body.global_position + Vector3.UP * 0.08
+		if camera.is_position_behind(foot_anchor):
+			foot_label.hide()
+			continue
+		var label_size := foot_label.get_combined_minimum_size()
+		if label_size.x <= 0.0 or label_size.y <= 0.0 or label_size.x > viewport_rect.size.x - 8.0:
+			foot_label.hide()
+			continue
+		foot_label.size = label_size
+		var placed_name := _place_control(foot_label, camera.unproject_position(foot_anchor), label_size, viewport_rect, occupied, NAME_OFFSETS, 0.0, false)
+		foot_label.visible = not placed_name.size.is_zero_approx()
+		if foot_label.visible:
+			occupied.append(placed_name)
+
+
+func _place_control(control: Control, screen_position: Vector2, size: Vector2, viewport_rect: Rect2, occupied: Array, offsets: Array, anchor_gap: float, place_above: bool) -> Rect2:
+		for offset in offsets:
+			var base := screen_position - Vector2(size.x * 0.5, size.y + anchor_gap) if place_above else screen_position - Vector2(size.x * 0.5, 0.0)
+			var candidate_position: Vector2 = base + offset
+			candidate_position.x = clampf(candidate_position.x, viewport_rect.position.x + 4.0, viewport_rect.end.x - size.x - 4.0)
+			candidate_position.y = clampf(candidate_position.y, viewport_rect.position.y + 4.0, viewport_rect.end.y - size.y - 4.0)
+			var candidate_rect := Rect2(candidate_position, size)
 			if _rect_overlaps_any(candidate_rect, occupied):
 				continue
-			placed_rect = candidate_rect
-			placed = true
-			break
-		entry.visible = placed
-		if placed:
-			entry.position = placed_rect.position
-			occupied.append(placed_rect)
-		_set_role_label_visible(body, entity_id, not placed)
+			control.position = candidate_position
+			return candidate_rect
+		return Rect2()
+
+
+func _ordered_entity_ids() -> Array:
+	var ids: Array = _entries.keys()
+	ids.sort_custom(func(first: int, second: int) -> bool:
+		var first_record: Dictionary = _projected_entities.get(first, {})
+		var second_record: Dictionary = _projected_entities.get(second, {})
+		var first_selected := bool(first_record.get("selected_entity", false))
+		var second_selected := bool(second_record.get("selected_entity", false))
+		if first_selected != second_selected:
+			return first_selected
+		var first_self := bool(first_record.get("is_self", false))
+		var second_self := bool(second_record.get("is_self", false))
+		if first_self != second_self:
+			return first_self
+		return first < second
+	)
+	return ids
 
 
 func refresh_occlusion(camera: Camera3D, actor_nodes_by_id: Dictionary, space_state: PhysicsDirectSpaceState3D) -> void:
@@ -157,6 +213,10 @@ func entry_for(entity_id: int) -> Control:
 	return _entries.get(entity_id) as Control
 
 
+func name_label_for(entity_id: int) -> Label:
+	return _name_labels.get(entity_id) as Label
+
+
 func entry_ids() -> Array:
 	var ids: Array = _entries.keys()
 	ids.sort()
@@ -165,6 +225,25 @@ func entry_ids() -> Array:
 
 func occlusion_query_count() -> int:
 	return _occlusion_query_count
+
+
+func _make_foot_label(entity_id: int) -> Label:
+	var label := Label.new()
+	label.name = "ActorFootName_%d" % entity_id
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.focus_mode = Control.FOCUS_NONE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.clip_text = false
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color("#f8fbff"))
+	label.add_theme_color_override("font_outline_color", Color("#111820"))
+	label.add_theme_constant_override("outline_size", 2)
+	var system_font := SystemFont.new()
+	system_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo UI", "Noto Sans CJK JP", "Arial"])
+	label.add_theme_font_override("font", system_font)
+	return label
 
 
 func _world_head_anchor(body: Node3D) -> Vector3:
@@ -189,11 +268,9 @@ func _world_head_anchor(body: Node3D) -> Vector3:
 		if not mesh_instance.visible or mesh_instance.mesh == null:
 			continue
 		var bounds := mesh_instance.get_aabb()
-		var low := bounds.position
-		var high := bounds.end
-		for x in [low.x, high.x]:
-			for y in [low.y, high.y]:
-				for z in [low.z, high.z]:
+		for x in [bounds.position.x, bounds.end.x]:
+			for y in [bounds.position.y, bounds.end.y]:
+				for z in [bounds.position.z, bounds.end.z]:
 					var world_position := mesh_instance.to_global(Vector3(x, y, z))
 					if world_position.y > highest_y:
 						highest_y = world_position.y
@@ -230,15 +307,9 @@ func _rect_overlaps_any(candidate: Rect2, rectangles: Array) -> bool:
 	return false
 
 
-func _set_role_label_visible(body: Variant, entity_id: int, visible: bool) -> void:
+func _set_role_label_for_body(body: Variant, visible: bool) -> void:
 	if not is_instance_valid(body) or not body is Node3D:
 		return
-	var record: Dictionary = _projected_entities.get(entity_id, {})
-	var entity: Dictionary = record.get("entity", {})
 	var label := (body as Node3D).get_node_or_null("RoleLabel") as Label3D
-	if label == null:
-		return
-	if str(entity.get("faction", "")) == "ally":
-		label.hide()
-	elif entity_id == _selected_entity_id:
+	if label != null:
 		label.visible = visible

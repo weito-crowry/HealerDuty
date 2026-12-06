@@ -66,7 +66,7 @@ func _verify_progression() -> void:
 	var hud := main.get_node("HUD") as CanvasLayer
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
-	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
+	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/SaveNote") as Label
 	if save_note == null or not save_note.text.contains("保存slotへ保存できます") or not save_note.text.contains("戦闘中"):
 		_fail("growth panel must explain field saves and their combat boundary")
 		_finish(1)
@@ -158,7 +158,7 @@ func _verify_progression() -> void:
 	var progression_dock := hud.get_node("Layout/ProgressionPanel") as Control
 	hud.call("_set_open_dock", "progression")
 	main.call("_refresh_hud")
-	var tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillTreeRows") as VBoxContainer
+	var tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillTreeGraphScroll/SkillTreeGraph") as Control
 	var barrier_button: Button
 	var barrier_node_debug: Dictionary = {}
 	var tree_debug: Dictionary = core.call("player_skill_tree")
@@ -171,11 +171,29 @@ func _verify_progression() -> void:
 		if str(button.get_meta("skill_node_id", "")) == "barrier":
 			barrier_button = button as Button
 			break
-	if barrier_button == null or barrier_button.disabled or not progression_dock.visible:
-		_fail("earned Job points did not expose the available barrier learning control: growth=%s node=%s fixture=%s session=%s order=%s field=%s button=%s rows=%d panel=%s error=%s" % [str(second_growth), str(barrier_node_debug), str(tree_debug.get("practice_fixture", "missing")), str(core.call("combat_session_summary")), str(core.call("party_state")), str(main.get("field_mode")), str(barrier_button), tree_rows.get_child_count(), str(progression_dock.visible), str(core.call("last_error"))])
+	if barrier_button == null or not bool(barrier_button.get_meta("available", false)) or not progression_dock.visible:
+		_fail("earned Job points did not expose the available barrier card: growth=%s node=%s fixture=%s session=%s order=%s field=%s button=%s nodes=%d panel=%s error=%s" % [str(second_growth), str(barrier_node_debug), str(tree_debug.get("practice_fixture", "missing")), str(core.call("combat_session_summary")), str(core.call("party_state")), str(main.get("field_mode")), str(barrier_button), tree_rows.get("node_buttons_by_id").size(), str(progression_dock.visible), str(core.call("last_error"))])
+		_finish(1)
+		return
+	var protection_button := _find_button_meta(tree_rows, "skill_node_id", "protection")
+	var points_before_unavailable_click := int(core.call("player_progression").get("unspent_skill_points", -1))
+	if protection_button == null or bool(protection_button.get_meta("available", true)):
+		_fail("the protection card should remain unavailable until its core prerequisite is learned")
+		_finish(1)
+		return
+	protection_button.emit_signal("pressed")
+	if int(core.call("player_progression").get("unspent_skill_points", -2)) != points_before_unavailable_click:
+		_fail("clicking an unavailable skill card must not consume points")
+		_finish(1)
+		return
+	barrier_button.emit_signal("mouse_entered")
+	if not str(hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillNodeDetails/SkillNodeDetailContent/Details").text).contains("必要point"):
+		_fail("hovering a skill card should update the side detail view")
 		_finish(1)
 		return
 	barrier_button.emit_signal("pressed")
+	if is_instance_valid(barrier_button):
+		barrier_button.emit_signal("pressed")
 	var after_learning: Dictionary = core.call("player_progression")
 	var learned_barrier: Dictionary = hud.call("skill_presentation", "barrier")
 	if int(after_learning.get("unspent_skill_points", -1)) != int(second_growth.get("unspent_skill_points", 0)) - 1 or bool(learned_barrier.get("locked", true)):
@@ -184,11 +202,11 @@ func _verify_progression() -> void:
 		return
 
 	main.call("_refresh_hud")
-	var class_label := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel") as Label
-	var points_label := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/PointsLabel") as Label
-	var stat_select := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/StatSelect") as OptionButton
-	var count := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/Count") as SpinBox
-	var allocate_button := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/AllocateButton") as Button
+	var class_label := hud.find_child("ClassAndLevel", true, false) as Label
+	var points_label := hud.find_child("PointsLabel", true, false) as Label
+	var stat_select := hud.find_child("StatSelect", true, false) as OptionButton
+	var count := hud.find_child("Count", true, false) as SpinBox
+	var allocate_button := hud.find_child("AllocateButton", true, false) as Button
 	var earned_level_text := "Base Lv.%d / Job Lv.%d" % [int(second_growth.get("base_level", 1)), int(second_growth.get("job_level", 1))]
 	if not progression_panel.visible or report_panel.visible or not class_label.text.contains(earned_level_text) or not points_label.text.contains("能力") or allocate_button.disabled:
 		_fail("growth panel did not display the earned levels/points or enable out-of-combat allocation")
@@ -286,7 +304,8 @@ func _verify_progression() -> void:
 	main.call("_refresh_hud")
 	hud.call("_set_open_dock", "progression")
 	main.call("_refresh_hud")
-	var shop_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/ShopRows") as VBoxContainer
+	hud.call("_select_progression_tab", "shop")
+	var shop_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/ShopPage/ShopRows") as VBoxContainer
 	for shop in core.call("shop_view"):
 		if shop is Dictionary and str(shop.get("id", "")) == "safe_camp" and not bool(shop.get("available", false)):
 			_fail("safe-camp shop did not become available at its authored marker")
@@ -308,7 +327,8 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 
-	var progression_tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryRows") as VBoxContainer
+	hud.call("_select_progression_tab", "inventory")
+	var progression_tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryPage/InventoryRows") as VBoxContainer
 	var hp_tier_before_gear := str(core.call("perception_tiers").get("hp", ""))
 	var charm_equip := _find_button_meta(progression_tree_rows, "equipment_instance_id", charm_instance.get("instance_id", -1))
 	if charm_equip == null or charm_equip.disabled:
@@ -469,7 +489,7 @@ func _fight_target(main: Node, target_id: int, encounter_number: int, probe_lock
 			var expected_target_id := tank_id if expected_skill_id == "barrier" else target_id
 			core.call("queue_skill", player_id, expected_target_id, expected_skill_id)
 		elif not consume_item_id.is_empty() and _can_use_mana_item(core, player_id, consume_item_id):
-			var inventory_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryRows") as VBoxContainer
+			var inventory_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/InventoryPage/InventoryRows") as VBoxContainer
 			var use_button := _find_button_meta(inventory_rows, "item_use_id", consume_item_id)
 			if use_button != null and not use_button.disabled:
 				use_button.emit_signal("pressed")
@@ -739,9 +759,10 @@ func _find_button_meta(root_node: Node, metadata_key: String, expected_value: Va
 
 
 func _learn_node_through_hud(hud: CanvasLayer, main: Node, core: Object, node_id: String) -> bool:
-	var rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillTreeRows") as VBoxContainer
+	hud.call("_select_progression_tab", "skills")
+	var rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillTreeGraphScroll/SkillTreeGraph") as Control
 	var button := _find_button_meta(rows, "skill_node_id", node_id)
-	if button == null or button.disabled:
+	if button == null or not bool(button.get_meta("available", false)):
 		return false
 	button.emit_signal("pressed")
 	main.call("_refresh_hud")

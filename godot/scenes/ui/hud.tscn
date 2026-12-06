@@ -129,7 +129,7 @@ anchor_right = 1.0
 offset_left = -266.0
 offset_top = 16.0
 offset_right = -16.0
-offset_bottom = 284.0
+offset_bottom = 0.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/PartyPanel"]
 layout_mode = 2
@@ -572,14 +572,14 @@ size_flags_horizontal = 3
 theme_override_constants/separation = 2
 
 [node name="HotbarPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(488, 0)
+custom_minimum_size = Vector2(0, 0)
 anchors_preset = 0
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -244.0
+offset_left = 0.0
 offset_top = 16.0
-offset_right = 244.0
-offset_bottom = 230.0
+offset_right = 0.0
+offset_bottom = 112.0
 
 [node name="Content" type="VBoxContainer" parent="Layout/HotbarPanel"]
 layout_mode = 2
@@ -592,26 +592,28 @@ mouse_filter = 2
 theme_override_constants/separation = 8
 
 [node name="CastStatus" type="Label" parent="Layout/HotbarPanel/Content/CastRow"]
-custom_minimum_size = Vector2(240, 0)
+custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
+size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 12
 text = "詠唱なし"
 mouse_filter = 2
 
 [node name="CastProgress" type="ProgressBar" parent="Layout/HotbarPanel/Content/CastRow"]
-custom_minimum_size = Vector2(260, 12)
+custom_minimum_size = Vector2(90, 8)
 layout_mode = 2
-size_flags_horizontal = 3
 show_percentage = false
 mouse_filter = 2
 
 [node name="CooldownSummary" type="Label" parent="Layout/HotbarPanel/Content"]
+visible = false
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = ""
 mouse_filter = 2
 
 [node name="PerceptionSummary" type="Label" parent="Layout/HotbarPanel/Content"]
+visible = false
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "感知: HP -- / MP -- / 状態 -- / 敵意 -- / 予兆 --"
@@ -849,14 +851,18 @@ mouse_filter = 2
 [node name="ReportPanel" parent="Layout" instance=ExtResource("2_report")]
 
 [node name="ProgressionPanel" type="PanelContainer" parent="Layout"]
-custom_minimum_size = Vector2(410, 0)
+custom_minimum_size = Vector2(0, 0)
 anchors_preset = 0
-anchor_bottom = 1.0
-offset_left = 16.0
-offset_top = 270.0
-offset_right = 426.0
-offset_bottom = -194.0
+anchor_left = 0.075
+anchor_top = 0.075
+anchor_right = 0.925
+anchor_bottom = 0.925
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 0.0
+offset_bottom = 0.0
 visible = false
+mouse_filter = 0
 
 [node name="Content" type="VBoxContainer" parent="Layout/ProgressionPanel"]
 layout_mode = 2

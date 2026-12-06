@@ -54,10 +54,28 @@ func _verify_main_scene() -> void:
 	var hotbar := hud.get_node("Layout/HotbarPanel") as Control
 	var skills := hud.get_node("Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots") as GridContainer
 	var overlay_layer := hud.get_node("Layout/WorldOverlayLayer") as Control
-	if skills.columns != 7 or skills.get_child_count() != SKILL_IDS.size():
-		_fail("the centered skill region should lay out all 14 fixed slots in two rows of seven")
+	var party_panel := hud.get_node("Layout/PartyPanel") as Control
+	var party_rows := hud.get_node("Layout/PartyPanel/Content/PartyRows") as VBoxContainer
+	if skills.columns != 5 or skills.get_child_count() != SKILL_IDS.size():
+		_fail("the centered skill region should size its initial five learned slots as one compact row")
 		_finish(1)
 		return
+	if skills.get_child_count() != 14 or party_rows.get_child_count() != 3 or party_panel.size.y > 220.0 or (hud.get_node("Layout/HotbarPanel/Content/PerceptionSummary") as Label).visible:
+		_fail("starter skill count, three-row party height, and removal of the long top perception summary should match the compact layout")
+		_finish(1)
+		return
+	var player_entry := overlay_layer.call("entry_for", player_id) as Control
+	var player_name_label := overlay_layer.call("name_label_for", player_id) as Label
+	if player_entry == null or player_name_label == null or player_name_label.text.is_empty() or not (player_entry.get_node("Content/HealthBar") as ProgressBar).visible or not (player_entry.get_node("Content/ManaBar") as ProgressBar).visible:
+		_fail("self should use exact permitted overhead HP/MP bars and a foot name")
+		_finish(1)
+		return
+	for actor_value in (main.get("actor_nodes_by_id") as Dictionary).values():
+		var role_label := (actor_value as Node3D).get_node_or_null("RoleLabel") as Label3D
+		if role_label != null and role_label.visible:
+			_fail("3D RoleLabel should be hidden when the screen-space foot name is active")
+			_finish(1)
+			return
 	var visible_skill_count := 0
 	var locked_skill_count := 0
 	var icon_sources: Dictionary = {}
@@ -186,12 +204,9 @@ func _verify_main_scene() -> void:
 		_fail("each companion should have a screen-space overlay and a compact right-side row")
 		_finish(1)
 		return
-	var health_bar := tank_overhead.get_node("Content/HealthRow/HealthBar") as ProgressBar
-	var health_text := tank_overhead.get_node("Content/HealthRow/HealthText") as Label
-	var mana_row := tank_overhead.get_node("Content/ManaRow") as HBoxContainer
-	var mana_bar := tank_overhead.get_node("Content/ManaRow/ManaBar") as ProgressBar
-	var mana_text := tank_overhead.get_node("Content/ManaRow/ManaText") as Label
-	var life_state := tank_overhead.get_node("Content/IdentityRow/LifeState") as Label
+	var health_bar := tank_overhead.get_node("Content/HealthBar") as ProgressBar
+	var mana_bar := tank_overhead.get_node("Content/ManaBar") as ProgressBar
+	var tank_name_label := overlay_layer.call("name_label_for", tank_id) as Label
 	var row_statuses := tank_row.get_node("Content/SupportRow/StatusIcons") as HBoxContainer
 	var tank_entity := _entity_by_id(view, tank_id)
 	if tank_entity.is_empty():
@@ -210,8 +225,13 @@ func _verify_main_scene() -> void:
 	tank_entity["status_present"] = true
 	tank_entity.erase("statuses")
 	_apply_view(hud, core, view, tank_id, player_id)
-	if health_bar.visible or not health_text.text.contains("危険") or mana_row.visible or tank_overhead.find_child("StatusIcons", true, false) != null or row_statuses.get_child_count() != 1 or not str((row_statuses.get_child(0) as TextureRect).tooltip_text).contains("状態あり") or (row_statuses.get_child(0) as TextureRect).mouse_filter != Control.MOUSE_FILTER_PASS:
-		_fail("untrained overhead HP/MP should remain qualitative while right-side status icons stay private and hoverable")
+	if not health_bar.visible or health_bar.value != 100.0 or (health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != Color("#f0646b") or not health_bar.tooltip_text.is_empty() or mana_bar.visible or not mana_bar.tooltip_text.is_empty() or tank_overhead.find_child("StatusIcons", true, false) != null or row_statuses.get_child_count() != 1 or not str((row_statuses.get_child(0) as TextureRect).tooltip_text).contains("状態あり") or (row_statuses.get_child(0) as TextureRect).mouse_filter != Control.MOUSE_FILTER_PASS or tank_name_label == null or tank_name_label.text.is_empty():
+		_fail("untrained overhead should use a full-width categorical color without a ratio, hide MP, and keep names and permitted right-side status icons")
+		_finish(1)
+		return
+	var transparent_panel := tank_overhead.get_theme_stylebox("panel") as StyleBoxFlat
+	if transparent_panel == null or transparent_panel.bg_color.a != 0.0 or tank_overhead.mouse_filter != Control.MOUSE_FILTER_IGNORE or tank_name_label.get_theme_font_size("font_size") < 14 or tank_name_label.get_theme_constant("outline_size") != 2:
+		_fail("overhead bar background, mouse behavior, and fixed-pixel name typography should match the compact design")
 		_finish(1)
 		return
 	for percent in [9, 10, 11]:
@@ -223,7 +243,7 @@ func _verify_main_scene() -> void:
 		_apply_view(hud, core, view, tank_id, player_id)
 		var fill := health_bar.get_theme_stylebox("fill") as StyleBoxFlat
 		var expected_color: Color = HealthBarStyle.HEALTH_LOW if percent < 10 else HealthBarStyle.HEALTH_GOOD
-		if not health_bar.visible or int(health_bar.value) != percent or _contains_digits(health_text.text) or fill.bg_color != expected_color:
+		if not health_bar.visible or int(health_bar.value) != percent or fill.bg_color != expected_color or tank_overhead.find_child("HealthText", true, false) != null:
 			_fail("HP color must use the permitted rounded percentage and mark only values below threshold red: %d" % percent)
 			_finish(1)
 			return
@@ -233,8 +253,8 @@ func _verify_main_scene() -> void:
 	tank_entity["current_hp"] = 8
 	tank_entity["maximum_hp"] = 100
 	_apply_view(hud, core, view, tank_id, player_id)
-	if not health_bar.visible or health_bar.value != 8.0 or health_text.text != "8/100" or (health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != HealthBarStyle.HEALTH_LOW:
-		_fail("precise HP should expose the projected numbers and use the same warning threshold")
+	if not health_bar.visible or health_bar.value != 8.0 or (health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != HealthBarStyle.HEALTH_LOW or hud.get_node("Layout/TargetPanel/Content/TargetHealthRow/TargetHealthText").text != "8 / 100":
+		_fail("precise HP should keep numbers out of the overhead bar and retain them in the existing selected-target detail")
 		_finish(1)
 		return
 	view["perception_tiers"]["hp"] = "untrained"
@@ -244,8 +264,8 @@ func _verify_main_scene() -> void:
 	tank_entity["health_mode"] = "qualitative"
 	tank_entity["condition"] = "wounded"
 	_apply_view(hud, core, view, tank_id, player_id)
-	if health_bar.visible or health_bar.value != 0.0 or _contains_digits(health_text.text):
-		_fail("tier reduction to qualitative HP must clear old numbers and bars immediately")
+	if not health_bar.visible or health_bar.value != 100.0 or (health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != Color("#e5b955") or not health_bar.tooltip_text.is_empty() or tank_overhead.find_child("HealthText", true, false) != null:
+		_fail("tier reduction to qualitative HP must clear old exact values and use color only, without implying a percentage")
 		_finish(1)
 		return
 
@@ -254,8 +274,8 @@ func _verify_main_scene() -> void:
 	tank_entity.erase("maximum_mp")
 	tank_entity["mana_percentage"] = 0
 	_apply_view(hud, core, view, tank_id, player_id)
-	if not mana_row.visible or mana_bar.value != 0.0 or mana_text.text != "魔力感知" or _contains_digits(mana_text.text):
-		_fail("basic MP should show an exact zero percentage bar without numbers")
+	if not mana_bar.visible or mana_bar.value != 0.0 or tank_overhead.find_child("ManaText", true, false) != null:
+		_fail("basic MP should show its projected percentage bar without text")
 		_finish(1)
 		return
 	view["perception_tiers"]["mana"] = "precise"
@@ -263,16 +283,16 @@ func _verify_main_scene() -> void:
 	tank_entity["current_mp"] = 0
 	tank_entity["maximum_mp"] = 80
 	_apply_view(hud, core, view, tank_id, player_id)
-	if not mana_row.visible or mana_text.text != "0/80" or mana_bar.value != 0.0:
-		_fail("precise MP should show projected current and maximum values including zero")
+	if not mana_bar.visible or mana_bar.value != 0.0 or hud.get_node("Layout/TargetPanel/Content/TargetManaRow/TargetManaText").text != "0 / 80 MP":
+		_fail("precise MP should keep numbers in the existing target detail and keep its exact zero bar")
 		_finish(1)
 		return
 	view["perception_tiers"]["mana"] = "none"
 	tank_entity.erase("current_mp")
 	tank_entity.erase("maximum_mp")
 	_apply_view(hud, core, view, tank_id, player_id)
-	if mana_row.visible or mana_bar.value != 0.0 or not mana_text.text.is_empty():
-		_fail("mana tier reduction must clear the prior precise bar and text")
+	if mana_bar.visible or mana_bar.value != 0.0:
+		_fail("mana tier reduction must clear the prior precise bar")
 		_finish(1)
 		return
 	print("PHASE8G_PERCEPTION_OK hp=qualitative,rounded-threshold,precise mana=none,basic,precise threshold=9-red,10-green,11-green")
@@ -344,20 +364,32 @@ func _verify_main_scene() -> void:
 	tank_entity["current_mp"] = 0
 	tank_entity["maximum_mp"] = 80
 	_apply_view(hud, core, view, tank_id, player_id)
-	if life_state.text != "KO" or health_bar.visible or mana_row.visible or health_bar.value != 0.0 or mana_bar.value != 0.0:
-		_fail("KO should be a separate life state and clear the previous live HP/MP bars")
+	if not health_bar.visible or health_bar.value != 0.0 or (health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != Color("#78818a") or mana_bar.visible or mana_bar.value != 0.0:
+		_fail("KO should render empty/gray bars without retaining previous live HP/MP")
+		_finish(1)
+		return
+	var knocked_name := overlay_layer.call("name_label_for", tank_id) as Label
+	var tank_visual_body := (main.get("actor_nodes_by_id") as Dictionary).get(tank_id) as Node3D
+	var knocked_role_label := tank_visual_body.get_node_or_null("RoleLabel") as Label3D
+	if knocked_name == null or not knocked_name.text.ends_with("（KO）") or (knocked_role_label != null and knocked_role_label.visible):
+		_fail("KO should use the foot label and keep the duplicate 3D label hidden")
 		_finish(1)
 		return
 	tank_entity["alive"] = true
 	tank_entity["current_hp"] = 50
 	tank_entity["current_mp"] = 30
 	_apply_view(hud, core, view, tank_id, player_id)
-	if life_state.text != "生存" or not health_bar.visible or health_text.text != "50/100" or not mana_row.visible or mana_text.text != "30/80":
-		_fail("revival should replace stale KO overlays with the current projected resources")
+	if not health_bar.visible or health_bar.value != 50.0 or not mana_bar.visible or mana_bar.value != 37.5 or tank_overhead.find_child("HealthText", true, false) != null or tank_overhead.find_child("ManaText", true, false) != null:
+		_fail("revival should replace stale KO bars with current projected resources and keep the overhead text-free")
+		_finish(1)
+		return
+	if knocked_name.text.ends_with("（KO）") or (knocked_role_label != null and knocked_role_label.visible):
+		_fail("revival should clear the foot KO suffix without restoring the 3D label")
 		_finish(1)
 		return
 
 	var stale_entry := tank_overhead
+	var stale_name := tank_name_label
 	var without_tank: Dictionary = view.duplicate(true)
 	var filtered_entities: Array = []
 	for entity_value in without_tank.get("entities", []):
@@ -365,7 +397,7 @@ func _verify_main_scene() -> void:
 			filtered_entities.append(entity_value)
 	without_tank["entities"] = filtered_entities
 	_apply_view(hud, core, without_tank, tank_id, player_id)
-	if overlay_layer.call("entry_for", tank_id) != null or int(stale_entry.get("entity_id")) != -1 or not str(stale_entry.get_node("Content/HealthRow/HealthText").text).is_empty() or not str(stale_entry.get_node("Content/ManaRow/ManaText").text).is_empty():
+	if overlay_layer.call("entry_for", tank_id) != null or int(stale_entry.get("entity_id")) != -1 or stale_entry.get_node("Content/HealthBar").visible or stale_entry.get_node("Content/ManaBar").visible or not stale_name.text.is_empty():
 		_fail("actor removal or a load that replaces the roster should immediately clear stale EntityId overlays")
 		_finish(1)
 		return
@@ -385,7 +417,8 @@ func _verify_main_scene() -> void:
 		return
 	_apply_view(hud, core, view, enemy_id, player_id)
 	var enemy_entry := overlay_layer.call("entry_for", enemy_id) as Control
-	if enemy_entry == null or bool(enemy_entry.get("selected_enemy")) != true or enemy_entry.find_child("StatusIcons", true, false) != null or enemy_entry.get_node("Content/ManaRow").visible or not str(enemy_entry.get_node("Content/IdentityRow/Name").text).contains("訓練敵"):
+	var enemy_name := overlay_layer.call("name_label_for", enemy_id) as Label
+	if enemy_entry == null or bool(enemy_entry.get("selected_enemy")) != true or enemy_entry.find_child("StatusIcons", true, false) != null or enemy_entry.get_node("Content/ManaBar").visible or enemy_name == null or not enemy_name.text.contains("訓練敵"):
 		_fail("only the selected enemy should receive a compact projected name/HP overlay without ally MP or status detail")
 		_finish(1)
 		return
@@ -434,10 +467,18 @@ func _verify_main_scene() -> void:
 		_fail("offscreen actors should not retain visible overhead controls")
 		_finish(1)
 		return
+	if (overlay_layer.call("name_label_for", tank_id) as Label).visible:
+		_fail("offscreen actors should not retain visible foot names")
+		_finish(1)
+		return
 	tank_body.global_position = camera.global_position + camera.global_basis.z * 8.0
 	(overlay_layer as Node).call("update_positions", camera, actor_nodes_by_id, no_reserved_rects)
 	if (overlay_layer.call("entry_for", tank_id) as Control).visible:
 		_fail("actors behind the camera should not retain visible overhead controls")
+		_finish(1)
+		return
+	if (overlay_layer.call("name_label_for", tank_id) as Label).visible:
+		_fail("actors behind the camera should not retain visible foot names")
 		_finish(1)
 		return
 	tank_body.global_position = original_tank_position
@@ -587,10 +628,9 @@ func _verify_main_scene() -> void:
 		return
 	main.call("_resume_game")
 
-	var expected_overlay_size := Vector2(190.0, 46.0)
+	var expected_overlay_size := Vector2(62.0, 15.0)
 	var expected_icon_size := Vector2(34.0, 34.0)
 	var self_panel := hud.get_node("Layout/SelfPanel") as Control
-	var party_panel := hud.get_node("Layout/PartyPanel") as Control
 	var command_panel := hud.get_node("Layout/CommandPanel") as Control
 	var previous_overlay_rects: Array[Rect2] = []
 	for requested_size in [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
@@ -598,9 +638,20 @@ func _verify_main_scene() -> void:
 		await process_frame
 		(overlay_layer as Node).call("update_positions", camera, actor_nodes_by_id, hud.call("world_overlay_reserved_rects"))
 		var hotbar_rect := hotbar.get_global_rect()
+		var party_rect := party_panel.get_global_rect()
 		var viewport_rect := window.get_visible_rect()
 		if hotbar_rect.position.x < 0.0 or hotbar_rect.end.x > float(requested_size.x) or hotbar_rect.position.y < 0.0 or hotbar_rect.end.y > float(requested_size.y):
 			_fail("centered skill region should stay within viewport %dx%d" % [requested_size.x, requested_size.y])
+			_finish(1)
+			return
+		var visible_slot_count := 0
+		for slot_value in skills.get_children():
+			if (slot_value as Control).visible:
+				visible_slot_count += 1
+		var available_skill_width := float(requested_size.x) - 248.0 - 250.0 - 48.0
+		var expected_columns := mini(visible_slot_count, maxi(1, int(floor((available_skill_width + 3.0) / 49.0))))
+		if skills.columns != expected_columns or party_rows.get_child_count() != 3 or party_rect.size.y > 220.0:
+			_fail("skill rows should wrap only when side HUD space requires it and party height should follow three rows at %dx%d columns=%d expected=%d party=%s" % [requested_size.x, requested_size.y, skills.columns, expected_columns, str(party_rect)])
 			_finish(1)
 			return
 		previous_overlay_rects.clear()
@@ -634,6 +685,28 @@ func _verify_main_scene() -> void:
 					_finish(1)
 					return
 			previous_overlay_rects.append(rect)
+		var previous_name_rects: Array[Rect2] = []
+		for overlay_id_value in overlay_layer.call("entry_ids"):
+			var overlay_id := int(overlay_id_value)
+			var name_label := overlay_layer.call("name_label_for", overlay_id) as Label
+			if name_label == null or not name_label.visible:
+				continue
+			var name_rect := name_label.get_global_rect()
+			if name_label.get_theme_font_size("font_size") < 14 or name_label.get_theme_constant("outline_size") != 2 or name_label.mouse_filter != Control.MOUSE_FILTER_IGNORE or not viewport_rect.encloses(name_rect) or name_rect.intersects(self_panel.get_global_rect()) or name_rect.intersects(party_panel.get_global_rect()) or name_rect.intersects(hotbar_rect) or name_rect.intersects(command_panel.get_global_rect()):
+				_fail("foot names should keep their readable fixed-pixel style and stay onscreen at %dx%d: %s" % [requested_size.x, requested_size.y, str(name_rect)])
+				_finish(1)
+				return
+			for bar_rect in previous_overlay_rects:
+				if name_rect.intersects(bar_rect):
+					_fail("foot names should avoid overhead bars at %dx%d" % [requested_size.x, requested_size.y])
+					_finish(1)
+					return
+			for prior_name_rect in previous_name_rects:
+				if name_rect.intersects(prior_name_rect):
+					_fail("foot names should avoid each other without reducing their font at %dx%d" % [requested_size.x, requested_size.y])
+					_finish(1)
+					return
+			previous_name_rects.append(name_rect)
 		var learned_icon := first_slot.get_node("Icon") as TextureRect
 		if learned_icon.get_global_rect().size != expected_icon_size:
 			_fail("skill icon pixel size should stay constant across viewport changes")

@@ -29,6 +29,7 @@ signal load_requested
 signal backup_restore_requested
 signal new_game_requested
 signal pause_requested
+signal resume_requested
 signal pause_action_requested(action: String)
 signal settings_changed(settings: Dictionary)
 
@@ -36,6 +37,7 @@ const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
 const SkillSlot = preload("res://scripts/ui/skill_slot.gd")
 const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
+const SkillTreeGraph = preload("res://scripts/ui/skill_tree_graph.gd")
 const HealthBarStyle = preload("res://scripts/ui/health_bar_style.gd")
 const NUMBERED_SKILLS := [
 	["1", "basic_heal"], ["2", "quick_heal"], ["3", "greater_heal"], ["4", "magic_bolt"],
@@ -142,9 +144,22 @@ var _skill_presentation_signature := ""
 var _skill_tree_view: Dictionary = {}
 var _shop_view: Array = []
 var _progression_extra_root: VBoxContainer
-var _skill_tree_rows: VBoxContainer
+var _skill_tree_rows: HBoxContainer
 var _inventory_rows: VBoxContainer
 var _shop_rows: VBoxContainer
+var _progression_backdrop: ColorRect
+var _progression_tabs: HBoxContainer
+var _progression_pages: Dictionary = {}
+var _progression_tab_buttons: Dictionary = {}
+var _active_progression_tab := "skills"
+var _progression_auto_resume := false
+var _skill_graph_scroll: ScrollContainer
+var _skill_tree_graph: SkillTreeGraph
+var _skill_detail_title: Label
+var _skill_detail_body: Label
+var _skill_tree_tiers: Dictionary = {}
+var _selected_skill_node_id := ""
+var _skill_learn_pending_id := ""
 var _log_following_latest := true
 var _log_unread_count := 0
 var _message_following_latest := true
@@ -200,6 +215,7 @@ func _ready() -> void:
 	_apply_panel_style(practice_panel)
 	_apply_panel_style(report_panel)
 	_apply_panel_style(progression_panel)
+	progression_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_create_help_controls()
 	_create_pause_menu()
 	_create_save_action_dialog()
@@ -210,7 +226,10 @@ func _ready() -> void:
 	set_practice_fixture_mode(false)
 	command_content.add_theme_constant_override("separation", 1)
 	get_viewport().size_changed.connect(_update_command_panel_layout)
+	get_viewport().size_changed.connect(_layout_progression_modal)
+	get_viewport().size_changed.connect(_update_hotbar_layout)
 	_update_command_panel_layout()
+	_update_hotbar_layout()
 	_apply_command_panel_state()
 	_update_command_tab_labels()
 
@@ -244,7 +263,7 @@ func _connect_controls() -> void:
 	$Layout/PracticePanel/Content/Items/ResetButton.pressed.connect(func(): training_reset_requested.emit())
 	report_panel.connect("close_requested", _close_report)
 	progression_toggle.pressed.connect(_toggle_progression)
-	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(_toggle_progression)
+	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(close_open_dock)
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 	message_scroll.get_v_scroll_bar().value_changed.connect(_on_message_scroll_value_changed)
@@ -260,6 +279,69 @@ func _update_command_panel_layout() -> void:
 	var panel_height := 40.0 if _command_panel_collapsed else desired_height
 	command_panel.offset_top = -(panel_height + 12.0)
 	command_panel.offset_bottom = -12.0
+
+
+func _update_hotbar_layout() -> void:
+	if _skill_slots.is_empty() or not is_instance_valid($Layout/HotbarPanel):
+		return
+	var viewport_width := get_viewport().get_visible_rect().size.x
+	var side_space := 248.0 + 250.0 + 48.0
+	var available_width := maxf(180.0, viewport_width - side_space)
+	var visible_count := 0
+	for slot in _skill_slots:
+		if slot.visible:
+			visible_count += 1
+	var max_columns := maxi(1, int(floor((available_width + 3.0) / 49.0)))
+	var columns := mini(maxi(visible_count, 1), max_columns)
+	var rows := ceili(float(visible_count) / float(columns)) if visible_count > 0 else 1
+	var grid := $Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots as GridContainer
+	grid.columns = columns
+	var content_width := float(columns) * 46.0 + float(maxi(0, columns - 1)) * 3.0
+	var panel_width := content_width + 18.0
+	var panel_height := float(rows) * 54.0 + 32.0
+	var hotbar := $Layout/HotbarPanel as PanelContainer
+	hotbar.custom_minimum_size = Vector2(panel_width, panel_height)
+	hotbar.offset_left = -panel_width * 0.5
+	hotbar.offset_right = panel_width * 0.5
+	hotbar.offset_top = 16.0
+	hotbar.offset_bottom = 16.0 + panel_height
+	perception_summary.hide()
+	cooldown_summary.hide()
+
+
+func _update_party_panel_layout() -> void:
+	if not is_instance_valid(party_panel):
+		return
+	var desired_height := party_panel.get_combined_minimum_size().y
+	party_panel.offset_bottom = party_panel.offset_top + desired_height
+
+
+func _update_combat_status_summary(status: Dictionary, entities: Array, current_tick: int) -> void:
+	var gcd_remaining := maxi(0, int(status.get("gcd_remaining_ticks", 0)))
+	var recovery_remaining := maxi(0, int(status.get("recovery_remaining_ticks", 0)))
+	var pieces := PackedStringArray()
+	var cast: Dictionary = status.get("cast", {})
+	if cast.is_empty():
+		pieces.append("詠唱なし")
+		cast_progress.hide()
+		cast_progress.value = 0.0
+	else:
+		var started_tick := int(cast.get("started_at_tick", current_tick))
+		var finishes_tick := int(cast.get("completes_at_tick", started_tick))
+		var duration := maxi(1, finishes_tick - started_tick)
+		var remaining := maxi(0, finishes_tick - current_tick)
+		cast_progress.value = clampf(100.0 * float(current_tick - started_tick) / float(duration), 0.0, 100.0)
+		cast_progress.show()
+		var skill_id := str(cast.get("skill_id", ""))
+		var skill_name := str(skill_presentation(skill_id).get("display_name", skill_id))
+		var target_name_for_cast := _entity_name(entities, int(cast.get("target", -1)))
+		pieces.append("詠唱 %s → %s %.1f秒" % [skill_name, target_name_for_cast if not target_name_for_cast.is_empty() else "対象", float(remaining) / 20.0])
+	if gcd_remaining > 0:
+		pieces.append("共通CD %.1f秒" % (float(gcd_remaining) / 20.0))
+	if recovery_remaining > 0:
+		pieces.append("回復待ち %.1f秒" % (float(recovery_remaining) / 20.0))
+	cast_status.text = "　".join(pieces)
+	call_deferred("_update_hotbar_layout")
 
 
 func _apply_command_panel_state() -> void:
@@ -516,7 +598,7 @@ func _create_help_controls() -> void:
 	guide.name = "HelpText"
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。field上のホイールはcamera zoom、開いたdock上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にEscapeの「育成・スキル」から能力値へpointを配分し、条件を満たしたskill tree nodeを習得します。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。画面下の「操作」「メッセージ」「戦闘ログ」tabを切り替え、右端のbuttonで折り畳めます。通常fieldに練習・診断導線はありません。"
+	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。自己と仲間は頭上に公開HP/MP bar、足元に固定サイズの名前を表示します。field上のホイールはcamera zoom、開いたdock/modal上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にpause menuまたは下部「育成」から中央modalを開きます。初期表示のskill treeで取得可能nodeをクリックすると習得し、能力配分・所持品/装備・shopはtabで切り替えます。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。画面下の「操作」「メッセージ」「戦闘ログ」tabを切り替え、右端のbuttonで折り畳めます。通常fieldに練習・診断導線はありません。"
 	_help_scroll.add_child(guide)
 	var close_button := Button.new()
 	close_button.name = "CloseButton"
@@ -622,6 +704,7 @@ func _refresh_cached_entity_widgets() -> void:
 	allies.sort_custom(func(first: Dictionary, second: Dictionary): return _party_sort_key(first) < _party_sort_key(second))
 	_update_party_rows(allies, entities)
 	_update_self_resources(entities)
+	_update_hotbar_layout()
 	world_overlay_layer.call("apply_projection", _current_view, _selected_entity_id, _hp_warning_threshold)
 
 
@@ -684,12 +767,11 @@ func _open_shop() -> void:
 
 func _open_management_section(section: String) -> void:
 	_set_open_dock("progression")
-	var target: Control = progression_class_label
 	match section:
-		"skills": target = _skill_tree_rows
-		"inventory": target = _inventory_rows
-		"shop": target = _shop_rows
-	progression_scroll.ensure_control_visible(target)
+		"inventory": _select_progression_tab("inventory")
+		"shop": _select_progression_tab("shop")
+		"stats": _select_progression_tab("stats")
+		_: _select_progression_tab("skills")
 
 
 func _select_self() -> void:
@@ -787,26 +869,199 @@ func _set_controls_paused_recursive(node: Node, paused: bool) -> void:
 
 
 func _create_progression_extra_views() -> void:
+	_progression_backdrop = ColorRect.new()
+	_progression_backdrop.name = "ProgressionBackdrop"
+	_progression_backdrop.color = Color(0.01, 0.018, 0.026, 0.72)
+	_progression_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_progression_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_progression_backdrop.focus_mode = Control.FOCUS_NONE
+	_progression_backdrop.hide()
+	ui_root.add_child(_progression_backdrop)
+	ui_root.move_child(_progression_backdrop, progression_panel.get_index())
+	_layout_progression_modal()
+	var content := progression_panel.get_node("Content") as VBoxContainer
+	var header_title := progression_panel.get_node("Content/Header/Title") as Label
+	header_title.text = "育成・管理"
+	var summary := VBoxContainer.new()
+	summary.name = "ProgressionSummary"
+	summary.add_theme_constant_override("separation", 2)
+	content.add_child(summary)
+	content.move_child(summary, 1)
+	var identity := HBoxContainer.new()
+	identity.name = "IdentityRow"
+	identity.add_theme_constant_override("separation", 12)
+	summary.add_child(identity)
+	_move_control(progression_class_label, identity)
+	progression_class_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_move_control(progression_points_label, identity)
+	progression_points_label.add_theme_font_size_override("font_size", 13)
+	var xp_row := HBoxContainer.new()
+	xp_row.name = "XpRow"
+	xp_row.add_theme_constant_override("separation", 6)
+	summary.add_child(xp_row)
+	_move_control(progression_base_label, xp_row)
+	progression_base_label.custom_minimum_size.x = 110.0
+	_move_control(progression_base_bar, xp_row)
+	progression_base_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_move_control(progression_job_label, xp_row)
+	progression_job_label.custom_minimum_size.x = 100.0
+	_move_control(progression_job_bar, xp_row)
+	progression_job_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progression_tabs = HBoxContainer.new()
+	_progression_tabs.name = "ProgressionTabs"
+	_progression_tabs.add_theme_constant_override("separation", 4)
+	content.add_child(_progression_tabs)
+	content.move_child(_progression_tabs, 2)
+	for tab in [
+		["skills", "スキルツリー"],
+		["stats", "能力"],
+		["inventory", "所持品・装備"],
+		["shop", "商店"],
+	]:
+		var button := Button.new()
+		button.name = "ProgressionTab_%s" % str(tab[0])
+		button.text = str(tab[1])
+		button.toggle_mode = true
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 32.0
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(_select_progression_tab.bind(str(tab[0])))
+		_progression_tabs.add_child(button)
+		_progression_tab_buttons[str(tab[0])] = button
+	progression_items.remove_child(progression_stats_label)
+	progression_items.remove_child(progression_stat_select.get_parent())
+	progression_items.remove_child(progression_allocation_status)
+	progression_items.remove_child(progression_wallet_label)
+	progression_items.remove_child(progression_items_label)
+	var save_note := progression_items.get_node("SaveNote") as Label
+	progression_items.remove_child(save_note)
 	_progression_extra_root = VBoxContainer.new()
 	_progression_extra_root.name = "Phase7CDControls"
 	_progression_extra_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_progression_extra_root.add_theme_constant_override("separation", 8)
+	_progression_extra_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_theme_constant_override("separation", 6)
 	progression_items.add_child(_progression_extra_root)
-	_add_section_title(_progression_extra_root, "スキルツリー・感知")
-	_skill_tree_rows = VBoxContainer.new()
+	var skills_page := VBoxContainer.new()
+	skills_page.name = "SkillsPage"
+	skills_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skills_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_progression_extra_root.add_child(skills_page)
+	_progression_pages["skills"] = skills_page
+	_skill_tree_rows = HBoxContainer.new()
 	_skill_tree_rows.name = "SkillTreeRows"
 	_skill_tree_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_progression_extra_root.add_child(_skill_tree_rows)
-	_add_section_title(_progression_extra_root, "所持品・装備")
+	_skill_tree_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_skill_tree_rows.add_theme_constant_override("separation", 8)
+	skills_page.add_child(_skill_tree_rows)
+	_skill_graph_scroll = ScrollContainer.new()
+	_skill_graph_scroll.name = "SkillTreeGraphScroll"
+	_skill_graph_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skill_graph_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_skill_graph_scroll.custom_minimum_size = Vector2(540.0, 400.0)
+	_skill_graph_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_skill_graph_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_skill_graph_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	_skill_tree_rows.add_child(_skill_graph_scroll)
+	_skill_tree_graph = SkillTreeGraph.new()
+	_skill_tree_graph.name = "SkillTreeGraph"
+	_skill_graph_scroll.add_child(_skill_tree_graph)
+	_skill_tree_graph.node_hovered.connect(_on_skill_node_hovered)
+	_skill_tree_graph.node_unhovered.connect(_on_skill_node_unhovered)
+	_skill_tree_graph.node_pressed.connect(_on_skill_graph_node_pressed)
+	var detail_panel := PanelContainer.new()
+	detail_panel.name = "SkillNodeDetails"
+	detail_panel.custom_minimum_size = Vector2(220.0, 0.0)
+	detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_apply_panel_style(detail_panel)
+	_skill_tree_rows.add_child(detail_panel)
+	var detail_content := VBoxContainer.new()
+	detail_content.name = "SkillNodeDetailContent"
+	detail_content.add_theme_constant_override("separation", 8)
+	detail_panel.add_child(detail_content)
+	_skill_detail_title = Label.new()
+	_skill_detail_title.name = "Title"
+	_skill_detail_title.text = "スキルツリー"
+	_skill_detail_title.add_theme_font_size_override("font_size", 15)
+	_skill_detail_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail_content.add_child(_skill_detail_title)
+	_skill_detail_body = Label.new()
+	_skill_detail_body.name = "Details"
+	_skill_detail_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_skill_detail_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skill_detail_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_skill_detail_body.add_theme_font_size_override("font_size", 12)
+	_skill_detail_body.text = "取得状況、前提、効果を確認できます。取得可能なnodeをクリックすると習得します。"
+	_skill_detail_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail_content.add_child(_skill_detail_body)
+	var stats_page := VBoxContainer.new()
+	stats_page.name = "StatsPage"
+	stats_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats_page.add_theme_constant_override("separation", 8)
+	_progression_extra_root.add_child(stats_page)
+	_progression_pages["stats"] = stats_page
+	_move_control(progression_stats_label, stats_page)
+	_move_control(progression_stat_select.get_parent(), stats_page)
+	_move_control(progression_allocation_status, stats_page)
+	_move_control(save_note, stats_page)
+	var inventory_page := VBoxContainer.new()
+	inventory_page.name = "InventoryPage"
+	inventory_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inventory_page.add_theme_constant_override("separation", 6)
+	_progression_extra_root.add_child(inventory_page)
+	_progression_pages["inventory"] = inventory_page
+	_move_control(progression_wallet_label, inventory_page)
+	_move_control(progression_items_label, inventory_page)
 	_inventory_rows = VBoxContainer.new()
 	_inventory_rows.name = "InventoryRows"
 	_inventory_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_progression_extra_root.add_child(_inventory_rows)
-	_add_section_title(_progression_extra_root, "中央camp shop")
+	inventory_page.add_child(_inventory_rows)
+	var shop_page := VBoxContainer.new()
+	shop_page.name = "ShopPage"
+	shop_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shop_page.add_theme_constant_override("separation", 6)
+	_progression_extra_root.add_child(shop_page)
+	_progression_pages["shop"] = shop_page
 	_shop_rows = VBoxContainer.new()
 	_shop_rows.name = "ShopRows"
 	_shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_progression_extra_root.add_child(_shop_rows)
+	shop_page.add_child(_shop_rows)
+	_select_progression_tab("skills")
+
+
+func _move_control(control: Control, destination: Node) -> void:
+	var parent := control.get_parent()
+	if parent != null:
+		parent.remove_child(control)
+	destination.add_child(control)
+
+
+func _layout_progression_modal() -> void:
+	if not is_instance_valid(progression_panel):
+		return
+	progression_panel.anchor_left = 0.075
+	progression_panel.anchor_top = 0.075
+	progression_panel.anchor_right = 0.925
+	progression_panel.anchor_bottom = 0.925
+	progression_panel.offset_left = 0.0
+	progression_panel.offset_top = 0.0
+	progression_panel.offset_right = 0.0
+	progression_panel.offset_bottom = 0.0
+
+
+func _select_progression_tab(tab_id: String) -> void:
+	if not _progression_pages.has(tab_id):
+		return
+	_active_progression_tab = tab_id
+	for page_id in _progression_pages:
+		(_progression_pages[page_id] as Control).visible = page_id == tab_id
+	for page_id in _progression_tab_buttons:
+		var button := _progression_tab_buttons[page_id] as Button
+		button.button_pressed = page_id == tab_id
+		button.tooltip_text = ""
+	if progression_panel.visible:
+		progression_scroll.scroll_vertical = 0
+		progression_scroll.scroll_horizontal = 0
 
 
 func _add_section_title(parent: VBoxContainer, text_value: String) -> void:
@@ -885,53 +1140,37 @@ func apply_progression_view(state: Dictionary) -> void:
 
 func apply_skill_tree_view(tree: Dictionary, tiers: Dictionary) -> void:
 	_skill_tree_view = tree.duplicate(true)
+	_skill_tree_tiers = tiers.duplicate(true)
 	var signature := JSON.stringify(tree) + JSON.stringify(tiers)
 	if signature == _skill_tree_signature:
 		return
 	_skill_tree_signature = signature
-	_clear_container(_skill_tree_rows)
 	if tree.is_empty():
-		_add_muted_label(_skill_tree_rows, "スキルツリーを読み込めません。")
+		_skill_tree_graph.configure({}, _skills_by_id)
+		_skill_detail_title.text = "スキルツリー"
+		_skill_detail_body.text = "スキルツリーを読み込めません。"
 		return
-	var practice := bool(tree.get("practice_fixture", false))
-	_add_muted_label(_skill_tree_rows, "Job Lv.%d　スキルポイント %d%s" % [
-		int(tree.get("job_level", 1)),
-		int(tree.get("skill_points", 0)),
-		"　練習fixture:全skill使用可・習得/報酬なし" if practice else "",
-	])
-	var tier_lines := PackedStringArray()
-	for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
-		var tier := str(tiers.get(axis, "untrained" if axis == "hp" else "none"))
-		tier_lines.append("%s %s" % [_axis_label(axis), _perception_tier_name(axis, tier)])
-	_add_muted_label(_skill_tree_rows, "現在の感知: " + " / ".join(tier_lines))
-	for branch in tree.get("branches", []):
-		if not branch is Dictionary:
-			continue
-		_add_muted_label(_skill_tree_rows, "■ %s — %s" % [str(branch.get("display_name", "")), str(branch.get("description", ""))])
-		for node in branch.get("nodes", []):
-			if not node is Dictionary:
-				continue
-			var row := HBoxContainer.new()
-			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var grant := _tree_grant_text(node)
-			var prereqs: Array = node.get("prerequisites", [])
-			var prerequisite_text := "前提 " + (", ".join(PackedStringArray(prereqs)) if not prereqs.is_empty() else "なし")
-			var state_text := _tree_node_state(node, practice)
-			var info := Label.new()
-			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			info.text = "%s　%s　%dpt / Job Lv.%d　%s" % [str(node.get("display_name", node.get("id", ""))), grant, int(node.get("cost", 0)), int(node.get("required_job_level", 1)), state_text]
-			info.tooltip_text = "%s\n%s\n%s" % [str(node.get("description", "")), prerequisite_text, state_text]
-			info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			row.add_child(info)
-			var learn := Button.new()
-			learn.set_meta("skill_node_id", str(node.get("id", "")))
-			learn.text = "習得済み" if bool(node.get("learned", false)) else "習得"
-			learn.disabled = not bool(node.get("available", false))
-			learn.tooltip_text = info.tooltip_text
-			learn.focus_mode = Control.FOCUS_NONE
-			learn.pressed.connect(_emit_skill_node_learn.bind(str(node.get("id", ""))))
-			row.add_child(learn)
-			_skill_tree_rows.add_child(row)
+	_skill_learn_pending_id = ""
+	_skill_tree_graph.configure(tree, _skills_by_id)
+	if not _selected_skill_node_id.is_empty() and not _skill_tree_graph.node_buttons_by_id.has(_selected_skill_node_id):
+		_selected_skill_node_id = ""
+	if _selected_skill_node_id.is_empty():
+		_skill_detail_title.text = "スキルツリー"
+		var practice := bool(tree.get("practice_fixture", false))
+		var tier_lines := PackedStringArray()
+		for axis in ["hp", "mana", "statuses", "threat", "telegraph"]:
+			var tier := str(tiers.get(axis, "untrained" if axis == "hp" else "none"))
+			tier_lines.append("%s %s" % [_axis_label(axis), _perception_tier_name(axis, tier)])
+		_skill_detail_body.text = "Job Lv.%d　スキルpoint %d\n%s\n\n系統nodeを選ぶと詳細を表示します。" % [
+			int(tree.get("job_level", 1)),
+			int(tree.get("skill_points", 0)),
+			"\n".join(tier_lines) + ("\n練習fixture:全skill使用可・報酬なし" if practice else ""),
+		]
+	else:
+		var selected_button := _skill_tree_graph.node_buttons_by_id.get(_selected_skill_node_id) as Button
+		if is_instance_valid(selected_button):
+			_render_skill_node_details(selected_button.get_meta("node_data", {}))
+	_update_hotbar_layout()
 
 
 func _tree_node_state(node: Dictionary, practice: bool) -> String:
@@ -954,6 +1193,99 @@ func _tree_grant_text(node: Dictionary) -> String:
 	if str(node.get("grant_kind", "")) == "perception":
 		return "%s感知 %s" % [_axis_label(str(node.get("grant_id", ""))), _perception_tier_name(str(node.get("grant_id", "")), str(node.get("tier", "none")))]
 	return "技能 %s" % str(node.get("grant_id", ""))
+
+
+func _on_skill_node_hovered(node: Dictionary) -> void:
+	_render_skill_node_details(node)
+
+
+func _on_skill_node_unhovered(node_id: String) -> void:
+	if node_id == _selected_skill_node_id:
+		return
+	if _selected_skill_node_id.is_empty():
+		_skill_detail_title.text = "スキルツリー"
+		_skill_detail_body.text = "Job Lv.%d　スキルpoint %d\n\nnodeを選ぶと効果、前提、取得状況を表示します。" % [
+			int(_skill_tree_view.get("job_level", 1)),
+			int(_skill_tree_view.get("skill_points", 0)),
+		]
+	else:
+		var selected_button := _skill_tree_graph.node_buttons_by_id.get(_selected_skill_node_id) as Button
+		if is_instance_valid(selected_button):
+			_render_skill_node_details(selected_button.get_meta("node_data", {}))
+
+
+func _render_skill_node_details(node: Dictionary) -> void:
+	if node.is_empty():
+		return
+	_skill_detail_title.text = str(node.get("display_name", node.get("id", "")))
+	var lines := PackedStringArray()
+	var description := str(node.get("description", ""))
+	if not description.is_empty():
+		lines.append(description)
+	lines.append("必要point: %d　Job Lv.%d" % [int(node.get("cost", 0)), int(node.get("required_job_level", 1))])
+	var node_by_id: Dictionary = {}
+	for branch in _skill_tree_view.get("branches", []):
+		if branch is Dictionary:
+			for branch_node in branch.get("nodes", []):
+				if branch_node is Dictionary:
+					node_by_id[str(branch_node.get("id", ""))] = branch_node
+	var prerequisites: Array = node.get("prerequisites", [])
+	var prerequisite_names := PackedStringArray()
+	for prerequisite in prerequisites:
+		var prerequisite_node: Dictionary = node_by_id.get(str(prerequisite), {})
+		prerequisite_names.append(str(prerequisite_node.get("display_name", prerequisite)))
+	lines.append("前提: " + ("、".join(prerequisite_names) if not prerequisite_names.is_empty() else "なし"))
+	if bool(node.get("learned", false)):
+		lines.append("状態: 習得済み")
+	elif bool(_skill_tree_view.get("practice_fixture", false)):
+		lines.append("状態: 練習fixtureでは習得不要（全skill使用可）")
+	elif bool(node.get("available", false)):
+		lines.append("状態: 取得可能。nodeをクリックすると習得します。")
+	else:
+		lines.append("取得不可: " + _tree_node_state(node, false))
+	var grant_kind := str(node.get("grant_kind", ""))
+	var grant_id := str(node.get("grant_id", ""))
+	if grant_kind == "skill":
+		var skill: Dictionary = _skills_by_id.get(grant_id, {})
+		if not skill.is_empty():
+			var target_rule := str(skill.get("target_rule", ""))
+			if not target_rule.is_empty():
+				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("敵" if target_rule == "hostile" else "味方"))
+				lines.append("対象: " + target_name)
+			for pair in [["mana_cost", "MP", ""], ["range_m", "射程", "m"], ["cast_ticks", "詠唱", "秒"], ["cooldown_ticks", "再使用", "秒"], ["gcd_ticks", "共通CD", "秒"], ["recovery_ticks", "回復", "秒"]]:
+				var key := str(pair[0])
+				if not skill.has(key):
+					continue
+				var value := int(skill[key])
+				if key.ends_with("_ticks"):
+					lines.append("%s: %.1f%s" % [str(pair[1]), float(value) / 20.0, str(pair[2])])
+				else:
+					lines.append("%s: %d%s" % [str(pair[1]), value, str(pair[2])])
+	elif grant_kind == "perception":
+		var axis := grant_id
+		var current_tier := str(_skill_tree_tiers.get(axis, "untrained" if axis == "hp" else "none"))
+		lines.append("感知: %s → %s" % [_perception_tier_name(axis, current_tier), _perception_tier_name(axis, str(node.get("tier", "none")))])
+	_skill_detail_body.text = "\n".join(lines)
+
+
+func _on_skill_graph_node_pressed(node_id: String) -> void:
+	if _skill_learn_pending_id == node_id or not _skill_tree_graph.can_learn(node_id):
+		return
+	_skill_learn_pending_id = node_id
+	_selected_skill_node_id = node_id
+	_skill_tree_graph.set_busy(true)
+	var button := _skill_tree_graph.node_buttons_by_id.get(node_id) as Button
+	if is_instance_valid(button):
+		_render_skill_node_details(button.get_meta("node_data", {}))
+	skill_node_learn_requested.emit(node_id)
+	call_deferred("_clear_skill_learn_pending", node_id)
+
+
+func _clear_skill_learn_pending(node_id: String) -> void:
+	if _skill_learn_pending_id != node_id:
+		return
+	_skill_learn_pending_id = ""
+	_skill_tree_graph.set_busy(false)
 
 
 func apply_shop_view(shops: Array) -> void:
@@ -1254,6 +1586,7 @@ func configure_skills(presentations: Array) -> bool:
 			slot.skill_requested.connect(_emit_skill_request)
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
+	_update_hotbar_layout()
 	return true
 
 
@@ -1291,6 +1624,13 @@ func sync_skill_presentations(presentations: Array) -> void:
 		var skill_id := str(slot.get("skill_id"))
 		if _skills_by_id.has(skill_id):
 			slot.call("sync_access", _skills_by_id[skill_id])
+	_update_hotbar_layout()
+	if is_instance_valid(_skill_tree_graph) and not _skill_tree_view.is_empty():
+		_skill_tree_graph.configure(_skill_tree_view, _skills_by_id)
+		if not _selected_skill_node_id.is_empty():
+			var selected_button := _skill_tree_graph.node_buttons_by_id.get(_selected_skill_node_id) as Button
+			if is_instance_valid(selected_button):
+				_render_skill_node_details(selected_button.get_meta("node_data", {}))
 
 
 func _emit_skill_request(skill_id: String) -> void:
@@ -1307,32 +1647,7 @@ func _update_player_combat_status(status: Dictionary, entities: Array, current_t
 	var current_mp := int(player.get("current_mp", 0))
 	for slot in _skill_slots:
 		slot.call("apply_status", status, current_mp)
-	var gcd_remaining := int(status.get("gcd_remaining_ticks", 0))
-	var recovery_remaining := int(status.get("recovery_remaining_ticks", 0))
-	cooldown_summary.text = "共通CD %.1f秒　回復 %.1f秒" % [
-		float(gcd_remaining) / 20.0,
-		float(recovery_remaining) / 20.0,
-	]
-	var cast: Dictionary = status.get("cast", {})
-	if cast.is_empty():
-		cast_status.text = "詠唱なし"
-		cast_progress.value = 0.0
-		cast_progress.hide()
-		return
-	var started_tick := int(cast.get("started_at_tick", current_tick))
-	var finishes_tick := int(cast.get("completes_at_tick", started_tick))
-	var duration := maxi(1, finishes_tick - started_tick)
-	var remaining := maxi(0, finishes_tick - current_tick)
-	cast_progress.value = clampf(100.0 * float(current_tick - started_tick) / float(duration), 0.0, 100.0)
-	cast_progress.show()
-	var skill_id := str(cast.get("skill_id", ""))
-	var skill_name := str(skill_presentation(skill_id).get("display_name", skill_id))
-	var target_name_for_cast := _entity_name(entities, int(cast.get("target", -1)))
-	cast_status.text = "詠唱: %s → %s　残り%.1f秒" % [
-		skill_name,
-		target_name_for_cast if not target_name_for_cast.is_empty() else "対象",
-		float(remaining) / 20.0,
-	]
+	_update_combat_status_summary(status, entities, current_tick)
 
 
 func _entity_name(entities: Array, entity_id: int) -> String:
@@ -1368,6 +1683,7 @@ func apply_view(
 	_update_self_resources(entities)
 	_update_combat_and_party_state(session_summary, report, party_state)
 	_update_player_combat_status(player_combat_status, entities, current_tick)
+	_update_hotbar_layout()
 	sync_perception_tiers(view.get("perception_tiers", {}))
 	world_overlay_layer.call("apply_projection", view, _selected_entity_id, _hp_warning_threshold)
 
@@ -1733,6 +2049,7 @@ func _update_party_rows(allies: Array[Dictionary], entities: Array) -> void:
 		else:
 			entity["threat_rank"] = threat_rank
 		row.apply_entity(entity, int(entity.get("id", -1)) == _selected_entity_id, status_tier)
+	call_deferred("_update_party_panel_layout")
 
 
 func _update_selected_target(entities: Array) -> void:
@@ -1996,7 +2313,19 @@ func _toggle_report() -> void:
 
 
 func _toggle_progression() -> void:
-	_toggle_dock("progression")
+	if _active_dock == "progression":
+		close_open_dock()
+		return
+	if _progression_state.is_empty():
+		return
+	_progression_auto_resume = not _gameplay_paused
+	if _progression_auto_resume:
+		pause_requested.emit()
+		_pause_menu.call("open_external_view")
+	elif bool(_pause_menu.call("is_pause_active")):
+		_pause_menu.call("open_external_view")
+	_set_open_dock("progression")
+	_select_progression_tab("skills")
 
 
 func _toggle_dock(name: String) -> void:
@@ -2020,6 +2349,7 @@ func _set_open_dock(name: String) -> void:
 	practice_panel.visible = name == "practice"
 	report_panel.visible = name == "report"
 	progression_panel.visible = name == "progression"
+	_progression_backdrop.visible = name == "progression"
 	target_panel.visible = name == "target"
 	_help_panel.visible = name == "help"
 	var help_backdrop := _help_panel.get_meta("backdrop") as ColorRect
@@ -2027,6 +2357,8 @@ func _set_open_dock(name: String) -> void:
 		help_backdrop.visible = name == "help"
 	if name == "report":
 		_report_seen_key = str(report_panel.call("report_key"))
+	if name == "progression":
+		_layout_progression_modal()
 	_refresh_dock_buttons()
 
 
@@ -2038,7 +2370,12 @@ func _close_report() -> void:
 func close_open_dock() -> bool:
 	if _active_dock.is_empty():
 		return false
+	var was_progression := _active_dock == "progression"
 	_set_open_dock("")
+	if was_progression and _progression_auto_resume:
+		_progression_auto_resume = false
+		resume_requested.emit()
+		return true
 	if bool(_pause_menu.call("is_pause_active")):
 		_pause_menu.call("return_to_pause_menu")
 	return true
@@ -2052,6 +2389,7 @@ func handle_scroll_wheel(event: InputEvent) -> bool:
 		report_panel.get_node("Content/ReportScroll"),
 		message_scroll,
 		combat_log_scroll,
+		_skill_graph_scroll,
 		progression_scroll,
 		_help_scroll,
 	]

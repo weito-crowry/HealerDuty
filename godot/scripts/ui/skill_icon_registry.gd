@@ -17,6 +17,19 @@ const SKILL_ICON_PATHS := {
 	"fade": "res://assets/ui/skills/fade.svg",
 }
 
+const PERCEPTION_ICON_PATHS := {
+	"hp_basic": "res://assets/ui/perception/hp_basic.svg",
+	"hp_precise": "res://assets/ui/perception/hp_precise.svg",
+	"mana_basic": "res://assets/ui/perception/mana_basic.svg",
+	"mana_precise": "res://assets/ui/perception/mana_precise.svg",
+	"statuses_basic": "res://assets/ui/perception/statuses_basic.svg",
+	"statuses_precise": "res://assets/ui/perception/statuses_precise.svg",
+	"threat_basic": "res://assets/ui/perception/threat_basic.svg",
+	"threat_precise": "res://assets/ui/perception/threat_precise.svg",
+	"telegraph_basic": "res://assets/ui/perception/telegraph_basic.svg",
+	"telegraph_precise": "res://assets/ui/perception/telegraph_precise.svg",
+}
+
 const STATUS_SKILL_ICONS := {
 	"regeneration": "regen",
 	"barrier": "barrier",
@@ -41,6 +54,11 @@ static func skill_icon_path(skill_id: String) -> String:
 
 static func skill_icon(skill_id: String) -> Texture2D:
 	return _texture(skill_icon_path(skill_id))
+
+
+static func perception_icon(axis: String, tier: String) -> Texture2D:
+	var key := axis + "_" + tier
+	return _texture(str(PERCEPTION_ICON_PATHS.get(key, STATUS_ICON_PATHS["unknown"])))
 
 
 static func status_icon_key(status_id: String, classification: String) -> String:

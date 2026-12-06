@@ -69,6 +69,7 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 
 	var role_label := Label3D.new()
 	role_label.name = "RoleLabel"
+	role_label.visible = false
 	role_label.text = _role_text(role)
 	role_label.position.y = 2.05
 	role_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -130,6 +131,7 @@ static func create_monster(
 
 	var label := Label3D.new()
 	label.name = "RoleLabel"
+	label.visible = false
 	label.text = "%s #%d" % [display_name, entity_id]
 	label.position.y = 2.95 if appearance_key == "forest_guardian" else 1.75
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED

@@ -3,84 +3,23 @@
 [ext_resource type="Script" path="res://scripts/ui/actor_overhead_control.gd" id="1_overhead"]
 
 [node name="ActorOverhead" type="PanelContainer"]
-custom_minimum_size = Vector2(190, 46)
+custom_minimum_size = Vector2(62, 15)
 mouse_filter = 2
 script = ExtResource("1_overhead")
 
 [node name="Content" type="VBoxContainer" parent="."]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 0
+theme_override_constants/separation = 2
 
-[node name="IdentityRow" type="HBoxContainer" parent="Content"]
+[node name="HealthBar" type="ProgressBar" parent="Content"]
+custom_minimum_size = Vector2(62, 6)
 layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="Name" type="Label" parent="Content/IdentityRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 10
-text = "仲間"
-clip_text = true
-mouse_filter = 2
-
-[node name="LifeState" type="Label" parent="Content/IdentityRow"]
-layout_mode = 2
-theme_override_font_sizes/font_size = 9
-text = "生存"
-mouse_filter = 2
-
-[node name="HealthRow" type="HBoxContainer" parent="Content"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="HealthTitle" type="Label" parent="Content/HealthRow"]
-custom_minimum_size = Vector2(18, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 8
-text = "HP"
-mouse_filter = 2
-
-[node name="HealthBar" type="ProgressBar" parent="Content/HealthRow"]
-custom_minimum_size = Vector2(104, 8)
-layout_mode = 2
-size_flags_horizontal = 3
 show_percentage = false
 mouse_filter = 2
 
-[node name="HealthText" type="Label" parent="Content/HealthRow"]
-custom_minimum_size = Vector2(48, 0)
+[node name="ManaBar" type="ProgressBar" parent="Content"]
+custom_minimum_size = Vector2(62, 5)
 layout_mode = 2
-theme_override_font_sizes/font_size = 8
-text = ""
-horizontal_alignment = 2
-mouse_filter = 2
-
-[node name="ManaRow" type="HBoxContainer" parent="Content"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="ManaTitle" type="Label" parent="Content/ManaRow"]
-custom_minimum_size = Vector2(18, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 8
-text = "MP"
-mouse_filter = 2
-
-[node name="ManaBar" type="ProgressBar" parent="Content/ManaRow"]
-custom_minimum_size = Vector2(104, 8)
-layout_mode = 2
-size_flags_horizontal = 3
 show_percentage = false
-mouse_filter = 2
-
-[node name="ManaText" type="Label" parent="Content/ManaRow"]
-custom_minimum_size = Vector2(48, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 8
-text = ""
-horizontal_alignment = 2
 mouse_filter = 2

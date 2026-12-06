@@ -186,8 +186,12 @@ func _verify_main_scene() -> void:
 		_fail("KO state should remain visible in the actor label")
 		_finish(1)
 		return
+	if (tank_body.get_node("RoleLabel") as Label3D).visible:
+		_fail("KO state should not restore the superseded 3D label")
+		_finish(1)
+		return
 	main.call("_update_knockout_actor_visual", tank_id, false)
-	if tank_pose.position != tank_base_position or tank_pose.rotation != tank_base_rotation or str((tank_body.get_node("RoleLabel") as Label3D).text).ends_with("[KO]"):
+	if tank_pose.position != tank_base_position or tank_pose.rotation != tank_base_rotation or str((tank_body.get_node("RoleLabel") as Label3D).text).ends_with("[KO]") or (tank_body.get_node("RoleLabel") as Label3D).visible:
 		_fail("revival should restore the exact visual pose and label")
 		_finish(1)
 		return

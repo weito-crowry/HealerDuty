@@ -18,11 +18,11 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/PracticePanel",
 	"HUD/Layout/ReportPanel",
 	"HUD/Layout/ProgressionPanel",
-	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/ClassAndLevel",
-	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/BaseXpBar",
-	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/JobXpBar",
-	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/AllocationRow/AllocateButton",
-	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionSummary/IdentityRow/ClassAndLevel",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionSummary/XpRow/BaseXpBar",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionSummary/XpRow/JobXpBar",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/AllocationRow/AllocateButton",
+	"HUD/Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/SaveNote",
 	"HUD/Layout/HotbarPanel/Content/PerceptionSummary",
 	"HUD/Layout/CommandPanel/Content/TabHeader/CombatLogTab",
 	"HUD/Layout/CommandPanel/Content/MessagesPage/MessageViewport/MessageScroll/Rows",
@@ -157,7 +157,7 @@ func _verify_main_scene() -> void:
 		return
 	var report_panel := hud.get_node("Layout/ReportPanel") as Control
 	var progression_panel := hud.get_node("Layout/ProgressionPanel") as Control
-	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/SaveNote") as Label
+	var save_note := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/SaveNote") as Label
 	if progression_panel.visible or save_note == null or not save_note.text.contains("保存slotへ保存できます") or not save_note.text.contains("戦闘中"):
 		_fail("progression should start in its own closed dock and disclose the save boundary")
 		_finish(1)
@@ -291,14 +291,13 @@ func _verify_main_scene() -> void:
 	var target_health_text := hud.get_node("Layout/TargetPanel/Content/TargetHealthRow/TargetHealthText") as Label
 	var overlay_layer := hud.get_node("Layout/WorldOverlayLayer") as Control
 	var tank_overhead := overlay_layer.call("entry_for", tank_id) as Control
-	var tank_health_bar := tank_overhead.get_node("Content/HealthRow/HealthBar") as ProgressBar
-	var tank_health_text := tank_overhead.get_node("Content/HealthRow/HealthText") as Label
-	var tank_mana_row := tank_overhead.get_node("Content/ManaRow") as Control
-	if tank_health_bar.visible or target_health_bar.visible or _contains_digits(tank_health_text.text):
-		_fail("untrained health view must stay qualitative in the overhead and target panel")
+	var tank_health_bar := tank_overhead.get_node("Content/HealthBar") as ProgressBar
+	var tank_mana_bar := tank_overhead.get_node("Content/ManaBar") as ProgressBar
+	if not tank_health_bar.visible or tank_health_bar.value != 100.0 or not tank_health_bar.tooltip_text.is_empty() or tank_overhead.find_child("HealthText", true, false) != null or target_health_bar.visible:
+		_fail("untrained overhead should use a color-only full-width qualitative HP bar without revealing a ratio")
 		_finish(1)
 		return
-	if tank_mana_row.visible:
+	if tank_mana_bar.visible or tank_mana_bar.value != 0.0 or not tank_mana_bar.tooltip_text.is_empty() or tank_overhead.find_child("ManaText", true, false) != null:
 		_fail("another actor's MP must not appear as a bar or zero value")
 		_finish(1)
 		return
@@ -352,11 +351,11 @@ func _verify_main_scene() -> void:
 		_fail("Life Sense should add health bars to party and target projections")
 		_finish(1)
 		return
-	if tank_health_text.text != "生命感知" or target_health_text.text != "生命感知" or _contains_digits(tank_health_text.text) or _contains_digits(target_health_text.text):
-		_fail("Life Sense should show a bar without a numeric percentage label")
+	if tank_health_bar.value != float(tank_view.get("rounded_percent", -1)) or tank_overhead.find_child("HealthText", true, false) != null or target_health_text.text != "生命感知" or _contains_digits(target_health_text.text):
+		_fail("Life Sense should show only the projected overhead bar and keep its qualitative label in the existing target detail")
 		_finish(1)
 		return
-	if tank_mana_row.visible:
+	if tank_mana_bar.visible:
 		_fail("Life Sense must not reveal another actor's MP")
 		_finish(1)
 		return
@@ -364,11 +363,11 @@ func _verify_main_scene() -> void:
 	main.call("_refresh_hud")
 	view = core.call("perception_view")
 	tank_view = _entity_by_id(view, tank_id)
-	if tank_view.get("health_mode") != "exact" or not _contains_digits(tank_health_text.text) or not _contains_digits(target_health_text.text):
+	if tank_view.get("health_mode") != "exact" or tank_health_bar.value != 100.0 * float(tank_view.get("current_hp", 0)) / float(maxi(1, int(tank_view.get("maximum_hp", 1)))) or tank_overhead.find_child("HealthText", true, false) != null or not _contains_digits(target_health_text.text):
 		_fail("Precise Sense should project exact HP only after its tier is unlocked")
 		_finish(1)
 		return
-	if tank_mana_row.visible:
+	if tank_mana_bar.visible:
 		_fail("Precise HP Sense must not reveal another actor's MP")
 		_finish(1)
 		return
@@ -390,8 +389,8 @@ func _verify_main_scene() -> void:
 		core.call("combat_status", player_id),
 		int(core.call("current_tick"))
 	)
-	if tank_health_bar.visible or target_health_bar.visible or tank_health_bar.value != 0.0 or target_health_bar.value != 0.0:
-		_fail("hidden qualitative bars should also clear stale exact HP values")
+	if not tank_health_bar.visible or tank_health_bar.value != 100.0 or (tank_health_bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color != Color("#e5b955") or not tank_health_bar.tooltip_text.is_empty() or tank_overhead.find_child("HealthText", true, false) != null or target_health_bar.visible or target_health_bar.value != 0.0:
+		_fail("downgrading to qualitative HP should clear exact values and retain only the categorical overhead color")
 		_finish(1)
 		return
 	main.call("_refresh_hud")
@@ -815,10 +814,10 @@ func _verify_main_scene() -> void:
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 	var synthetic_tank_row := hud.call("party_row_for", tank_id) as Control
 	var synthetic_tank_overhead := overlay_layer.call("entry_for", tank_id) as Control
-	var synthetic_tank_mana := synthetic_tank_overhead.get_node("Content/ManaRow") as Control
+	var synthetic_tank_mana_bar := synthetic_tank_overhead.get_node("Content/ManaBar") as ProgressBar
 	var synthetic_target_mana := hud.get_node("Layout/TargetPanel/Content/TargetManaRow") as Control
-	if not synthetic_tank_mana.visible or float(synthetic_tank_overhead.get_node("Content/ManaRow/ManaBar").value) != 0.0 or str(synthetic_tank_overhead.get_node("Content/ManaRow/ManaText").text) != "魔力感知" or not synthetic_target_mana.visible:
-		_fail("basic mana perception should show a rounded bar, including a meaningful zero, without numbers")
+	if not synthetic_tank_mana_bar.visible or synthetic_tank_mana_bar.value != 0.0 or not synthetic_tank_mana_bar.tooltip_text.is_empty() or synthetic_tank_overhead.find_child("ManaText", true, false) != null or not synthetic_target_mana.visible:
+		_fail("basic mana perception should show its projected bar, including a meaningful zero, without overhead text")
 		_finish(1)
 		return
 	var tank_status_icons := synthetic_tank_row.get_node("Content/SupportRow/StatusIcons") as HBoxContainer
@@ -857,8 +856,10 @@ func _verify_main_scene() -> void:
 			]
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
 	var precise_status_icon := tank_status_icons.get_child(0) as TextureRect
-	if not str(synthetic_tank_overhead.get_node("Content/ManaRow/ManaText").text).contains("0/80") or not precise_status_icon.tooltip_text.contains("残り: 0.00秒") or not precise_status_icon.tooltip_text.contains("stack: 0") or not precise_status_icon.tooltip_text.contains("盾残量: 0") or not target_status_label.tooltip_text.contains("残り: 0.00秒") or not target_status_label.tooltip_text.contains("stack 0") or not target_status_label.tooltip_text.contains("盾残量0"):
-		_fail("precise mana and status tooltips should display authorized numeric zero values with overhead duration in seconds")
+	var precise_tank_mana_bar := synthetic_tank_overhead.get_node("Content/ManaBar") as ProgressBar
+	var target_mana_text := hud.get_node("Layout/TargetPanel/Content/TargetManaRow/TargetManaText") as Label
+	if not precise_tank_mana_bar.visible or precise_tank_mana_bar.value != 0.0 or not precise_tank_mana_bar.tooltip_text.is_empty() or synthetic_tank_overhead.find_child("ManaText", true, false) != null or target_mana_text.text != "0 / 80 MP" or not precise_status_icon.tooltip_text.contains("残り: 0.00秒") or not precise_status_icon.tooltip_text.contains("stack: 0") or not precise_status_icon.tooltip_text.contains("盾残量: 0") or not target_status_label.tooltip_text.contains("残り: 0.00秒") or not target_status_label.tooltip_text.contains("stack 0") or not target_status_label.tooltip_text.contains("盾残量0"):
+		_fail("precise mana values should stay in the existing target detail, while status tooltips retain authorized numeric zero values")
 		_finish(1)
 		return
 	hud.apply_view(synthetic_view, enemy_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
@@ -881,7 +882,7 @@ func _verify_main_scene() -> void:
 			entity.erase("threat_ranks")
 			entity.erase("threat_target_role")
 	hud.apply_view(synthetic_view, tank_id, core.call("combat_session_summary"), core.call("combat_report"), core.call("party_state"), core.call("combat_status", player_id), int(core.call("current_tick")))
-	if synthetic_tank_mana.visible or synthetic_tank_mana.get_node("ManaBar").value != 0.0 or synthetic_target_mana.visible or target_status_label.text != "状態なし" or tank_status_icons.get_child_count() == 0 or (tank_status_icons.get_child(0) as TextureRect).tooltip_text != "状態なし" or (tank_status_icons.get_child(0) as TextureRect).tooltip_text.contains("毒") or not tank_threat_label.text.is_empty() or not tank_threat_label.tooltip_text.is_empty():
+	if synthetic_tank_mana_bar.visible or synthetic_tank_mana_bar.value != 0.0 or not synthetic_tank_mana_bar.tooltip_text.is_empty() or synthetic_target_mana.visible or target_status_label.text != "状態なし" or tank_status_icons.get_child_count() == 0 or (tank_status_icons.get_child(0) as TextureRect).tooltip_text != "状態なし" or (tank_status_icons.get_child(0) as TextureRect).tooltip_text.contains("毒") or not tank_threat_label.text.is_empty() or not tank_threat_label.tooltip_text.is_empty():
 		_fail("target changes and lost perception tiers should clear prior mana, status, and threat values")
 		_finish(1)
 		return
@@ -1099,11 +1100,12 @@ func _verify_main_scene() -> void:
 			return
 		hud.call("apply_progression_view", progression_fixture)
 		progression_toggle.pressed.emit()
-		if not progression_panel.visible or hud.call("report_is_open") or hud.call("is_practice_open") or hud.call("combat_log_is_open") or not _inside_viewport(progression_rect, width, height) or progression_rect.intersects(hotbar_rect) or not _inside_viewport(progression_scroll.get_global_rect(), width, height):
-			_fail("growth dock should open alone inside the viewport and clear the hotbar at %dx%d" % [requested_size.x, requested_size.y])
+		if not progression_panel.visible or hud.call("report_is_open") or hud.call("is_practice_open") or hud.call("combat_log_is_open") or not _inside_viewport(progression_rect, width, height) or progression_rect.size.x < width * 0.82 or progression_rect.size.y < height * 0.82 or not _inside_viewport(progression_scroll.get_global_rect(), width, height):
+			_fail("growth modal should open alone, occupy most of the viewport, and stay onscreen at %dx%d" % [requested_size.x, requested_size.y])
 			_finish(1)
 			return
-		var allocate_control := progression_panel.get_node("Content/ProgressionScroll/Items/AllocationRow/AllocateButton") as Button
+		hud.call("_select_progression_tab", "inventory")
+		var allocate_control := progression_panel.get_node("Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/AllocationRow/AllocateButton") as Button
 		if allocate_control.focus_mode != Control.FOCUS_NONE or get_root().gui_get_focus_owner() != null:
 			_fail("growth allocation controls should not retain keyboard focus")
 			_finish(1)

@@ -139,6 +139,7 @@ func _connect_hud() -> void:
 	hud.backup_restore_requested.connect(_restore_backup)
 	hud.new_game_requested.connect(_start_new_game)
 	hud.pause_requested.connect(_pause_game)
+	hud.resume_requested.connect(_resume_game)
 	hud.pause_action_requested.connect(_handle_pause_action)
 	hud.settings_changed.connect(_save_and_apply_settings)
 
@@ -2187,7 +2188,7 @@ func _update_knockout_actor_visual(actor_id: int, knocked_out: bool) -> void:
 	ActorVisualAdapter.set_knocked_out(body, knocked_out)
 	var role_label := body.get_node_or_null("RoleLabel") as Label3D
 	if role_label != null:
-		role_label.visible = true
+		role_label.visible = false
 
 
 func _consume_combat_feedback() -> void:
