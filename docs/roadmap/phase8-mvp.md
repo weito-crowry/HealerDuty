@@ -369,6 +369,17 @@ Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴�
 | `& .\scripts\verify-godot.ps1` | PASS。既存Release GDExtension load/API projectionを確認。Rust/GDExtension sourceに変更なしのため再buildなし。 |
 | `git diff --check` | PASS。 |
 
-Godot通常rendererでmain sceneの起動1 frameを`--write-movie`から1280x720 PNGへ出力し目視した: `C:\Users\weito\AppData\Local\Temp\healer-duty-phase8k-d0132e7a8232498485f852f6918aa8fe00000000.png` (218,034 bytes)。これは通常rendererの単一frame captureであり、対話操作・各環境のフォント品質は検証していない。Windows GUI操作、OS mouse、実描画FPSは`NOT_RUN`。
+レビュー修正後に通常rendererのcaptureを3枚保持した。出力先は`D:\HealerDuty-MVP-8K-2026-12-07-Captures`で、startup/modal/撮影用dense-partyを各1280x720で記録した。dense-partyは撮影用actor配置であり通常プレイの発生状況を示さない。GUI対話受入とは区別する。
 
-8J packageを再exportせず、既存directory/ZIPは読み取り確認のみ。ZIP SHA-256は`D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`、`BUILD_INFO.txt`のexport source SHAは`530f006a97011a9b0c4cc058861a972132c38110`。通常save/settingsは変更していない。Phase 9/10は開始しない。GUI/OS mouse/FPSを含む人手確認は次回playtestへ引き継ぐ。
+頭上配置レビュー修正ではbarをactor anchorより上、nameをfoot anchorと同じ高さまたは下へ制約し、viewport端で反対側へ反転しないようにした。空きがない低優先controlは非表示にする。選択/self優先・遮蔽・reserved rect・15px nameを維持し、8K verifierで3 viewport/密集/端の配置を確認した。
+
+### 8K review closeout / Windows試遊候補
+
+- 修正commit `8e3f0153db831d348bf64dccfb8ce183fc4eede4`をfeatureからmainへfast-forward統合・pushした。package export source SHAも同じ。レビューcloseout後の文書commitは別途記録する。
+- `verify-phase8k.ps1`と関連15 verifierはすべてPASS。Rust/GDExtension sourceは変更なし。既存のRust format/workspace 260 tests証跡を維持した。
+- 8I-Aとprogression verifierの標準実行後に各1回、終了コード0で`2 ObjectDB instances were leaked at exit`警告が出た。8I-Aのverbose実行では同警告が再現しなかった。原因は未特定、ゲームruntime leakとは断定しない。
+- directory `D:\HealerDuty-MVP-8K-2026-12-07`: 48 files / 117,453,556 bytes。EXE `D:\HealerDuty-MVP-8K-2026-12-07\HealerDuty.exe`。ZIP: 41,890,709 bytes / SHA-256 `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`。
+- EXE SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`; PCK SHA-256 `9808B765D98A4DD514AA9FCF81636C85B7E187D97F0603479837718FEC325566`; GDExtension SHA-256 `6B1C4A1A9368680B80A3BD70F89CF2D430986899CD227F3F6124A529A3BAE469`。ZIP展開後の47 checksum entriesはすべて一致し、展開EXEの隔離APPDATA headless smokeはexit 0。isolated側にlogのみを作り、save/settingsは生成しなかった。
+- HOW_TO_PLAY/BUILD_INFO/MANIFEST/SHA256SUMS/license noticesを含めた。既存8J ZIP SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と一致し、8J配布物は変更していない。新captureは上記専用folder内にあり、package payloadに含めていない。
+- Windows GUI/OS mouse/実描画FPS/対話的save-load・restart/実聴は`NOT_RUN`。通常renderer captureはstartup/modalと撮影用dense partyで確認したが、人手操作受入とは別。
+- 通常user save/settingsは変更していない。GitHub release/tagは作成せず、Phase 9/10へ進まない。

@@ -222,7 +222,7 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 
 ### Phase 8J 改善版Windows試遊候補
 
-最新のローカル試遊候補は`D:\HealerDuty-MVP-8J-2026-12-06`、起動先は`D:\HealerDuty-MVP-8J-2026-12-06\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8J-2026-12-06.zip`です。ZIPは48 files、41,855,824 bytes、SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`。export source commitは`530f006a97011a9b0c4cc058861a972132c38110`です。`HOW_TO_PLAY.txt`、manifest/checksum、license noticesと、exeの隣に置く必要があるPCK/GDExtension/VCRUNTIME140を同梱しています。展開したZIPのheadless起動はisolated APPDATAでPASSし、save/settingsは作成されませんでした。package GUI save/loadは`NOT_RUN`です。旧8C/D packageは維持しています。
+8Jの試遊候補は`D:\HealerDuty-MVP-8J-2026-12-06`と`D:\HealerDuty-MVP-8J-2026-12-06.zip`に保存した歴史的候補です。ZIPは48 files、41,855,824 bytes、SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`。export source commitは`530f006a97011a9b0c4cc058861a972132c38110`です。8K候補を別directory/ZIPへ作成し、8Jを変更していません。
 
 この試遊候補は正式releaseではありません。既存save v1を使い、独立設定は`user://HealerDuty/settings.cfg`に保存します。通常の手動受入ではcamera左右/斜め/停止/方向転換時のぶれ、OS mouseによる選択、KO後の救援帰還、3 viewportのHUD/tooltip/tab/pause、model/ground/影/予兆、効果音、save/load/restartと体感遅延を確認してください。上限30/60/120/unlimitedを切替えて比較できます。8Jの修正内容・検証結果・NOT_RUN範囲は[Phase 8J契約とcloseout](docs/design/phase8j-windows-playtest-package.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。
 
@@ -232,7 +232,11 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 
 自己・仲間の頭上表示は透明背景の細いHP/MP barのみとし、名称は足元の固定pixelラベルへ移しました。上部skill panelと右party panelは内容数に応じて高さを抑え、14slot時のみ必要なら折り返します。自己情報、感知tier、EntityId選択、遮蔽、HUD reserved rect、通常入力の境界は既存投影を使います。
 
-`& .\scripts\verify-phase8k.ps1`で1024x640/1280x720/1920x1080、初期5/途中11/全14 skill、skill graph、獲得、modal/pause、頭上投影と旧UI回帰を確認します。Godot通常rendererで1280x720の起動frameを[一時capture](C:/Users/weito/AppData/Local/Temp/healer-duty-phase8k-d0132e7a8232498485f852f6918aa8fe00000000.png)として取得しました。Windows GUI操作/OS mouse/実描画FPSは`NOT_RUN`であり、1 frame captureと自動verifierは対話時の体験や全環境のフォント可読性を証明しません。8J配布物は再export/上書きしていません。契約とcloseout evidenceは[8K設計](docs/design/phase8k-playtest-ui-refinement.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
+`& .\scripts\verify-phase8k.ps1`で1024x640/1280x720/1920x1080、初期5/途中11/全14 skill、skill graph、獲得、modal/pause、頭上投影と旧UI回帰を確認しました。レビュー後は頭上barをactorより上、nameを足元以下へ制限し、端/密集時に反対側へ移動しない検査を追加しています。renderer captureは[起動画面](D:/HealerDuty-MVP-8K-2026-12-07-Captures/startup-1280x720.png)、[skill tree modal](D:/HealerDuty-MVP-8K-2026-12-07-Captures/skill-tree-modal-1280x720.png)、[撮影用dense-party](D:/HealerDuty-MVP-8K-2026-12-07-Captures/party-dense-1280x720.png)を参照してください。dense-partyはcapture用の配置です。
+
+最新候補は`D:\HealerDuty-MVP-8K-2026-12-07`、起動先は`D:\HealerDuty-MVP-8K-2026-12-07\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8K-2026-12-07.zip`です。directoryは48 files / 117,453,556 bytes、ZIPは41,890,709 bytes、SHA-256 `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`。export source commitは`8e3f0153db831d348bf64dccfb8ce183fc4eede4`。EXE/PCK/GDExtension SHA-256は順に`4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668` / `9808B765D98A4DD514AA9FCF81636C85B7E187D97F0603479837718FEC325566` / `6B1C4A1A9368680B80A3BD70F89CF2D430986899CD227F3F6124A529A3BAE469`です。ZIP内47 checksum entriesは展開時に全一致し、隔離APPDATAの展開版headless起動もPASSしました。隔離先にはlogのみ作られ、save/settingsはありません。
+
+操作説明/manifest/checksum/license noticesを同梱し、capturesは配布payload外に保持しています。Windows GUI、OS mouse、実描画FPS、配布版GUI save/load/restart、実聴は`NOT_RUN`です。通常renderer captureとheadless検査を対話受入と区別します。8K設計とcloseout evidenceは[設計](docs/design/phase8k-playtest-ui-refinement.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 
