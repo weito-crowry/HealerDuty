@@ -64,6 +64,7 @@ pub struct PerceivedCombatEvent {
     status_name: Option<String>,
     classification: Option<StatusClassification>,
     amount: Option<u32>,
+    effective_hp_amount: Option<u32>,
     mana_amount: Option<u32>,
     overheal: Option<u32>,
     remaining_ticks: Option<u64>,
@@ -119,6 +120,13 @@ impl PerceivedCombatEvent {
         self.amount
     }
 
+    /// Applied HP change for a target already present in this observer's combat feedback projection.
+    /// The Godot presentation still applies actor, camera, viewport, and occlusion visibility checks.
+    /// This is event feedback only; current HP, maximum HP, overheal, and HP projection remain tier-gated.
+    pub const fn effective_hp_amount(&self) -> Option<u32> {
+        self.effective_hp_amount
+    }
+
     pub const fn mana_amount(&self) -> Option<u32> {
         self.mana_amount
     }
@@ -170,6 +178,7 @@ struct FeedbackDraft {
     status_name: Option<String>,
     classification: Option<StatusClassification>,
     amount: Option<u32>,
+    effective_hp_amount: Option<u32>,
     mana_amount: Option<u32>,
     overheal: Option<u32>,
     remaining_ticks: Option<u64>,
@@ -194,6 +203,7 @@ impl FeedbackDraft {
             status_name: None,
             classification: None,
             amount: None,
+            effective_hp_amount: None,
             mana_amount: None,
             overheal: None,
             remaining_ticks: None,
@@ -281,6 +291,7 @@ impl Simulation {
                     let mut draft = FeedbackDraft::new(CombatFeedbackKind::Damage);
                     draft.source = visible_id(*source, &visible);
                     draft.target = Some(target_id);
+                    draft.effective_hp_amount = Some(*effective);
                     if can_observe_hp(observer, *target, settings) {
                         draft.amount = Some(*effective);
                     }
@@ -312,6 +323,7 @@ impl Simulation {
                     let mut draft = FeedbackDraft::new(CombatFeedbackKind::Heal);
                     draft.source = visible_id(*source, &visible);
                     draft.target = Some(target_id);
+                    draft.effective_hp_amount = Some(*effective);
                     if can_observe_hp(observer, *target, settings) {
                         draft.amount = Some(*effective);
                         draft.overheal = Some(*overheal);
@@ -536,6 +548,7 @@ impl Simulation {
                     let mut draft = FeedbackDraft::new(CombatFeedbackKind::Revived);
                     draft.source = visible_id(*source, &visible);
                     draft.target = Some(target_id);
+                    draft.effective_hp_amount = Some(*hp_restored);
                     if can_observe_hp(observer, *target, settings) {
                         draft.amount = Some(*hp_restored);
                     }
@@ -735,6 +748,7 @@ fn push(events: &mut Vec<PerceivedCombatEvent>, draft: FeedbackDraft) {
         status_name: draft.status_name,
         classification: draft.classification,
         amount: draft.amount,
+        effective_hp_amount: draft.effective_hp_amount,
         mana_amount: draft.mana_amount,
         overheal: draft.overheal,
         remaining_ticks: draft.remaining_ticks,

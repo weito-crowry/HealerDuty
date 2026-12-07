@@ -3383,6 +3383,9 @@ fn combat_feedback_dictionary(core: &HealerCore, event: &PerceivedCombatEvent) -
     if let Some(amount) = event.amount() {
         dictionary.set("amount", i64::from(amount));
     }
+    if let Some(amount) = event.effective_hp_amount() {
+        dictionary.set("effective_hp_amount", i64::from(amount));
+    }
     if let Some(amount) = event.mana_amount() {
         dictionary.set("mana_amount", i64::from(amount));
     }

@@ -161,9 +161,9 @@ func _verify_combat_numbers(main: Node, hud: CanvasLayer, overlay: Control, came
 		_finish(1, "the selected field enemy should use the same fixed head bar anchor as party members")
 		return false
 	hud.call("clear_world_combat_numbers")
-	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": player_id, "amount": 7, "overheal": 99, "requested": 106, "sequence": 10})
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "amount": 5, "requested": 200, "sequence": 11})
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": enemy_id, "amount": 3, "requested": 30, "sequence": 12})
+	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": player_id, "effective_hp_amount": 7, "amount": 7, "overheal": 99, "requested": 106, "sequence": 10})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "effective_hp_amount": 5, "amount": 5, "requested": 200, "sequence": 11})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": enemy_id, "effective_hp_amount": 3, "amount": 3, "requested": 30, "sequence": 12})
 	var records := _active_number_records(overlay)
 	if records.size() != 3 or not _has_number(records, player_id, "+7", Color(0.25, 1.0, 0.52, 1.0)) or not _has_number(records, tank_id, "−5", Color(1.0, 0.32, 0.22, 1.0)) or not _has_number(records, enemy_id, "−3", Color(1.0, 0.32, 0.22, 1.0)):
 		var record_details: Array[String] = []
@@ -179,22 +179,22 @@ func _verify_combat_numbers(main: Node, hud: CanvasLayer, overlay: Control, came
 			_finish(1, "authorized numbers for visible self, party, and enemy targets should render on screen")
 			return false
 	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "sequence": 13})
-	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "amount": 0, "sequence": 14})
+	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "effective_hp_amount": 0, "sequence": 14})
 	main.call("_show_combat_event_visual", {"kind": "status_applied", "target_id": tank_id, "amount": 50, "sequence": 15})
 	if _active_number_records(overlay).size() != 3:
 		_finish(1, "hidden amounts, zero amounts, and non-health event fields must not create floating numbers")
 		return false
 	hud.call("clear_world_combat_numbers")
-	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "status_id": "regeneration", "amount": 4, "sequence": 20})
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "status_id": "poison", "amount": 2, "sequence": 21})
-	main.call("_show_combat_event_visual", {"kind": "revived", "target_id": tank_id, "amount": 3, "sequence": 22})
+	main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "status_id": "regeneration", "effective_hp_amount": 4, "sequence": 20})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "status_id": "poison", "effective_hp_amount": 2, "sequence": 21})
+	main.call("_show_combat_event_visual", {"kind": "revived", "target_id": tank_id, "effective_hp_amount": 3, "sequence": 22})
 	var periodic := _active_number_records(overlay)
 	if periodic.size() != 3 or not _has_number(periodic, tank_id, "+4", Color(0.25, 1.0, 0.52, 1.0)) or not _has_number(periodic, tank_id, "−2", Color(1.0, 0.32, 0.22, 1.0)) or not _has_number(periodic, tank_id, "+3", Color(0.25, 1.0, 0.52, 1.0)):
 		_finish(1, "projected periodic HoT/DoT and revive events should use their effective heal/damage amount")
 		return false
 	hud.call("clear_world_combat_numbers")
 	for index in 3:
-		main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "amount": 17, "sequence": 50 + index})
+		main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "effective_hp_amount": 17, "sequence": 50 + index})
 		if index < 2:
 			overlay.call("advance_combat_numbers", 0.2)
 	var staggered := _active_number_records(overlay)
@@ -250,7 +250,7 @@ func _verify_combat_numbers(main: Node, hud: CanvasLayer, overlay: Control, came
 		_finish(1, "floating number time should not advance while paused or waiting for spatial synchronization")
 		return false
 	hud.call("clear_world_combat_numbers")
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": enemy_id, "amount": 9, "sequence": 91})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": enemy_id, "effective_hp_amount": 9, "sequence": 91})
 	main.call("_show_combat_event_visual", {"kind": "knocked_out", "target_id": enemy_id})
 	var enemy_record := _active_number_records(overlay)[0]
 	var enemy_label := enemy_record.get("label") as Label

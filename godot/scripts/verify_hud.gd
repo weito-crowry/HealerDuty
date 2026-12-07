@@ -890,14 +890,14 @@ func _verify_main_scene() -> void:
 	hud.clear_combat_log()
 	main.call("_clear_floating_numbers")
 	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank"})
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "amount": 0, "sequence": 1})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "effective_hp_amount": 0, "sequence": 1})
 	var floating_numbers: Dictionary = hud.call("world_combat_number_pool_stats")
 	if int(floating_numbers.get("active", -1)) != 0:
 		_fail("floating damage numbers should omit hidden and zero amounts")
 		_finish(1)
 		return
 	for number_index in range(8):
-		main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "target_role": "tank", "amount": number_index, "sequence": number_index})
+		main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "target_role": "tank", "effective_hp_amount": number_index, "sequence": number_index})
 	floating_numbers = hud.call("world_combat_number_pool_stats")
 	if int(floating_numbers.get("active", -1)) != 7 or int(floating_numbers.get("allocated", -1)) > int(floating_numbers.get("capacity", 0)):
 		_fail("floating combat numbers should keep each positive projected event independently within the bounded pool")
@@ -924,7 +924,7 @@ func _verify_main_scene() -> void:
 		_fail("precise telegraph guidance should label its damage as a base estimate")
 		_finish(1)
 		return
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "amount": 80, "sequence": 101})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "effective_hp_amount": 80, "sequence": 101})
 	hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 80})
 	main.call("_set_perception_axis", "telegraph", "none")
 	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0 or not hud.combat_log_messages().is_empty() or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.is_empty() or not main.get("telegraph_nodes").is_empty():

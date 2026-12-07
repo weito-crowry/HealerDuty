@@ -239,7 +239,7 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 
 8Lでは頭上barをHeadAnchor画面投影の真上8pxへ固定し、actor/他bar/name/HUDとの重なりで移動や非表示にしないようにしました。behind、画面外、地形遮蔽、感知tier、選択敵の公開範囲は従来どおりです。pause menuの最上段に全幅の「ゲームに戻る」を置き、Escと同じresume経路へ接続しました。空間同期中はbuttonを無効化し、resume API側でも同期完了前の解除を拒否します。
 
-許可されたcombat feedbackのtarget IDと実効`amount`だけを使い、回復/蘇生は緑の`+量`、damageは赤の`−量`で頭上に表示します。要求量、overheal、未公開量、0は使いません。20px太字のscreen-space表示は1秒で約36px上へ移動しながら消え、同額を含む各eventを個別に表示します。128枠を再利用し、枯渇時は既存表示を残して新規のみを記録付きで拒否します。pause/同期中は寿命が止まり、field reset、load、救援、知覚低下、対象退場では既存clear境界に従います。save v1、core/GDExtension、既存FX/SE/log、8J/8K配布物は変更していません。
+combat feedback target IDと実適用HP差分から、回復/蘇生は緑の`+量`、damageは赤の`−量`で頭上に表示します。現在HP/最大HP/割合やoverhealの感知tier規則は従来どおりです。要求量やHP差分推定は使いません。20px太字のscreen-space表示は1秒で約36px上へ移動しながら消え、同額を含む各eventを個別に表示します。128枠を再利用し、枯渇時は既存表示を残して新規のみを記録付きで拒否します。pause/同期中は寿命が止まり、field reset、load、救援、知覚低下、対象退場では既存clear境界に従います。初回8L版のexport後に#196 hotfixをfeature branchで実装し、source review待ちです。旧8L package、通常save/settings、save v1、既存FX/SE/logは変更していません。
 
 `& .\scripts\verify-phase8l.ps1`と8K/8G verifierで3 viewport、同位置/重複bar、選択/移動/zoom/遮蔽、pause click/Esc/subpage/sync、自己/仲間/敵の許可数値、DoT/HoT/蘇生、連続3件、0/overheal、pause時間、KO/despawn、pool上限を確認しました。8L packageのexport source commitは`e5ed349eef83a0633349359e206eafaf62e7a9af`です。Windows GUI、OS mouse、実描画FPS、実聴、配布版GUI save/load/restartは`NOT_RUN`です。設計・closeoutは[Phase 8L設計・closeout](docs/design/phase8l-combat-feedback-ui.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
 
@@ -252,6 +252,10 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 候補は`D:\HealerDuty-MVP-8L-2026-12-08`、起動先は`D:\HealerDuty-MVP-8L-2026-12-08\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8L-2026-12-08.zip`です。48 files / 117,460,544 bytes、ZIP 41,897,497 bytes / SHA-256 `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`。export source SHAは`e5ed349eef83a0633349359e206eafaf62e7a9af`。EXE/PCK/GDExtension/VCRUNTIMEのhashとサイズは[Phase 8L設計・closeout](docs/design/phase8l-combat-feedback-ui.md)に記録しました。ZIP展開時に47 checksum entriesがすべて一致し、隔離APPDATAのheadless起動はexit 0でした。隔離領域にsave/settingsは作られていません。
 
 通常renderer captureは[Dense bars](D:/HealerDuty-MVP-8L-2026-12-08-Captures/dense-bars-1280x720.png)、[pause menu](D:/HealerDuty-MVP-8L-2026-12-08-Captures/pause-menu-1280x720.png)、[combat-number verifier fixture](D:/HealerDuty-MVP-8L-2026-12-08-Captures/combat-numbers-verifier-fixture-1280x720.png)です。最後の画像は数値表示だけを既存verifier経路で配置したfixtureで、実戦画面ではありません。画像とcapture notesはpackage payload外です。8J/8K ZIP、通常user save/settingsは変更していません。GitHub release/tagは作成していません。
+
+#### Phase 8L #196 combat-number hotfix（package未更新）
+
+8L試遊の「攻撃/回復数値が出ない」報告を通常fieldで再現し、初期HP senseが未習得のとき既存feedback `amount`がtierで省かれることを原因として確認しました。専用`effective_hp_amount`を追加し、既存HP/MP/perception表示規則を保ちながら、通常fieldのdamage・heal・enemy damageを実core投影から検証しました。通常rendererの確認画像は`%TEMP%\HealerDuty-Phase8L-Live-Combat-Numbers`にあります。hotfixはreview待ちで、上記8L packageは`e5ed349eef83a0633349359e206eafaf62e7a9af`からexportされたままです。検証・設計詳細は[8L #196 hotfix記録](docs/design/phase8l-combat-feedback-ui.md)を参照してください。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 

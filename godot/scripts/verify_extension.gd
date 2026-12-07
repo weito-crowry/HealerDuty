@@ -156,7 +156,7 @@ func _init() -> void:
 	var precise_feedback: Array = history_core.call("consume_combat_feedback")
 	var exact_damage_found := false
 	for event in precise_feedback:
-		if event is Dictionary and event.get("kind") == "damage" and event.get("amount") == 15:
+		if event is Dictionary and event.get("kind") == "damage" and event.get("amount") == 15 and event.get("effective_hp_amount") == 15:
 			exact_damage_found = true
 	if not exact_damage_found:
 		_fail("precise HP feedback should expose the applied training damage")
@@ -180,7 +180,7 @@ func _init() -> void:
 		return
 	for index in range(feedback_events.size()):
 		var event: Dictionary = feedback_events[index]
-		if event.get("kind") != "damage" or event.has("amount") or event.has("requested") or event.has("effective") or event.has("tick") or event.get("sequence") != index:
+		if event.get("kind") != "damage" or event.has("amount") or event.get("effective_hp_amount") != 15 or event.has("requested") or event.has("effective") or event.has("tick") or event.get("sequence") != index:
 			_fail("basic feedback must omit hidden HP/tick values and keep tick-local sequence order")
 			return
 	tank_view = _entity(core.call("perception_view"), "tank")

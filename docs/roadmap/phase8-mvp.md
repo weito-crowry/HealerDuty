@@ -414,3 +414,14 @@ Godot 4.7.2 Standard/OpenGL Compatibilityで通常rendererの1280x720 captureを
 8L packageは`D:\HealerDuty-MVP-8L-2026-12-08`（48 files、117,460,544 bytes）、ZIPは`D:\HealerDuty-MVP-8L-2026-12-08.zip`（41,897,497 bytes、SHA-256 `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`）。export source SHAは`e5ed349eef83a0633349359e206eafaf62e7a9af`。EXE/PCK/GDExtension/VCRUNTIMEのサイズ・SHA、47 checksum照合、隔離APPDATA smokeは[8L設計・closeout](../design/phase8l-combat-feedback-ui.md)に記録した。8J ZIP SHA `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と8K ZIP SHA `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`は既存記録と一致した。全captureはpackage payload外。
 
 Windows GUI/OS mouse/実描画FPS/実聴/配布版GUI save-load-restartは`NOT_RUN`。既存8J/8K packageと通常user save/settingsを変更せず、GitHub release/tagは作成していない。Phase 9/10は開始していない。確定仕様と実装判断は[Phase 8L設計契約](../design/phase8l-combat-feedback-ui.md)に記録する。
+
+### #196再open hotfix（2026-12-08、review待ち）
+
+- 試遊版で攻撃/回復数値が表示されない報告を受け、fresh untrained normal fieldでwolf damage eventがcombat logへ届く一方、actor map/occlusionはvisibleでfloating number poolが空という事前修正再現を行った。原因は初期/Basic時に既存`PerceivedCombatEvent.amount`が`can_observe_hp`で省かれ、UIに数値が届かなかったこと。
+- `effective_hp_amount`をDamage/Heal/Revivedへ追加し、実適用HP量のみを表示経路へ渡す。旧`amount`、overheal、現在HP/最大HP/割合、MPと他tier境界は維持。戦闘/要求/診断規則を変更せず、既存単一event投影と固定bar上の独立1秒floatを使う。
+- `verify_phase8l_live_combat_numbers.gd`は初期untrained ordinary fieldでwolf→tank実damage、tankへの通常quick-heal、player magic-bolt→enemy damageを検査。通常renderer capture3枚で各実core eventの表示を目視確認。captureは`%TEMP%\HealerDuty-Phase8L-Live-Combat-Numbers`、package外。
+- core projection testはself/ally/enemyとUntrained/LifeSense/Precise、Damage/Heal/Revived/HoT/DoT/KO/overkill/overheal/同額複数event/既存amount・HP投影を確認。GDExtension projectionは新fieldを検査。
+- `cargo fmt --all -- --check` PASS、`cargo test --workspace -- --quiet` PASS（263 passed/0 failed）、VS 2022 x64 Release GDExtension build/copy PASS、`verify-godot.ps1` PASS。`verify-phase8l-live-combat-numbers.ps1`と通常`verify-phase8l.ps1`もRelease DLLでPASS。
+- `verify-phase8k`, `verify-phase8g`, `verify-phase8h`, `verify-phase8ia`, `verify-phase8ib`, `verify-phase8ic`, `verify-hud`, `verify-pause`, `verify-field`, `verify-field-roster`, `verify-progression`, `verify-save`, `verify-camp-recovery`, `verify-boss`, `verify-balance`もPASS。計18 Godot verifier。CLI/core unit regressionはworkspace testsに含み、balance verifierも通常成長/guardian/replayでPASS。隔離`APPDATA`を初期化した最初の8I-C実行はlegacy-settings parent directory不足で失敗したが、Godot project user-data path `HealerDuty (仮称)\HealerDuty`を用意した2回の再実行はPASS。製品コード変更はしていない。
+- `git diff --check`とstage後checkの結果はfeature commit前に追記する。
+- #196 hotfix source branch `codex/phase8l-combat-number-hotfix`はChatGPT review待ち。8L export SHA `e5ed349eef83a0633349359e206eafaf62e7a9af`の既存packageを変更/再exportしていない。Windows対話GUI/OS mouse/render FPS/package GUI save-load-restartは`NOT_RUN`。8J/8K/8L配布物と通常user save/settingsを維持し、Phase 9/10へ進まない。

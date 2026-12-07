@@ -1,7 +1,7 @@
 use healer_duty_core::{
     CombatFeedbackKind, CombatRequest, ContentPack, DiagnosticCommand, EntityId, Faction, Health,
-    LineOfSightResults, Mana, ObservationTier, PerceptionAxis, SenseLevel, Simulation,
-    StatusClassification, WorldPosition,
+    HealthObservation, LineOfSightResults, Mana, ObservationTier, PerceptionAxis, SenseLevel,
+    Simulation, StatusClassification, WorldPosition,
 };
 
 const CONTENT_JSON: &str = r#"
@@ -13,6 +13,7 @@ const CONTENT_JSON: &str = r#"
     {"id":"apply_poison","kind":"apply_status","status_id":"poison"},
     {"id":"cleanse_one","kind":"cleanse","maximum_count":1},
     {"id":"slow_hit","kind":"damage","amount":4},
+    {"id":"apply_regeneration","kind":"apply_status","status_id":"regeneration"},
     {"id":"restore_mana","kind":"restore_resource","resource":"mp","amount":30},
     {"id":"raise_threat","kind":"modify_threat","mode":"taunt","margin":50},
     {"id":"fatal_hit","kind":"damage","amount":200},
@@ -20,7 +21,8 @@ const CONTENT_JSON: &str = r#"
   ],
   "statuses": [
     {"id":"ward","short_name":"守護","description":"盾で受ける","classification":"beneficial","duration_ticks":20,"dispellable":true,"stacking":"refresh","modifiers":[{"kind":"shield","amount":20}]},
-    {"id":"poison","short_name":"毒","classification":"harmful","duration_ticks":50,"period_ticks":10,"dispellable":true,"stacking":"refresh","modifiers":[{"kind":"dot","amount":1}]}
+    {"id":"poison","short_name":"毒","classification":"harmful","duration_ticks":50,"period_ticks":10,"dispellable":true,"stacking":"refresh","modifiers":[{"kind":"dot","amount":1}]},
+    {"id":"regeneration","short_name":"再生","classification":"beneficial","duration_ticks":40,"period_ticks":2,"dispellable":true,"stacking":"refresh","modifiers":[{"kind":"hot","amount":5}]}
   ],
   "skills": [
     {"id":"heal","display_name":"回復","effect_id":"heal_25","target":"friendly","range_m":12,"requires_line_of_sight":false,"mana_cost":5,"cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,"interrupt_on_movement":false},
@@ -33,6 +35,7 @@ const CONTENT_JSON: &str = r#"
     {"id":"resurrect","effect_id":"revive_effect","target":"friendly_knocked_out","range_m":12,"requires_line_of_sight":false,"mana_cost":0,"cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,"interrupt_on_movement":false}
     ,{"id":"restore","effect_id":"restore_mana","target":"friendly","range_m":12,"requires_line_of_sight":false,"mana_cost":0,"cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,"interrupt_on_movement":false}
     ,{"id":"taunt","effect_id":"raise_threat","target":"hostile","range_m":12,"requires_line_of_sight":false,"mana_cost":0,"cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,"interrupt_on_movement":false}
+    ,{"id":"regenerate","effect_id":"apply_regeneration","target":"friendly","range_m":12,"requires_line_of_sight":false,"mana_cost":0,"cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,"interrupt_on_movement":false}
   ]
 }
 "#;
@@ -94,6 +97,7 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
         .find(|event| event.kind() == CombatFeedbackKind::Heal)
         .unwrap();
     assert_eq!(heal.amount(), None);
+    assert_eq!(heal.effective_hp_amount(), Some(25));
     assert_eq!(heal.overheal(), None);
     assert!(
         !feedback
@@ -131,6 +135,7 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
         .find(|event| event.kind() == CombatFeedbackKind::Damage)
         .unwrap();
     assert_eq!(damage.amount(), None);
+    assert_eq!(damage.effective_hp_amount(), Some(10));
 
     simulation
         .set_sense_level(observer, SenseLevel::Precise)
@@ -144,6 +149,16 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
             .unwrap()
             .amount(),
         None
+    );
+    assert_eq!(
+        simulation
+            .project_combat_feedback(observer, &healed, &content)
+            .unwrap()
+            .iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Heal)
+            .unwrap()
+            .effective_hp_amount(),
+        Some(25)
     );
 
     let overheal = tick(
@@ -159,6 +174,7 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
         .find(|event| event.kind() == CombatFeedbackKind::Heal)
         .unwrap();
     assert_eq!(heal.amount(), Some(0));
+    assert_eq!(heal.effective_hp_amount(), Some(0));
     assert_eq!(heal.overheal(), Some(25));
 
     let diagnostic = simulation
@@ -173,6 +189,247 @@ fn feedback_hides_diagnostic_amounts_and_freezes_permissions_at_the_result_tick(
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn effective_hp_deltas_are_tier_independent_for_visible_self_ally_and_enemy_targets() {
+    let content = content();
+    for (sense, precise) in [
+        (SenseLevel::Untrained, false),
+        (SenseLevel::LifeSense, false),
+        (SenseLevel::Precise, true),
+    ] {
+        let mut simulation = Simulation::new_practice();
+        let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
+        let ally = spawn(&mut simulation, Faction::Ally, 60, 100, 100);
+        let enemy = spawn(&mut simulation, Faction::Enemy, 100, 100, 100);
+        simulation.set_sense_level(observer, sense).unwrap();
+
+        let ally_damage = tick(
+            &mut simulation,
+            &content,
+            &[CombatRequest::use_skill(enemy, ally, "hit")],
+        );
+        let damage = simulation
+            .project_combat_feedback(observer, &ally_damage, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Damage)
+            .unwrap();
+        assert_eq!(damage.target(), Some(ally));
+        assert_eq!(damage.effective_hp_amount(), Some(10));
+        assert_eq!(damage.amount(), precise.then_some(10));
+        match simulation
+            .perception_view(observer)
+            .unwrap()
+            .entity(ally)
+            .unwrap()
+            .health()
+        {
+            HealthObservation::Exact {
+                current_hp: 50,
+                maximum_hp: 100,
+            } => assert!(precise),
+            HealthObservation::Percentage {
+                rounded_percent: 50,
+            } => {
+                assert_eq!(sense, SenseLevel::LifeSense)
+            }
+            HealthObservation::Qualitative(_) => assert_eq!(sense, SenseLevel::Untrained),
+            other => panic!("unexpected HP projection for {sense:?}: {other:?}"),
+        }
+
+        let ally_heal = tick(
+            &mut simulation,
+            &content,
+            &[CombatRequest::use_skill(observer, ally, "heal")],
+        );
+        let heal = simulation
+            .project_combat_feedback(observer, &ally_heal, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Heal)
+            .unwrap();
+        assert_eq!(heal.target(), Some(ally));
+        assert_eq!(heal.effective_hp_amount(), Some(25));
+        assert_eq!(heal.amount(), precise.then_some(25));
+        assert_eq!(heal.overheal(), precise.then_some(0));
+
+        let enemy_damage = tick(
+            &mut simulation,
+            &content,
+            &[CombatRequest::use_skill(observer, enemy, "hit")],
+        );
+        let damage = simulation
+            .project_combat_feedback(observer, &enemy_damage, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Damage)
+            .unwrap();
+        assert_eq!(damage.target(), Some(enemy));
+        assert_eq!(damage.effective_hp_amount(), Some(10));
+        assert_eq!(damage.amount(), precise.then_some(10));
+
+        let self_damage = tick(
+            &mut simulation,
+            &content,
+            &[CombatRequest::use_skill(enemy, observer, "hit")],
+        );
+        let damage = simulation
+            .project_combat_feedback(observer, &self_damage, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Damage)
+            .unwrap();
+        assert_eq!(damage.target(), Some(observer));
+        assert_eq!(damage.effective_hp_amount(), Some(10));
+        assert_eq!(damage.amount(), Some(10));
+
+        let self_heal = tick(
+            &mut simulation,
+            &content,
+            &[CombatRequest::use_skill(observer, observer, "heal")],
+        );
+        let heal = simulation
+            .project_combat_feedback(observer, &self_heal, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == CombatFeedbackKind::Heal)
+            .unwrap();
+        assert_eq!(heal.effective_hp_amount(), Some(10));
+        assert_eq!(heal.amount(), Some(10));
+    }
+}
+
+#[test]
+fn effective_hp_deltas_cover_periodic_effects_and_same_amount_events() {
+    let content = content();
+    let mut simulation = Simulation::new_practice();
+    let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
+    let ally = spawn(&mut simulation, Faction::Ally, 40, 100, 100);
+    let enemy = spawn(&mut simulation, Faction::Enemy, 100, 100, 100);
+    let second_enemy = spawn(&mut simulation, Faction::Enemy, 100, 100, 100);
+    simulation
+        .set_sense_level(observer, SenseLevel::LifeSense)
+        .unwrap();
+
+    let same_tick = tick(
+        &mut simulation,
+        &content,
+        &[
+            CombatRequest::use_skill(enemy, ally, "hit"),
+            CombatRequest::use_skill(second_enemy, ally, "hit"),
+        ],
+    );
+    let simultaneous: Vec<_> = simulation
+        .project_combat_feedback(observer, &same_tick, &content)
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.kind() == CombatFeedbackKind::Damage)
+        .collect();
+    assert_eq!(simultaneous.len(), 2);
+    assert_eq!(simultaneous[0].effective_hp_amount(), Some(10));
+    assert_eq!(simultaneous[1].effective_hp_amount(), Some(10));
+    assert_eq!(simultaneous[0].amount(), None);
+    assert_eq!(simultaneous[1].amount(), None);
+    assert_ne!(simultaneous[0].sequence(), simultaneous[1].sequence());
+
+    let status_started = tick(
+        &mut simulation,
+        &content,
+        &[
+            CombatRequest::use_skill(observer, ally, "regenerate"),
+            CombatRequest::use_skill(enemy, ally, "poison"),
+        ],
+    );
+    assert!(
+        simulation
+            .project_combat_feedback(observer, &status_started, &content)
+            .unwrap()
+            .iter()
+            .all(|event| event.effective_hp_amount().is_none())
+    );
+    let mut hot_amount = None;
+    let mut dot_amount = None;
+    for _ in 0..10 {
+        let pulse = tick(&mut simulation, &content, &[]);
+        for event in simulation
+            .project_combat_feedback(observer, &pulse, &content)
+            .unwrap()
+        {
+            match event.kind() {
+                CombatFeedbackKind::Heal => {
+                    hot_amount = event.effective_hp_amount();
+                    assert_eq!(event.amount(), None);
+                    assert_eq!(event.overheal(), None);
+                }
+                CombatFeedbackKind::Damage => {
+                    dot_amount = event.effective_hp_amount();
+                    assert_eq!(event.amount(), None);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(hot_amount, Some(5));
+    assert_eq!(dot_amount, Some(1));
+}
+
+#[test]
+fn low_hp_sense_keeps_actual_revive_amount_but_hides_overheal_and_hp_exact_amount() {
+    let content = content();
+    let mut simulation = Simulation::new_practice();
+    let observer = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
+    let patient = spawn(&mut simulation, Faction::Ally, 10, 100, 100);
+    let full_ally = spawn(&mut simulation, Faction::Ally, 100, 100, 100);
+    let enemy = spawn(&mut simulation, Faction::Enemy, 300, 300, 100);
+    simulation
+        .set_sense_level(observer, SenseLevel::LifeSense)
+        .unwrap();
+
+    let overheal = tick(
+        &mut simulation,
+        &content,
+        &[CombatRequest::use_skill(observer, full_ally, "heal")],
+    );
+    let heal = simulation
+        .project_combat_feedback(observer, &overheal, &content)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind() == CombatFeedbackKind::Heal)
+        .unwrap();
+    assert_eq!(heal.effective_hp_amount(), Some(0));
+    assert_eq!(heal.amount(), None);
+    assert_eq!(heal.overheal(), None);
+
+    let knocked_out = tick(
+        &mut simulation,
+        &content,
+        &[CombatRequest::use_skill(enemy, patient, "fatal_attack")],
+    );
+    let damage = simulation
+        .project_combat_feedback(observer, &knocked_out, &content)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind() == CombatFeedbackKind::Damage)
+        .unwrap();
+    assert_eq!(damage.effective_hp_amount(), Some(10));
+    assert_eq!(damage.amount(), None);
+
+    let revived = tick(
+        &mut simulation,
+        &content,
+        &[CombatRequest::use_skill(observer, patient, "resurrect")],
+    );
+    let revive = simulation
+        .project_combat_feedback(observer, &revived, &content)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.kind() == CombatFeedbackKind::Revived)
+        .unwrap();
+    assert_eq!(revive.effective_hp_amount(), Some(30));
+    assert_eq!(revive.amount(), None);
+    assert_eq!(revive.mana_amount(), None);
 }
 
 #[test]
@@ -388,6 +645,7 @@ fn feedback_shows_self_rejections_and_knockout_revive_but_hides_npc_skill_detail
         .collect();
     assert_eq!(revives.len(), 1);
     assert_eq!(revives[0].amount(), Some(30));
+    assert_eq!(revives[0].effective_hp_amount(), Some(30));
     assert!(revives[0].mana_amount().is_some());
 }
 

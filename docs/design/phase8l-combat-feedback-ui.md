@@ -2,20 +2,20 @@
 
 ## 対象と境界
 
-8K試遊後の追加要望として、actorの頭上HP/MPバーを画面上のanchor位置へ固定し、pause menuに「ゲームに戻る」ボタンを追加し、許可された回復/ダメージ実量を短い浮動数値で表示する。coreの戦闘規則、PerceptionView/feedback投影、save v1、既存FX/SE/log、8J/8K packageは変更しない。
+8K試遊後の追加要望として、actorの頭上HP/MPバーを画面上のanchor位置へ固定し、pause menuに「ゲームに戻る」ボタンを追加し、回復/ダメージ実量を短い浮動数値で表示する。coreの戦闘規則、PerceptionView、save v1、既存FX/SE/log、8J/8K packageは変更しない。combat feedback projectionは#196 hotfixで表示専用の実適用量fieldを追加する。
 
 ## 確定仕様
 
 - 自己・味方全員・選択中敵のbarはHeadAnchorの画面投影中央から固定pixel間隔で真上に置く。actor/camera/zoom/KO復帰へ追従する。他actor/bar/name/HUDとの重複回避では移動・非表示にせず、画面端では同じanchor位置のまま必要に応じclipする。behind/地形遮蔽/画面外、仲間HP/MPの感知tier、敵は選択時だけbar表示という既存境界を保つ。HUDは前面に描画する。名前は足元の既存表示を使い、名前側の重複回避は維持する。
 - Escとpause menuの最上段に置く全幅「ゲームに戻る」buttonは同じ`resume_requested`経路を使う。最小解像度でもbuttonと既存menu操作が見え、button inputをfieldへ伝播しない。同期中/同期失敗では既存world復旧境界を越えてresumeしない。subpage Escは従来どおり階層を戻す。
-- 投影済み`consume_combat_feedback`のtarget IDと、HP観測規則で許可された`amount`だけから表示する。coreの`effective`は実際に適用された回復/ダメージで、overhealは別field。要求量、overheal合算、HP差分からの推定は使わない。amountが非公開/欠落/0、target IDが不正なら表示しない。heal/reviveは`+実量`の緑、damageは`−実量`の赤。継続heal/damageも同じ公開feedback経路を使う。既存の盾吸収表示は維持する。
+- 投影済み`consume_combat_feedback`のtarget IDとHP変化の実適用量を使う。戦闘eventの`effective_hp_amount`はDamage/Heal/Revivedの実適用量を表示用に公開し、HP感知tierに依存しない。既存`amount`は従来どおりHP観測tierに従い、HP現在値/最大値/割合、overheal、MP等の投影規則は変えない。要求量、overheal合算、HP差分からの推定は使わない。target ID不正、数値なし/0は表示しない。heal/reviveは`+実量`の緑、damageは`−実量`の赤。継続heal/damageも同じ公開feedback経路を使う。盾吸収は従来`amount`を使う。
 - 浮動値は固定barの上に画面座標Labelで即時表示し、20px太字・暗色outline、開始alpha 1、1秒で上へ約36px移動してalpha 0となる。actorがいる間はHeadAnchorに追従し、開始からの上昇offsetを加える。各投影eventを独立したslotに入れ、同額eventもまとめず上書きせず待たせない。小さなsequence横offset以外の大きな重複回避を行わず、自然な時間差による重なりを許容する。
 - 画面外/behind/遮蔽/公開外targetの表示を抑える。最終打撃でKOしたtargetは、最後に確認したHeadAnchorを使い現在の数値を残り寿命だけ表示できる。その他のtarget消失ではそのtargetの表示をclearする。load/new game/camp救援/training reset/知覚tier低下/scene終了では既存clear境界で数値を消す。pause/sync中は寿命とalphaを進めない。UIはマウス入力を受けない。
 - 浮動値poolは同時128件までを上限とする。上限に達した場合は既存表示を消さず新しい表示を拒否し、件数を診断値として記録する。通常想定の負荷内では全件を独立表示する。
 
 ## 実装判断
 
-core `PerceivedCombatEvent`は既にvisible target IDとtier許可済み`amount`を持つ。`InternalEffectEvent::Damage/Heal`の`effective`が投影され、heal overhealは独立しているためRust/GDExtension APIの変更は加えず、既存単一consumption経路を再利用する。world overlayに固定barとbounded 2D floating-number layerをまとめ、既存`game_demo.gd` clear境界から管理する。pause resume buttonは既存PauseMenu→GameHUD→game_demoのsignal経路へ接続する。
+初回8L版では`PerceivedCombatEvent.amount`のtier境界をそのまま使った。#196再open hotfixでは別の`effective_hp_amount`を`PerceivedCombatEvent`とGDExtension dictionaryへ追加し、通常の単一feedback consumption経路から数値Labelへ渡す。world overlayは固定barとbounded 2D floating-number layerを管理する。pause resume buttonは既存PauseMenu→GameHUD→game_demoのsignal経路を使う。
 
 ## 自動受入
 
@@ -51,3 +51,17 @@ core `PerceivedCombatEvent`は既にvisible target IDとtier許可済み`amount`
 - ZIP展開後のchecksum 47件はすべて一致した。隔離`APPDATA`でEXEを`--headless --quit-after 120`起動しexit 0を確認した。隔離先に`save.json`/`settings.cfg`は作られていない。既存8J ZIP SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と8K ZIP SHA-256 `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`は記録と一致した。通常user save/settingsと過去packageは変更していない。GitHub release/tagは作っていない。
 - Godot 4.7.2 Standard/OpenGL Compatibilityで`D:\HealerDuty-MVP-8L-2026-12-08-Captures`へ1280x720画像を取得した。`dense-bars-1280x720.png`は撮影用にpartyを密集させた画面、`pause-menu-1280x720.png`は通常pause経路の画面、`combat-numbers-verifier-fixture-1280x720.png`は既存feedback表示経路を使った表示専用fixtureである。数値はfixtureで設定したため、実戦中の画面を示すものではない。core feedback投影の実戦回帰は`verify-phase8l.ps1`と`verify-field-roster.ps1`で別途確認した。画像と撮影メモはpackage payload外にある。
 - 対話的Windows GUI、OS mouse、実描画FPS測定、実聴、配布版GUI save/load/restartは`NOT_RUN`。この候補はローカル試遊版であり正式releaseではない。Phase 9/10は開始していない。
+
+## #196 再open：通常fieldで戦闘数値が表示されない（2026-12-08）
+
+- 試遊報告は「攻撃しても数値でない、回復も出ない」。当初版packageのexport sourceは`e5ed349eef83a0633349359e206eafaf62e7a9af`で、このpackageは更新していない。
+- 根本原因を通常main sceneで再現した。fresh ordinary fieldはHP sense `untrained`、training/practice fixtureではない。実coreの狼damageは通常combat logへ届き、target actor mapとocclusion resultもvisibleだったが、floating-number poolは空だった。`feedback.rs`でDamage/Healの既存`amount`は`can_observe_hp(observer,target)`（自己、またはPrecise）時だけ設定され、self以外の初期/Basic tierではnumber UIに値が届かなかった。初回仕様に準拠した動作だったが、ユーザーが意図する可視戦闘の実適用量feedbackと異なる。
+- UX契約を変更し、`PerceivedCombatEvent.effective_hp_amount`をDamage/Heal/Revivedの実際のcore適用量から設定する。追加のeventやtarget IDは作らず、target IDは従来のtick snapshotに存在する対象だけを使う。架空の要求量、HP差分、diagnostic APIは使わない。既存`amount`とoverhealのtier規則、HP current/max/percentage、MP・shield・他PerceptionAxisの公開境界は維持する。通常renderer側ではactor map、camera前面、viewport内、既存遮蔽判定とイベントtarget IDを通る場合だけ表示する。浮動数値は選択中かどうかではなく、既存公開combat eventのtargetに対して可視条件が成立した場合に表示する。敵のHP/MP/status overlay barは従来どおり選択敵だけ。視界外/地形遮蔽対象、古いEntityIdへの付着、0値の表示は追加しない。
+- `game_demo.gd`はdamage/heal/revivedで新fieldを、shield_absorbedでは旧`amount`を使う。符号/色、独立slot、1秒上昇fade、pause/clear、pool上限は維持する。同tickの同額別eventもevent sequenceごとに別Labelとなる。
+- `combat_feedback.rs`のtier matrixはUntrained/LifeSense/Preciseとself/ally/enemyを確認する。既存`amount`、overheal、HP観測、DoT/HoT、revive、KO/overkill、0値、同一tickの同額別eventも検査し、feedback以外のeventに新fieldを付けない。
+- `verify_phase8l_live_combat_numbers.gd`はGodot通常main sceneをfresh untrainedで起動し、通常field wolfのcore attack→ally damage、通常`quick_heal`→effective recovery、player `magic_bolt`→enemy damageを実投影から検証する。各eventでLabelのtarget/text/visible-in-tree/rectを検査し、ally damageとhealの独立同時表示も確認する。これはheadlessのmain-scene受入で、OS mouseや人手プレイを意味しない。
+- Godot 4.7.2 Standard/OpenGL Compatibilityの通常renderer captureを取得し、画面を目視した。`%TEMP%\HealerDuty-Phase8L-Live-Combat-Numbers\live-damage-untrained-1280x720.png`に初期untrained時の実field damage、`live-damage-and-heal-untrained-1280x720.png`に同じtargetへの独立damage/heal、`live-enemy-damage-untrained-1280x720.png`にplayer castからのenemy damageを保存した。3画像はsynthetic visual fixtureではなく、通常fieldの実core eventである。数値は20px前後で読み取れ、頭上表示を確認した。撮影用test harnessは通常packageへ含めない。
+- 初回回帰の隔離`APPDATA`では8I-C verifierがlegacy settings fixtureの親directory不足で失敗した。Godot user-data directoryが日本語project名`HealerDuty (仮称)`であることを確認し、隔離環境に正しい`HealerDuty` subdirectoryを作った再実行は`PHASE8IC_VERIFY_PASS`/exit 0。fixture・製品コード変更は行っていない。
+- 最終確認は`cargo fmt --all -- --check` PASS、`cargo test --workspace -- --quiet` 263 passed/0 failed、Visual Studio 2022 x64 Release GDExtension build/copy PASS、`verify-godot.ps1` PASS、Godot regression 18 verifier PASS（live ordinary field verifier/8L/8K/8G/8H/8I-A/B/C/HUD/pause/field/roster/progression/save/camp/boss/balance）。`verify-balance.ps1`の通常progression/guardian/deterministic replayもPASS。source/document変更後の`git diff --check`はcommit前に最終確認する。
+- `verify-phase8l-live-combat-numbers.ps1`は独立した一時`APPDATA`/`LOCALAPPDATA`を使い、ユーザーsave/settingsへ接続しない。既存8J/8K/8L packageも変更していない。今回のfeature sourceはreview待ちで、8L packageへのhotfix exportはまだ行っていない。
+- Windows interactive GUI/OS mouse/実描画FPS/配布版GUI save-load-restartは引き続き`NOT_RUN`。通常renderer captureは実画面の描画確認であり、人手操作受入とは区別する。既知の終了時`2 ObjectDB instances were leaked`警告は今回原因追跡しておらず、runtime leakと断定しない。

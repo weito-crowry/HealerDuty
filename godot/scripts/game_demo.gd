@@ -2257,9 +2257,13 @@ func _show_combat_event_visual(event: Dictionary) -> void:
 		_flash_actor(actor_id, tint)
 	if kind == "knocked_out" and actor_id >= 0:
 		hud.mark_world_combat_numbers_final_hit(actor_id)
-	if event.has("amount") and kind in ["damage", "heal", "revived", "shield_absorbed"]:
-		var amount := int(event["amount"])
-		var number := str(amount)
+	var number_amount := -1
+	if kind in ["damage", "heal", "revived"] and event.has("effective_hp_amount"):
+		number_amount = int(event["effective_hp_amount"])
+	elif kind == "shield_absorbed" and event.has("amount"):
+		number_amount = int(event["amount"])
+	if number_amount > 0:
+		var number := str(number_amount)
 		if kind == "damage":
 			number = "−" + number
 		elif kind in ["heal", "revived"]:
@@ -2267,7 +2271,7 @@ func _show_combat_event_visual(event: Dictionary) -> void:
 		else:
 			number = "盾 " + number
 		var target_id := int(event.get("target_id", -1))
-		if target_id >= 0 and amount > 0:
+		if target_id >= 0:
 			_spawn_floating_number(target_id, number, tint, int(event.get("sequence", 0)))
 
 
