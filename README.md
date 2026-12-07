@@ -290,3 +290,11 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - Windows GUI手動チェックでは、guardianの選択/F5、phase表示、円形/扇形予兆、partyの防護/回復/毒浄化/範囲回避、終了report、F6撤退と再挑戦buttonも確認してください。実施記録がない場合は`NOT_RUN`のままです。
 
 Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、訓練敵750 HP/100 MPです。tank_strikeは4 damage/20tick、melee_strikeとmagic_boltは20 damage、enemy_strikeは35 damage/30tickです。訓練敵のenemy_sweepは前方扇形（range 5m、半角40度）、24 damage、20tick cast/予兆、10 MP、80tick cooldownです。Mageは6〜8〜10mの距離帯を使います。役割位置/AI許容距離0.55m、休憩回復は1秒あたり最大HPの3%・最大MPの5%です。個性profileはmastery、reaction speed、aggression、caution、coordination、resource management、threat managementを0〜100で指定し、既定値と判断への反映は[4E/F設計契約](docs/design/phase4ef-npc-personality-integration.md)に記録しています。値はfixtureでの実用性を確認するための暫定設定で、最終バランスではありません。Phase 4のGodot GUI目視は`NOT_RUN`です。自動受入と結果はPhase4ロードマップに記録します。
+
+#### Phase 8M Windows試遊候補
+
+8MのWindows x64試遊候補は D:\HealerDuty-MVP-8M-2026-12-08、起動先は D:\HealerDuty-MVP-8M-2026-12-08\HealerDuty.exe、ZIPは D:\HealerDuty-MVP-8M-2026-12-08.zip です。export元はmain source SHA 9ef8590e678ae01c894747e8ca0b489183347266。directoryは48 files / 117,465,270 bytes、ZIPは41,901,303 bytes、SHA-256 B62F02E8D78994D399EAC67C863B27CF28CA63E6B059087707EBAAF65B6F82D6です。EXE/PCK/GDExtension/VCRUNTIMEのサイズとhash、BUILD_INFO、MANIFEST、checksumはPhase 8M設計・closeoutへ記録しました。
+
+プレイヤー速度6.0m/s、非戦闘中の仲間7.0m/s、戦闘中の仲間5.5m/sです。通常追従の経路目標は約83msごとに更新し、新しい明示指示や移動先は次のphysics更新で反映します。同じ指示の連続送信で毎frame再計算しません。camera追従速度の新規設定値は10ですが、既存保存値5は保持します。必要に応じてpause menuの設定から10へ変更できます。8L combat-number hotfixも含み、初期状態から実際に適用された回復量は緑、damageは赤で約1秒表示します。
+
+ZIP展開後の47 checksum entriesはすべて一致し、展開EXEの隔離APPDATA headless smokeはexit 0でした。隔離領域にsave/settingsはありません。旧8J/K/Lおよび8L-hotfix package ZIPは変更せず、指定SHAと一致しています。Windows GUI/OS mouse・keyboard/実描画FPS・frametime/実聴/配布版GUI save-load-restartはNOT_RUNです。candidateは正式releaseではなく、GitHub release/tagは作成していません。

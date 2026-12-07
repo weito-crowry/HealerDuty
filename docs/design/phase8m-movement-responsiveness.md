@@ -76,3 +76,23 @@ FollowからGatherへの切替はNav goalが0.200m変わった条件で次physic
 - 新規main-scene verifierが3runの前後比較、通常field/fresh field、実body速度、follow/camera gap、callback percentile、Nav update cadence、明示order切替、同一order再送、existing saved camera rate 5の保持を確認する。
 - 既存field/field-roster/HUD/pause/save/progression/boss/camp/8L回帰を維持する。自動入力・headless結果と人間の操作/描画性能を区別する。
 - READMEに操作値の説明、ロードマップにbaseline/post測定値と未確認事項を残す。
+
+## Windows試遊candidate closeout（2026-12-08）
+
+ChatGPT review承認後、8M featureをmainへFF統合・pushし、export時のmain source SHAを9ef8590e678ae01c894747e8ca0b489183347266に固定した。配布記録はexport後の文書のみcommitとする。
+
+Godot 4.7.2 Standard Windows x86_64 Release template exportはPASS。8L #196 hotfixのGDExtension Release DLLを再利用し、SHA-256 E900CA12E1358DDA75FDA76EEA917E6D6F069D63EA6B99FD1AEA77015AE407FFを確認した。8MはRust/GDExtension source変更なし。直前hotfixのworkspace 263 testsとVS 2022 x64 Release build証跡を引継ぎ、8Mでは再実行していない。
+
+candidate: D:\HealerDuty-MVP-8M-2026-12-08
+EXE: D:\HealerDuty-MVP-8M-2026-12-08\HealerDuty.exe
+ZIP: D:\HealerDuty-MVP-8M-2026-12-08.zip
+Package: 48 files / 117,465,270 bytes
+ZIP: 41,901,303 bytes / SHA-256 B62F02E8D78994D399EAC67C863B27CF28CA63E6B059087707EBAAF65B6F82D6
+EXE: 109,127,680 bytes / SHA-256 4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668
+PCK: 362,620 bytes / SHA-256 AAE28A159825C875B167F13F2F7AF0242870CD4183977332F68CA7AD73513C4B
+GDExtension: 7,551,488 bytes / SHA-256 E900CA12E1358DDA75FDA76EEA917E6D6F069D63EA6B99FD1AEA77015AE407FF
+VCRUNTIME140.dll: 124,544 bytes / SHA-256 D5E4D9A3E835FA679450145D6A7D94E36573A509317111904D9B3712C30D9066
+
+BUILD_INFO、MANIFEST、HOW_TO_PLAY、SHA256SUMSとlicense noticesを収録。ZIP展開後47 checksums全件一致。隔離APPDATAで展開版をheadless起動しexit 0、save/settingsを作成しなかった。旧8J/K/L/L-hotfix ZIPは従来SHAと一致し、変更していない。通常user save/settingsも変更なし。
+
+配布candidateは正式releaseではなくGitHub release/tagは作成しない。GUI/OS mouse・keyboard/実描画FPS・frametime/実聴/配布版GUI save-load-restartはNOT_RUN。暫定速度とcamera設定を人手で試遊し評価する。
