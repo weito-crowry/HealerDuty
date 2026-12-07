@@ -562,13 +562,22 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 	var maximum_id: int = enemy_ids.back()
+	var despawn_navigation_key := str(kill_target)
+	var follow_targets: Dictionary = main.get("last_follow_targets")
+	var follow_target_frames: Dictionary = main.get("last_follow_target_frames")
+	var movement_signatures: Dictionary = main.get("last_movement_signatures")
+	var forced_target_updates: Dictionary = main.get("force_next_target_update")
+	follow_targets[despawn_navigation_key] = target_body.global_position
+	follow_target_frames[despawn_navigation_key] = Engine.get_physics_frames()
+	movement_signatures[kill_target] = {"movement_kind": "approach", "target_id": player_id}
+	forced_target_updates[kill_target] = true
 	for _tick in range(40):
 		if int(main.call("_advance_core_combat_tick")) < 0:
 			_fail("corpse timer tick failed")
 			_finish(1)
 			return
-	if actor_nodes.has(kill_target) or int(main.get("selected_entity_id")) != player_id or not _report_has_actor(core.call("combat_report"), kill_target):
-		_fail("despawn removed the body incorrectly or lost the frozen report actor")
+	if actor_nodes.has(kill_target) or int(main.get("selected_entity_id")) != player_id or not _report_has_actor(core.call("combat_report"), kill_target) or follow_targets.has(despawn_navigation_key) or follow_target_frames.has(despawn_navigation_key) or movement_signatures.has(kill_target) or forced_target_updates.has(kill_target):
+		_fail("despawn removed the body incorrectly, kept stale movement cache, or lost the frozen report actor")
 		_finish(1)
 		return
 	for _tick in range(200):

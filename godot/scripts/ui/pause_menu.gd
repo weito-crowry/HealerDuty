@@ -37,7 +37,7 @@ func _ready() -> void:
 	_settings = {
 		"fullscreen": false,
 		"fps_limit": 60,
-		"camera_follow_rate": 5.0,
+		"camera_follow_rate": 10.0,
 		"zoom_sensitivity": 2.0,
 		"hp_warning_threshold": 10,
 		"sfx_volume": 50,
@@ -287,7 +287,7 @@ func set_settings(settings: Dictionary) -> void:
 	for index in _fps_option.item_count:
 		if int(_fps_option.get_item_metadata(index)) == fps_limit:
 			_fps_option.select(index)
-	_follow_rate.value = float(_settings.get("camera_follow_rate", 5.0))
+	_follow_rate.value = float(_settings.get("camera_follow_rate", 10.0))
 	_follow_rate_value.text = "%.1f" % _follow_rate.value
 	_zoom_sensitivity.value = float(_settings.get("zoom_sensitivity", 2.0))
 	_zoom_sensitivity_value.text = "%.1f" % _zoom_sensitivity.value

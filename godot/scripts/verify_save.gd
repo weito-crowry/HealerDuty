@@ -359,7 +359,7 @@ func _verify_save() -> void:
 		return
 	var fresh_core: Object = main.get("core")
 	var fresh_player := main.get("player") as CharacterBody3D
-	if fresh_core == null or fresh_core.get_instance_id() == core.get_instance_id() or fresh_player == null or fresh_player == old_player or int(main.get("selected_entity_id")) != int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)) or int(main.get("combat_frame_accumulator")) != 0 or not (main.get("last_follow_targets") as Dictionary).is_empty() or not live_nav_cache.is_empty():
+	if fresh_core == null or fresh_core.get_instance_id() == core.get_instance_id() or fresh_player == null or fresh_player == old_player or int(main.get("selected_entity_id")) != int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)) or int(main.get("combat_frame_accumulator")) != 0 or not (main.get("last_follow_targets") as Dictionary).is_empty() or not (main.get("last_movement_signatures") as Dictionary).is_empty() or not (main.get("force_next_target_update") as Dictionary).is_empty() or not live_nav_cache.is_empty():
 		_fail("New Game did not atomically replace the live actors, reset camera/selection caches, and select the tank")
 		_finish(1)
 		return

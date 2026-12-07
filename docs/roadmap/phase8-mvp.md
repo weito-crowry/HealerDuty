@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補、8K試遊後UI改善へ進める。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)、8K契約は[試遊後UI改善](../design/phase8k-playtest-ui-refinement.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補、8K/8L試遊後UI改善、8M移動応答性改善を扱う。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)、8K契約は[試遊後UI改善](../design/phase8k-playtest-ui-refinement.md)、8L契約は[戦闘feedback表示](../design/phase8l-combat-feedback-ui.md)、8M契約は[移動応答性改善](../design/phase8m-movement-responsiveness.md)に記録する。
 
 ## 境界
 
@@ -16,6 +16,8 @@ Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回
 - 8I-B/C: 森林/環境とアニメーション/魔法/必要最小音を別段階として扱う。
 - 8J: winding/culling verifierを修正し、改善版Windows試遊候補を作成する。
 - 8K: 試遊後の指摘に合わせてskill tree/modalとhead overlay、上部skill/右partyの寸法を調整する。core、perception、既存操作/save v1は維持する。
+- 8L: 試遊で見えなかった戦闘数値を実効HP量の公開event fieldから表示し、頭上barをanchorへ固定、pauseにresume buttonを追加する。
+- 8M: player/NPCの移動速度、通常Nav更新頻度、明示指示反映、camera follow defaultを試遊値で改善する。敵速度/core AI/戦闘cadence/save v1を維持し、GUI体感/FPSは自動受入と分ける。
 - 後続: Phase 9 NPC社会/複数party、Phase 10経済/新content、本格Camp釣り戻し、クリック移動。現行操作、既存契約、save format v1を維持する。
 
 ## 8A/B 作業と証跡
@@ -427,3 +429,31 @@ Windows GUI/OS mouse/実描画FPS/実聴/配布版GUI save-load-restartは`NOT_R
 - review承認後feature `codex/phase8l-combat-number-hotfix`をmainへfast-forward・pushした。main/source SHA `615ed358f086cdda29df2d1d75b1a4a923beb644`。package path `D:\HealerDuty-MVP-8L-Hotfix-2026-12-08`、48 files / 117,460,803 bytes。ZIP 41,898,160 bytes / SHA-256 `C2E715D9A6C597EC1B858C8E79813083682A2685AC3712D17C2FBD2FAE1F7244`。
 - package EXE/PCK/DLL/VCRUNTIME SHAは設計書に記録。GDExtension DLL SHA `E900CA12E1358DDA75FDA76EEA917E6D6F069D63EA6B99FD1AEA77015AE407FF`はhotfix VS release buildと一致し、旧8L DLLとは異なる。展開checksum47件、隔離APPDATA headless smoke exit 0、隔離save/settings作成なし。旧8L ZIP SHA `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`は変更なく一致した。
 - 実core renderer capture3枚はpackage外の`D:\HealerDuty-MVP-8L-Hotfix-2026-12-08-Captures`へコピーした。対話GUI/OS mouse/render FPS/実聴/package GUI save-load-restartは`NOT_RUN`。配布candidateは正式releaseではない。既存save/settings、8J/8K/旧8L package、GitHub release/tagは変更せず、Phase 9/10は開始しない。
+
+## Phase 8M 移動応答性改善（TaskHub #48）
+
+8L試遊の「反応が鈍い・移動自体が遅い」という報告に対し、通常fieldでplayer/NPC速度、明示命令からNav target反映まで、camera follow、physics callback時間を変更前後比較した。詳細な計測条件/run値と設計判断は[8M設計・測定記録](../design/phase8m-movement-responsiveness.md)。
+
+### 実装
+
+- 作業branchは`codex/phase8m-movement-responsiveness`。baseは8L hotfix配布記録後のclean main `d316762c1ef9f0261ce3ad365c28f6e4613bd0a8`。このcloseout時点ではfeature branchでレビュー待ちとし、mainへ統合しない。
+- player水平速度を4.5から試遊値6.0m/sへ、非戦闘party Navを5.5から7.0m/sへ変更。active combat中はparty Nav 5.5m/sとcombat Nav更新cadence 0.8m/12 physics framesを維持。通常非戦闘followは0.4m/5 physics framesへ短縮。敵速度、core AI 20Hz、physics 60Hz、combat規則は変更しない。
+- 受理された新party order、movement kind、target EntityId、reposition/evade目的地の切替では次physics updateにNav targetを更新する。同じorder/actionの再送で毎frame再計算しない。明示保存済みcamera rateは保持しつつ新規defaultを5から10へ変更。
+- 最初の一括回帰でtraining fixtureのenemy sweep castがtick325開始・342移動中断となる問題を再現。訓練敵もparty factory経由で通常非戦闘7.0m/sが漏れていたため、敵fixtureだけ従来5.5m/sへ戻しverifierに固定。修正後field回帰はPASSし、通常monster/core戦闘値は変えていない。
+
+### 前後比較と自動受入
+
+| 同一通常field計測 | baseline | 8M後 |
+| --- | ---: | ---: |
+| player実水平速度 | 4.500m/s | 6.000m/s |
+| 4m移動 | 0.900秒（baselineは速度からの60Hz換算、独立計時なし） | 0.667秒（実測） |
+| 非戦闘party Nav / 実測追従速度 | 5.500m/s | 7.000m/s |
+| follow gap max/end | 1.983m / not measured | 1.983m / 1.000m |
+| camera target gap max、follow rate 5 | 0.857m @ 4.5m/s | 1.143m @ 6.0m/s |
+| physics callback p50/p95/p99 run中央値 | 1.178 / 9.396 / 12.090ms | 0.985 / 8.554 / 10.330ms |
+
+rate10のcamera target gap maxは6.0m/s同条件で0.551m。通常followのpath updateは12/60 frames（約83ms）、Gather切替はgoal差0.2mでも次physics frameに反映し、同じGather再送はNav update countが2→2のまま。movement kind/target ID/0.1mのgoal変更時も実Nav targetを次の呼出で更新し、同じgoalを再送した場合はpath updateを増やさない。rate5の既存保存値はverifierで保持を確認した。callback pctsは短いheadless sampleの観測値で、改善の原因を限定しない。別の一回に117.870ms max spikeがあったが再現せず、local CPU原因は未特定。
+
+`verify-phase8m-movement.ps1`、`verify-field.ps1`（訓練敵5.5m/s fix後再実行）、`verify-boss.ps1`（active combat party speed 5.5m/s追加確認、Victory/574 ticks）、`verify-godot.ps1`、`verify-field-roster.ps1`（despawn時のNav/action cache clear）、`verify-hud.ps1`、`verify-pause.ps1`、`verify-progression.ps1`、`verify-save.ps1`、`verify-camp-recovery.ps1`、`verify-balance.ps1`、8G/H/I-A/I-B/I-C/8K/8L/8L live combat number verifierはPASS。8M verifierではorder/kind/target/0.1m destinationの即時Nav更新と、同じorder/destinationの再送抑制を確認した。各testは隔離APPDATAで実行し、通常user save/settingsは触っていない。Rust/GDExtension source変更なしのためcargo format/test/Release buildは不要。`git diff --check`の結果と最終branch SHAはreview closeoutへ記録する。
+
+Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/frametimeは`NOT_RUN`。InputMap合成入力とheadless callback時間を実機体感・描画性能として扱わない。8Mではpackage/exportを作成せず、8J/K/L配布物を変更していない。通常user settings/saveも変更せず、Phase 9/10を開始しない。

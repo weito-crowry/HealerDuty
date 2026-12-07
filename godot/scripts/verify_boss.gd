@@ -162,6 +162,7 @@ func _verify_boss() -> void:
 	var session_start_tick := int(core.call("current_tick"))
 	var last_support_tick := -1
 	var ticks := 0
+	var combat_navigation_speed_verified := false
 	while ticks < MAX_BOSS_TICKS and core.call("combat_report").is_empty():
 		if int(main.get("combat_frame_accumulator")) == 2:
 			var current_tick := int(core.call("current_tick"))
@@ -173,6 +174,12 @@ func _verify_boss() -> void:
 		var tick_started_usec := Time.get_ticks_usec()
 		main.call("_physics_process", 1.0 / 60.0)
 		var tick_elapsed_usec := Time.get_ticks_usec() - tick_started_usec
+		if not combat_navigation_speed_verified:
+			for party_role in ["tank", "melee_dps", "magic_dps"]:
+				var party_agent := (party_nodes[party_role] as CharacterBody3D).get_node("NavigationAgent3D") as NavigationAgent3D
+				if not is_equal_approx(party_agent.max_speed, 5.5):
+					_fail("party navigation speed should preserve 5.5m/s during boss combat (role=%s speed=%.3f)" % [party_role, party_agent.max_speed])
+			combat_navigation_speed_verified = true
 		measured_physics_callback_usec_samples.append(tick_elapsed_usec)
 		if int(core.call("current_tick")) <= previous_tick:
 			continue

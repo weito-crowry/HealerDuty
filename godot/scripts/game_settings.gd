@@ -14,7 +14,7 @@ func default_settings() -> Dictionary:
 	return {
 		"fullscreen": false,
 		"fps_limit": 60,
-		"camera_follow_rate": 5.0,
+		"camera_follow_rate": 10.0,
 		"zoom_sensitivity": 2.0,
 		"hp_warning_threshold": 10,
 		"sfx_volume": 50,

@@ -340,7 +340,7 @@ func _verify_settings_store() -> bool:
 		return false
 	var store: Object = settings_script.new()
 	var defaults: Dictionary = store.call("default_settings")
-	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 5.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10, "sfx_volume": 50, "sfx_muted": false}:
+	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 10.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10, "sfx_volume": 50, "sfx_muted": false}:
 		_fail("settings defaults should match the 8F contract")
 		return false
 	var path := "user://HealerDuty/pause-settings-verify.cfg"

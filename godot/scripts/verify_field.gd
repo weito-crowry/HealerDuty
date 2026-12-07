@@ -58,6 +58,11 @@ func _verify_main_scene() -> void:
 			_fail("each NPC needs a NavigationAgent3D")
 			_finish(1)
 			return
+	var training_enemy_agent := training_enemy.get_node("NavigationAgent3D") as NavigationAgent3D
+	if not is_equal_approx(training_enemy_agent.max_speed, FieldBuilder.PARTY_COMBAT_NAVIGATION_SPEED):
+		_fail("the explicit training fixture enemy should retain its legacy 5.5m/s navigation speed")
+		_finish(1)
+		return
 
 	var camera := main.get_node_or_null("Camera3D") as Camera3D
 	if camera == null or camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
@@ -164,8 +169,9 @@ func _verify_main_scene() -> void:
 	Input.action_release("move_right")
 	var diagonal_motion: Vector3 = player.global_position - diagonal_start
 	diagonal_motion.y = 0.0
-	if diagonal_motion.length() < 0.7 or diagonal_motion.length() > 1.05:
-		_fail("camera-relative diagonal movement must be normalized")
+	var expected_diagonal_distance := 6.0 * 12.0 / 60.0
+	if absf(diagonal_motion.length() - expected_diagonal_distance) > 0.2:
+		_fail("camera-relative diagonal movement must remain normalized at 6.0m/s (distance=%0.3f expected=%0.3f)" % [diagonal_motion.length(), expected_diagonal_distance])
 		_finish(1)
 		return
 	var camera_forward := -camera.global_basis.z
@@ -613,6 +619,7 @@ func _verify_main_scene() -> void:
 	var enemy_sweep_completed := false
 	var enemy_sweep_started_tick := -1
 	var enemy_sweep_completed_tick := -1
+	var enemy_sweep_event_trace: Array[String] = []
 	var warning_mesh_seen := false
 	var npc_evasion_seen := false
 	var npc_evasion_ticks := {}
@@ -632,6 +639,8 @@ func _verify_main_scene() -> void:
 				continue
 			var actor_id := int(event.get("actor", -1))
 			var skill_id := str(event.get("skill_id", ""))
+			if actor_id == enemy_id and skill_id == "enemy_sweep":
+				enemy_sweep_event_trace.append("%s@%d:%s" % [str(event.get("kind", "unknown")), current_combat_tick, str(event.get("reason", ""))])
 			enemy_sweep_started = enemy_sweep_started or (event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep")
 			if event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep" and enemy_sweep_started_tick < 0:
 				enemy_sweep_started_tick = current_combat_tick
@@ -667,7 +676,7 @@ func _verify_main_scene() -> void:
 		if npc_moved and enemy_moved and tank_attack_observed and melee_attack_observed and mage_attack_observed and enemy_attack_observed and tank_damaged and enemy_damaged and enemy_sweep_started and enemy_sweep_completed and warning_mesh_seen and npc_evasion_seen and area_damage_observed:
 			break
 	if not npc_moved or not enemy_moved or not tank_attack_observed or not melee_attack_observed or not mage_attack_observed or not enemy_attack_observed or not tank_damaged or not enemy_damaged or not enemy_sweep_started or not enemy_sweep_completed or not warning_mesh_seen or not npc_evasion_seen or not area_damage_observed:
-		_fail("main scene AI should use core position/area logic and normal skills (tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
+		_fail("main scene AI should use core position/area logic and normal skills (tick=%d sweep_ticks=%d/%d sweep_events=%s tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [int(core.call("current_tick")), enemy_sweep_started_tick, enemy_sweep_completed_tick, str(enemy_sweep_event_trace), str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
 		_finish(1)
 		return
 	if enemy_sweep_started_tick < 0 or enemy_sweep_completed_tick < 0:

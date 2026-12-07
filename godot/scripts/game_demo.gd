@@ -9,7 +9,7 @@ const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
 const SAVE_SLOT_URI := "user://HealerDuty/save.json"
-const PLAYER_SPEED := 4.5
+const PLAYER_SPEED := 6.0
 const GRAVITY := 24.0
 const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
@@ -17,8 +17,10 @@ const CAMERA_ZOOM_MAX := 36.0
 const COMBAT_FRAMES_PER_TICK := 3
 const NAV_CLOSEST_POINT_CACHE_CAPACITY := 8192
 const FOLLOW_STOP_DISTANCE := 0.9
-const FOLLOW_TARGET_UPDATE_DISTANCE := 0.8
-const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 12
+const FOLLOW_TARGET_UPDATE_DISTANCE := 0.4
+const FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES := 5
+const COMBAT_TARGET_UPDATE_DISTANCE := 0.8
+const COMBAT_TARGET_UPDATE_INTERVAL_FRAMES := 12
 const PARTY_SEPARATION_DISTANCE := 1.4
 const PARTY_SEPARATION_WEIGHT := 3.0
 const DEMO_SPAWN_POSITIONS := {
@@ -45,6 +47,9 @@ var selected_entity_id := -1
 var combat_frame_accumulator := 0
 var last_follow_targets: Dictionary = {}
 var last_follow_target_frames: Dictionary = {}
+var last_movement_signatures: Dictionary = {}
+var force_next_target_update: Dictionary = {}
+var _movement_cadence_combat_active := false
 var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "training_enemy": 0}
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
 var telegraph_nodes: Dictionary = {}
@@ -66,7 +71,7 @@ var _nav_closest_point_cache_map := RID()
 var _nav_closest_point_cache_iteration_id := 0
 var _settings_store: Object
 var _active_settings: Dictionary = {}
-var _camera_follow_rate := 5.0
+var _camera_follow_rate := 10.0
 var _zoom_sensitivity := 2.0
 
 
@@ -206,7 +211,7 @@ func _save_and_apply_settings(settings: Dictionary) -> void:
 
 
 func _apply_game_settings(settings: Dictionary) -> void:
-	_camera_follow_rate = float(settings.get("camera_follow_rate", 5.0))
+	_camera_follow_rate = float(settings.get("camera_follow_rate", 10.0))
 	_zoom_sensitivity = float(settings.get("zoom_sensitivity", 2.0))
 	Engine.max_fps = int(settings.get("fps_limit", 60))
 	if is_instance_valid(combat_presentation):
@@ -426,11 +431,14 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 		_pending_loaded_bodies.append(body_value as CharacterBody3D)
 	field_mode = true
 	training_fixture_mode = false
+	_movement_cadence_combat_active = false
 	hud.set_practice_fixture_mode(false)
 	selected_entity_id = int(entity_ids_by_role.get(selected_role, entity_ids_by_role.get("player", -1)))
 	last_perception_tiers.clear()
 	last_follow_targets.clear()
 	last_follow_target_frames.clear()
+	last_movement_signatures.clear()
+	force_next_target_update.clear()
 	target_update_counts.clear()
 	follower_status.clear()
 	combat_frame_accumulator = 0
@@ -742,6 +750,14 @@ func _move_player(delta: float) -> void:
 
 
 func _move_followers(delta: float) -> void:
+	var party_navigation_speed := FieldBuilder.PARTY_COMBAT_NAVIGATION_SPEED if _movement_cadence_combat_active else FieldBuilder.PARTY_NAVIGATION_SPEED
+	for role in PARTY_ROLES:
+		if role == "player":
+			continue
+		var party_body := party_nodes.get(role) as CharacterBody3D
+		var party_agent := party_body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D if is_instance_valid(party_body) else null
+		if party_agent != null and not is_equal_approx(party_agent.max_speed, party_navigation_speed):
+			party_agent.max_speed = party_navigation_speed
 	var actions_by_id: Dictionary = {}
 	for action in core.call("npc_actions"):
 		if action is Dictionary:
@@ -756,6 +772,8 @@ func _move_followers(delta: float) -> void:
 		var body := actor_nodes_by_id[actor_id] as CharacterBody3D
 		var action_key: Variant = actor_id if actor_id >= 0 else -1
 		if knocked_out_roles.get(actor_id, false):
+			last_movement_signatures.erase(actor_id)
+			force_next_target_update[actor_id] = true
 			follower_status[_actor_navigation_key(actor_id, role)] = "knocked_out"
 			_move_follower_body(body, Vector3.ZERO, delta)
 			continue
@@ -768,6 +786,8 @@ func _move_followers(delta: float) -> void:
 
 func _move_npc_action(actor_id: int, role: String, body: CharacterBody3D, action: Dictionary, delta: float) -> void:
 	var navigation_key := _actor_navigation_key(actor_id, role)
+	if _movement_command_changed(actor_id, action):
+		force_next_target_update[actor_id] = true
 	var movement_kind: String = str(action.get("movement_kind", "stop"))
 	if movement_kind == "stop":
 		follower_status[navigation_key] = "stopped"
@@ -785,7 +805,8 @@ func _move_npc_action(actor_id: int, role: String, body: CharacterBody3D, action
 			return
 		var destination_agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
 		destination_agent.target_desired_distance = 0.2
-		_update_follow_target(navigation_key, destination_agent, destination)
+		if _update_follow_target(navigation_key, destination_agent, destination, force_next_target_update.has(actor_id), _movement_cadence_combat_active):
+			force_next_target_update.erase(actor_id)
 		var destination_next := destination_agent.get_next_path_position()
 		var destination_direction := destination_next - body.global_position
 		destination_direction.y = 0.0
@@ -831,7 +852,8 @@ func _move_npc_action(actor_id: int, role: String, body: CharacterBody3D, action
 	goal.y = body.global_position.y
 	var agent := body.get_node("NavigationAgent3D") as NavigationAgent3D
 	agent.target_desired_distance = 0.2 if is_combat_approach else 1.0
-	_update_follow_target(navigation_key, agent, goal)
+	if _update_follow_target(navigation_key, agent, goal, force_next_target_update.has(actor_id), _movement_cadence_combat_active):
+		force_next_target_update.erase(actor_id)
 	var next_path_position: Vector3 = agent.get_next_path_position()
 	var path_direction := next_path_position - body.global_position
 	path_direction.y = 0.0
@@ -878,21 +900,54 @@ func _move_follower_body(body: CharacterBody3D, direction: Vector3, delta: float
 	body.move_and_slide()
 
 
-func _update_follow_target(role: String, agent: NavigationAgent3D, target: Vector3) -> void:
+func _update_follow_target(role: String, agent: NavigationAgent3D, target: Vector3, force_immediate: bool = false, combat_cadence: bool = false) -> bool:
 	var current_frame := Engine.get_physics_frames()
-	var should_update := not last_follow_targets.has(role)
+	var update_distance := COMBAT_TARGET_UPDATE_DISTANCE if combat_cadence else FOLLOW_TARGET_UPDATE_DISTANCE
+	var update_interval := COMBAT_TARGET_UPDATE_INTERVAL_FRAMES if combat_cadence else FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES
+	var should_update := force_immediate or not last_follow_targets.has(role)
 	if not should_update:
 		var previous_target: Vector3 = last_follow_targets[role]
 		var moved_distance := previous_target.distance_to(target)
 		var frames_since_update: int = current_frame - int(last_follow_target_frames[role])
-		should_update = moved_distance >= FOLLOW_TARGET_UPDATE_DISTANCE and frames_since_update >= FOLLOW_TARGET_UPDATE_INTERVAL_FRAMES
+		should_update = moved_distance >= update_distance and frames_since_update >= update_interval
 	if not should_update:
-		return
+		return false
 	agent.target_position = target
 	last_follow_targets[role] = target
 	last_follow_target_frames[role] = current_frame
 	target_update_counts[role] = int(target_update_counts.get(role, 0)) + 1
 	follower_status[role] = "moving"
+	return true
+
+
+func _movement_command_changed(actor_id: int, action: Dictionary) -> bool:
+	var movement_kind := str(action.get("movement_kind", "stop"))
+	var target_role := str(action.get("movement_target_role", ""))
+	var target_id := int(action.get("movement_target_id", -1))
+	if target_id < 0 and not target_role.is_empty():
+		target_id = int(entity_ids_by_role.get(target_role, -1))
+	var signature := {
+		"movement_kind": movement_kind,
+		"target_id": target_id,
+		"target_role": target_role,
+	}
+	var destination_value: Variant = action.get("destination", null)
+	if movement_kind in ["reposition", "evade"] and destination_value is Vector3:
+		signature["goal"] = destination_value
+	var previous: Variant = last_movement_signatures.get(actor_id, null)
+	var changed := false
+	if previous is Dictionary:
+		changed = str(previous.get("movement_kind", "")) != movement_kind \
+			or int(previous.get("target_id", -1)) != target_id \
+			or str(previous.get("target_role", "")) != target_role
+		var previous_goal: Variant = previous.get("goal", null)
+		var current_goal: Variant = signature.get("goal", null)
+		if not changed and previous_goal is Vector3 and current_goal is Vector3:
+			changed = not previous_goal.is_equal_approx(current_goal)
+		elif not changed and (previous_goal is Vector3) != (current_goal is Vector3):
+			changed = true
+	last_movement_signatures[actor_id] = signature
+	return changed
 
 
 func _actor_navigation_key(actor_id: int, role: String) -> String:
@@ -929,6 +984,10 @@ func _create_selection_rings() -> void:
 
 
 func _sync_core_roster(restore_core_positions: bool = false) -> bool:
+	last_follow_targets.clear()
+	last_follow_target_frames.clear()
+	last_movement_signatures.clear()
+	force_next_target_update.clear()
 	var roster: Array = core.call("party_entities")
 	if roster.size() != PARTY_ROLES.size():
 		hud.set_feedback("core party entityとGodot bodyの人数が一致しません。")
@@ -990,6 +1049,7 @@ func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 func _enable_training_fixture_for_verification() -> bool:
 	if training_fixture_mode:
 		return true
+	_movement_cadence_combat_active = false
 	_clear_telegraphs()
 	_clear_floating_numbers()
 	var party_ids: Dictionary = {}
@@ -1188,6 +1248,11 @@ func _apply_field_lifecycle_events() -> void:
 			_create_actor_selection_ring(body, actor_id)
 		else:
 			var old_body := actor_nodes_by_id.get(actor_id) as CharacterBody3D
+			var navigation_key := _actor_navigation_key(actor_id, str(actor_roles_by_id.get(actor_id, "enemy")))
+			last_follow_targets.erase(navigation_key)
+			last_follow_target_frames.erase(navigation_key)
+			last_movement_signatures.erase(actor_id)
+			force_next_target_update.erase(actor_id)
 			hud.clear_world_combat_numbers_for_actor(actor_id, true)
 			if is_instance_valid(combat_presentation):
 				combat_presentation.clear_actor(actor_id)
@@ -1541,6 +1606,7 @@ func _advance_core_combat_tick() -> int:
 	if result >= 0:
 		_apply_field_lifecycle_events()
 		_consume_combat_feedback()
+		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
 	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
 
@@ -1810,6 +1876,7 @@ func _reset_training() -> void:
 	if not core.call("reset_training"):
 		hud.set_feedback(_core_feedback("森林フィールドでは練習リセットを使えません。"))
 		return
+	_movement_cadence_combat_active = false
 	_clear_combat_presentations()
 	hud.clear_combat_log()
 	hud.clear_messages()
@@ -1826,6 +1893,8 @@ func _reset_training() -> void:
 			agent.target_position = body.global_position
 	last_follow_targets.clear()
 	last_follow_target_frames.clear()
+	last_movement_signatures.clear()
+	force_next_target_update.clear()
 	target_update_counts = {"tank": 0, "melee_dps": 0, "magic_dps": 0, "training_enemy": 0}
 	follower_status = {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting", "training_enemy": "idle"}
 	knocked_out_roles.clear()
@@ -1853,6 +1922,7 @@ func _start_combat_session() -> void:
 		hud.set_feedback("敵を選択してください。Eで近い敵から順に選択できます。")
 		return
 	if core.call("attack_selected_enemy", selected_entity_id):
+		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
 		hud.set_feedback("戦闘を開始しました。")
 	else:
 		hud.set_feedback(_core_feedback("戦闘を開始できませんでした。"))
@@ -2082,6 +2152,7 @@ func _refresh_npc_ai() -> void:
 func _apply_party_order(order: String) -> void:
 	if core == null:
 		return
+	var previous_party_state: Dictionary = core.call("party_state")
 	var target_id := selected_entity_id if order == "attack" else -1
 	if order == "attack" and (target_id < 0 or _role_for_entity_id(target_id) != "enemy" and not training_fixture_mode):
 		hud.set_feedback("攻撃指示には選択中の敵が必要です。")
@@ -2089,8 +2160,22 @@ func _apply_party_order(order: String) -> void:
 	if not core.call("set_party_order", order, target_id):
 		hud.set_feedback(_core_feedback("その指示は現在受け付けられません。"))
 	else:
+		var current_party_state: Dictionary = core.call("party_state")
+		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
+		if str(previous_party_state.get("order", "")) != str(current_party_state.get("order", "")) \
+			or int(previous_party_state.get("target_id", -1)) != int(current_party_state.get("target_id", -1)):
+			_queue_party_route_refresh()
 		hud.set_feedback("指示を%sにしました。" % _order_name(order))
 	_refresh_hud()
+
+
+func _queue_party_route_refresh() -> void:
+	for role in PARTY_ROLES:
+		if role == "player":
+			continue
+		var actor_id := int(entity_ids_by_role.get(role, -1))
+		if actor_id >= 0:
+			force_next_target_update[actor_id] = true
 
 
 func _order_follow() -> void: _apply_party_order("follow")
@@ -2141,7 +2226,10 @@ func _set_mobile_mode() -> void:
 func _apply_hunting_mode(mode: String) -> void:
 	if core == null:
 		return
+	var previous_mode := str(core.call("party_state").get("hunting_mode", ""))
 	if core.call("set_party_hunting_mode", mode):
+		if previous_mode != mode:
+			_queue_party_route_refresh()
 		hud.set_feedback("狩りモードを%sにしました。" % ("定点" if mode == "camp" else "移動"))
 	else:
 		hud.set_feedback(_core_feedback("狩りモードを変更できませんでした。"))

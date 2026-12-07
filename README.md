@@ -74,6 +74,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 8I-A ボクセル風Actorモデル契約](docs/design/phase8ia-voxel-actors.md)
 - [Phase 8I-B 森林フィールド・環境・ライティング契約](docs/design/phase8ib-forest-environment.md)
 - [Phase 8I-C モーション・戦闘エフェクト・効果音契約](docs/design/phase8ic-combat-motion-effects.md)
+- [Phase 8M 移動応答性改善契約](docs/design/phase8m-movement-responsiveness.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -140,7 +141,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 ```
 
 - **画面サイズ / HUD**: 1280x720を基準に、1024x640/1280x720/1920x1080で配置を検証しています。左上に自己名・Base/Job・HP/MP・状態、上中央に習得済みskill icon、右上に仲間名/役割/level/status icon、中央field、下中央に戦闘・指示・救援・結果/logへの操作を置きます。自己と仲間の頭上は許可済みHP/MPの細いbarをHeadAnchor真上へ固定し、名称は足元の固定pixelラベルに表示します。actorや他barと重なってもbar位置は動かず、画面端は同じ位置でclipします。公開された実効回復/ダメージ量は頭上に符号付き数値で約1秒表示します。選択enemyだけ簡易head infoを表示し、左上の自己HP/MP重複は作りません。選択中actorの詳細は左上の「対象情報」で開閉します。
-- **WASD / マウスホイール**: 固定俯瞰basisに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、ズーム範囲は12〜36です。カメラ位置だけを描画frameで追従補間し、向きは固定します。
+- **WASD / マウスホイール**: 固定俯瞰basisに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、試遊向けのplayer水平速度は6.0m/sです。味方NPCは非戦闘時7.0m/s、戦闘中5.5m/sでNav移動します。通常Followの目標更新は約83ms間隔、新しい指示は次のphysics frameに反映します。camera followの新規defaultは10.0です。既存`settings.cfg`の保存値は上書きされず、5.0のままでも移動速度・指示反映の調整は有効です。ズーム範囲は12〜36、カメラ位置だけを描画frameで追従補間し、向きは固定します。
 - **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
 - **自己・仲間・対象情報**: 自分のHP/MPは左上で数値表示します。右上は自分を除く仲間3人の名前/役割/投影済みlevel/status iconを表示し、hoverで感知tierに応じた情報を確認します。頭上は透明背景のHP/MP barのみで、自己HP/MPは常に正確なbar、仲間HP/MPは既存tierに従います。HP未習得は公開された定性状態、Basicは公開割合、Preciseは既存の数値/割合を使い、MP Noneは隠します。名前は足元の14px以上固定画面ラベルで表示します。HP警告閾値はpause設定で5〜30%（初期10%）へ変更でき、許可された割合が閾値未満なら赤、閾値ちょうどは緑です。敵意の詳細はparty row tooltipまたは対象情報で確認します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。tierが低下すると許可外の値をclearします。
 - **Escape pause menu / 操作案内**: 起動時に案内dialogは出ません。Escapeでpause menuを開き、最上段の「ゲームに戻る」、保存/読込/backup復元/新規開始、設定、操作案内、育成/skill tree、所持品/装備、shop、終了を選びます。操作案内はmenuからいつでも開けます。空間同期中は再開buttonが無効です。load/backup/new game/終了は確認dialogが出ます。
@@ -156,7 +157,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **equipmentとshop**: 所持品の「装備/外す」からweapon/armor/accessoryを変更します。中央safe camp markerから6m以内、非戦闘中にbuy/sellできます。治癒杖、布の防具、感知の護符などの補正は自己能力・感知へ反映し、装備変更でcurrent HP/MPは回復しません。使用/購入/売却/習得は拒否理由を画面へ表示します。
 - **save/load**: Escape pause menuの保存/読込/backup復元/新規開始を使います。保存先はmenu内だけに表示するWindows user data内の`user://HealerDuty/save.json`で、同じ場所に直前backupを保持します。通常fieldの非戦闘・tick完了境界だけ保存/読込でき、active combat・未解決cast・未処理request・practice状態は保存しません。status/pulse/盾/CD/respawn/corpseや現在のHP/MP、KO、party/world状態は保持し、アプリ終了中はtickを進めません。読込・backup復元・新規開始は未保存進捗を失うことを確認してから実行します。壊れたprimaryは通常読込で拒否し、backup復元は明示操作です。新規開始は既存slotとbackupを変更しません。pause中のロード後空間同期はtickを止めたまま完了し、失敗時は管理menuからload/new gameで復旧できます。練習panelの自由tier/全skill設定は明示practice fixtureだけに閉じ、通常fieldの戦闘・報酬・成長をresetしません。
 - **HUD入力とpause**: open dock/dialogがあればEscapeで最前面から閉じ、pause menu/settingsへ順に戻ります。pause menu最上段のbuttonまたはEscapeでfieldへ戻ります。pause中はworld tick・移動・詠唱/CD・status・natural recovery/respawnを止めます。`X`は自己詠唱の中断要求です。dock上のホイールは内容のscroll、field上はcamera zoomです。通常buttonはkeyboard focusを取らず、HUD操作はフィールド選択とWASD移動から分離されています。
-- **Windows GUI手動チェック**: 実機で起動し、3 viewport size、左上自己HP/MPの単一表示、頭上barの固定/重なり/画面端、頭上heal/damage数値の1秒fade、仲間barと右側status iconのtier変化/閾値/clear、選択enemy overlay、14 icon/tooltip/cast/MP、WASDとfield wheel、camera追従、下部tab切替・折畳み・新着表示・過去行復帰、pause最上段「ゲームに戻る」click、戦闘・救援理由と撤退後帰還、結果/report、育成/skill/薬/装備/shop、Escape/X、pause中の時間停止、settings値保存と実display mode、paused save/load/new gameの確認・同期・失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
+- **Windows GUI手動チェック**: 実機で起動し、3 viewport size、左上自己HP/MPの単一表示、頭上barの固定/重なり/画面端、頭上heal/damage数値の1秒fade、仲間barと右側status iconのtier変化/閾値/clear、選択enemy overlay、14 icon/tooltip/cast/MP、WASDの応答/移動距離/停止・方向転換、J/K/G指示の反映とNPC追従、field wheel、camera追従、下部tab切替・折畳み・新着表示・過去行復帰、pause最上段「ゲームに戻る」click、戦闘・救援理由と撤退後帰還、結果/report、育成/skill/薬/装備/shop、Escape/X、pause中の時間停止、settings値保存と実display mode、paused save/load/new gameの確認・同期・失敗回復を確認してください。headless合成入力の受入とは区別し、人手/OS mouseを確認した場合だけロードマップへ記録します。
 - **Phase 8手動GUI起動**: Visual Studio x64 Native Tools PowerShellでrepository rootへ移動し、`& .\godot\export\HealerDuty.exe`を実行します。exportを作り直す場合は`& .\scripts\export-windows.ps1`を実行します。現在のexport path/sizeと未実施の手動確認は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 
 ### Phase 8 MVP 初回プレイと敗北復帰
