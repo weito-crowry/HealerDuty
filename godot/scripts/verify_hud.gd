@@ -889,17 +889,18 @@ func _verify_main_scene() -> void:
 	main.call("_refresh_hud")
 	hud.clear_combat_log()
 	main.call("_clear_floating_numbers")
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank"})
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank", "amount": 0, "sequence": 1})
-	var floating_numbers: Array = main.get("floating_number_nodes")
-	if floating_numbers.size() != 1 or str((floating_numbers[0] as Label3D).text) != "−0":
-		_fail("floating damage numbers should appear only for authorized numeric amounts, including zero")
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank"})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "amount": 0, "sequence": 1})
+	var floating_numbers: Dictionary = hud.call("world_combat_number_pool_stats")
+	if int(floating_numbers.get("active", -1)) != 0:
+		_fail("floating damage numbers should omit hidden and zero amounts")
 		_finish(1)
 		return
 	for number_index in range(8):
-		main.call("_show_combat_event_visual", {"kind": "heal", "target_role": "tank", "amount": number_index, "sequence": number_index})
-	if floating_numbers.size() != 6:
-		_fail("floating combat numbers should be capped to prevent clutter")
+		main.call("_show_combat_event_visual", {"kind": "heal", "target_id": tank_id, "target_role": "tank", "amount": number_index, "sequence": number_index})
+	floating_numbers = hud.call("world_combat_number_pool_stats")
+	if int(floating_numbers.get("active", -1)) != 7 or int(floating_numbers.get("allocated", -1)) > int(floating_numbers.get("capacity", 0)):
+		_fail("floating combat numbers should keep each positive projected event independently within the bounded pool")
 		_finish(1)
 		return
 	var test_warning := {"id": 9001, "shape": "cone", "center": Vector3.ZERO, "direction": Vector3.FORWARD, "range_m": 4.0, "half_angle_degrees": 28.0, "caster_role": "training_enemy"}
@@ -923,10 +924,10 @@ func _verify_main_scene() -> void:
 		_fail("precise telegraph guidance should label its damage as a base estimate")
 		_finish(1)
 		return
-	main.call("_show_combat_event_visual", {"kind": "damage", "target_role": "tank", "amount": 80, "sequence": 1})
+	main.call("_show_combat_event_visual", {"kind": "damage", "target_id": tank_id, "target_role": "tank", "amount": 80, "sequence": 101})
 	hud.append_combat_feedback({"kind": "damage", "source_role": "training_enemy", "target_role": "tank", "amount": 80})
 	main.call("_set_perception_axis", "telegraph", "none")
-	if not main.get("floating_number_nodes").is_empty() or not hud.combat_log_messages().is_empty() or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.is_empty() or not main.get("telegraph_nodes").is_empty():
+	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0 or not hud.combat_log_messages().is_empty() or not hud.get_node("Layout/TargetPanel/Content/TelegraphSummary").tooltip_text.is_empty() or not main.get("telegraph_nodes").is_empty():
 		_fail("lowering perception should immediately clear prior floating numbers, projected history, and detailed telegraph display")
 		_finish(1)
 		return
@@ -936,7 +937,7 @@ func _verify_main_scene() -> void:
 		_fail("telegraph cancellation should remove its visual and clear the summary")
 		_finish(1)
 		return
-	print("HUD_VERIFY_PHASE5CD_OK axes=independent basic=rounded+qualitative precise=numeric-zero status-dedupe=true threat=rank+attention separate log-cap=150 downgrade-clear=true number-cap=6 telegraph-reuse=true")
+	print("HUD_VERIFY_PHASE5CD_OK axes=independent basic=rounded+qualitative precise=numeric-zero status-dedupe=true threat=rank+attention separate log-cap=150 downgrade-clear=true number-pool=128 independent=true zero-omitted=true telegraph-reuse=true")
 	practice_toggle.pressed.emit()
 
 	for _hit in range(30):
@@ -1196,7 +1197,7 @@ func _verify_main_scene() -> void:
 	main.set_physics_process(true)
 
 	main.call("_reset_training")
-	if not hud.combat_log_messages().is_empty() or (main.get("floating_number_nodes") as Array).size() != 0 or not (main.get("telegraph_nodes") as Dictionary).is_empty():
+	if not hud.combat_log_messages().is_empty() or int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0 or not (main.get("telegraph_nodes") as Dictionary).is_empty():
 		_fail("training reset should clear gameplay feedback history and transient visuals")
 		_finish(1)
 		return

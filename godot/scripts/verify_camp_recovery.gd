@@ -103,7 +103,16 @@ func _verify_main_scene() -> void:
 
 	var report_before: Dictionary = core.call("combat_report")
 	var progression_before: Dictionary = core.call("player_progression")
+	var floating_target := int(main.get("entity_ids_by_role").get("player", -1))
+	if not bool(hud.call("spawn_world_combat_number", floating_target, "+5", Color(0.25, 1.0, 0.52, 1.0), 901)):
+		_fail("rescue clear fixture should create a floating number before camp return")
+		_finish(1)
+		return
 	rescue_button.pressed.emit()
+	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0:
+		_fail("camp rescue should clear existing floating numbers before returning the party")
+		_finish(1)
+		return
 	if core.call("combat_session_summary").get("active", false):
 		_fail("camp recovery button should leave the combat session ended")
 		_finish(1)

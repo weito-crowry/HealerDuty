@@ -5,6 +5,7 @@ signal settings_changed(settings: Dictionary)
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
+var _resume_button: Button
 var _save_button: Button
 var _load_button: Button
 var _backup_button: Button
@@ -77,6 +78,13 @@ func _build_ui() -> void:
 	_main_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_main_page.add_theme_constant_override("separation", 6)
 	pages.add_child(_main_page)
+	_resume_button = _plain_button("ResumeButton", "ゲームに戻る")
+	_resume_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_resume_button.custom_minimum_size = Vector2(0, 48)
+	_resume_button.add_theme_font_size_override("font_size", 18)
+	_resume_button.pressed.connect(func(): action_requested.emit("resume"))
+	_apply_resume_button_style(_resume_button)
+	_main_page.add_child(_resume_button)
 	var title := Label.new()
 	title.text = "ポーズ"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -293,6 +301,8 @@ func set_settings(settings: Dictionary) -> void:
 
 func set_save_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool, reason: String, sync_pending: bool, sync_error: String) -> void:
 	var can_manage := allowed or recovery_available
+	_resume_button.disabled = sync_pending
+	_resume_button.tooltip_text = "空間同期が完了してから再開できます。" if sync_pending else "ゲームを再開します。"
 	_save_button.disabled = not allowed
 	_load_button.disabled = not can_manage or not has_primary
 	_backup_button.disabled = not can_manage or not has_backup
@@ -444,3 +454,18 @@ func _apply_panel_style(panel: PanelContainer) -> void:
 	style.content_margin_top = 12.0
 	style.content_margin_bottom = 12.0
 	panel.add_theme_stylebox_override("panel", style)
+
+
+func _apply_resume_button_style(button: Button) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#256b4b")
+	normal.border_color = Color("#88e2ac")
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(5)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#31865f")
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color("#1b563c")
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)

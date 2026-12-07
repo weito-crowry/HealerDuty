@@ -712,6 +712,30 @@ func update_world_overlay_positions(camera: Camera3D, actor_nodes_by_id: Diction
 	world_overlay_layer.call("update_positions", camera, actor_nodes_by_id, _world_overlay_reserved_rects())
 
 
+func spawn_world_combat_number(entity_id: int, text_value: String, tint: Color, sequence: int) -> bool:
+	return bool(world_overlay_layer.call("spawn_combat_number", entity_id, text_value, tint, sequence))
+
+
+func advance_world_combat_numbers(delta: float) -> void:
+	world_overlay_layer.call("advance_combat_numbers", delta)
+
+
+func clear_world_combat_numbers() -> void:
+	world_overlay_layer.call("clear_combat_numbers")
+
+
+func clear_world_combat_numbers_for_actor(entity_id: int, preserve_final_hit: bool = false) -> void:
+	world_overlay_layer.call("clear_combat_numbers_for_actor", entity_id, preserve_final_hit)
+
+
+func mark_world_combat_numbers_final_hit(entity_id: int) -> void:
+	world_overlay_layer.call("mark_combat_numbers_final_hit", entity_id)
+
+
+func world_combat_number_pool_stats() -> Dictionary:
+	return world_overlay_layer.call("combat_number_pool_stats")
+
+
 func refresh_world_overlay_occlusion(camera: Camera3D, actor_nodes_by_id: Dictionary, space_state: PhysicsDirectSpaceState3D) -> void:
 	world_overlay_layer.call("refresh_occlusion", camera, actor_nodes_by_id, space_state)
 
@@ -744,6 +768,7 @@ func set_pause_save_state(path: String, has_primary: bool, has_backup: bool, all
 
 func _on_pause_menu_action(action: String) -> void:
 	match action:
+		"resume": resume_requested.emit()
 		"save": save_requested.emit()
 		"load": _request_save_action_confirmation("load")
 		"backup": _request_save_action_confirmation("backup")

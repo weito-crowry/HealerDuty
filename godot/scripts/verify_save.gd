@@ -236,12 +236,21 @@ func _verify_save() -> void:
 		_finish(1)
 		return
 	var staged_backup_snapshot := FileAccess.get_file_as_bytes(test_save_path + ".bak")
+	var number_target_id := int((main.get("entity_ids_by_role") as Dictionary).get("player", -1))
+	if not bool(hud.call("spawn_world_combat_number", number_target_id, "−3", Color(1.0, 0.32, 0.22, 1.0), 801)) or int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 1:
+		_fail("load boundary fixture should create one active floating number before the staged world commits")
+		_finish(1)
+		return
 	hud.set_feedback("restore-clear-fixture")
 	hud.call("show_combat_feedback_preview", "restore-preview-clear-fixture")
 	main.set("_load_failure_injection", "remove_backup_after_stage")
 	confirmation.get_ok_button().pressed.emit()
 	if not bool(main.get("_load_sync_pending")) or not live_nav_cache.is_empty():
 		_fail("backup restore did not invalidate Nav cache and enter the field adapter synchronization step")
+		_finish(1)
+		return
+	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0:
+		_fail("committing a loaded world should clear floating numbers from its previous EntityIds")
 		_finish(1)
 		return
 	if not _actor_models_are_valid(main.get("_pending_loaded_bodies") as Array):
@@ -336,9 +345,18 @@ func _verify_save() -> void:
 		_fail("New Game should explain that the slot is preserved and require confirmation")
 		_finish(1)
 		return
+	hud.call("update_world_overlay_positions", main.get("camera"), main.get("actor_nodes_by_id"))
+	if not bool(hud.call("spawn_world_combat_number", number_target_id, "−4", Color(1.0, 0.32, 0.22, 1.0), 802)):
+		_fail("new game boundary fixture should create a floating number before confirming the staged field")
+		_finish(1)
+		return
 	live_nav_cache[Vector3(779.0, 0.0, 779.0)] = Vector3(779.0, 0.0, 779.0)
 	hud.set_feedback("newgame-clear-fixture")
 	confirmation.get_ok_button().pressed.emit()
+	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0:
+		_fail("New Game should clear floating numbers from the previous world before synchronization")
+		_finish(1)
+		return
 	var fresh_core: Object = main.get("core")
 	var fresh_player := main.get("player") as CharacterBody3D
 	if fresh_core == null or fresh_core.get_instance_id() == core.get_instance_id() or fresh_player == null or fresh_player == old_player or int(main.get("selected_entity_id")) != int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1)) or int(main.get("combat_frame_accumulator")) != 0 or not (main.get("last_follow_targets") as Dictionary).is_empty() or not live_nav_cache.is_empty():

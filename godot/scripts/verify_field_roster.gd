@@ -491,6 +491,7 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 	var target_number_seen := false
+	var overlay_layer := (main.get_node("HUD") as CanvasLayer).get_node("Layout/WorldOverlayLayer") as Control
 	var shot_outcomes: Array = []
 	for _shot in range(6):
 		if not _is_alive(core.call("perception_view"), kill_target):
@@ -506,8 +507,11 @@ func _verify_field_roster() -> void:
 				return
 			if tick_index == 0:
 				shot_outcomes.append({"shot": _shot, "events": core.call("diagnostic_combat_events"), "rejections": core.call("combat_rejections"), "mp": core.call("combat_status", player_id).get("current_mp", -1)})
-		for number in main.get("floating_number_nodes"):
-			if number is Label3D and number.get_parent() == target_body and number.text == "−20":
+		for value in overlay_layer.get("_combat_number_pool"):
+			if not value is Dictionary or not bool(value.get("active", false)) or int(value.get("actor_id", -1)) != kill_target:
+				continue
+			var number := value.get("label") as Label
+			if number != null and number.text == "−20":
 				target_number_seen = true
 	if _is_alive(core.call("perception_view"), kill_target):
 		_fail("selected monster did not reach KO through the shared skill path: hp=%d player_status=%s shots=%s session=%s report=%s error=%s target_position=%s player_position=%s" % [_current_hp(core.call("perception_view"), kill_target), str(core.call("combat_status", player_id)), str(shot_outcomes), str(core.call("combat_session_summary")), str(core.call("combat_report")), str(core.call("last_error")), str(target_body.global_position), str(player_body.global_position)])

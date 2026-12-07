@@ -383,3 +383,32 @@ Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴�
 - HOW_TO_PLAY/BUILD_INFO/MANIFEST/SHA256SUMS/license noticesを含めた。既存8J ZIP SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と一致し、8J配布物は変更していない。新captureは上記専用folder内にあり、package payloadに含めていない。
 - Windows GUI/OS mouse/実描画FPS/対話的save-load・restart/実聴は`NOT_RUN`。通常renderer captureはstartup/modalと撮影用dense partyで確認したが、人手操作受入とは別。
 - 通常user save/settingsは変更していない。GitHub release/tagは作成せず、Phase 9/10へ進まない。
+
+## Phase 8L 8K試遊後の追加UI改善
+
+### 実装
+
+- main/origin/main `15de4a72bf03ebe5460f2542a18785fc03ff3603`をbaseに`codex/phase8l-combat-feedback-ui`で作業した。main統合はChatGPTレビュー後。8J/8K配布物、通常user save/settings、save v1、Rust/GDExtension、Phase 9/10は変更していない。
+- `WorldOverlayLayer`の自己/仲間/選択敵HP/MP barをHeadAnchor画面投影から固定8px上へ配置する。他actor/bar/name/HUDとの重なりで移動/非表示にせず、viewport端で反対側へ回り込ませない。既存behind/画面外/地形遮蔽/感知tier/選択敵境界は維持し、選択対象は描画順だけを優先する。foot nameは8Kの配置/サイズと重複回避を維持する。
+- pause menu最上段に全幅の「ゲームに戻る」buttonを追加し、既存signalから通常のresume経路へ接続した。空間同期中はbuttonをdisabledにし、`game_demo._resume_game()`にも同期pending時の解除防止を置く。pause subpage/Esc/save-load/newgame経路は維持する。
+- 既存`PerceivedCombatEvent`のtarget IDと許可済み実効`amount`から、回復/蘇生を緑`+量`、damageを赤`−量`、盾吸収を既存の水色表現で画面座標表示する。overheal/request量/HP差分/感知外の値を使わず、amountなし/0は非表示。1秒/約36pxの独立labelを最大128枠で再利用し、同額eventを合算/上書き/queueしない。枯渇数を記録し既存表示を残す。pause/同期中の時間停止、KO最終位置の保持、その他actor消失と既存load/newgame/rescue/reset/tier-lower clearを実装した。Rust側に必要な投影情報が既にあったためRust/API変更はない。
+- 既存8G verifierには重複barの移動/抑制を必須とする旧期待があったため、8L契約に合わせて固定位置/同位置表示/選択描画順を検査するよう更新した。最初の一括回帰では旧期待のまま1件失敗し、更新後の再実行はPASS。
+
+### 自動受入
+
+| 検証 | 結果 |
+| --- | --- |
+| `& .\scripts\verify-phase8l.ps1` | PASS。1024x640/1280x720/1920x1080の固定bar、選択/カメラ/zoom/遮蔽、選択敵、pause buttonの寸法と合成click/Esc/subpage/sync guard、自己/仲間/敵のeffective heal/damage、蘇生/DoT/HoT、非公開/0/overheal、同額3 eventの独立表示、上昇/alpha/約1秒寿命、pause/sync freeze、遮蔽/KO位置/通常despawn clear、128枠とexhaustion、全clearを確認。 |
+| `& .\scripts\verify-phase8k.ps1`, `verify-phase8g.ps1` | PASS。3 viewport固定pixel配置、bar overlap時も不移動/非抑制、端でclip、選択draw priority、behind/offscreen/遮蔽、名前の8K契約を確認。8G verifierは固定bar契約へ更新後に再実行。 |
+| `& .\scripts\verify-phase8h.ps1`, `verify-hud.ps1`, `verify-pause.ps1` | PASS。tab/log/message、入力/選択、既存HUD/skill、pauseのworld停止/階層/設定/同期制約を確認。HUD verifierの従来Label3D参照はpool labelへ更新。 |
+| `& .\scripts\verify-phase8ia.ps1`, `verify-phase8ib.ps1`, `verify-phase8ic.ps1`, `verify-progression.ps1`, `verify-save.ps1` | PASS。actor/環境/演出、成長とsave v1回帰を確認。Progression verifierの終了時に既知の`2 ObjectDB instances were leaked`警告が今回1回出た。原因調査は行っておらず、runtime leakとは断定しない。 |
+| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-balance.ps1` | PASS。通常field/roster、実core combat feedbackからtarget EntityIdへのdamage数値、boss/camp/balance回帰を確認。 |
+| `& .\scripts\verify-godot.ps1` | PASS。既存Release GDExtension load/API projectionを確認。Rust/GDExtension source変更がないため再buildなし。 |
+| `cargo fmt --all -- --check`, `cargo test --workspace --quiet`, Release build | NOT_RUN。Rust sourceは変更していない。過去のworkspace 260 tests/build証跡は今回の8L検証に数えない。 |
+| `git diff --check` | PASS。stage後の`git diff --cached --check`も実施してからcommitする。 |
+
+### 手動確認・配布
+
+Windows GUI/実renderer capture/OS mouse/実描画FPS/実聴は`NOT_RUN`。Phase8Lの3 viewport/合成clickはGodot headless有限frame検査であり、実画面や人手受入を証明しない。通常renderer captureの新規artifactはない。8J/8K packageを上書きせず再exportもしない。通常user save/settingsを変更せず、GitHub release/tagを作らない。
+
+確定仕様と実装判断は[Phase 8L設計契約](../design/phase8l-combat-feedback-ui.md)に記録する。レビュー後にmainへ統合し、別依頼で8L packageを作成する。

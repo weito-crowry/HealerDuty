@@ -49,7 +49,6 @@ var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "trainin
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
 var telegraph_nodes: Dictionary = {}
 var telegraph_specifications: Dictionary = {}
-var floating_number_nodes: Array[Label3D] = []
 var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
 var field_mode := false
@@ -178,6 +177,10 @@ func _pause_game() -> void:
 
 
 func _resume_game() -> void:
+	if _load_sync_pending:
+		hud.set_feedback("空間同期が完了するまでゲームを再開できません。")
+		_update_save_controls()
+		return
 	combat_frame_accumulator = 0.0
 	hud.close_pause_menu()
 	hud.set_gameplay_paused(false)
@@ -519,6 +522,7 @@ func _process(delta: float) -> void:
 		camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
 		_advance_actor_visuals(delta)
 		hud.advance_combat_feedback_preview(delta)
+		hud.advance_world_combat_numbers(delta)
 		if is_instance_valid(combat_presentation):
 			combat_presentation.advance(delta, actor_nodes_by_id)
 	if camera != null and is_instance_valid(camera) and is_instance_valid(hud):
@@ -1184,6 +1188,7 @@ func _apply_field_lifecycle_events() -> void:
 			_create_actor_selection_ring(body, actor_id)
 		else:
 			var old_body := actor_nodes_by_id.get(actor_id) as CharacterBody3D
+			hud.clear_world_combat_numbers_for_actor(actor_id, true)
 			if is_instance_valid(combat_presentation):
 				combat_presentation.clear_actor(actor_id)
 			if is_instance_valid(old_body):
@@ -2250,15 +2255,20 @@ func _show_combat_event_visual(event: Dictionary) -> void:
 		_: return
 	if actor_id >= 0:
 		_flash_actor(actor_id, tint)
-	if event.has("amount") and kind in ["damage", "heal", "shield_absorbed"]:
-		var number := str(int(event["amount"]))
+	if kind == "knocked_out" and actor_id >= 0:
+		hud.mark_world_combat_numbers_final_hit(actor_id)
+	if event.has("amount") and kind in ["damage", "heal", "revived", "shield_absorbed"]:
+		var amount := int(event["amount"])
+		var number := str(amount)
 		if kind == "damage":
 			number = "−" + number
-		elif kind == "heal":
+		elif kind in ["heal", "revived"]:
 			number = "+" + number
 		else:
 			number = "盾 " + number
-		_spawn_floating_number(actor_id, number, tint, int(event.get("sequence", 0)))
+		var target_id := int(event.get("target_id", -1))
+		if target_id >= 0 and amount > 0:
+			_spawn_floating_number(target_id, number, tint, int(event.get("sequence", 0)))
 
 
 func _flash_actor(actor_id: int, tint: Color) -> void:
@@ -2269,39 +2279,12 @@ func _flash_actor(actor_id: int, tint: Color) -> void:
 
 
 func _spawn_floating_number(actor_id: int, text: String, color: Color, sequence: int) -> void:
-	if not actor_nodes_by_id.has(actor_id):
-		return
-	for index in range(floating_number_nodes.size() - 1, -1, -1):
-		if not is_instance_valid(floating_number_nodes[index]):
-			floating_number_nodes.remove_at(index)
-	if floating_number_nodes.size() >= 6:
-		var oldest: Label3D = floating_number_nodes.pop_front()
-		if is_instance_valid(oldest):
-			oldest.queue_free()
-	var body := actor_nodes_by_id[actor_id] as CharacterBody3D
-	var label := Label3D.new()
-	label.name = "CombatNumber"
-	label.text = text
-	label.font_size = 34
-	label.outline_size = 7
-	label.modulate = color
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = true
-	label.position = Vector3(float((sequence % 3) - 1) * 0.22, 2.55, 0.0)
-	body.add_child(label)
-	floating_number_nodes.append(label)
-	var tween := create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(label, "position:y", label.position.y + 0.7, 0.85).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	tween.tween_property(label, "modulate", Color(color.r, color.g, color.b, 0.0), 0.85)
-	tween.chain().tween_callback(label.queue_free)
+	hud.spawn_world_combat_number(actor_id, text, color, sequence)
 
 
 func _clear_floating_numbers() -> void:
-	for label in floating_number_nodes:
-		if is_instance_valid(label):
-			label.queue_free()
-	floating_number_nodes.clear()
+	if is_instance_valid(hud):
+		hud.clear_world_combat_numbers()
 
 
 func _clear_combat_presentations() -> void:

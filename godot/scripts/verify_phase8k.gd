@@ -249,17 +249,16 @@ func _finish(exit_code: int) -> void:
 
 func _verify_overlay_side_constraints(overlay: Control, entry: Control, foot_label: Label) -> bool:
 	var constants: Dictionary = overlay.get_script().get_script_constant_map()
-	var bar_offsets: Array = constants.get("PLACEMENT_OFFSETS", [])
 	var name_offsets: Array = constants.get("NAME_OFFSETS", [])
-	for offset in bar_offsets:
-		if (offset as Vector2).y > 0.0:
-			_fail("head bars must not use a downward placement offset")
-			return false
+	if constants.has("PLACEMENT_OFFSETS"):
+		_fail("head bars must no longer use collision placement candidates")
+		return false
 	for offset in name_offsets:
 		if (offset as Vector2).y < 0.0:
 			_fail("foot names must not use an upward placement offset")
 			return false
 	var place_control := Callable(overlay, "_place_control")
+	var fixed_bar_rect := Callable(overlay, "_fixed_bar_rect")
 	var bar_size := entry.get_combined_minimum_size()
 	var name_size := foot_label.get_combined_minimum_size()
 	if bar_size.x <= 0.0 or bar_size.y <= 0.0 or name_size.x <= 0.0 or name_size.y <= 0.0:
@@ -269,22 +268,23 @@ func _verify_overlay_side_constraints(overlay: Control, entry: Control, foot_lab
 		var viewport_rect := Rect2(Vector2.ZERO, Vector2(requested_size))
 		var center_x := float(requested_size.x) * 0.5
 		var center_y := float(requested_size.y) * 0.5
-		var top_bar: Rect2 = place_control.call(entry, Vector2(center_x, 3.0), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
-		if not top_bar.size.is_zero_approx():
-			_fail("head bar must hide when there is no room above the actor at %s" % str(requested_size))
+		var expected_center_bar: Rect2 = fixed_bar_rect.call(Vector2(center_x, center_y), bar_size, 8.0)
+		var top_bar_at_edge: Rect2 = fixed_bar_rect.call(Vector2(center_x, 3.0), bar_size, 8.0)
+		if expected_center_bar.position != Vector2(center_x - bar_size.x * 0.5, center_y - bar_size.y - 8.0):
+			_fail("head bar should use its exact anchor position at %s" % str(requested_size))
 			return false
-		var edge_bar: Rect2 = place_control.call(entry, Vector2(2.0, center_y), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
-		if edge_bar.size.is_zero_approx() or not viewport_rect.encloses(edge_bar) or edge_bar.end.y > center_y - 8.0:
-			_fail("head bar should remain above its anchor and inside the left viewport edge at %s" % str(requested_size))
+		if top_bar_at_edge.position.y >= 0.0:
+			_fail("head bar at the top edge should clip in place instead of wrapping below its anchor at %s" % str(requested_size))
 			return false
-		var right_edge_bar: Rect2 = place_control.call(entry, Vector2(float(requested_size.x) - 2.0, center_y), bar_size, viewport_rect, [], bar_offsets, 8.0, true)
-		if right_edge_bar.size.is_zero_approx() or not viewport_rect.encloses(right_edge_bar) or right_edge_bar.end.y > center_y - 8.0:
-			_fail("head bar should remain above its anchor and inside the right viewport edge at %s" % str(requested_size))
+		var edge_bar: Rect2 = fixed_bar_rect.call(Vector2(2.0, center_y), bar_size, 8.0)
+		var right_edge_bar: Rect2 = fixed_bar_rect.call(Vector2(float(requested_size.x) - 2.0, center_y), bar_size, 8.0)
+		if edge_bar.position.x != 2.0 - bar_size.x * 0.5 or right_edge_bar.position.x != float(requested_size.x) - 2.0 - bar_size.x * 0.5:
+			_fail("head bars should remain centered at the anchor and clip at either viewport edge at %s" % str(requested_size))
 			return false
-		var crowded_bar_obstacle := Rect2(Vector2(center_x - bar_size.x * 0.5, center_y - bar_size.y - 8.0), bar_size)
-		var crowded_bar: Rect2 = place_control.call(entry, Vector2(center_x, center_y), bar_size, viewport_rect, [crowded_bar_obstacle], bar_offsets, 8.0, true)
-		if crowded_bar.size.is_zero_approx() or crowded_bar.intersects(crowded_bar_obstacle) or crowded_bar.end.y > center_y - 8.0:
-			_fail("dense placement should choose another overhead location or suppress the bar at %s" % str(requested_size))
+		var other_bar := expected_center_bar
+		var crowded_bar: Rect2 = fixed_bar_rect.call(Vector2(center_x, center_y), bar_size, 8.0)
+		if crowded_bar != expected_center_bar or crowded_bar.intersects(other_bar) == false:
+			_fail("coincident head bars may overlap while retaining the same fixed anchor at %s" % str(requested_size))
 			return false
 		var crowded_name_obstacle := Rect2(Vector2(center_x - name_size.x * 0.5, center_y), name_size)
 		var crowded_name: Rect2 = place_control.call(foot_label, Vector2(center_x, center_y), name_size, viewport_rect, [crowded_name_obstacle], name_offsets, 0.0, false)
@@ -296,10 +296,9 @@ func _verify_overlay_side_constraints(overlay: Control, entry: Control, foot_lab
 			_fail("foot name must hide rather than move above the anchor at the bottom viewport edge %s" % str(requested_size))
 			return false
 		var fully_occluded: Array[Rect2] = [viewport_rect]
-		var suppressed_bar: Rect2 = place_control.call(entry, Vector2(center_x, center_y), bar_size, viewport_rect, fully_occluded, bar_offsets, 8.0, true)
 		var suppressed_name: Rect2 = place_control.call(foot_label, Vector2(center_x, center_y), name_size, viewport_rect, fully_occluded, name_offsets, 0.0, false)
-		if not suppressed_bar.size.is_zero_approx() or not suppressed_name.size.is_zero_approx():
-			_fail("fully crowded or reserved regions should suppress lower-priority overlays at %s" % str(requested_size))
+		if not suppressed_name.size.is_zero_approx() or fixed_bar_rect.call(Vector2(center_x, center_y), bar_size, 8.0) != expected_center_bar:
+			_fail("reserved regions may suppress names but must not move or suppress fixed bars at %s" % str(requested_size))
 			return false
-	print("PHASE8K_OVERLAY_SIDE_OK viewports=%d dense=true edges=true bar=above name=at-or-below" % VIEWPORTS.size())
+	print("PHASE8K_OVERLAY_SIDE_OK viewports=%d dense=true edges=clip bar=fixed name=at-or-below" % VIEWPORTS.size())
 	return true

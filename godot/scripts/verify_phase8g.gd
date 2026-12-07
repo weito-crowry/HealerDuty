@@ -493,26 +493,35 @@ func _verify_main_scene() -> void:
 	((overlay_layer as Node).get("_occlusion") as Dictionary).clear()
 	(overlay_layer as Node).call("update_positions", camera, actor_nodes_by_id, no_reserved_rects)
 	var crowded_layout: Dictionary = {}
-	var crowded_rects: Array[Rect2] = []
 	var crowded_visible_count := 0
+	var fixed_bar_rect := Callable(overlay_layer, "_fixed_bar_rect")
 	for overlay_id_value in overlay_layer.call("entry_ids"):
 		var crowded_id := int(overlay_id_value)
 		var crowded_entry := overlay_layer.call("entry_for", crowded_id) as Control
 		crowded_layout[crowded_id] = {"visible": crowded_entry.visible, "position": crowded_entry.position}
 		if not crowded_entry.visible:
-			continue
+			_fail("dense actor overlap must not hide an otherwise visible fixed head bar")
+			_finish(1)
+			return
 		crowded_visible_count += 1
-		var crowded_rect := crowded_entry.get_global_rect()
-		for prior_rect in crowded_rects:
-			if crowded_rect.intersects(prior_rect):
-				_fail("dense party/enemy overlays should be separated or suppressed without overlap")
-				_finish(1)
-				return
-		crowded_rects.append(crowded_rect)
+		var crowded_body := actor_nodes_by_id[crowded_id] as Node3D
+		var crowded_anchor: Vector2 = camera.unproject_position((overlay_layer as Node).call("_world_head_anchor", crowded_body))
+		var crowded_expected: Rect2 = fixed_bar_rect.call(crowded_anchor, crowded_entry.size, 8.0)
+		if not crowded_entry.position.is_equal_approx(crowded_expected.position):
+			_fail("dense party/enemy overlap must preserve each bar's exact anchor instead of repositioning")
+			_finish(1)
+			return
 	if crowded_visible_count == 0 or not bool((overlay_layer.call("entry_for", enemy_id) as Control).visible):
-		_fail("selected enemy overlay should receive placement priority in a dense actor cluster")
+		_fail("selected enemy overlay should remain visible in a dense actor cluster")
 		_finish(1)
 		return
+	var crowded_enemy_entry := overlay_layer.call("entry_for", enemy_id) as Control
+	for overlay_id_value in overlay_layer.call("entry_ids"):
+		var other_entry := overlay_layer.call("entry_for", int(overlay_id_value)) as Control
+		if int(overlay_id_value) != enemy_id and crowded_enemy_entry.get_index() <= other_entry.get_index():
+			_fail("selected enemy should keep draw priority without changing any overlay position")
+			_finish(1)
+			return
 	(overlay_layer as Node).call("update_positions", camera, actor_nodes_by_id, no_reserved_rects)
 	for overlay_id_value in overlay_layer.call("entry_ids"):
 		var crowded_id := int(overlay_id_value)
@@ -530,10 +539,8 @@ func _verify_main_scene() -> void:
 	var selected_ally_size := selected_ally_entry.get_combined_minimum_size()
 	var selected_ally_screen := camera.unproject_position((overlay_layer as Node).call("_world_head_anchor", selected_ally_body))
 	var selected_ally_expected := selected_ally_screen - Vector2(selected_ally_size.x * 0.5, selected_ally_size.y + 8.0)
-	selected_ally_expected.x = clampf(selected_ally_expected.x, 4.0, float(window.size.x) - selected_ally_size.x - 4.0)
-	selected_ally_expected.y = clampf(selected_ally_expected.y, 4.0, float(window.size.y) - selected_ally_size.y - 4.0)
 	if not selected_ally_entry.visible or not selected_ally_entry.position.is_equal_approx(selected_ally_expected):
-		_fail("a selected companion should receive the first dense-layout placement just like a selected enemy")
+		_fail("selecting a companion should preserve its own fixed bar anchor without clamping or repositioning")
 		_finish(1)
 		return
 	_apply_view(hud, core, view, enemy_id, player_id)
@@ -670,20 +677,12 @@ func _verify_main_scene() -> void:
 				continue
 			var rect := entry.get_global_rect()
 			var size_matches := entry.size.is_equal_approx(expected_overlay_size)
-			var viewport_contains := viewport_rect.encloses(rect)
-			var overlaps_self := rect.intersects(self_panel.get_global_rect())
-			var overlaps_party := rect.intersects(party_panel.get_global_rect())
-			var overlaps_hotbar := rect.intersects(hotbar_rect)
-			var overlaps_command := rect.intersects(command_panel.get_global_rect())
-			if not size_matches or not viewport_contains or overlaps_self or overlaps_party or overlaps_hotbar or overlaps_command:
-				_fail("visible overhead controls should be fixed-pixel, on-screen, and clear of the HUD at %dx%d id=%s rect=%s size=%s size_matches=%s viewport=%s viewport_contains=%s overlaps=self:%s,party:%s,hotbar:%s,command:%s" % [requested_size.x, requested_size.y, str(overlay_id_value), str(rect), str(entry.size), str(size_matches), str(viewport_rect), str(viewport_contains), str(overlaps_self), str(overlaps_party), str(overlaps_hotbar), str(overlaps_command)])
+			var anchor: Vector2 = camera.unproject_position((overlay_layer as Node).call("_world_head_anchor", actor_nodes_by_id[int(overlay_id_value)] as Node3D))
+			var expected_bar: Rect2 = fixed_bar_rect.call(anchor, expected_overlay_size, 8.0)
+			if not size_matches or not entry.position.is_equal_approx(expected_bar.position):
+				_fail("visible overhead controls should keep their fixed-pixel HeadAnchor position at %dx%d id=%s rect=%s expected=%s size=%s" % [requested_size.x, requested_size.y, str(overlay_id_value), str(rect), str(expected_bar), str(entry.size)])
 				_finish(1)
 				return
-			for earlier_rect in previous_overlay_rects:
-				if rect.intersects(earlier_rect):
-					_fail("deterministic placement should suppress overlapping overhead controls at %dx%d" % [requested_size.x, requested_size.y])
-					_finish(1)
-					return
 			previous_overlay_rects.append(rect)
 		var previous_name_rects: Array[Rect2] = []
 		for overlay_id_value in overlay_layer.call("entry_ids"):
@@ -712,7 +711,7 @@ func _verify_main_scene() -> void:
 			_fail("skill icon pixel size should stay constant across viewport changes")
 			_finish(1)
 			return
-	print("PHASE8G_OVERLAY_OK viewports=1024x640,1280x720,1920x1080 fixed_pixel=true overlap_avoidance=true offscreen=true behind=true occlusion=true paused_follow=true")
+	print("PHASE8G_OVERLAY_OK viewports=1024x640,1280x720,1920x1080 fixed_pixel=true collision_overlap_allowed=true offscreen=true behind=true occlusion=true paused_follow=true")
 	print("PHASE8G_VERIFY_RESULT failures=%d" % failures.size())
 	_finish(0)
 
