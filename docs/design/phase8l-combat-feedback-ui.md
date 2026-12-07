@@ -42,3 +42,12 @@ core `PerceivedCombatEvent`は既にvisible target IDとtier許可済み`amount`
 - `verify-field-roster.ps1`を実行し、通常fieldの選択targetへ`magic_bolt`を送る実core戦闘でKO transitionを観測した。新規pool labelの`−20`が同じKO tickに生成され、PerceptionViewのHP減少と一致し、bodyがそのtickに残ることを追加検証した。その後の40 corpse tickでbodyが退場し、既存report/respawn検査もPASSした。synthetic visual eventではなく実combat feedbackからの確認である。
 - 同tickに新actorをspawnして旧targetの数値へ誤接続しない点は、EntityIdごとのpool記録と通常の40 tick corpse windowで保たれる。最終hit用orphan表示はKO feedbackにだけ許可し、その他のactor消失時clearは変更していない。
 - この確認はheadless main-scene受入であり、画面上の実renderer表示や人手GUI受入を証明しない。
+
+## レビューcloseout・Windows試遊パッケージ (2026-12-08)
+
+- レビュー済み`codex/phase8l-combat-feedback-ui`を`main`へfast-forward統合した。統合・export元commitは`e5ed349eef83a0633349359e206eafaf62e7a9af`。致死hitの指摘には製品修正不要と判断した。coreはKO tickを40 tickのcorpse期間より先に記録し、実field-roster verifierでKO tickに実効値`−20`が生成され、actor bodyが残ることを確認した。
+- Windows x64 Release候補は`D:\HealerDuty-MVP-8L-2026-12-08`、実行ファイルは`D:\HealerDuty-MVP-8L-2026-12-08\HealerDuty.exe`。48 files、合計117,460,544 bytes。ZIPは`D:\HealerDuty-MVP-8L-2026-12-08.zip`、41,897,497 bytes、SHA-256 `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`。
+- EXEは109,127,680 bytes / SHA-256 `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668`、PCKは360,092 bytes / `B9F4EA8AC534C2742F8A069E70D8B42149EAC1229763CF018753A49D6C74F1A2`、GDExtension DLLは7,551,488 bytes / `6B1C4A1A9368680B80A3BD70F89CF2D430986899CD227F3F6124A529A3BAE469`、`vcruntime140.dll`は124,544 bytes / `D5E4D9A3E835FA679450145D6A7D94E36573A509317111904D9B3712C30D9066`。8K以降Rust/GDExtension sourceに変更がないためextensionは同一bytesを再利用した。`BUILD_INFO.txt`、manifest、47件のSHA256SUMS、日本語操作説明、license noticesを同梱した。
+- ZIP展開後のchecksum 47件はすべて一致した。隔離`APPDATA`でEXEを`--headless --quit-after 120`起動しexit 0を確認した。隔離先に`save.json`/`settings.cfg`は作られていない。既存8J ZIP SHA-256 `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と8K ZIP SHA-256 `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`は記録と一致した。通常user save/settingsと過去packageは変更していない。GitHub release/tagは作っていない。
+- Godot 4.7.2 Standard/OpenGL Compatibilityで`D:\HealerDuty-MVP-8L-2026-12-08-Captures`へ1280x720画像を取得した。`dense-bars-1280x720.png`は撮影用にpartyを密集させた画面、`pause-menu-1280x720.png`は通常pause経路の画面、`combat-numbers-verifier-fixture-1280x720.png`は既存feedback表示経路を使った表示専用fixtureである。数値はfixtureで設定したため、実戦中の画面を示すものではない。core feedback投影の実戦回帰は`verify-phase8l.ps1`と`verify-field-roster.ps1`で別途確認した。画像と撮影メモはpackage payload外にある。
+- 対話的Windows GUI、OS mouse、実描画FPS測定、実聴、配布版GUI save/load/restartは`NOT_RUN`。この候補はローカル試遊版であり正式releaseではない。Phase 9/10は開始していない。

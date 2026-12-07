@@ -388,7 +388,7 @@ Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴�
 
 ### 実装
 
-- main/origin/main `15de4a72bf03ebe5460f2542a18785fc03ff3603`をbaseに`codex/phase8l-combat-feedback-ui`で作業した。main統合はChatGPTレビュー後。8J/8K配布物、通常user save/settings、save v1、Rust/GDExtension、Phase 9/10は変更していない。
+- main/origin/main `15de4a72bf03ebe5460f2542a18785fc03ff3603`をbaseに`codex/phase8l-combat-feedback-ui`で作業した。限定レビューで同tick致死hit/despawnの競合がないことを確認し、verifier/docsだけを追加修正した。featureをmainへfast-forward統合し、配布source SHAは`e5ed349eef83a0633349359e206eafaf62e7a9af`。8J/8K配布物、通常user save/settings、save v1、Rust/GDExtension、Phase 9/10は変更していない。
 - `WorldOverlayLayer`の自己/仲間/選択敵HP/MP barをHeadAnchor画面投影から固定8px上へ配置する。他actor/bar/name/HUDとの重なりで移動/非表示にせず、viewport端で反対側へ回り込ませない。既存behind/画面外/地形遮蔽/感知tier/選択敵境界は維持し、選択対象は描画順だけを優先する。foot nameは8Kの配置/サイズと重複回避を維持する。
 - pause menu最上段に全幅の「ゲームに戻る」buttonを追加し、既存signalから通常のresume経路へ接続した。空間同期中はbuttonをdisabledにし、`game_demo._resume_game()`にも同期pending時の解除防止を置く。pause subpage/Esc/save-load/newgame経路は維持する。
 - 既存`PerceivedCombatEvent`のtarget IDと許可済み実効`amount`から、回復/蘇生を緑`+量`、damageを赤`−量`、盾吸収を既存の水色表現で画面座標表示する。overheal/request量/HP差分/感知外の値を使わず、amountなし/0は非表示。1秒/約36pxの独立labelを最大128枠で再利用し、同額eventを合算/上書き/queueしない。枯渇数を記録し既存表示を残す。pause/同期中の時間停止、KO最終位置の保持、その他actor消失と既存load/newgame/rescue/reset/tier-lower clearを実装した。Rust側に必要な投影情報が既にあったためRust/API変更はない。
@@ -409,6 +409,8 @@ Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴�
 
 ### 手動確認・配布
 
-Windows GUI/実renderer capture/OS mouse/実描画FPS/実聴は`NOT_RUN`。Phase8Lの3 viewport/合成clickはGodot headless有限frame検査であり、実画面や人手受入を証明しない。通常renderer captureの新規artifactはない。8J/8K packageを上書きせず再exportもしない。通常user save/settingsを変更せず、GitHub release/tagを作らない。
+Godot 4.7.2 Standard/OpenGL Compatibilityで通常rendererの1280x720 captureを取得した。密集barは撮影用にpartyを近接配置し、pause画像は`_pause_game()`経由。combat-number画像は既存`_show_combat_event_visual`を使った表示専用verifier fixtureで、実戦の証明ではない。通常renderer表示をheadless受入や人手操作と混同しない。
 
-確定仕様と実装判断は[Phase 8L設計契約](../design/phase8l-combat-feedback-ui.md)に記録する。レビュー後にmainへ統合し、別依頼で8L packageを作成する。
+8L packageは`D:\HealerDuty-MVP-8L-2026-12-08`（48 files、117,460,544 bytes）、ZIPは`D:\HealerDuty-MVP-8L-2026-12-08.zip`（41,897,497 bytes、SHA-256 `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`）。export source SHAは`e5ed349eef83a0633349359e206eafaf62e7a9af`。EXE/PCK/GDExtension/VCRUNTIMEのサイズ・SHA、47 checksum照合、隔離APPDATA smokeは[8L設計・closeout](../design/phase8l-combat-feedback-ui.md)に記録した。8J ZIP SHA `D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7`と8K ZIP SHA `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`は既存記録と一致した。全captureはpackage payload外。
+
+Windows GUI/OS mouse/実描画FPS/実聴/配布版GUI save-load-restartは`NOT_RUN`。既存8J/8K packageと通常user save/settingsを変更せず、GitHub release/tagは作成していない。Phase 9/10は開始していない。確定仕様と実装判断は[Phase 8L設計契約](../design/phase8l-combat-feedback-ui.md)に記録する。

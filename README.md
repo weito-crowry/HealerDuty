@@ -241,11 +241,17 @@ partyとmonsterは水平velocityに合わせた控えめな歩行、待機時の
 
 許可されたcombat feedbackのtarget IDと実効`amount`だけを使い、回復/蘇生は緑の`+量`、damageは赤の`−量`で頭上に表示します。要求量、overheal、未公開量、0は使いません。20px太字のscreen-space表示は1秒で約36px上へ移動しながら消え、同額を含む各eventを個別に表示します。128枠を再利用し、枯渇時は既存表示を残して新規のみを記録付きで拒否します。pause/同期中は寿命が止まり、field reset、load、救援、知覚低下、対象退場では既存clear境界に従います。save v1、core/GDExtension、既存FX/SE/log、8J/8K配布物は変更していません。
 
-`& .\scripts\verify-phase8l.ps1`と8K/8G verifierで3 viewport、同位置/重複bar、選択/移動/zoom/遮蔽、pause click/Esc/subpage/sync、自己/仲間/敵の許可数値、DoT/HoT/蘇生、連続3件、0/overheal、pause時間、KO/despawn、pool上限を確認しました。Windows GUI、OS mouse、実描画FPS/実画面captureは`NOT_RUN`です。詳細な契約と全回帰結果は[Phase 8L設計・closeout](docs/design/phase8l-combat-feedback-ui.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
+`& .\scripts\verify-phase8l.ps1`と8K/8G verifierで3 viewport、同位置/重複bar、選択/移動/zoom/遮蔽、pause click/Esc/subpage/sync、自己/仲間/敵の許可数値、DoT/HoT/蘇生、連続3件、0/overheal、pause時間、KO/despawn、pool上限を確認しました。8L packageのexport source commitは`e5ed349eef83a0633349359e206eafaf62e7a9af`です。Windows GUI、OS mouse、実描画FPS、実聴、配布版GUI save/load/restartは`NOT_RUN`です。設計・closeoutは[Phase 8L設計・closeout](docs/design/phase8l-combat-feedback-ui.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
 
 最新候補は`D:\HealerDuty-MVP-8K-2026-12-07`、起動先は`D:\HealerDuty-MVP-8K-2026-12-07\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8K-2026-12-07.zip`です。directoryは48 files / 117,453,556 bytes、ZIPは41,890,709 bytes、SHA-256 `3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05`。export source commitは`8e3f0153db831d348bf64dccfb8ce183fc4eede4`。EXE/PCK/GDExtension SHA-256は順に`4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668` / `9808B765D98A4DD514AA9FCF81636C85B7E187D97F0603479837718FEC325566` / `6B1C4A1A9368680B80A3BD70F89CF2D430986899CD227F3F6124A529A3BAE469`です。ZIP内47 checksum entriesは展開時に全一致し、隔離APPDATAの展開版headless起動もPASSしました。隔離先にはlogのみ作られ、save/settingsはありません。
 
 操作説明/manifest/checksum/license noticesを同梱し、capturesは配布payload外に保持しています。Windows GUI、OS mouse、実描画FPS、配布版GUI save/load/restart、実聴は`NOT_RUN`です。通常renderer captureとheadless検査を対話受入と区別します。8K設計とcloseout evidenceは[設計](docs/design/phase8k-playtest-ui-refinement.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。
+
+#### Phase 8L Windows試遊候補
+
+候補は`D:\HealerDuty-MVP-8L-2026-12-08`、起動先は`D:\HealerDuty-MVP-8L-2026-12-08\HealerDuty.exe`、ZIPは`D:\HealerDuty-MVP-8L-2026-12-08.zip`です。48 files / 117,460,544 bytes、ZIP 41,897,497 bytes / SHA-256 `97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71`。export source SHAは`e5ed349eef83a0633349359e206eafaf62e7a9af`。EXE/PCK/GDExtension/VCRUNTIMEのhashとサイズは[Phase 8L設計・closeout](docs/design/phase8l-combat-feedback-ui.md)に記録しました。ZIP展開時に47 checksum entriesがすべて一致し、隔離APPDATAのheadless起動はexit 0でした。隔離領域にsave/settingsは作られていません。
+
+通常renderer captureは[Dense bars](D:/HealerDuty-MVP-8L-2026-12-08-Captures/dense-bars-1280x720.png)、[pause menu](D:/HealerDuty-MVP-8L-2026-12-08-Captures/pause-menu-1280x720.png)、[combat-number verifier fixture](D:/HealerDuty-MVP-8L-2026-12-08-Captures/combat-numbers-verifier-fixture-1280x720.png)です。最後の画像は数値表示だけを既存verifier経路で配置したfixtureで、実戦画面ではありません。画像とcapture notesはpackage payload外です。8J/8K ZIP、通常user save/settingsは変更していません。GitHub release/tagは作成していません。
 
 8C/D balance scenarioの再実行は`cargo run -p healer-duty-cli -- --balance-scenario`または`& .\scripts\verify-balance.ps1`です。CLI seed/fixtureの再実行は決定性確認であり、独立した勝率測定ではありません。自動受入と人手受入の対応は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)、短い確定契約は[Phase 8C/D contract](docs/design/phase8cd-mvp-balance-release.md)に記録しています。
 
