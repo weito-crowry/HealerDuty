@@ -491,6 +491,9 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 	var target_number_seen := false
+	var lethal_hit_number_seen := false
+	var lethal_hit_amount := 0
+	var target_body_present_on_ko_tick := false
 	var overlay_layer := (main.get_node("HUD") as CanvasLayer).get_node("Layout/WorldOverlayLayer") as Control
 	var shot_outcomes: Array = []
 	for _shot in range(6):
@@ -501,10 +504,38 @@ func _verify_field_roster() -> void:
 			_finish(1)
 			return
 		for tick_index in range(42):
+			var target_view_before_tick: Dictionary = core.call("perception_view")
+			var target_alive_before_tick := _is_alive(target_view_before_tick, kill_target)
+			var target_hp_before_tick := _current_hp(target_view_before_tick, kill_target)
+			var active_target_number_labels_before_tick := _active_number_label_ids(overlay_layer, kill_target)
 			if int(main.call("_advance_core_combat_tick")) < 0:
 				_fail("core field combat tick failed during the selected pull")
 				_finish(1)
 				return
+			var target_view_after_tick: Dictionary = core.call("perception_view")
+			if target_alive_before_tick and not _is_alive(target_view_after_tick, kill_target):
+				target_body_present_on_ko_tick = actor_nodes.has(kill_target) and is_instance_valid(target_body)
+				var target_hp_after_tick := _current_hp(target_view_after_tick, kill_target)
+				var actual_hp_loss := target_hp_before_tick - target_hp_after_tick
+				var projected_hp_damage := 0
+				for value in overlay_layer.get("_combat_number_pool"):
+					if not value is Dictionary or not bool(value.get("active", false)) or int(value.get("actor_id", -1)) != kill_target:
+						continue
+					var number := value.get("label") as Label
+					if number == null or number.get_instance_id() in active_target_number_labels_before_tick:
+						continue
+					if not number.text.begins_with("−") or not number.text.trim_prefix("−").is_valid_int():
+						continue
+					var effective_amount := int(number.text.trim_prefix("−"))
+					if effective_amount > 0:
+						projected_hp_damage += effective_amount
+				if target_body_present_on_ko_tick and actual_hp_loss > 0 and projected_hp_damage == actual_hp_loss:
+					lethal_hit_number_seen = true
+					lethal_hit_amount = projected_hp_damage
+				else:
+					_fail("real core lethal hit did not produce its effective floating damage on the KO tick before corpse despawn: hp_loss=%d projected=%d body_present=%s" % [actual_hp_loss, projected_hp_damage, str(target_body_present_on_ko_tick)])
+					_finish(1)
+					return
 			if tick_index == 0:
 				shot_outcomes.append({"shot": _shot, "events": core.call("diagnostic_combat_events"), "rejections": core.call("combat_rejections"), "mp": core.call("combat_status", player_id).get("current_mp", -1)})
 		for value in overlay_layer.get("_combat_number_pool"):
@@ -519,6 +550,10 @@ func _verify_field_roster() -> void:
 		return
 	if not target_number_seen:
 		_fail("selected monster damage did not project a floating number onto the matching EntityId body")
+		_finish(1)
+		return
+	if not lethal_hit_number_seen:
+		_fail("the selected target reached KO without a newly projected effective damage number on its final core hit")
 		_finish(1)
 		return
 	var victory_report: Dictionary = core.call("combat_report")
@@ -630,7 +665,7 @@ func _verify_field_roster() -> void:
 		_finish(1)
 		return
 
-	print("FIELD_ROSTER_VERIFY_OK actors=8 types=4 cap=12 patrol=reachable-nav natural_aggro=wolf-los+social-join+report-identity spider=poison+player-cleanse caster=8m-los+cast+effect ray_click=EntityId target_ring=EntityId multi_session=outsider-unchanged telegraph_id=stable selected_pull=floating-number KO/despawn/respawn=new-EntityId auto_hunt=camp-passive-pull+toggle+retreat")
+	print("FIELD_ROSTER_VERIFY_OK actors=8 types=4 cap=12 patrol=reachable-nav natural_aggro=wolf-los+social-join+report-identity spider=poison+player-cleanse caster=8m-los+cast+effect ray_click=EntityId target_ring=EntityId multi_session=outsider-unchanged telegraph_id=stable selected_pull=floating-number lethal_hit=core-effective-%d same_tick_body=true corpse_ticks=40 KO/despawn/respawn=new-EntityId auto_hunt=camp-passive-pull+toggle+retreat" % lethal_hit_amount)
 	_finish(0)
 
 
@@ -646,6 +681,17 @@ func _is_alive(view: Dictionary, actor_id: int) -> bool:
 		if entity is Dictionary and int(entity.get("id", -1)) == actor_id:
 			return bool(entity.get("alive", false))
 	return false
+
+
+func _active_number_label_ids(overlay_layer: Control, actor_id: int) -> Dictionary:
+	var result: Dictionary = {}
+	for value in overlay_layer.get("_combat_number_pool"):
+		if not value is Dictionary or not bool(value.get("active", false)) or int(value.get("actor_id", -1)) != actor_id:
+			continue
+		var number := value.get("label") as Label
+		if number != null:
+			result[number.get_instance_id()] = true
+	return result
 
 
 func _report_has_actor(report: Dictionary, actor_id: int) -> bool:

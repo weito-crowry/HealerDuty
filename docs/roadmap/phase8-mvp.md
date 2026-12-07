@@ -402,7 +402,7 @@ Windows GUI、OS mouse、通常rendererの実画面capture、描画FPS、実聴�
 | `& .\scripts\verify-phase8k.ps1`, `verify-phase8g.ps1` | PASS。3 viewport固定pixel配置、bar overlap時も不移動/非抑制、端でclip、選択draw priority、behind/offscreen/遮蔽、名前の8K契約を確認。8G verifierは固定bar契約へ更新後に再実行。 |
 | `& .\scripts\verify-phase8h.ps1`, `verify-hud.ps1`, `verify-pause.ps1` | PASS。tab/log/message、入力/選択、既存HUD/skill、pauseのworld停止/階層/設定/同期制約を確認。HUD verifierの従来Label3D参照はpool labelへ更新。 |
 | `& .\scripts\verify-phase8ia.ps1`, `verify-phase8ib.ps1`, `verify-phase8ic.ps1`, `verify-progression.ps1`, `verify-save.ps1` | PASS。actor/環境/演出、成長とsave v1回帰を確認。Progression verifierの終了時に既知の`2 ObjectDB instances were leaked`警告が今回1回出た。原因調査は行っておらず、runtime leakとは断定しない。 |
-| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-balance.ps1` | PASS。通常field/roster、実core combat feedbackからtarget EntityIdへのdamage数値、boss/camp/balance回帰を確認。 |
+| `& .\scripts\verify-field.ps1`, `verify-field-roster.ps1`, `verify-boss.ps1`, `verify-camp-recovery.ps1`, `verify-balance.ps1` | PASS。通常field/roster、実core戦闘の致死hitで有効damage数値がKOと同じtickに生成されactor bodyが残ること、40 corpse tick後の退場、boss/camp/balance回帰を確認。限定レビュー確認の詳細は[8L設計記録](../design/phase8l-combat-feedback-ui.md)を参照。 |
 | `& .\scripts\verify-godot.ps1` | PASS。既存Release GDExtension load/API projectionを確認。Rust/GDExtension source変更がないため再buildなし。 |
 | `cargo fmt --all -- --check`, `cargo test --workspace --quiet`, Release build | NOT_RUN。Rust sourceは変更していない。過去のworkspace 260 tests/build証跡は今回の8L検証に数えない。 |
 | `git diff --check` | PASS。stage後の`git diff --cached --check`も実施してからcommitする。 |

@@ -34,3 +34,11 @@ core `PerceivedCombatEvent`は既にvisible target IDとtier許可済み`amount`
 - Rust/GDExtension変更なし。Rust fmt/workspace tests/Release rebuildは今回実行していない。`verify-godot.ps1`は既存Release extensionのloadとAPI projectionをPASS。
 - progression verifier終了時に既知の`2 ObjectDB instances were leaked at exit`警告が一回出た。原因調査は対象外とし、ゲームruntime leakとは断定しない。
 - 8J/8K配布物と通常user save/settingsは変更せず、再exportもしない。自動検査は実画面/人手操作の代替にしない。
+
+## レビュー確認：致死hitとdespawnの順序（2026-12-08）
+
+- Rust coreの通常field tickはcombat effectを解決した後に`advance_field_lifecycle`を呼ぶ。`advance_field_despawns`はKO actorで`knocked_out_at`を現在tickに設定し、regionの`corpse_ticks`経過後にのみretire/despawnする。実contentの通常fieldとbossはともに40 tickで、同tickでは差が0のためdespawn条件に届かない。
+- Godotはtick後にfield lifecycle eventを反映し、その後`consume_combat_feedback`を一度消費する。したがって通常coreの致死hitは、KO tickでactor bodyがまだあり、投影済みeffective damageの浮動数値を生成できる。今回の同tick競合指摘に対する製品コード変更は不要と判断した。
+- `verify-field-roster.ps1`を実行し、通常fieldの選択targetへ`magic_bolt`を送る実core戦闘でKO transitionを観測した。新規pool labelの`−20`が同じKO tickに生成され、PerceptionViewのHP減少と一致し、bodyがそのtickに残ることを追加検証した。その後の40 corpse tickでbodyが退場し、既存report/respawn検査もPASSした。synthetic visual eventではなく実combat feedbackからの確認である。
+- 同tickに新actorをspawnして旧targetの数値へ誤接続しない点は、EntityIdごとのpool記録と通常の40 tick corpse windowで保たれる。最終hit用orphan表示はKO feedbackにだけ許可し、その他のactor消失時clearは変更していない。
+- この確認はheadless main-scene受入であり、画面上の実renderer表示や人手GUI受入を証明しない。
