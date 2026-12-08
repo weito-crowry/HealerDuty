@@ -467,3 +467,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - BUILD_INFO、MANIFEST、HOW_TO_PLAY、SHA256SUMS、HealerDuty/Godot/Rust license noticesを同梱。ZIP展開後の47 checksum entriesは全件一致。展開版HealerDuty.exe --headless --quit-after 120は隔離APPDATAでexit 0、save/settingsファイルを作成しなかった。
 - 旧8J ZIP SHA D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7、8K ZIP SHA 3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05、8L ZIP SHA 97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71、8L-hotfix ZIP SHA C2E715D9A6C597EC1B858C8E79813083682A2685AC3712D17C2FBD2FAE1F7244を再確認し、すべて一致した。旧package directoriesとZIPは変更していない。
 - 対話GUI/OS mouse・keyboard/実描画FPS・frametime/実聴/配布版GUI save-load-restartはNOT_RUN。通常save/settingsは変更せず、release/tagは作成していない。8Mの暫定速度/追従設定を実試遊で確認する段階としてcloseoutする。Phase 9/10は開始しない。
+
+## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤（詳細設計案）
+
+2026-12-09: 8Mの移動調整はユーザー試遊で受入。次の開発範囲として[8N詳細設計](../design/phase8n-routine-platform.md)を策定。ユーザー合意済みのLua、種族別/個体別/複数slot、行動・育成分離、プレイヤー手動優先、数値/座標直接変更禁止、SOUL.md/MEMORY.md、ローカルファイル直置き、将来MCP/SIWCを反映。API名・初期上限・campaign識別方式の詳細は実装契約案。TaskHub #540、設計 #541完了、8N-A〜H #542〜549未着手。8N-0は文書のみ、実装/試験/配布なし。設計branchから段階的に実装し、8Mの既存動作/配布とsave互換を維持。Phase 9/10はまだ開始しない。
