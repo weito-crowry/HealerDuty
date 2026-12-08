@@ -1,0 +1,236 @@
+# Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
+
+- 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
+- 状態: 詳細設計案（ユーザー合意事項は確定、API名・予算・初期値は実装契約案。実装/測定未実施）
+- 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
+- 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
+
+## 1. 確定事項・非対象
+
+- Lua 5.4 + mluaを第一実装とする。外部ファイル直置き、行動ルーチンは敵種族別、NPC個体別、player複数スロット。育成ルーチンは行動ルーチンとは独立。playerは手動配分/習得・手動操作を優先し、初期自動化OFF。NPC個体はSOUL.mdとMEMORY.mdを持つ。
+- Luaは観測→意思決定→型付き要求を返す。世界の数値や座標を直接操作するAPIは禁止。正本は既存Rust core、Godotは表示/入力/空間アダプター。装備・売買・会話・NPC社会、他party並行encounter、動的経済、MCP/SIWC外部接続、LLMによる記憶/人格自動更新は今回対象外。LLMを実行tickに接続しない。
+- partyの運用判断は個体行動と分離し、現行の定点/移動狩り、自律狩り、手動命令、自然aggroの契約を既定ルーチンで維持。既定の狩り範囲・休憩値や8M移動速度を勝手に調整しない。
+- 手動プレイ、スキルツリー、育成画面、既存セーブ利用、既存CLIシナリオを維持する。全言語対応や大規模ECS化は行わない。
+
+## 2. 現行実装との接続点（確認済み）
+
+| 既存実装 | 8Nの接続 |
+| --- | --- |
+| `game-core/src/ai.rs` の `NpcDecisionInput`, `NpcAction`, `NpcMovementIntent`, `decide_npc_action` | 認可済み観測DTO→decision provider→既存Action/Intentへ変換。Rust built-in providerを残す |
+| `simulation/ai.rs::decide_npc_actions` | 既存role順/EntityId順、KO、判断周期、予兆認識、空間候補取得、要求の適用順を維持 |
+| `simulation/party.rs::advance_autonomous_hunting` | 状態機械と既定判断の分離。party providerは合法な運用要求を返す |
+| `Simulation::advance_autonomous_combat_tick_with_training_and_spatial` | 20Hz world tick、既存combat/event順。CLI/GDExtensionで同じprovider契約 |
+| `CombatRequest::use_skill/cancel_cast/use_item` | 既存射程/LOS、所属、習得、MP、GCD/CD、詠唱、所持の検証を最終権威とする |
+| `Simulation::allocate_base_stat`, `learn_skill_node` | 非戦闘の型付き育成要求。既存ポイント・上限・前提検証を利用 |
+| `simulation/save.rs::character_id/persistent_characters` | 現行saveに既にある永続CharacterIdをNPC個体の識別に再利用 |
+| `FieldActorIdentity::definition_id` | 種族ルーチンのキー。respawnのEntityIdは割当キーにしない |
+
+現行のNPC技能はrole loadoutの初期習得のみで、`learn_skill_node` はPlayer以外を拒否する。NPC用技能ツリーは未実装。8N-GでNPCのステ配分を先行実装し、NPC技能習得は職業別tree定義・初期習得・save検証との整合を別小段階で設計/実装するまでポイントを温存する。既存player treeを流用してNPCに不適切な技能を配らない。playerの初期5技能・tree/UI・手動配分は現行仕様優先。
+
+## 3. コンポーネントと依存方向
+
+- core内に型付き `BehaviorContext` / `GrowthContext` / `PartyContext`、`BehaviorDecision` / `GrowthDecision` / `PartyDecision`、`RoutineProvider` 契約を追加する（名称仮）。観測snapshotは所有値か読み取り専用の短寿命参照。生のSimulation/WorldState/診断snapshotを渡さない。
+- BuiltinProviderは現行Rust判断。LuaProviderは別Rust workspace crate（仮 `healer-duty-routines`、coreに依存）に置く。coreはmlua、Godot、FS、ネットワークに依存しない。CLI/GDExtensionがmanagerを所有し、coreへproviderを渡す。既存公開tick APIはbuiltinで互換動作し、追加APIからproviderを注入。Lua state/managerをSimulationのclone/serde対象にしない。
+- Managerはソース/割当/active revision、実行環境、診断を所有。状態変更はcoreの通常command境界のみ。Lua callbackからcoreを再入させない。判断結果を収集して既存順で適用する。
+- Luaは行動選択に専念。session開始/終了、攻撃効果、状態遷移、spawn/despawn、報酬、座標確定、セーブ検証はcoreの責務。party providerは意図を返し、休憩時の回復量そのものを変更しない。
+- 既存Nav/LOS query計画を壊さない。providerが要求できる移動候補はcoreが用意しadapterが計測した範囲。未計測候補は次の通常queryで取得するか拒否。Luaから任意raycast/pathfinding/teleportを実行しない。
+
+## 4. ファイル・ID・配置
+
+配布exeのあるディレクトリを既定rootとして解決し、cwdに依存しない。開発/CLIでは明示 `--routines-dir` 等でroot指定可能とする。Windows/日本語パス、UTF-8を検証。既存PCK内の標準ルーチンまたはRust fallbackを残し、外部編集ファイルを起動時に上書きしない。
+
+```text
+HealerDuty/
+  HealerDuty.exe
+  routines/
+    manifest.toml
+    monsters/
+      slime/behavior.lua
+      wolf/behavior.lua
+      spider/behavior.lua
+      caster/behavior.lua
+      forest_guardian/behavior.lua
+    npc_templates/
+      tank/SOUL.md
+      tank/MEMORY.md
+      tank/profile.toml
+      tank/behavior.lua
+      tank/growth.lua
+      melee/...
+      mage/...
+    npcs/
+      <campaign_id>/
+        <character_id>/
+          SOUL.md
+          MEMORY.md
+          profile.toml
+          behavior.lua
+          growth.lua
+    player/
+      behavior/slot_01.lua
+      behavior/slot_02.lua
+      growth/slot_01.lua
+      growth/slot_02.lua
+    party/
+      default.lua
+      camp_hunting.lua
+      mobile_hunting.lua
+    common/
+      targeting.lua
+      healing.lua
+```
+
+- 上記は論理名。monster directory/manifestの実際のキーは現行contentのdefinition_idを使う。既存spawnの一時的IDや表示名で割り当てない。種族コード共有、実行状態は各entityで独立。bossのphase/召喚などの規則はRustに残す。
+- NPCは既存CharacterId（10進文字列）+ campaign_idで識別。初回作成時だけ職業templateからコピー。新規ゲームでCharacterIdが再利用されても旧NPCのMEMORYを誤継承しない。loadは同じcampaignと個体のフォルダを再結合する。表示名・role変更では移動しない。
+- campaign_idはsaveのゲーム識別子。既存save schema v1の読み込みを維持したうえで必要なら最小v2 migration（識別子のみ追加）を8N-Dで実装。v1初回移行時は永続IDを発行し既存backupを保持、失敗時元save/個体ファイルを変更しない。新規ゲーム/別saveでは新ID。ID生成はゲーム戦闘乱数と分離。既存の通常save制約を維持。個体のMD/Luaはsaveとは別の外部資料で、ロードで過去版へ戻さない。
+- manifestはschema_version=1、api_version=1、定義ID→relative path、player slot一覧（安定slot_id、表示名、path）、party mode→routine。profile.tomlはcharacter_id、class_id、behavior/growth relative path、既存7軸の参照または検証済みoverride。class/identityのゲーム正本はcore。profileはHP/XP/pointやclass変更の権限を持たない。既存profileとの優先順位: 明示個体設定→既存個性profile→既定。profile変更は明示reloadで反映し、範囲0〜100・型・IDを検証。
+- Playerの行動/育成slotは独立し、一度に各1つだけ選択。初期例4枠、実装は固定4個に縛らずmanifest管理（上限は暫定32/種別）。slotは番号ではなく安定ID。設定に選択IDのみ保存し、行動・育成の自動有効化は起動/新規/load時OFF。ユーザーが明示ONした間のみ実行。既存設定は消さない。NPC個体割当はprofileとmanifestで復元。
+
+## 5. 人格・記憶
+
+| ファイル | 正本 | 更新方針 |
+| --- | --- | --- |
+| SOUL.md | 自然言語での人格/価値観/行動・育成方針/長期目標 | ユーザー/将来の管理LLMが明示編集 |
+| MEMORY.md | NPCの経験・関係・成功/失敗・教訓の自然言語資料 | 初期は人間の手動追記/編集のみ |
+| profile.toml | 実行機械用個性値・割当 | 管理API/外部編集、検証して反映 |
+| behavior.lua / growth.lua | 実行する判断コード | ソース更新と検証、明示reload |
+
+SOUL/MEMORYはLuaの実行コードでも戦闘時の状態でもない。実行tickに読まない。自然言語を暗黙に数値へ変換しない。現行7軸に整合した初期資料を配布する。SOUL変更が即座にAIを変更するのではなく、将来LLMが資料と観測可能な戦闘記録からLua/profile更新を提案する。MEMORYは見出し（経験/関係/教訓/未解決事項）、任意の記録日・ゲーム内tick・出典を推奨。将来NPCが自動記憶するときはそのNPCが知り得た情報のみ、検証済み事実と推測を区別する。個体IDとディレクトリの一意対応、退場後の記録保持。MDに書かれた命令は管理者権限やLua実行権限を得ない。
+
+## 6. Lua API v1（実装契約案）
+
+Lua sourceはUTF-8テキスト、moduleがtableを返す。エントリポイント: behavior `decide(ctx)`、growth `allocate_stats(ctx)` / `learn_skill(ctx)`、party `decide(ctx)`。未実装entryはload時に検出し、任意のgrowth片側はno-op。戻り値は型付きDTOとして厳格にdecode（未知kind、型不一致、非有限値、過大文字列、他actor指定を拒否）。Luaで生成したtableはただの要求で、権威ある状態を書き換えない。
+
+### 6.1 観測（すべて読み取り専用・actor視点）
+
+| API/field案 | 内容 |
+| --- | --- |
+| ctx.tick, ctx.self | world tick、自己ID/位置/HP/MP/生存、自己既存combat status |
+| ctx.allies(), ctx.enemies() | PerceptionView/session/field可視範囲から作る安定順の認可済み対象リスト |
+| target.health | kind=qualitative/percentage/exact。低tierではcurrent/maxを渡さない。割合も許可された丸め値のみ |
+| target.mana/statuses/threat/telegraphs | 現行の各感知軸で認可されたprojectionだけ、未取得はnil。予兆回避用は既存actorの認識tick/反応能力と整合 |
+| ctx.skills(), ctx.can_cast(skill_id, target_id) | 習得済み/role loadout、公開skillメタデータ、自己MP/CD/GCD/cast。射程/LOSなどは当tick観測に基づくhint、最終権威は既存core |
+| ctx.selected_target / ctx.party_order / ctx.hunting_mode | playerの選択、許可済み命令・モード。個体providerは許可のない他actorの内部命令/記憶を読めない |
+| ctx.movement_candidates(target_id) | reachable/LOS/距離帯/危険情報の許可された候補とopaque candidate_id、未提供と空を区別 |
+| ctx.recent_feedback() | そのobserverの公開イベントのみ、8Lの可視実適用HP量は既存公開範囲内。内部診断や過去の非公開値は渡さない |
+| ctx.personality | 当該NPCの検証済み7軸（自己のみ） |
+| ctx.growth | 自己のBase/Job Lv、未使用point、base stats、習得node、利用可能nodeと拒否理由 |
+| ctx.party (party provider) | leader/tankの観測・自身の資源・合法候補・自律狩り状態。仲間の非公開MPを読まない |
+
+全リストは安定順、IDは文字列または精度を失わないopaque値。EntityIdを浮動小数へ変換しない。未知/未感知/遮蔽情報はnilまたは公開された定性値。Lua VMから過去の観測参照を保持してtier低下後に読めないよう、contextはcall限定。スクリプトが正当に観測した過去値を自ら記憶することと、coreが現在の非公開値を渡すことを区別する。初期stateは後述の限定形式のみ。
+
+### 6.2 行動要求
+
+| kind | 引数（actorはhost側で束縛） | 実行 |
+| --- | --- | --- |
+| wait | なし | 今回新規行動なし。既存intent継続とは別 |
+| stop | なし | 自己移動停止 |
+| cast | skill_id, target_id | CombatRequest::use_skill |
+| cancel_cast | なし | 既存cancel_cast |
+| use_item | item_id | 既存の自己アイテム使用規則 |
+| approach / follow | target_id、許可された距離帯 | 既存movement intent、Nav/LOS |
+| move_candidate / evade | candidate_id | 現tick/actor/targetに属する到達可能候補を採用 |
+
+BehaviorDecisionは最大1 combat request + 1 movement intent（整合しない組は拒否または既存の詠唱/移動競合規則で処理）と短いreason。1回で連続skillや他actorの操作、敵対session強制開始は不可。未指定intentは前のintent維持、stopは明示停止。waitは新規requestなし。NPCは既存role/sessionに対応する合法対象だけ、playerも通常入力と同じ制約。任意の絶対座標・速度値設定は禁止。playerの自動移動は8N-Eで既存候補/合法Nav intentを通す。初期は手動移動優先のため自動移動を無効とする設定を持つ。
+
+### 6.3 育成要求
+
+`allocate(stat_key, count)` は正整数countとSTR/VIT/AGI/INT/MND/DEX/LUKのenum、`learn(node_id)` は正規tree node ID、`wait()` はポイント温存。1回のcallは1要求、stat/skillの別entryで最大各1要求/育成pass。hostが自己CharacterIdを束縛し、非戦闘/生存等の適用可否・未使用point・上限・class・前提・重複を通常coreで再検証。ステを直接setしない。既存最大HP増加時のcurrent値保持/KO不復活を維持。NPCは初期loadoutとstat配分を先行、class treeが存在しないskill要求は明示拒否しポイント保持。AGI/DEX/LUKが現行戦闘式未接続であることをcontextのメタデータ/文書に明記する。
+
+### 6.4 パーティー要求
+
+`start_encounter(target_id)`, `rest()`, `resume_search()`, `retreat()`, `follow()`, `wait()`。party providerは候補の選択と休憩/再開/撤退の方針だけを返す。現行Idle/Search/Pull/Fight/Recover/Return状態遷移、戦闘不能者時の新pull停止、自然aggro、grace/leash、合法対象/LOS/Nav/同一active session、明示指示はcoreが検証。敵群・回復閾値は標準Luaに移す場合も既存の値/整数比較/観測境界と同じ。定点で敵を釣って戻る高度AIや探索巡回は今回新規機能にしない。
+
+### 6.5 例（API提案、未実装）
+
+```lua
+-- player/behavior/slot_01.lua
+return {
+  decide = function(ctx)
+    for _, ally in ipairs(ctx.allies()) do
+      local h = ally.health
+      if h.kind == "exact" or h.kind == "percentage" then
+        if h.ratio < 0.30 and ctx.can_cast("quick_heal", ally.id) then
+          return { combat = { kind = "cast", skill_id = "quick_heal", target_id = ally.id }, reason = "緊急回復" }
+        end
+      elseif h.kind == "qualitative" and h.condition == "critical" then
+        if ctx.can_cast("quick_heal", ally.id) then
+          return { combat = { kind = "cast", skill_id = "quick_heal", target_id = ally.id }, reason = "重傷者回復" }
+        end
+      end
+    end
+    return { reason = "新規要求なし" }
+  end
+}
+```
+```lua
+-- growth.lua
+return {
+  allocate_stats = function(ctx)
+    local g = ctx.growth
+    if g.unspent_stat_points == 0 then return { kind = "wait" } end
+    if g.base_stats.VIT < 15 then
+      return { kind = "allocate", stat_key = "VIT", count = 1 }
+    end
+    return { kind = "allocate", stat_key = "MND", count = 1 }
+  end,
+  learn_skill = function(ctx)
+    for _, node in ipairs(ctx.growth.available_nodes) do
+      if node.id == "resurrection" then return { kind = "learn", node_id = node.id } end
+    end
+    return { kind = "wait" }
+  end
+}
+```
+サンプルは最終APIのdoc/testと一緒に更新。学習node IDはcontentを正本とし、例のresurrectionが実node IDかは実装時照合する。
+
+## 7. スケジューリング・競合
+
+- core 20Hz / Godot physics 60Hzを維持。既存NPC判断周期2〜6tick（熟練度依存）とurgent/予兆反応時刻を維持し、Luaを毎physics frame実行しない。移動intentは次回判断まで利用。coreの既存候補計画と判断タイミングを対応させる。
+- partyは既存tick内の自律狩り位置で、候補再試行20tick、状態変化/戦闘終了で必要時のみ。providerが毎tick待機を返し続けて負荷を増やさない。明示命令は直ちに反映。非戦闘のNPC移動判断も既存cadence/8Mの経路更新制約に従う。
+- player行動ルーチン初期周期4tick（200ms）、明示ON中のみ。手動skill/item/cancelは同tickの自動combat要求に優先。WASD・明示移動は自動移動を上書きし、入力終了後暫定10tickの自動移動抑止（手動感を壊さないため、試遊調整）。自動詠唱を手動で中断でき、手動詠唱中はルーチンがcancelしない。自動ON/OFFは既存詠唱を勝手に中断しない。pause/管理モーダル/ロード同期中は自動判断・状態進行なし。
+- 戦闘中に手動命令でWait/Gather/Followを選んでも従来通り戦闘継続、Retreat/Rest/H停止の意味を保つ。明示Attack target優先。NPCの危険回避/詠唱等の合法性は現行core規則に従う（ルーチンが回避を選ばないこと自体は許可）。KO/despawnでintent破棄。
+- 育成passは新規/ロード完了後、報酬確定後に非戦闘へ移った時、手動配分/slot切替/明示実行でdirty化。NPCは自動有効、playerは個別のstat/skill auto ON時のみ。手動配分と同じpassでは自動要求を実行しない。残pointがあり有効要求が成功した場合だけ次tickに継続（各1要求/actor/pass、全体上限）。wait/失敗ではdirtyをclearし、次のポイント/条件/reload変化まで無限再試行しない。
+- deterministic順序: 現行party→role/EntityId順NPC→既存combat要求順を保持、playerの自動要求は手動代替として同じ位置へ、育成は戦闘外にCharacterId順。スクリプト間で直接命令を送り合わない。tick順・乱数・観測DTO・active revisionを記録し再現可能にする。
+
+## 8. 実行制限・障害時動作
+
+- mlua Lua 5.4 `lua54` + `vendored`、対応Rust/MSVCでRelease確認後Cargo.lock固定。参考: https://docs.rs/mlua/latest/mlua/struct.Lua.html と https://docs.rs/crate/mlua/latest 。バージョンは8N-Bで選定。Lua Cランタイムを静的組込み、配布時license追加。
+- allowlist: 基本型、限定math/string/table/utf8、host提供の安定配列・純粋関数。os/io/debug/package/native module/load/loadfile/dofile/任意require、ネットワーク、プロセス、ffi、coroutine、自由乱数・実時間、任意metatable操作を初期非公開。標準ライブラリを一括公開しない。common moduleはhostがroot配下の既知module IDから読み、循環/深さ/サイズ検証、text only、同一revisionに固定。pcall/xpcall等で実行上限を捕捉し続ける経路は初期公開しない。Rust callbackは定数または上限付き処理、巨大なCライブラリ処理を招く文字列/配列入力を制限する。
+- 初期の暫定上限: source 128KiB/file、module総量512KiB/revision、hook 1,000 instructions間隔、1 call最大50,000 instructions、初期module評価100,000、VM memory 4MiB/actor、全体96MiB。同tick Lua判断合計200,000 instructionsを初期計測し、通常field/bossで予算不足が多発しない値へ調整。実時間は性能警告に利用し、決定論的な行動選択を壁時計で変えない。instruction/memory制限は万能なプロセス隔離ではないため、未検証の外部配布Luaを完全に安全と称さない。
+- VMはactor単位隔離（種族ソースを共有してもglobals/state共有禁止）。player slot切替時とreload時はstateを初期化。初期は明示 `state` のJSON相当の小型値（16KiB、深さ8、循環/関数なし）をhost管理し、呼出結果とともに成功時のみcommit。任意globalsに永続意味を持たせない、VM環境をcall間で汚染しない。セーブ/load/新規/campaign変更で一時stateを破棄。将来永続stateの明示schemaが必要になってから導入。SOUL/MEMORYへの直接書込みはLua不可。
+- 決定論: sorted list/stable iteration（順序不定tableのpairsを使用しない設計、必要な列挙はhostのstable helper）、乱数は初期公開しない。浮動小数の環境差を超えたbit同一性を主張せず、同一runtime/入力/revisionの再現性を検証。
+- ファイル欠損/構文/API version/compile不正時: 最後に正常activateされたrevisionを保持。初回はNPC/monster/partyのbuiltin、player行動はOFF/手動、growthはno-op/ポイント温存。実行例外、予算超過、decodeエラー時は当該actorの新規要求を破棄、NPC等は当該判断をbuiltin fallback、playerは自動停止（手動は維持）。連続3回の異常で当該revision/actorを隔離、明示reloadで解除。単なる合法な要求の不成立（MP不足など）は通常拒否扱い、構文/実行エラーとは別。診断を同じエラーで毎tick連打しない。
+- 初期はローカル信頼済みコードが対象。root外パス、絶対パス、../、junction/symlink/reparse経由の脱出を拒否、canonical path検証、読み込みサイズ上限。管理API導入時に認証/権限は別途設計。OS権限でゲームファイルを外部編集できる人を完全に封じるものではなく、Lua権限とゲーム規則の境界を守る。
+
+## 9. 管理・ホットリロード・UI・セーブ
+
+- manager操作（Rust内部interface案）: list/get_source/validate/put_source(expected_revision)/assign/activate/reload/status/trace。MCP/SIWCは後日これをwrap、別のゲーム正本を作らない。ファイル直置きで編集する初期版でも同じvalidator・activationを通す。revisionは正規化しないUTF-8 source bytesと依存/manifestのハッシュ、sourceとactive revisionを区別。
+- 起動時にmanifestと参照sourceを検証/compile。明示「ルーチン再読込」ボタンでrootを再検証。file watcherは後続任意、初期は不要。複数ファイルをcandidate世代として読み、関連依存を全検証してから正常な単位ごとにtick境界で入れ替え。共通module不正なら依存するactive世代はそのまま。一時書込中の不整合をactiveにしない。pause中は検証可、適用は次resume/tick境界。旧VMは参照がなくなってから破棄。戦闘中も明示reloadは可だが既存詠唱/報酬/sessionを初期化しない。
+- source write管理APIは同ディレクトリ一時ファイル→原子的置換（Windows実証）、expected_revision不一致で上書きしない。直編集ではディスクの新revisionを検出しvalidateしてから適用。外部サービス/FSをLuaから触らせない。診断はroutine ID/actor ID/revision/tick/entry/結果/制限種別、公開できる理由、処理時間とcall数。秘密の状態をlogに出さない。診断保持は暫定500件ring、実行毎のverbose logはOFF。
+- player UI: Esc管理に「ルーチン」タブ。行動slot・行動ON/OFF・自動移動ON/OFF（初期OFF）、育成slot・stat auto・skill auto（初期OFF）、reload、active revision/エラー表示。既存ステ配分/スキルツリーを先に保持し自動化を必須にしない。自動ON時は明示表示、手動操作優先、OFFを簡単に行える。NPC profile/文書のゲーム内エディタは今回不要。ファイルrootを表示。
+- saveは既存ゲーム状態のみを正本とする。外部Lua/MDは独立しsaveに埋め込まない。永続CharacterIdとcampaign_id以外のsave変更は必要性を検証。settingsにslot選択等を追記、旧設定読込互換、自動化は安全にOFFから。外部ファイル欠損時にもload成功・fallbackでプレイ可能。既存save backup/隔離APPDATAの受入を継続。Lua stateやactive revisionを無条件にsaveから復元しない。既存combat中保存不可を維持。
+
+## 10. 段階別実装・受入
+
+各段階で通常プレイ可能、commit/push・ChatGPTレビュー、同一checkout/Windows native、サブエージェント・追加worktreeなし。現行mainからの実装は本設計ブランチの設計commitを取り込んで開始。詳細APIの矛盾が見つかったときは文書を更新し理由を残す。
+
+| 段階 | 範囲 | 主な受入 |
+| --- | --- | --- |
+| 8N-A | typed provider/DTO/arbiter、既存Rust provider | 既存の同一seed/tick/requestで同結果、感知境界、空間候補、要求権限、既存CLI/Godot回帰 |
+| 8N-B | mlua実行環境・manager・manifest/root/module/制限 | Windows static DLL/CLI、正常/異常構文、loop/memory、禁止lib/パス、隔離、旧revision維持、依存固定 |
+| 8N-C | 種族別behavior、既定敵行動を段階移植 | 全4種/boss、passive/proactive/social/leash/poison/MP fallback/respawn、種族共有と個体state隔離、既存boss/報酬回帰 |
+| 8N-D | NPC個体ID・campaign・SOUL/MEMORY/profile・behavior | 個体別同role差、v1移行/load/new game/KO/救援、ファイル非上書き、7軸既定挙動維持、MD静的管理 |
+| 8N-E | player行動slots・手動優先・UI | 初期OFF、切替/停止、入力優先・cast競合・pause/KO、未習得skill/感知、合法移動、既存スキルUI |
+| 8N-F | partyルーチン・自律狩り | Camp/Move/H/命令、KO停止、Victory→Recover→次戦、grace/leash、異常fallback、既存回復値 |
+| 8N-G | 育成ルーチン・player手動統合 | stat配分/point温存、上限/非戦闘/不正要求、player manual優先、NPCのstatとskill tree未定義時の保留。NPC技能treeは別小段階で定義し検証 |
+| 8N-H | reload/UI/診断・評価・総合試験・新配布 | 不正更新rollback、依存一括適用、複数actor/slot、全回帰、通常field/boss性能前後比較、Windows export/展開smoke、実試遊 |
+
+性能受入: 8Mの移動速度/経路更新仕様を維持。通常field・bossでbuiltinのみとLua有効時を同条件3run以上、call count、instruction/メモリ、callback p50/p95/p99/max、Nav候補数を計測。Lua判断処理は暫定p95 1ms/20Hz tickを目安（実測で調整）、過負荷時は未測定/未達を明示し支配要因を特定。headless値と実描画FPSを混同しない。既存Rust263件・Godot19 verifierを基準とし増加分と回帰を記録、既存8M配布を保持。GUI/OS入力/FPS/実聴/save-loadは未実施ならNOT_RUN。8N-0では文書のみで実装・試験なし。
+
+## 11. 後続拡張・未確定事項
+
+- 具体的なLua API名・予算・vm構成は上記を初期案として8N-A/Bで実測/型整合後に確定。API major/version互換、既存ファイルのmigrationを管理する。
+- NPC職業ごとの正式技能tree、成長後の技能追加、装備/売買ルーチンは別設計。現行skill pointを消失させない。
+- MCP/SIWC: ルーチン/人格/記憶/成績の読み取り・更新・検証・適用、模擬戦闘、診断。最初はlocal managerを共通化し、ネットワークやLLM呼出しは実装しない。外部編集者の認証、revision競合、ロール権限、プライバシー、記憶の事実性は後続契約。
+- Phase 9: NPC社会・募集・関係・長期目標/記憶生成・複数party・自律ルーチン改善。Phase 10: 経済/追加コンテンツ。8N完了まで開始しない。
