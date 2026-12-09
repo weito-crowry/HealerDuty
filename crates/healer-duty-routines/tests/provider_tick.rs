@@ -123,6 +123,430 @@ fn tick_fixture_with_mana(tank_mana: Mana) -> TickFixture {
     }
 }
 
+fn registered_monster_fixture(
+    definition_id: &str,
+) -> (
+    ContentPack,
+    Simulation,
+    EntityId,
+    EntityId,
+    LineOfSightResults,
+) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, 0.5).unwrap(),
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let monster = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(60, 60),
+            Faction::Enemy,
+            WorldPosition::try_new(0.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(NpcAssignment::new(tank, NpcRole::Tank, Some(player))),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            monster,
+            FieldActorIdentity::new(FieldActorKind::Monster, definition_id, "試験モンスター"),
+            Some(NpcAssignment::new(monster, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_autonomous_combat_session(
+            &content,
+            &[player, tank],
+            &[monster],
+            &[
+                NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+                NpcAssignment::new(monster, NpcRole::Enemy, None),
+            ],
+        )
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    for (source, target) in [
+        (player, monster),
+        (tank, monster),
+        (monster, player),
+        (monster, tank),
+    ] {
+        los.clear(source, target);
+    }
+    (content, simulation, player, monster, los)
+}
+
+fn registered_monster_pack_fixture(
+    definitions: &[&str],
+) -> (ContentPack, Simulation, Vec<EntityId>, LineOfSightResults) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, 0.5).unwrap(),
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(NpcAssignment::new(tank, NpcRole::Tank, Some(player))),
+        )
+        .unwrap();
+    let mut monsters = Vec::new();
+    let mut assignments = vec![NpcAssignment::new(tank, NpcRole::Tank, Some(player))];
+    for (index, definition_id) in definitions.iter().enumerate() {
+        let x = 0.5 + index as f32 * 0.25;
+        let monster = simulation
+            .spawn_entity_with_state(
+                Health::new(1_000, 1_000),
+                Mana::new(100, 100),
+                Faction::Enemy,
+                WorldPosition::try_new(x, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        let assignment = NpcAssignment::new(monster, NpcRole::Enemy, None);
+        simulation
+            .register_field_actor(
+                &content,
+                monster,
+                FieldActorIdentity::new(FieldActorKind::Monster, *definition_id, *definition_id),
+                Some(assignment.clone()),
+            )
+            .unwrap();
+        monsters.push(monster);
+        assignments.push(assignment);
+    }
+    simulation
+        .start_autonomous_combat_session(&content, &[player, tank], &monsters, &assignments)
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    for monster in &monsters {
+        for target in [player, tank] {
+            los.clear(*monster, target);
+            los.clear(target, *monster);
+        }
+    }
+    (content, simulation, monsters, los)
+}
+
+#[test]
+fn manifest_definition_route_runs_lua_for_monster_without_manual_actor_assignment() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"monster.slime\"\nkind=\"behavior\"\npath=\"monsters/slime.lua\"\ndefinition_id=\"slime\"\n",
+    );
+    root.write(
+        "monsters/slime.lua",
+        r#"return { decide = function(ctx)
+          return { decision = { target_id = ctx.threat_target_id, movement = { kind = "stop" }, reason = "lua-route:" .. ctx.monster_definition_id } }
+        end }"#,
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let (content, mut simulation, _player, monster, los) = registered_monster_fixture("slime");
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+
+    simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut manager)
+        .unwrap();
+
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == monster)
+        .unwrap();
+    assert_eq!(action.reason(), "lua-route:slime");
+    assert!(manager.metrics().calls > 0);
+    assert_eq!(manager.routed_monster_instance_count(), 1);
+    assert!(manager.retire_monster_actor(monster));
+    assert_eq!(manager.routed_monster_instance_count(), 0);
+}
+
+#[test]
+fn missing_or_invalid_monster_root_keeps_core_behavior_on_builtin_provider() {
+    for invalid_manifest in [false, true] {
+        let root = TempRoot::new();
+        let routine_root = if invalid_manifest {
+            root.write("manifest.toml", "schema_version=1\napi_version=999\n");
+            root.path().to_path_buf()
+        } else {
+            root.path().join("missing-root")
+        };
+        let mut manager = RoutineManager::new(&routine_root);
+        assert!(
+            manager.activate().is_err(),
+            "invalid_manifest={invalid_manifest}"
+        );
+
+        let (content, mut simulation, _player, monster, los) = registered_monster_fixture("slime");
+        let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(result.failures().is_empty(), "{invalid_manifest:?}");
+        assert_eq!(manager.metrics().calls, 0);
+        assert_eq!(manager.routed_monster_instance_count(), 0);
+        let action = simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == monster)
+            .unwrap();
+
+        let (builtin_content, mut builtin_simulation, _, builtin_monster, builtin_los) =
+            registered_monster_fixture("slime");
+        let mut builtin = BuiltinRoutineProvider;
+        builtin_simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &builtin_content,
+                &[],
+                &builtin_los,
+                &spatial,
+                &mut builtin,
+            )
+            .unwrap();
+        let builtin_action = builtin_simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == builtin_monster)
+            .unwrap();
+        assert_eq!(
+            action, builtin_action,
+            "invalid_manifest={invalid_manifest}"
+        );
+    }
+}
+
+#[test]
+fn repository_default_manifest_compiles_five_species_routines_and_shared_module() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
+    let mut manager = RoutineManager::new(root);
+    let validation = manager.validate().unwrap();
+    assert_eq!(validation.routine_count, 5);
+    assert_eq!(validation.common_module_count, 1);
+    manager.activate().unwrap();
+}
+
+#[test]
+fn repository_default_species_routines_run_for_all_four_monsters_and_guardian() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    for definition_id in [
+        "slime",
+        "forest_wolf",
+        "poison_spider",
+        "forest_caster",
+        "forest_guardian",
+    ] {
+        let mut manager = RoutineManager::new(&root);
+        manager.activate().unwrap();
+        let (content, mut simulation, _player, monster, los) =
+            registered_monster_fixture(definition_id);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(result.failures().is_empty(), "{definition_id}");
+        assert_eq!(
+            manager.routed_monster_instance_count(),
+            1,
+            "{definition_id}"
+        );
+        assert!(manager.metrics().calls > 0, "{definition_id}");
+        let action = simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == monster)
+            .unwrap();
+        assert_eq!(
+            action.reason(),
+            format!("{definition_id}:lua_combat_policy"),
+            "{definition_id}"
+        );
+    }
+}
+
+#[test]
+fn routed_instances_are_released_across_respawn_cycles_without_exceeding_cap() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
+    let mut manager = RoutineManager::new(root);
+    manager.activate().unwrap();
+    let definitions = vec!["slime"; 24];
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+
+    for cycle in 0..3 {
+        let (content, mut simulation, monsters, los) =
+            registered_monster_pack_fixture(&definitions);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(result.failures().is_empty(), "cycle {cycle}");
+        assert_eq!(manager.routed_monster_instance_count(), 24, "cycle {cycle}");
+        assert!(manager.routed_monster_instance_count() <= 24);
+
+        for actor in monsters {
+            assert!(
+                simulation.despawn_entity(actor),
+                "cycle {cycle}, actor {actor:?}"
+            );
+            assert!(
+                manager.retire_monster_actor(actor),
+                "cycle {cycle}, actor {actor:?}"
+            );
+        }
+        assert_eq!(manager.routed_monster_instance_count(), 0, "cycle {cycle}");
+    }
+}
+
+#[test]
+fn routed_species_keep_actor_local_state_and_reload_only_changed_species() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"monster.slime\"\nkind=\"behavior\"\npath=\"monsters/slime.lua\"\ndefinition_id=\"slime\"\n\n[[routines]]\nid=\"monster.wolf\"\nkind=\"behavior\"\npath=\"monsters/wolf.lua\"\ndefinition_id=\"forest_wolf\"\n",
+    );
+    let scripted = |label: &str| {
+        format!(
+            r#"return {{ decide = function(ctx, state)
+              local count = ((state and state.count) or 0) + 1
+              return {{ state = {{ count = count }}, decision = {{ combat = {{ kind = "use_skill", skill_id = "{label}_" .. tostring(count), target_id = ctx.threat_target_id }}, movement = {{ kind = "stop" }}, reason = "{label}:" .. ctx.monster_definition_id .. ":" .. tostring(count) }} }}
+            end }}"#
+        )
+    };
+    root.write("monsters/slime.lua", &scripted("old"));
+    root.write("monsters/wolf.lua", &scripted("wolf"));
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let (content, mut simulation, monsters, los) =
+        registered_monster_pack_fixture(&["slime", "slime", "forest_wolf"]);
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let first_result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut manager)
+        .unwrap();
+    assert_eq!(manager.routed_monster_instance_count(), 3);
+    assert!(first_result.failures().is_empty());
+    for (actor, expected) in monsters.iter().zip(["old_1", "old_1", "wolf_1"]) {
+        assert!(
+            first_result
+                .tick_result()
+                .combat_rejections()
+                .iter()
+                .any(|rejection| rejection.actor() == *actor
+                    && rejection.skill_id() == Some(expected))
+        );
+    }
+
+    root.write("monsters/slime.lua", &scripted("new"));
+    manager.reload().unwrap();
+    let mut reloaded_skill_ids = Vec::new();
+    for _ in 0..8 {
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        reloaded_skill_ids.extend(result.tick_result().combat_rejections().iter().filter_map(
+            |rejection| {
+                let actor = rejection.actor();
+                let skill = rejection.skill_id()?;
+                monsters.contains(&actor).then(|| (actor, skill.to_owned()))
+            },
+        ));
+    }
+    assert!(
+        reloaded_skill_ids
+            .iter()
+            .any(|(actor, skill)| *actor == monsters[0] && skill.starts_with("new_"))
+    );
+    assert!(
+        reloaded_skill_ids
+            .iter()
+            .any(|(actor, skill)| *actor == monsters[1] && skill.starts_with("new_"))
+    );
+    assert!(
+        reloaded_skill_ids
+            .iter()
+            .any(|(actor, skill)| *actor == monsters[2] && skill.starts_with("wolf_"))
+    );
+    assert!(
+        !reloaded_skill_ids
+            .iter()
+            .any(|(actor, skill)| *actor == monsters[2] && skill.starts_with("new_"))
+    );
+    assert_eq!(manager.routed_monster_instance_count(), 3);
+}
+
 #[test]
 fn active_lua_provider_returns_host_bound_combat_request_in_normal_core_tick() {
     let root = TempRoot::new();

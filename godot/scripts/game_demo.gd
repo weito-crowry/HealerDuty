@@ -95,6 +95,7 @@ func _ready() -> void:
 	_connect_hud()
 	_disable_hud_focus($HUD)
 	if _load_core():
+		_configure_monster_routines(core)
 		if not core.call("initialize_field"):
 			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
@@ -250,7 +251,12 @@ func _load_from_slot(restore_backup: bool) -> void:
 		_update_save_controls()
 		return
 	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
-	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
+	if candidate_core == null:
+		hud.set_feedback("ロード候補を初期化できませんでした。現在のfieldを維持しています。")
+		_update_save_controls()
+		return
+	_configure_monster_routines(candidate_core)
+	if not bool(candidate_core.call("initialize_field")):
 		hud.set_feedback("ロード候補を初期化できませんでした。現在のfieldを維持しています。")
 		_update_save_controls()
 		return
@@ -497,7 +503,11 @@ func _start_new_game() -> void:
 		hud.set_feedback("新規開始できません: " + str(core.call("save_blocking_reason")))
 		return
 	var candidate_core: Object = ClassDB.instantiate(&"HealerCore")
-	if candidate_core == null or not bool(candidate_core.call("initialize_field")):
+	if candidate_core == null:
+		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
+		return
+	_configure_monster_routines(candidate_core)
+	if not bool(candidate_core.call("initialize_field")):
 		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
 	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
@@ -1680,6 +1690,15 @@ func _load_core() -> bool:
 		push_error("HealerCore class was not registered by the Rust GDExtension.")
 		return false
 	return true
+
+
+func _configure_monster_routines(target_core: Object) -> void:
+	var development_root := ProjectSettings.globalize_path("res://../routines")
+	var selected_root := development_root
+	if not FileAccess.file_exists(development_root.path_join("manifest.toml")):
+		selected_root = OS.get_executable_path().get_base_dir().path_join("routines")
+	if not bool(target_core.call("configure_monster_routines_root", selected_root)):
+		push_warning("種族別ルーチンを有効化できませんでした。組込AIで通常fieldを続行します。")
 
 
 func _advance_sense() -> void:

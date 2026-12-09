@@ -470,7 +470,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤
 
-2026-12-09: 8Mの移動調整はユーザー試遊で受入。詳細設計[#540/#541](../design/phase8n-routine-platform.md)を元に8N-Aを実装し、限定review修正後にmainへ統合した。続けて#543の8N-Bを`codex/phase8nb-lua-runtime-manager`で実装・自動受入し、ChatGPT review待ち。現在mainは`c6c154e64e12ab58e7b1e3d384be4959c83ed154`、8N-B featureはこのSHAを基点にしている。8N-C〜Hは未着手。
+2026-12-09: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`でmainへ統合済み。続けて8N-Cを`codex/phase8nc-monster-routines`で実装・自動受入した。この記録はfeature上のレビュー待ち状態。8N-D〜Hは未着手。
 
 ### 8N-A 実装契約と接続
 
@@ -508,3 +508,23 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - 通常fieldとguardian bossのmanual core tickを各120 tick×3 run、builtin/Lua同一fixtureで比較。全Lua runのcallback p95は1ms以内（field 337〜614µs、boss 534〜736µs）。boss Lua run 3のp99は1.155ms、max 1.404ms。field候補32/tick、boss128/tickは両providerで一致。各runのp50/p95/p99/max、decision/call/instruction数とLua peak call時間は[8N設計・測定記録](../design/phase8n-routine-platform.md)に記載。これはheadless Rust callback測定で、描画FPSではない。
 - DLLはx64 Releaseでload/build成功し、`dumpbin /DEPENDENTS`でLua側の外部runtime DLLなしを確認（Lua 5.4はvendored static）。依存crateのpackage metadata licenseはMIT。コンパイラは現在利用可能なrustc 1.100.1、workspace floorは1.94。exact 1.94 toolchainでのbuildは`NOT_RUN`。
 - Windows GUI/OS mouse/実描画FPS/通常main sceneへのLua割当/8N-B package/exportは`NOT_RUN`または対象外。test fixtureは既存save/settingsや8M packageを使わず、Godot verifierは隔離APPDATAで実行した。Phase 9/10は開始していない。
+
+### 8N-B限定review closeout・main統合
+
+- `string` globalと文字列metatable methodの両入口を同じallowlist/wrapperへ統一し、`dump`等の未許可native methodへの迂回がないことを実Lua fixtureで確認した。`pairs`はboolean、数値昇順、UTF-8 byte順stringの安定順となり、複数fresh VMで反復一致する。`ipairs`は従来のarray orderを保つ。
+- instruction hookの100命令granularity、成功decode後のstate commitと合法core refusal、Lua execution/decode failureの区別を設計記録へ明示した。正確なRust 1.94 toolchain testは`NOT_RUN`、現在の1.100.1を利用し環境は変更していない。
+- 限定修正commit `e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`をmainへfast-forward統合し、local/origin/mainを一致させた。workspace 323 tests、CLI 12 mode、Godot 19 verifier、format/check/clippy、VS 2022 x64 Release GDExtensionはPASS。save/settings/8M packageは変更していない。
+
+### 8N-C 種族別monster行動routine
+
+- 8N-B統合main `e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`から`codex/phase8nc-monster-routines`を作成した。外部rootのdefault layoutは`routines/manifest.toml`、`routines/common/monster_combat.lua`、`routines/monsters/<definition_id>/behavior.lua`。route対象は`slime`/`forest_wolf`/`poison_spider`/`forest_caster`/`forest_guardian`で、表示名や一時EntityIdによらずcontent definition IDを使う。
+- GDExtension `HealerCore`が通常field非practice tickへ`RoutineManager`を注入し、CLIの`--monster-routines-scenario`も同じcore provider pathを呼ぶ。開発rootはrepo隣の`routines`、export rootはexe隣。起動時に検証・activateし、missing/invalid rootはbuiltin fallbackで通常プレイを継続する。reload失敗時はactive revision保持。practice fixture、NPC/player以外のGrowth/Partyはbuiltin。
+- species sourceは共有し、VM/stateはEntityIdごとに分離。Despawn/guardian rechallengeでinstanceをretireし、24 simultaneous actor lifecycleを3 cycle反復してretire後count=0、cap以内を確認した。同一actorのboss phase変更ではinstance stateを保ち、その判断時点のcore loadout/ready/cooldownを投影する。
+- 新規Behavior DTOはactor視点PerceptionView/self CombatStatus、現loadout/skill readiness、threat target、公開位置と当tick LOS、認識済telegraph、opaque candidate IDを使う。Luaはskill/action priorityと候補ベースapproach/reposition/evadeを判断し、任意座標/HP/MP/stat/session/threat変更は持たない。通常AI rejection、LOS/range/timing、aggro/social/leash/respawn/boss phase/summon/rewardはcore正本。
+- 通常sessionで全target candidateをspecies actorへ渡すとmovement candidate上限96を超えるprovider failureをmain-scene verifierで再現した。projectionを現threat target/認識済telegraph casterに限定して修正。再実行で通常main sceneのnon-practice sessionからLua calls>0、EntityId-local route、Lua action reason `slime:lua_combat_policy`、core event上の実`slime_slam` cast、provider failure 0を確認。verifierはAPPDATA/LOCALAPPDATA隔離で実行。
+- `--monster-routines-scenario routines`でslime/wolf/spider/caster/guardianをbuiltin/Lua各3回比較。四種のfield skill request/cast/主要HP結果とguardian phase2・summon2・主要結果が一致、rejection/provider failure 0。route別calls/run、instance peak、candidate rows/positions、callback percentilesは[8N設計・実装記録](../design/phase8n-routine-platform.md)へ記録した。callback値はmanual Rust whole-core headless測定でGodot physics/render FPSではない。physics callback p50/p95/p99/maxの3run比較は`NOT_RUN`。
+- `cargo test --workspace -- --quiet`は**333 passed / 0 failed**。内訳は8N-A contract 33、8N-B manager 8、Lua provider tick 27（missing/invalid root builtin fallback、24個体を3 respawn cycleで作成/retire）、provider perf 1を含む。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`はPASS。VS 2022 x64 Developer環境でRelease CLI buildとGDExtension build/copyがPASS。
+- Release CLIの既存12 modeと新`--monster-routines-scenario .\routines`を13/13 PASS。builtin/Luaのfield 4種・guardian各3runでrequest/actual cast/主要結果が一致し、0 core rejection/provider failure。候補数とRelease headless core callback p50/p95/p99/maxは設計記録の表に記録した。GitHub履歴に合わせたRust workspace floor 1.94のexact buildは`NOT_RUN`。
+- `verify-godot.ps1`と既存18 verifier、新`verify-phase8nc-routines.ps1`の20 scriptsを20/20 PASS。通常main scene（non-practice, ordinary field, 8 ordinary monsters）でLua calls 3、EntityId-local route、`slime:lua_combat_policy`、core event上の`slime_slam`実行、provider failure 0を確認した。Windows GUI/OS mouse/実描画FPSは`NOT_RUN`。既存通常save/settingsと8M packageは変更していない。
+- 8N-Cはfeature `codex/phase8nc-monster-routines`でレビュー待ち。main統合/export/package作成はせず、8N-D〜HとPhase 9/10も開始しない。
+- 通常save/settings、save schema v1、8M配布物、戦闘規則、8M速度/命令頻度は変更していない。Phase 9/10、8N-D〜Hは未着手。

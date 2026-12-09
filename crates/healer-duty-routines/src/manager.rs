@@ -140,6 +140,7 @@ struct RuntimeKey {
 
 struct RuntimeInstance {
     routine_id: String,
+    routed_definition_id: Option<String>,
     program: LuaProgram,
     state: JsonValue,
     consecutive_errors: u8,
@@ -152,6 +153,7 @@ impl RuntimeInstance {
         program.validate_entrypoints()?;
         Ok(Self {
             routine_id: routine.id.clone(),
+            routed_definition_id: None,
             program,
             state: JsonValue::Null,
             consecutive_errors: 0,
@@ -218,17 +220,34 @@ impl RoutineManager {
         validate_candidate(&candidate)?;
         let mut instances = BTreeMap::new();
         for (key, previous) in &self.instances {
-            let routine = candidate
-                .routines
-                .get(&previous.routine_id)
-                .ok_or_else(|| ManagerError::UnknownRoutine(previous.routine_id.clone()))?;
+            let (routine, routed_definition_id) = if let Some(definition_id) =
+                previous.routed_definition_id.as_deref()
+            {
+                let Some(routine_id) = candidate.monster_routines_by_definition.get(definition_id)
+                else {
+                    continue;
+                };
+                let routine = candidate
+                    .routines
+                    .get(routine_id)
+                    .ok_or_else(|| ManagerError::UnknownRoutine(routine_id.clone()))?;
+                (routine, Some(definition_id.to_owned()))
+            } else {
+                let routine = candidate
+                    .routines
+                    .get(&previous.routine_id)
+                    .ok_or_else(|| ManagerError::UnknownRoutine(previous.routine_id.clone()))?;
+                (routine, None)
+            };
             if routine.kind != key.kind {
                 return Err(ManagerError::WrongRoutineKind {
                     expected: key.kind,
                     actual: routine.kind,
                 });
             }
-            instances.insert(*key, RuntimeInstance::new(routine)?);
+            let mut instance = RuntimeInstance::new(routine)?;
+            instance.routed_definition_id = routed_definition_id;
+            instances.insert(*key, instance);
         }
         let report = validation_from(&candidate);
         self.active = Some(candidate);
@@ -341,12 +360,49 @@ impl RoutineManager {
         self.instances.remove(&RuntimeKey { actor, kind }).is_some()
     }
 
+    /// Releases an automatically routed monster VM after its field actor retires.
+    pub fn retire_monster_actor(&mut self, actor: EntityId) -> bool {
+        let key = RuntimeKey {
+            actor,
+            kind: RoutineKind::Behavior,
+        };
+        if self
+            .instances
+            .get(&key)
+            .is_some_and(|instance| instance.routed_definition_id.is_some())
+        {
+            self.instances.remove(&key);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn routed_monster_instance_count(&self) -> usize {
+        self.instances
+            .values()
+            .filter(|instance| instance.routed_definition_id.is_some())
+            .count()
+    }
+
     pub fn diagnostics(&self) -> impl ExactSizeIterator<Item = &RoutineDiagnostic> {
         self.diagnostics.iter()
     }
 
     pub const fn metrics(&self) -> RoutineMetrics {
         self.metrics
+    }
+
+    pub fn active_revision(&self) -> Option<&str> {
+        self.active
+            .as_ref()
+            .map(|revision| revision.revision.as_str())
+    }
+
+    pub fn active_routine_count(&self) -> usize {
+        self.active
+            .as_ref()
+            .map_or(0, |revision| revision.routines.len())
     }
 
     fn assign(
@@ -536,6 +592,52 @@ impl RoutineManager {
             instance.consecutive_errors = 0;
         }
     }
+
+    fn sync_monster_route(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<(), RoutineProviderError> {
+        let key = RuntimeKey {
+            actor: context.actor(),
+            kind: RoutineKind::Behavior,
+        };
+        let Some(definition_id) = context.monster_definition_id() else {
+            self.retire_monster_actor(context.actor());
+            return Ok(());
+        };
+        if let Some(existing) = self.instances.get(&key)
+            && (existing.routed_definition_id.is_none()
+                || existing.routed_definition_id.as_deref() == Some(definition_id)
+                    && self.active.as_ref().is_some_and(|active| {
+                        active.monster_routines_by_definition.get(definition_id)
+                            == Some(&existing.routine_id)
+                    }))
+        {
+            return Ok(());
+        }
+        let Some((routine_id, routine)) = self.active.as_ref().and_then(|active| {
+            let routine_id = active.monster_routines_by_definition.get(definition_id)?;
+            let routine = active.routines.get(routine_id)?;
+            Some((routine_id.clone(), routine))
+        }) else {
+            self.retire_monster_actor(context.actor());
+            return Ok(());
+        };
+        if routine.kind != RoutineKind::Behavior {
+            return Err(RoutineProviderError::new(
+                "monster definition route did not resolve to behavior routine",
+            ));
+        }
+        if !self.instances.contains_key(&key) && self.instances.len() >= MAX_RUNTIME_INSTANCES {
+            return Ok(());
+        }
+        let mut instance = RuntimeInstance::new(routine)
+            .map_err(|error| RoutineProviderError::new(error.to_string()))?;
+        instance.routed_definition_id = Some(definition_id.to_owned());
+        debug_assert_eq!(instance.routine_id, routine_id);
+        self.instances.insert(key, instance);
+        Ok(())
+    }
 }
 
 impl RoutineProvider for RoutineManager {
@@ -543,6 +645,7 @@ impl RoutineProvider for RoutineManager {
         &mut self,
         context: &BehaviorContext<'_>,
     ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.sync_monster_route(context)?;
         let key = RuntimeKey {
             actor: context.actor(),
             kind: RoutineKind::Behavior,

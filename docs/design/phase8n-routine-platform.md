@@ -272,3 +272,47 @@ return {
 - NPC職業ごとの正式技能tree、成長後の技能追加、装備/売買ルーチンは別設計。現行skill pointを消失させない。
 - MCP/SIWC: ルーチン/人格/記憶/成績の読み取り・更新・検証・適用、模擬戦闘、診断。最初はlocal managerを共通化し、ネットワークやLLM呼出しは実装しない。外部編集者の認証、revision競合、ロール権限、プライバシー、記憶の事実性は後続契約。
 - Phase 9: NPC社会・募集・関係・長期目標/記憶生成・複数party・自律ルーチン改善。Phase 10: 経済/追加コンテンツ。8N完了まで開始しない。
+
+## 12. 8N-B限定review closeout（2026-12-09）
+
+8N-Bの限定reviewで、通常の`string` tableだけでなく文字列metatableの`__index`も検査した。元の全string libraryへ迂回できる状態を残さず、許可した`len`/`sub`/`rep`等のmethodだけを同じwrapper/入力上限で利用できるようにした。`pairs`はhost側の決定順iteratorを使い、boolean→数値昇順→UTF-8 byte順stringのkeyを複数fresh VMで反復検査する。hookは100命令単位で上限を確認するため超過は最大100命令分。Lua出力の型・容量検証を通った後のcore合法拒否ではstateをcommitし、Lua実行/予算/decode異常と分ける。
+
+限定修正は`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`で8N-A mainへfast-forward統合済み。review後のRust workspace 323 tests、CLI 12 mode、Godot 19 verifier、VS 2022 x64 Release GDExtension build/copy、format/check/clippyをPASS。`rust-toolchain.toml`はRust 1.100.1、workspaceの宣言floorは1.94。exact Rust 1.94 toolchain buildは`NOT_RUN`で、利用可能環境を変更していない。
+
+## 13. 8N-C 種族別行動ルーチンの実装契約・検証
+
+### 13.1 種族routeと通常tick
+
+manifest v1のbehavior routeへ任意の`definition_id`を付ける。8N-Cでは`slime`、`forest_wolf`、`poison_spider`、`forest_caster`、`forest_guardian`の5定義だけを登録する。外部sourceは`routines/manifest.toml`、`routines/common/monster_combat.lua`、`routines/monsters/<definition_id>/behavior.lua`に置き、表示名、EntityId、職業roleでrouteを決めない。shared moduleは判断実装の共通処理のみを保持する。
+
+通常GDExtension `HealerCore.advance_combat_tick_with_space`が、通常fieldかつpractice fixture外の場合に同じcore tickへ`RoutineManager`を注入する。CLIの`--monster-routines-scenario`も同じprovider APIを使う。未route/未準備/構文・実行・decode・予算異常はcoreのBuiltinProviderへfallbackし、core combat event/CombatRequest、HP/MP/threat/session/Nav/skill timing/reportは唯一の正本である。training/practice fixtureは従来builtinを使う。起動時に検証済みsource revisionをactivateし、失敗時はbuiltinで通常fieldを続ける。開発rootはproject隣の`routines`、export rootはEXE隣の`routines`。通常save/settingsとsave v1へ外部code/state/revisionを保存しない。
+
+各route sourceは共有するがLua VMとJSON相当stateはEntityIdごとに独立する。field `Despawned` lifecycleとguardian rechallenge時に旧actor VMを解放し、同一actorのboss phase切替では現行core loadout DTOを使いstateを保つ。reloadではB契約どおり新revisionからinstanceを作り直す。ファイル編集は許可済みroot内のUTF-8ファイルへ行い、起動時またはGDExtensionの明示`reload_monster_routines()`で検証・切替する。invalid reloadで前revisionを置き換えない。
+
+DTOはactor視点のPerceptionView、self CombatStatus、実loadout skillとready/cooldown、現行threat target/公開位置/当tick LOS、core発行のopaque movement候補、認識済みtelegraphだけを含む。boss phase別skill集合は現core loadoutから投影する。候補context上限96件は維持し、species routineにはそのactorの現threat targetと認識済みtelegraph casterの候補だけを渡す。通常session全員の候補を並べると実fieldの複数敵sessionで上限を超え、provider error/fallbackする問題をmain-scene verifierで再現したため、不要候補をactor個別に絞った。other behavior/party projectionのAPI契約は変えない。
+
+Lua sourceの判断は現行content loadout/secondary condition/range/cooldown/LOSを読み、攻撃/secondary/fallbackとcandidate-based approach/reposition/evadeの優先を選ぶ。Luaから絶対位置、速度、HP/MP/stat、spawn/session/threatをsetできない。passive/proactive aggro、social link、leash/patrol、respawn cadence、boss phase entry/summon/telegraph、reward/KOはcore rulesのまま。未移植のNPC/player/growth/party behaviorはbuiltin/advisory契約のままである。
+
+### 13.2 C検証と通常main scene接続
+
+`provider_tick.rs`はrepo defaultの5 route compile、4通常種/guardianのLua reasonと合法skill、同種2個体state分離、slime source reload後もwolf source/stateが不変であること、missing/invalid rootで通常monster tickがBuiltinProviderと同じdecisionになることを確認する。追加した24 instance lifecycle testは同時24 routeを3回繰り返し、despawn時retire後のinstance数0、cap以内を検証する。existing field/boss verifierは通常respawn・boss phase/loadout/summon/telegraph、core経路のKO/報酬を維持する。
+
+`verify-phase8nc-routines.ps1`は隔離APPDATA/LOCALAPPDATAでGodot 4.7.2の通常`main.tscn`を起動し、practice fixtureでない8体field、5 route active revision、選択monsterとの通常combat session、GDExtension経由のLua call、EntityId-local instance、core diagnostic combat event上の実cast skill、provider failure 0を確認する。runは`slime_slam`をcore通常skill経路で実行し、Lua `slime:lua_combat_policy`を確認した。verifierは管理statusの直近RoutineFailureとmanager診断を取得できるが、通常HUD/message/logへ内部診断を渡さない。renderer FPS/OS操作の受入ではない。
+
+### 13.3 builtin対Lua 3run headless比較
+
+`cargo run -p healer-duty-cli -- --monster-routines-scenario routines`は通常forest 4種とguardianをbuiltin/Lua双方で各3回実行する。fieldは最大480 tick、guardianはVictory/終了reportまで最大4000 tick、practice/training accessなし。boss比較のsupporterはfixtureから通常`basic_heal` requestを送り、boss phase 2と2 summonまで通常CombatRequestを通す。fieldのskill request/実cast、boss phase/loadout skill、主要HP結果、candidate行列は両providerで一致し、core rejection/provider failureは0。casterはfixture末尾でKOしたが、KO前に`caster_bolt`を実行し、両provider結果一致。
+
+下表のcallback p50/p95/p99/maxはRelease CLIで3 runのheadless Rust `advance_autonomous_combat_tick`全体時間をpoolした値。candidate row/positionは一runの集計、Lua calls/instance peakも一run値。これはGodot physics callbackでも実描画FPSでもない。8N-B microbenchmarkはLua provider call単体を測る別のfixtureであり、Cの通常field fixture全tick p95に置き換えて解釈しない。
+
+| 通常fixture | Lua calls/run | routed instance peak | 候補row/position run | builtin core tick p50/p95/p99/max ms | Lua core tick p50/p95/p99/max ms | 観測した実skill/結果 |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| slime | 416 | 3 | 12,219 / 136,744 | 0.027 / 0.081 / 0.116 / 0.286 | 0.080 / 0.935 / 1.343 / 3.246 | `slime_slam`、結果HP一致 |
+| forest_wolf | 320 | 2 | 9,284 / 108,544 | 0.025 / 0.102 / 0.183 / 1.532 | 0.038 / 0.618 / 0.840 / 1.735 | `wolf_bite`、結果HP一致 |
+| poison_spider | 560 | 4 | 15,135 / 174,000 | 0.025 / 0.085 / 0.134 / 0.389 | 0.168 / 1.176 / 1.879 / 3.405 | `spider_bite`, `spider_venom`、結果HP一致 |
+| forest_caster | 187 | 2 | 5,923 / 67,632 | 0.013 / 0.046 / 0.078 / 0.199 | 0.035 / 0.515 / 0.793 / 1.372 | `caster_bolt`、結果HP一致 |
+| forest_guardian | 2,086 | 3 | 54,582 / 613,504 | 0.013 / 0.046 / 0.070 / 0.249 | 0.032 / 0.799 / 1.298 / 3.113 | `guardian_strike/crush/frenzy_strike`、phase 2、召喚2、主要結果一致 |
+
+Lua側のwhole-core callbackはこのfixtureでbuiltinより高く、最大のp95はspiderの1.176ms、最大の単発maxはspiderの3.405msだった。これはRelease CLIで同じfixtureを3回ずつ実行したheadless Rust callback値で、描画FPSやユーザー環境の遅延を表さない。BのLua provider単体microbenchmarkとは別の区間である。Godot main-scene verifierでは実scene全体のphysics callback分布を3 provider-swap run比較する測定は`NOT_RUN`。
+
+8N-Cではworkspace/CLI/GDExtension/Godotの回帰を再実施し、既存19 Godot verifierの契約を保つ。8M速度/命令cadence、既存LOS/Nav/skill authority/reaction delay、save schema v1、通常save/settings/8M配布、既存Boss/field/camp/balance/pause/HUDを変更しない。Windows GUI、OS mouse、実renderer FPS、配布/GUI操作、exact Rust1.94 buildは`NOT_RUN`。8N-D〜H、Phase 9/10は対象外。

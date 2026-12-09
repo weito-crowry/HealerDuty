@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use godot::prelude::*;
+use healer_duty_routines::RoutineManager;
 mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
@@ -11,9 +12,9 @@ use healer_duty_core::{
     LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
     NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
     PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
-    ProgressionError, RejectedCombatRequest, RewardFailure, SenseLevel, Simulation,
-    SimulationError, SkillTreeGrant, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
-    TrainingCommand, WorldPosition,
+    ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
+    RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillTreeGrant, SpaceQuery,
+    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -42,6 +43,9 @@ struct HealerCore {
     report_actor_metadata: BTreeMap<EntityId, ReportActorMetadata>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
+    routine_manager: Option<RoutineManager>,
+    routine_last_error: Option<String>,
+    routine_failures: Vec<RoutineFailure>,
     last_error: Option<String>,
 }
 
@@ -1312,11 +1316,20 @@ impl HealerCore {
         let Some(content) = self.content.as_ref() else {
             return -1;
         };
+        let encounter_id = encounter_id.to_string();
+        let previous_boss = self.simulation.boss_actor(&encounter_id);
         match self
             .simulation
-            .rechallenge_boss(content, encounter_id.to_string().as_str())
+            .rechallenge_boss(content, encounter_id.as_str())
         {
-            Ok(actor) => i64::try_from(actor.as_u64()).unwrap_or(-1),
+            Ok(actor) => {
+                if let Some(previous_boss) = previous_boss
+                    && let Some(manager) = self.routine_manager.as_mut()
+                {
+                    manager.retire_monster_actor(previous_boss);
+                }
+                i64::try_from(actor.as_u64()).unwrap_or(-1)
+            }
             Err(error) => {
                 self.last_error = Some(error.to_string());
                 -1
@@ -1330,6 +1343,122 @@ impl HealerCore {
             self.simulation
                 .can_rechallenge_boss(content, encounter_id.to_string().as_str())
         })
+    }
+
+    /// Configures and activates the external monster routine root. Failure leaves ordinary
+    /// field play available through the built-in provider.
+    #[func]
+    fn configure_monster_routines_root(&mut self, root: GString) -> bool {
+        let mut candidate = RoutineManager::new(PathBuf::from(root.to_string()));
+        match candidate.activate() {
+            Ok(_) => {
+                self.routine_manager = Some(candidate);
+                self.routine_last_error = None;
+                true
+            }
+            Err(error) => {
+                if self.routine_manager.is_none() {
+                    self.routine_manager = Some(candidate);
+                }
+                self.routine_last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn reload_monster_routines(&mut self) -> bool {
+        let Some(manager) = self.routine_manager.as_mut() else {
+            self.routine_last_error = Some("monster routine root is not configured".to_owned());
+            return false;
+        };
+        match manager.reload() {
+            Ok(_) => {
+                self.routine_last_error = None;
+                true
+            }
+            Err(error) => {
+                self.routine_last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn monster_routine_status(&self) -> VarDictionary {
+        let mut status = VarDictionary::new();
+        let Some(manager) = self.routine_manager.as_ref() else {
+            status.set("configured", false);
+            status.set("ready", false);
+            status.set(
+                "last_error",
+                self.routine_last_error.as_deref().unwrap_or(""),
+            );
+            return status;
+        };
+        status.set("configured", true);
+        status.set("ready", manager.active_revision().is_some());
+        status.set("active_revision", manager.active_revision().unwrap_or(""));
+        status.set(
+            "active_routine_count",
+            manager.active_routine_count() as i64,
+        );
+        status.set(
+            "routed_monster_instances",
+            manager.routed_monster_instance_count() as i64,
+        );
+        status.set(
+            "calls",
+            i64::try_from(manager.metrics().calls).unwrap_or(i64::MAX),
+        );
+        status.set(
+            "last_error",
+            self.routine_last_error.as_deref().unwrap_or(""),
+        );
+        let mut failures = VarArray::new();
+        for failure in &self.routine_failures {
+            let mut entry = VarDictionary::new();
+            if let Some(actor) = failure.actor() {
+                entry.set("actor_id", godot_id(actor));
+            }
+            entry.set("tick", i64::try_from(failure.tick()).unwrap_or(i64::MAX));
+            entry.set(
+                "domain",
+                match failure.domain() {
+                    RoutineDomain::Behavior => "behavior",
+                    RoutineDomain::Growth => "growth",
+                    RoutineDomain::Party => "party",
+                },
+            );
+            entry.set(
+                "kind",
+                match failure.kind() {
+                    RoutineFailureKind::ProviderError => "provider_error",
+                    RoutineFailureKind::InvalidDecision => "invalid_decision",
+                },
+            );
+            failures.push(&entry);
+        }
+        status.set("last_tick_failures", &failures);
+        if let Some(diagnostic) = manager.diagnostics().last() {
+            status.set("last_diagnostic_routine", diagnostic.routine_id.as_str());
+            status.set(
+                "last_diagnostic_actor_id",
+                diagnostic.actor_id.as_deref().unwrap_or(""),
+            );
+            status.set("last_diagnostic_kind", diagnostic.kind.as_str());
+            status.set("last_diagnostic_error", diagnostic.error.as_str());
+            status.set(
+                "last_diagnostic_tick",
+                diagnostic.tick.as_deref().unwrap_or(""),
+            );
+        }
+        if let Ok(source) = manager.status() {
+            status.set("root", source.root.to_string_lossy().as_ref());
+            status.set("source_revision", source.source_revision.as_str());
+            status.set("source_routine_count", source.routine_count as i64);
+        }
+        status
     }
 
     #[func]
@@ -1384,7 +1513,12 @@ impl HealerCore {
                     region_id,
                     actor,
                     monster_id,
-                } => ("despawned", actor, region_id, monster_id),
+                } => {
+                    if let Some(manager) = self.routine_manager.as_mut() {
+                        manager.retire_monster_actor(actor);
+                    }
+                    ("despawned", actor, region_id, monster_id)
+                }
             };
             let mut dictionary = VarDictionary::new();
             dictionary.set("kind", kind);
@@ -2215,16 +2349,36 @@ impl HealerCore {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
         };
-        let result = match self
-            .simulation
-            .advance_autonomous_combat_tick_with_training_and_spatial(
-                content,
-                &self.pending_requests,
-                &[],
-                &self.pending_training_commands,
-                &line_of_sight,
-                &spatial,
-            ) {
+        let result = match if self.field_mode
+            && !self.practice_fixture_mode
+            && let Some(manager) = self.routine_manager.as_mut()
+        {
+            self.simulation
+                .advance_autonomous_combat_tick_with_training_and_spatial_and_provider(
+                    content,
+                    &self.pending_requests,
+                    &[],
+                    &self.pending_training_commands,
+                    &line_of_sight,
+                    &spatial,
+                    manager,
+                )
+                .map(|result| {
+                    self.routine_failures = result.failures().to_vec();
+                    result.into_tick_result()
+                })
+        } else {
+            self.routine_failures.clear();
+            self.simulation
+                .advance_autonomous_combat_tick_with_training_and_spatial(
+                    content,
+                    &self.pending_requests,
+                    &[],
+                    &self.pending_training_commands,
+                    &line_of_sight,
+                    &spatial,
+                )
+        } {
             Ok(result) => result,
             Err(SimulationError::TickOverflow) => {
                 self.last_error = Some(SimulationError::TickOverflow.to_string());
@@ -3774,6 +3928,9 @@ mod phase8cd_tests {
             report_actor_metadata: BTreeMap::new(),
             combat_events: Vec::new(),
             combat_rejections: Vec::new(),
+            routine_manager: None,
+            routine_last_error: None,
+            routine_failures: Vec::new(),
             last_error: None,
         };
 

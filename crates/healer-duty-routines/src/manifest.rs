@@ -70,6 +70,8 @@ struct RawRoutine {
     path: String,
     #[serde(default)]
     modules: Vec<String>,
+    #[serde(default)]
+    definition_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +92,7 @@ pub(crate) struct LoadedRoutine {
 pub(crate) struct LoadedRevision {
     pub revision: String,
     pub routines: BTreeMap<String, LoadedRoutine>,
+    pub monster_routines_by_definition: BTreeMap<String, String>,
     pub modules: BTreeMap<String, String>,
     pub ordered_modules: Vec<LoadedModule>,
     pub module_count: usize,
@@ -130,9 +133,26 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
     }
 
     let mut routine_defs = BTreeMap::new();
+    let mut monster_routines_by_definition = BTreeMap::new();
     for routine in manifest.routines {
         validate_id(&routine.id)?;
         validate_path_text(&routine.path)?;
+        if let Some(definition_id) = &routine.definition_id {
+            validate_id(definition_id)?;
+            if routine.kind != RoutineKind::Behavior {
+                return Err(ManagerError::Manifest(
+                    "definition_id is supported only for behavior routines".to_owned(),
+                ));
+            }
+            if monster_routines_by_definition
+                .insert(definition_id.clone(), routine.id.clone())
+                .is_some()
+            {
+                return Err(ManagerError::Manifest(
+                    "duplicate monster definition route".to_owned(),
+                ));
+            }
+        }
         if routine_defs.insert(routine.id.clone(), routine).is_some() {
             return Err(ManagerError::Manifest("duplicate routine id".to_owned()));
         }
@@ -209,6 +229,7 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
     Ok(LoadedRevision {
         revision,
         routines,
+        monster_routines_by_definition,
         modules: module_defs
             .iter()
             .map(|(id, definition)| (id.clone(), sources[&definition.path].clone()))

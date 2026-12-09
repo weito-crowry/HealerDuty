@@ -375,10 +375,11 @@ impl RoutineProvider for EvadeUnorderedCaster {
         context: &BehaviorContext<'_>,
     ) -> Result<BehaviorDecision, RoutineProviderError> {
         if context.actor() != self.actor
-            || !context
-                .telegraphs()
-                .iter()
-                .any(|warning| warning.caster() == self.caster && warning.reaction_ready())
+            || !context.telegraphs().iter().any(|warning| {
+                warning.caster() == self.caster
+                    && warning.reaction_ready()
+                    && warning.endangers_self()
+            })
         {
             return Ok(BehaviorDecision::default());
         }
@@ -704,6 +705,57 @@ fn external_monster_context_and_requests_are_limited_to_its_current_loadout() {
     ));
 }
 
+struct CaptureMonsterContext {
+    actor: EntityId,
+    seen: bool,
+}
+
+impl RoutineProvider for CaptureMonsterContext {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        if context.actor() != self.actor {
+            return Ok(BehaviorDecision::default());
+        }
+        self.seen = context.monster_definition_id() == Some("poison_spider")
+            && context.spatial_targets().iter().any(|target| {
+                target.id() != self.actor
+                    && target.line_of_sight_clear()
+                    && target.distance_m().is_finite()
+            })
+            && context.monster_loadout().is_some_and(|loadout| {
+                loadout.primary_skill_id() == "spider_bite"
+                    && loadout.secondary_skill_id() == Some("spider_venom")
+            })
+            && context
+                .skills()
+                .iter()
+                .any(|skill| skill.id() == "spider_bite" && skill.ready());
+        Ok(BehaviorDecision::default())
+    }
+}
+
+#[test]
+fn monster_behavior_context_projects_species_current_loadout_and_perceived_spatial_targets() {
+    let (content, mut simulation, _player, _tank, spider, los) =
+        registered_monster_fixture("poison_spider", Mana::new(60, 60));
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = CaptureMonsterContext {
+        actor: spider,
+        seen: false,
+    };
+
+    simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(
+        provider.seen,
+        "external behavior DTO must contain only the active species loadout and legal spatial targets"
+    );
+}
+
 #[test]
 fn an_authorized_monster_skill_still_uses_the_normal_mana_rejection() {
     let (content, mut simulation, player, _tank, caster, los) =
@@ -734,6 +786,50 @@ fn an_authorized_monster_skill_still_uses_the_normal_mana_rejection() {
                     && rejection.reason() == healer_duty_core::CombatRejectionReason::NotEnoughMana
             })
     );
+}
+
+#[test]
+fn external_caster_mana_fallback_keeps_the_content_staff_range_band() {
+    let (content, mut simulation, player, _tank, caster, mut los) =
+        registered_monster_fixture("forest_caster", Mana::new(0, 60));
+    let target = simulation.threat_target(caster).unwrap_or(player);
+    simulation
+        .commit_space_positions(&[
+            (target, WorldPosition::try_new(7.0, 0.0, 0.0).unwrap()),
+            (caster, WorldPosition::try_new(0.0, 0.0, 0.5).unwrap()),
+        ])
+        .unwrap();
+    los.clear(caster, target);
+    let spatial_position = WorldPosition::try_new(6.0, 0.0, 0.0).unwrap();
+    let mut spatial = NpcSpatialSnapshot::new();
+    spatial.set_candidates(
+        caster,
+        target,
+        vec![NpcSpatialCandidate::new(
+            spatial_position,
+            true,
+            1.0,
+            healer_duty_core::LineOfSight::Clear,
+        )],
+    );
+    let mut provider = ChooseApproachCandidate {
+        actor: caster,
+        focus_target: target,
+        movement_target: target,
+    };
+
+    simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == caster)
+        .unwrap();
+    assert_eq!(action.movement().minimum_range_m(), 0);
+    assert_eq!(action.movement().preferred_range_m(), 1);
+    assert_eq!(action.movement().maximum_range_m(), 2);
 }
 
 #[test]
@@ -2199,6 +2295,38 @@ fn behavior_context_distinguishes_unqueried_from_queried_empty_candidate_lists()
         )
         .unwrap();
     assert_eq!(provider.candidate_count, Some(Some(0)));
+}
+
+#[test]
+fn injected_provider_tick_api_preserves_training_and_spatial_arguments() {
+    let mut fixture = fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: fixture.tank,
+        decision: BehaviorDecision::default().with_reason("provider-tick-api"),
+    };
+
+    let result = fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_training_and_spatial_and_provider(
+            &fixture.content,
+            &[],
+            &[],
+            &[],
+            &fixture.los,
+            &spatial,
+            &mut provider,
+        )
+        .unwrap();
+
+    assert!(result.failures().is_empty());
+    assert!(
+        fixture
+            .simulation
+            .npc_actions()
+            .iter()
+            .any(|action| action.actor() == fixture.tank && action.reason() == "provider-tick-api")
+    );
 }
 
 #[derive(Default)]

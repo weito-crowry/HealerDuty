@@ -1,0 +1,41 @@
+schema_version = 1
+api_version = 1
+
+[[modules]]
+id = "common.monster_combat"
+path = "common/monster_combat.lua"
+
+[[routines]]
+id = "monster.slime"
+kind = "behavior"
+path = "monsters/slime/behavior.lua"
+modules = ["common.monster_combat"]
+definition_id = "slime"
+
+[[routines]]
+id = "monster.forest_wolf"
+kind = "behavior"
+path = "monsters/forest_wolf/behavior.lua"
+modules = ["common.monster_combat"]
+definition_id = "forest_wolf"
+
+[[routines]]
+id = "monster.poison_spider"
+kind = "behavior"
+path = "monsters/poison_spider/behavior.lua"
+modules = ["common.monster_combat"]
+definition_id = "poison_spider"
+
+[[routines]]
+id = "monster.forest_caster"
+kind = "behavior"
+path = "monsters/forest_caster/behavior.lua"
+modules = ["common.monster_combat"]
+definition_id = "forest_caster"
+
+[[routines]]
+id = "monster.forest_guardian"
+kind = "behavior"
+path = "monsters/forest_guardian/behavior.lua"
+modules = ["common.monster_combat"]
+definition_id = "forest_guardian"

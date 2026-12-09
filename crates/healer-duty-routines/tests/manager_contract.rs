@@ -311,3 +311,41 @@ fn unsupported_manifest_versions_and_unknown_fields_are_rejected() {
     );
     assert!(RoutineManager::new(unknown.path()).validate().is_err());
 }
+
+#[test]
+fn manifest_routes_definition_ids_only_to_unique_behavior_routines() {
+    let root = TempRoot::new("monster-definition-routing");
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"monster.slime\"\nkind=\"behavior\"\npath=\"slime.lua\"\ndefinition_id=\"slime\"\n\n[[routines]]\nid=\"monster.wolf\"\nkind=\"behavior\"\npath=\"wolf.lua\"\ndefinition_id=\"forest_wolf\"\n",
+    );
+    let script = "return { decide = function(ctx) return { decision = {} } end }";
+    root.write("slime.lua", script);
+    root.write("wolf.lua", script);
+    assert_eq!(
+        RoutineManager::new(root.path())
+            .validate()
+            .unwrap()
+            .routine_count,
+        2
+    );
+
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"monster.slime\"\nkind=\"behavior\"\npath=\"slime.lua\"\ndefinition_id=\"slime\"\n\n[[routines]]\nid=\"monster.other-slime\"\nkind=\"behavior\"\npath=\"other.lua\"\ndefinition_id=\"slime\"\n",
+    );
+    root.write("other.lua", script);
+    assert!(matches!(
+        RoutineManager::new(root.path()).validate(),
+        Err(ManagerError::Manifest(message)) if message.contains("duplicate monster definition")
+    ));
+
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"growth.slime\"\nkind=\"growth\"\npath=\"slime.lua\"\ndefinition_id=\"slime\"\n",
+    );
+    assert!(matches!(
+        RoutineManager::new(root.path()).validate(),
+        Err(ManagerError::Manifest(message)) if message.contains("behavior routines")
+    ));
+}

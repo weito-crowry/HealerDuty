@@ -1966,13 +1966,37 @@ impl Simulation {
         spatial: &NpcSpatialSnapshot,
         provider: &mut dyn RoutineProvider,
     ) -> Result<RoutineTickResult, SimulationError> {
+        self.advance_autonomous_combat_tick_with_training_and_spatial_and_provider(
+            content,
+            player_requests,
+            &[],
+            &[],
+            line_of_sight,
+            spatial,
+            provider,
+        )
+    }
+
+    /// Advances the normal typed-provider tick while retaining the existing diagnostic,
+    /// training, and spatial adapter inputs used by the ordinary GDExtension boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_autonomous_combat_tick_with_training_and_spatial_and_provider(
+        &mut self,
+        content: &ContentPack,
+        player_requests: &[CombatRequest],
+        diagnostics: &[DiagnosticCommand],
+        training_commands: &[TrainingCommand],
+        line_of_sight: &LineOfSightResults,
+        spatial: &NpcSpatialSnapshot,
+        provider: &mut dyn RoutineProvider,
+    ) -> Result<RoutineTickResult, SimulationError> {
         let mut routine_failures = Vec::new();
         let tick = self.advance_combat_tick_inner(
             content,
             player_requests,
             CombatTickInputs {
-                diagnostics: &[],
-                training_commands: &[],
+                diagnostics,
+                training_commands,
             },
             line_of_sight,
             spatial,

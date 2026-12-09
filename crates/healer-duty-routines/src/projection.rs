@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use healer_duty_core::{
-    AreaTargetShape, BehaviorContext, BehaviorMovementCandidate, GrowthContext, HealthCondition,
-    HealthObservation, LineOfSight, ObservationTier, PartyContext, PerceivedEntity, PerceptionAxis,
-    RoutineCandidateId, TargetRule,
+    AreaTargetShape, BehaviorContext, BehaviorMovementCandidate, BehaviorSecondaryCondition,
+    GrowthContext, HealthCondition, HealthObservation, LineOfSight, ObservationTier, PartyContext,
+    PerceivedEntity, PerceptionAxis, RoutineCandidateId, TargetRule,
 };
 use serde_json::{Value, json};
 
@@ -49,13 +49,71 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "cast_ticks": skill.cast_ticks(),
                 "cooldown_ticks": skill.cooldown_ticks(),
                 "gcd_ticks": skill.gcd_ticks(),
-                "recovery_ticks": skill.recovery_ticks()
+                "recovery_ticks": skill.recovery_ticks(),
+                "cooldown_remaining_ticks": skill.cooldown_remaining_ticks(),
+                "ready": skill.ready()
             })
         })
         .collect::<Vec<_>>();
+    let spatial_targets = context
+        .spatial_targets()
+        .iter()
+        .map(|target| {
+            let position = target.position();
+            json!({
+                "id": target.id().as_u64().to_string(),
+                "position": {"x": position.x(), "y": position.y(), "z": position.z()},
+                "distance_m": finite(target.distance_m()),
+                "line_of_sight": match target.line_of_sight() {
+                    LineOfSight::Clear => "clear",
+                    LineOfSight::Blocked => "blocked",
+                    LineOfSight::NotQueried => "not_queried"
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let monster_loadout = context.monster_loadout().map(|loadout| {
+        let secondary_condition = loadout
+            .secondary_condition()
+            .map(|condition| match condition {
+                BehaviorSecondaryCondition::Always => json!({"kind":"always"}),
+                BehaviorSecondaryCondition::TargetMissingStatus { status_id } => {
+                    json!({"kind":"target_missing_status", "status_id":status_id})
+                }
+                BehaviorSecondaryCondition::SelfManaBelowAttackCost => {
+                    json!({"kind":"self_mana_below_attack_cost"})
+                }
+            });
+        json!({
+            "primary_skill_id": loadout.primary_skill_id(),
+            "secondary_skill_id": loadout.secondary_skill_id(),
+            "secondary_priority": loadout.secondary_priority(),
+            "secondary_condition": secondary_condition,
+            "minimum_range_m": loadout.minimum_range_m(),
+            "preferred_range_m": loadout.preferred_range_m(),
+            "maximum_range_m": loadout.maximum_range_m()
+        })
+    });
+    let mut candidate_targets = context
+        .monster_definition_id()
+        .map(|_| {
+            let mut targets = context
+                .threat_target()
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            targets.extend(context.telegraphs().iter().map(|warning| warning.caster()));
+            targets
+        })
+        .unwrap_or_else(|| context.session_targets().iter().copied().collect());
+    candidate_targets.retain(|target| {
+        context
+            .perception()
+            .entity(*target)
+            .is_some_and(|entity| entity.is_alive())
+    });
     let mut candidates = BTreeMap::new();
     let mut candidate_json = Vec::new();
-    for target in context.session_targets() {
+    for target in &candidate_targets {
         let Some(target_view) = context.perception().entity(*target) else {
             continue;
         };
@@ -111,7 +169,8 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "reaction_ticks_remaining": warning.reaction_ticks_remaining(),
                 "reaction_ready": warning.reaction_ready(),
                 "evade_requested": warning.evade_requested(),
-                "escaped": warning.escaped()
+                "escaped": warning.escaped(),
+                "endangers_self": warning.endangers_self()
             })
         })
         .collect::<Vec<_>>();
@@ -131,6 +190,10 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
         "api_version": 1,
         "actor_id": context.actor().as_u64().to_string(),
         "tick": context.tick(),
+        "monster_definition_id": context.monster_definition_id(),
+        "threat_target_id": context.threat_target().map(|id| id.as_u64().to_string()),
+        "spatial_targets": spatial_targets,
+        "monster_loadout": monster_loadout,
         "role": match context.role() { healer_duty_core::NpcRole::Tank => "tank", healer_duty_core::NpcRole::Melee => "melee", healer_duty_core::NpcRole::Mage => "mage", healer_duty_core::NpcRole::Enemy => "enemy" },
         "party_order": order.as_str(),
         "party_order_target_id": order_target,
@@ -355,7 +418,9 @@ fn project_behavior_candidate(
         "reachable": candidate.reachable(),
         "path_distance_m": finite(candidate.path_distance_m()),
         "target_distance_m": finite(candidate.target_distance_m()),
-        "line_of_sight": match candidate.line_of_sight() { LineOfSight::Clear => "clear", LineOfSight::Blocked => "blocked", LineOfSight::NotQueried => "not_queried" }
+        "line_of_sight": match candidate.line_of_sight() { LineOfSight::Clear => "clear", LineOfSight::Blocked => "blocked", LineOfSight::NotQueried => "not_queried" },
+        "safe_from_telegraphs": candidate.safe_from_telegraphs(),
+        "evasion_score": finite(candidate.evasion_score())
     })
 }
 

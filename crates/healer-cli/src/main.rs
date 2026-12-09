@@ -13,6 +13,7 @@ mod boss;
 mod field;
 mod phase4ef;
 mod progression;
+mod routines;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -30,6 +31,18 @@ fn main() {
             ),
             Err(error) => {
                 eprintln!("routine validation error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if let [flag, root] = args.as_slice()
+        && flag == "--monster-routines-scenario"
+    {
+        match routines::run_scenario(root) {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("8N-C monster routine scenario error: {error}");
                 process::exit(1);
             }
         }
@@ -62,7 +75,7 @@ fn main() {
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>|--monster-routines-scenario <root>]"
             );
             process::exit(2);
         }

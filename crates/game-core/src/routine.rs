@@ -9,14 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ai::{
     NpcAction, NpcAiState, NpcAssignment, NpcDecisionInput, NpcMovementKind, TelegraphAwareness,
     action, action_with_destination, candidate_is_in_telegraph_safety_margin, decide_npc_action,
-    point_inside_telegraph,
+    evasion_candidate_score, point_inside_telegraph, telegraph_can_hit_actor,
 };
 use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
     BaseStat, BaseStats, CharacterProgression, CombatRequest, CombatStatus, EntityId, LineOfSight,
-    NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
-    ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
-    TelegraphVisual,
+    MonsterCombatLoadout, MonsterSecondaryCondition, NpcPersonalityProfile, NpcRole,
+    PerceivedEntity, PerceptionSettings, PerceptionView, ProgressionRole, SenseLevel,
+    SkillTreeGrant, StatusObservation, TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -114,6 +114,8 @@ pub struct BehaviorSkill {
     cooldown_ticks: u32,
     gcd_ticks: u32,
     recovery_ticks: u32,
+    cooldown_remaining_ticks: u32,
+    ready: bool,
 }
 
 impl BehaviorSkill {
@@ -150,6 +152,106 @@ impl BehaviorSkill {
     pub const fn recovery_ticks(&self) -> u32 {
         self.recovery_ticks
     }
+    pub const fn cooldown_remaining_ticks(&self) -> u32 {
+        self.cooldown_remaining_ticks
+    }
+    /// Resource and timer readiness only; target/range/LOS are still core-validated.
+    pub const fn ready(&self) -> bool {
+        self.ready
+    }
+}
+
+/// Perceived position and current adapter LOS for the actor or one living session target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BehaviorSpatialTarget {
+    id: EntityId,
+    position: WorldPosition,
+    distance_m: f64,
+    line_of_sight: LineOfSight,
+}
+
+impl BehaviorSpatialTarget {
+    pub const fn id(self) -> EntityId {
+        self.id
+    }
+    pub const fn position(self) -> WorldPosition {
+        self.position
+    }
+    pub const fn distance_m(self) -> f64 {
+        self.distance_m
+    }
+    pub const fn line_of_sight(self) -> LineOfSight {
+        self.line_of_sight
+    }
+    pub const fn line_of_sight_clear(self) -> bool {
+        matches!(self.line_of_sight, LineOfSight::Clear)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BehaviorSecondaryCondition {
+    Always,
+    TargetMissingStatus { status_id: String },
+    SelfManaBelowAttackCost,
+}
+
+/// Content-derived, currently active monster loadout. It cannot authorize a request by itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorMonsterLoadout {
+    primary_skill_id: String,
+    secondary_skill_id: Option<String>,
+    secondary_priority: Option<u8>,
+    secondary_condition: Option<BehaviorSecondaryCondition>,
+    minimum_range_m: u16,
+    preferred_range_m: u16,
+    maximum_range_m: u16,
+}
+
+impl BehaviorMonsterLoadout {
+    fn from_content(loadout: &MonsterCombatLoadout) -> Self {
+        let secondary = loadout.secondary_skill();
+        let secondary_condition = secondary.map(|secondary| match secondary.condition() {
+            MonsterSecondaryCondition::Always => BehaviorSecondaryCondition::Always,
+            MonsterSecondaryCondition::TargetMissingStatus { status_id } => {
+                BehaviorSecondaryCondition::TargetMissingStatus {
+                    status_id: status_id.clone(),
+                }
+            }
+            MonsterSecondaryCondition::SelfManaBelowAttackCost => {
+                BehaviorSecondaryCondition::SelfManaBelowAttackCost
+            }
+        });
+        Self {
+            primary_skill_id: loadout.attack_skill_id().to_owned(),
+            secondary_skill_id: secondary.map(|secondary| secondary.skill_id().to_owned()),
+            secondary_priority: secondary.map(|secondary| secondary.priority()),
+            secondary_condition,
+            minimum_range_m: loadout.minimum_range_m(),
+            preferred_range_m: loadout.preferred_range_m(),
+            maximum_range_m: loadout.maximum_range_m(),
+        }
+    }
+    pub fn primary_skill_id(&self) -> &str {
+        &self.primary_skill_id
+    }
+    pub fn secondary_skill_id(&self) -> Option<&str> {
+        self.secondary_skill_id.as_deref()
+    }
+    pub const fn secondary_priority(&self) -> Option<u8> {
+        self.secondary_priority
+    }
+    pub fn secondary_condition(&self) -> Option<&BehaviorSecondaryCondition> {
+        self.secondary_condition.as_ref()
+    }
+    pub const fn minimum_range_m(&self) -> u16 {
+        self.minimum_range_m
+    }
+    pub const fn preferred_range_m(&self) -> u16 {
+        self.preferred_range_m
+    }
+    pub const fn maximum_range_m(&self) -> u16 {
+        self.maximum_range_m
+    }
 }
 
 /// Public, non-coordinate facts about one adapter-provided candidate.
@@ -160,6 +262,8 @@ pub struct BehaviorMovementCandidate {
     path_distance_m: f64,
     target_distance_m: f64,
     line_of_sight: LineOfSight,
+    safe_from_telegraphs: bool,
+    evasion_score: f64,
 }
 
 /// An active area warning this actor has already recognized, with its existing reaction delay.
@@ -174,6 +278,7 @@ pub struct BehaviorTelegraph {
     reaction_ready: bool,
     evade_requested: bool,
     escaped: bool,
+    endangers_self: bool,
 }
 
 impl BehaviorTelegraph {
@@ -201,6 +306,9 @@ impl BehaviorTelegraph {
     pub const fn escaped(self) -> bool {
         self.escaped
     }
+    pub const fn endangers_self(self) -> bool {
+        self.endangers_self
+    }
 }
 
 impl BehaviorMovementCandidate {
@@ -218,6 +326,12 @@ impl BehaviorMovementCandidate {
     }
     pub const fn line_of_sight(self) -> LineOfSight {
         self.line_of_sight
+    }
+    pub const fn safe_from_telegraphs(self) -> bool {
+        self.safe_from_telegraphs
+    }
+    pub const fn evasion_score(self) -> f64 {
+        self.evasion_score
     }
 }
 
@@ -282,6 +396,10 @@ pub struct BehaviorContext<'a> {
     party_order: PartyOrder,
     session_targets: Vec<EntityId>,
     skills: Vec<BehaviorSkill>,
+    monster_definition_id: Option<String>,
+    threat_target: Option<EntityId>,
+    spatial_targets: Vec<BehaviorSpatialTarget>,
+    monster_loadout: Option<BehaviorMonsterLoadout>,
     telegraphs: Vec<BehaviorTelegraph>,
     movement_candidates: BTreeMap<EntityId, Option<Vec<BehaviorMovementCandidate>>>,
     builtin_input: Option<&'a NpcDecisionInput<'a>>,
@@ -315,6 +433,12 @@ impl<'a> BehaviorContext<'a> {
             .into_iter()
             .filter_map(|id| {
                 let skill = input.content.skill(&id)?;
+                let cooldown_remaining_ticks = input.combat_status.cooldown_remaining_ticks(&id);
+                let ready = input.combat_status.cast().is_none()
+                    && input.combat_status.current_mp() >= skill.mana_cost()
+                    && cooldown_remaining_ticks == 0
+                    && input.combat_status.global_cooldown_remaining_ticks() == 0
+                    && input.combat_status.recovery_remaining_ticks() == 0;
                 Some(BehaviorSkill {
                     id,
                     display_name: skill.display_name().to_owned(),
@@ -327,10 +451,44 @@ impl<'a> BehaviorContext<'a> {
                     cooldown_ticks: skill.cooldown_ticks(),
                     gcd_ticks: skill.gcd_ticks(),
                     recovery_ticks: skill.recovery_ticks(),
+                    cooldown_remaining_ticks,
+                    ready,
                 })
             })
             .collect();
+        let actor_position = input.positions.get(&input.actor).copied();
+        let mut spatial_target_ids = session_targets.iter().copied().collect::<BTreeSet<_>>();
+        spatial_target_ids.insert(input.actor);
+        let spatial_targets = actor_position.map_or_else(Vec::new, |origin| {
+            spatial_target_ids
+                .into_iter()
+                .filter_map(|target| {
+                    let entity = input.perception.entity(target)?;
+                    if target != input.actor && !entity.is_alive() {
+                        return None;
+                    }
+                    let position = *input.positions.get(&target)?;
+                    Some(BehaviorSpatialTarget {
+                        id: target,
+                        position,
+                        distance_m: origin.distance_to(position),
+                        line_of_sight: if target == input.actor {
+                            LineOfSight::Clear
+                        } else {
+                            input
+                                .line_of_sight
+                                .get(input.actor, target)
+                                .unwrap_or(LineOfSight::NotQueried)
+                        },
+                    })
+                })
+                .collect()
+        });
         let mut movement_candidates = BTreeMap::new();
+        let actor_faction = input
+            .perception
+            .entity(input.actor)
+            .map(PerceivedEntity::faction);
         for &target in session_targets {
             if !input
                 .perception
@@ -356,6 +514,16 @@ impl<'a> BehaviorContext<'a> {
                                 candidate.position().distance_to(*target_position)
                             }),
                         line_of_sight: candidate.line_of_sight(),
+                        safe_from_telegraphs: actor_faction.is_some_and(|faction| {
+                            !candidate_is_in_telegraph_safety_margin(
+                                input,
+                                faction,
+                                candidate.position(),
+                            )
+                        }),
+                        evasion_score: actor_faction.map_or(f64::INFINITY, |faction| {
+                            evasion_candidate_score(input, faction, *candidate)
+                        }),
                     })
                     .collect()
             });
@@ -384,6 +552,13 @@ impl<'a> BehaviorContext<'a> {
                     reaction_ready: input.ready_telegraphs.contains(&visual.id()),
                     evade_requested: awareness.evade_requested,
                     escaped: awareness.escaped,
+                    endangers_self: actor_faction.is_some_and(|faction| {
+                        telegraph_can_hit_actor(input, faction, *visual)
+                            && input
+                                .positions
+                                .get(&input.actor)
+                                .is_some_and(|position| point_inside_telegraph(*position, *visual))
+                    }),
                 })
             })
             .collect();
@@ -397,6 +572,21 @@ impl<'a> BehaviorContext<'a> {
             party_order: input.party_order,
             session_targets: session_targets.to_vec(),
             skills,
+            monster_definition_id: input.monster_definition_id.map(str::to_owned),
+            threat_target: input
+                .monster_definition_id
+                .and(input.enemy_threat_target)
+                .filter(|target| {
+                    session_targets.contains(target)
+                        && input
+                            .perception
+                            .entity(*target)
+                            .is_some_and(PerceivedEntity::is_alive)
+                }),
+            spatial_targets,
+            monster_loadout: input
+                .monster_loadout
+                .map(BehaviorMonsterLoadout::from_content),
             telegraphs,
             movement_candidates,
             builtin_input: Some(input),
@@ -432,6 +622,18 @@ impl<'a> BehaviorContext<'a> {
     }
     pub fn skills(&self) -> &[BehaviorSkill] {
         &self.skills
+    }
+    pub fn monster_definition_id(&self) -> Option<&str> {
+        self.monster_definition_id.as_deref()
+    }
+    pub const fn threat_target(&self) -> Option<EntityId> {
+        self.threat_target
+    }
+    pub fn spatial_targets(&self) -> &[BehaviorSpatialTarget] {
+        &self.spatial_targets
+    }
+    pub fn monster_loadout(&self) -> Option<&BehaviorMonsterLoadout> {
+        self.monster_loadout.as_ref()
     }
     pub fn telegraphs(&self) -> &[BehaviorTelegraph] {
         &self.telegraphs
@@ -1319,6 +1521,22 @@ fn behavior_movement_ranges(input: &NpcDecisionInput<'_>) -> (u16, u16, u16) {
         return (0, 0, 0);
     };
     if let Some(loadout) = input.monster_loadout {
+        if let Some(secondary) = loadout.secondary_skill()
+            && matches!(
+                secondary.condition(),
+                MonsterSecondaryCondition::SelfManaBelowAttackCost
+            )
+            && input
+                .content
+                .skill(loadout.attack_skill_id())
+                .is_some_and(|skill| input.combat_status.current_mp() < skill.mana_cost())
+        {
+            let fallback_range = input
+                .content
+                .skill(secondary.skill_id())
+                .map_or(loadout.maximum_range_m(), |skill| skill.range_m());
+            return (0, 1, fallback_range);
+        }
         let maximum = loadout.maximum_range_m().min(
             input
                 .content

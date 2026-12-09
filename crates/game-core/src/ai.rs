@@ -287,6 +287,7 @@ impl NpcAction {
 pub(crate) struct NpcDecisionInput<'a> {
     pub actor: EntityId,
     pub role: NpcRole,
+    pub monster_definition_id: Option<&'a str>,
     pub active_session: bool,
     pub perception: &'a PerceptionView,
     pub combat_status: &'a CombatStatus,
@@ -994,7 +995,7 @@ fn telegraph_is_hostile(
         .is_some_and(|caster| actor_faction.is_hostile_to(caster.faction()))
 }
 
-fn telegraph_can_hit_actor(
+pub(crate) fn telegraph_can_hit_actor(
     input: &NpcDecisionInput<'_>,
     actor_faction: Faction,
     telegraph: TelegraphVisual,
@@ -1016,7 +1017,7 @@ pub(crate) fn candidate_is_in_telegraph_safety_margin(
     })
 }
 
-fn evasion_candidate_score(
+pub(crate) fn evasion_candidate_score(
     input: &NpcDecisionInput<'_>,
     actor_faction: Faction,
     candidate: NpcSpatialCandidate,
@@ -1452,6 +1453,7 @@ mod tests {
             actor: tank,
             role: NpcRole::Tank,
             active_session: true,
+            monster_definition_id: None,
             perception: &perception,
             combat_status: &status,
             monster_loadout: None,
@@ -1536,6 +1538,7 @@ mod tests {
                 actor,
                 role: NpcRole::Melee,
                 active_session: true,
+                monster_definition_id: None,
                 perception: &perception,
                 combat_status: &status,
                 monster_loadout: None,

@@ -779,9 +779,17 @@ impl Simulation {
                     self.loadout_for_monster(content, actor)
                         .or_else(|| monster.combat_loadout())
                 });
+            let monster_definition_id = self
+                .field_actors
+                .get(&actor)
+                .filter(|registration| {
+                    registration.identity.kind() == crate::FieldActorKind::Monster
+                })
+                .map(|registration| registration.identity.definition_id());
             let input = NpcDecisionInput {
                 actor,
                 role,
+                monster_definition_id,
                 active_session: true,
                 perception: &perception,
                 combat_status: &combat_status,
