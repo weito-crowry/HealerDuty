@@ -96,6 +96,9 @@ func _ready() -> void:
 	_disable_hud_focus($HUD)
 	if _load_core():
 		_configure_monster_routines(core)
+		if not _set_fresh_campaign_id(core):
+			hud.set_feedback("新規campaign IDを設定できませんでした。")
+			return
 		if not core.call("initialize_field"):
 			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
@@ -507,6 +510,9 @@ func _start_new_game() -> void:
 		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
 	_configure_monster_routines(candidate_core)
+	if not _set_fresh_campaign_id(candidate_core):
+		hud.set_feedback("新規campaign IDを設定できませんでした。現在のfieldとsave slotを維持しています。")
+		return
 	if not bool(candidate_core.call("initialize_field")):
 		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
@@ -1693,12 +1699,18 @@ func _load_core() -> bool:
 
 
 func _configure_monster_routines(target_core: Object) -> void:
+	var explicit_root := OS.get_environment("HEALER_DUTY_ROUTINES_DIR")
 	var development_root := ProjectSettings.globalize_path("res://../routines")
-	var selected_root := development_root
-	if not FileAccess.file_exists(development_root.path_join("manifest.toml")):
+	var selected_root := explicit_root if not explicit_root.is_empty() else development_root
+	if explicit_root.is_empty() and not FileAccess.file_exists(development_root.path_join("manifest.toml")):
 		selected_root = OS.get_executable_path().get_base_dir().path_join("routines")
 	if not bool(target_core.call("configure_monster_routines_root", selected_root)):
 		push_warning("種族別ルーチンを有効化できませんでした。組込AIで通常fieldを続行します。")
+
+
+func _set_fresh_campaign_id(target_core: Object) -> bool:
+	var campaign_id := Crypto.new().generate_random_bytes(16).hex_encode()
+	return campaign_id.length() == 32 and bool(target_core.call("set_campaign_id", campaign_id))
 
 
 func _advance_sense() -> void:

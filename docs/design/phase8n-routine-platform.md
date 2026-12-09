@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 8N-0詳細設計を完了。8N-A/B/Cは限定review修正を含めmainへ統合済み。8N-D以降は未実装。
+- 状態: 8N-0詳細設計を完了。8N-A/B/Cは限定review修正を含めmainへ統合済み。8N-Dは実装・自動検証を`codex/phase8nd-npc-individual-routines`上で完了し、ChatGPT review待ち。8N-E〜Hは未着手。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -335,4 +335,45 @@ Lua側のwhole-core callbackはこのfixtureでbuiltinより高く、最大のp9
 | forest_caster | 0.068 / 0.124 / 0.327 | 1.010 / 1.451 / 4.249 |
 | forest_guardian | 0.084 / 0.138 / 3.356 | 1.454 / 2.440 / 11.428 |
 
-限定修正、fixture、verifier、設計/roadmap/READMEはC featureにcommitし、mainへfast-forward統合する。workspaceは334 tests、CLI 13/13、Godot 20 verifierの回帰を確認する。通常save/settings、save schema v1、8M配布物、combat rulesは変更しない。
+限定修正、fixture、verifier、設計/roadmap/READMEを含むC closeoutはmain `d0e33cd703988c82a1628e192731417971d36cb0`へfast-forward統合済み。C時点のworkspace 334 tests、CLI 13/13、Godot 20 verifierはPASS。通常save/settings、当時のsave schema v1、8M配布物、combat rulesは変更していない。
+
+## 14. 8N-D NPC個体別routine実装契約・検証
+
+8N-DはC closeout main `d0e33cd703988c82a1628e192731417971d36cb0`から`codex/phase8nd-npc-individual-routines`を作成して実装する。以下はDで確定した接続内容であり、8N-E以降のplayer routing等へ先行適用しない。
+
+### CampaignIdとsave v2
+
+- `Simulation`は`CampaignId`を保持し、save envelopeはschema v2で`campaign_id`を保存する。IDは32桁小文字hex。Godotの新規game初期化はhost側で暗号学的乱数から独立IDを発行してcore初期化前に設定する。coreの既存combat RNGやtick決定性には混ぜない。
+- schema v1読み込みは維持する。v1 bytesのSHA-256先頭16 bytesを小文字hexにした決定的CampaignIdを読み込み時に割り当てる。同じ旧bytesの未移行readを何度行っても同じIDになり、読み込み自体はprimary/backupを書き換えない。次の通常明示saveで初めてschema v2へ書き出す。内容bytesが異なるv1 saveは別IDになる。同一bytesを単純複製した旧saveは同一campaignとして扱う。新規gameは新しいhost IDを発行する。
+- 不正/欠落v2 IDはsave validationで拒否する。既存のtemp write/readback/replace/backup・atomic failure契約を再利用し、読込/移行失敗でprimary・backup・現在Simulationを変えない。campaign ID以外のsave項目、NPCの戦闘/roster/KO/reward stateは追加変更しない。
+
+### 外部個体資料とroute
+
+routine root内のrepository templateは`npc_templates/{tank,melee,mage}/`に置く。各roleは`SOUL.md`、`MEMORY.md`、`profile.toml`、`behavior.lua`、`growth.lua`を持つ。SOULは初期人格と方針の読み物、MEMORYは経験/関係/教訓/未解決を記録する空欄テンプレートであり、実行時にMarkdown解釈やLLM生成はしない。growth.luaは型付きGrowth entryを持つ資料として検証するが、Dでは呼び出さず自動育成もしない。
+
+runtime layoutは`npcs/<campaign_id>/<character_id>/`で、CharacterIdはcore永続IDを10進文字列化する。表示名、role、runtime EntityIdで個体folderを命名・永続割当しない。初回route時だけ、そのactorのclass/profileに対応する5 template fileをcopyする。既存個体directoryやfileは上書きしない。既存ファイル破損、欠損、ID/class/profile不一致、compile不正のときはその個体のみbuiltin fallbackと診断対象にし、他のNPC/monsterを止めない。外部root/pathのcontainment・UTF-8・symlink/reparse検査はB managerの境界を使う。`routines/npcs/`は`.gitignore`対象で、ユーザーが編集した個体資料をsource管理へ含めない。
+
+個体routeは`(campaign_id, CharacterId)`とcoreの現在class/profileを照合する。既存CharacterIdのsave/loadは同campaignのfileへ戻り、同じCharacterIdでもcampaignが異なれば別folder/VM/stateとなる。VM/runtime stateはactive EntityIdごとに分離し、source revisionは共通file内容のhashに従う。既存種族5 routeと同一RoutineManagerのinstance上限24を共有し、actor retire・load成功・新規game・camp救援の境界で不要instance、過去call metrics、古い診断をclearする。失敗load/空間syncは現行simulationと管理復旧状態を保持し、tickを進めない。
+
+### Behavior DTOと通常field接続
+
+- GDExtension `HealerCore`の通常field・非practice core tickへ同一`RoutineManager`を注入する。未割当/未ready/個体file異常routineはRust `BuiltinRoutineProvider`へfallbackし、practice、player、party運用FSM、自動育成はDでLua化しない。CLIの既存scenario/provider経路はRust fixture/実routine検証に使う。
+- Behavior identity DTOはCampaignId、CharacterId、core class_id、既存personality profile idのみ。既存7 personality axesは個体自己分だけ投影し、core既存profile/属性値を上書きしない。追加位置/focus/tank-target/役割skill readiness等は認可済みfieldに限定し、hidden HP/MP/threat、自由座標、世界状態参照は引き続き公開しない。
+- `routines/common/npc_combat.lua`とrole template behavior.luaがTankのtaunt/defense、Meleeの裏取り・threat/fade、Mageの距離・瞑想・threat/fadeをLuaで判断する。詠唱中停止、既存role skill/loadout、skill readiness、PartyOrder Attack、認識済み予兆回避は判断入力に反映する。候補targetは実際にroutineが選び得るexplicit live Attack target、tank focus、最近接hostile、認識済みtelegraph casterに絞り、決定対象と危険casterの合法候補を同tickに提供する。候補96件のmanager上限は維持し、session内全敵の候補を一律展開しない。
+- coreはCombatRequest/skill/loadout/LOS/range/CD/GCD/cast/KO/sessionとopaque candidate tokenを従来通り検証する。NPCの蘇生技能・skill treeは未実装のため、behavior/growthが追加権限を得ない。
+
+### 8N-D検証・測定記録
+
+`provider_tick.rs`ではNPC個体identity/file no-overwrite/fallback/独立state/reload/campaign separation、全3role Lua-vs-builtin action parity、8敵target候補×13個があるsessionでの96-candidate DTO cap維持を検証する。通常main-scene verifierは、普通のfieldでNPC Lua route/call、実taunt/melee skill、file作成、v1 repeated readと明示v2 save、invalid-load非破壊、load空間同期失敗時凍結、new-game復旧を確認する。camp recovery verifierは通常Wolf戦のKO→Retreat→rescueで個体VM/state/metrics/diagnosticsがclearされることを追加確認する。各runnerはTEMP内のisolated APPDATA/LOCALAPPDATAとroutine rootを使い、既存save/settings/8M配布に触れない。
+
+`provider_perf.rs`は同一120-tick field fixtureでBuiltinと標準Tank/Melee/Mage Luaを各3 run比較する。記録するcallbackはRelease/Debug testのRust headless `advance_autonomous_combat_tick`全体で、実Godot physics/FPSではない。8N-D結果・全workspace/CLI/GDExtension/Godot回帰・Rust toolchain/GUI未実施範囲は[Phase 8 roadmap](../roadmap/phase8-mvp.md)にcloseoutとして記録する。正確なRust 1.94 build、Windows GUI/OS mouse、描画FPSは別に`NOT_RUN`とする。
+
+今回の3 runは`cargo test --release`で実施し、各runは120 core ticks。単位はµs。個体Luaは3役割を含む同一party fixtureの全core callbackで、毎run 143 Lua calls/162,500 instructions、304 candidate positionsを処理した。Builtin/Luaの差はこの比較条件の参考値で、Godot physics/renderの性能値へ外挿しない。
+
+| run | Builtin p50/p95/p99/max µs | 個体Lua p50/p95/p99/max µs | Lua peak call µs |
+| --- | --- | --- | ---: |
+| 1 | 22 / 43 / 60 / 242 | 564 / 2,225 / 3,600 / 3,840 | 884 |
+| 2 | 23 / 57 / 70 / 171 | 573 / 2,722 / 3,525 / 3,958 | 1,376 |
+| 3 | 30 / 85 / 101 / 121 | 574 / 2,403 / 3,647 / 3,693 | 797 |
+
+個体Lua全runのp95は2.225〜2.722ms、maxは3.693〜3.958msだった。計測は通常tick全体のRust Release test-profile値であり、通常Godot main sceneのphysics分布やWindows描画FPSの測定はしていない。

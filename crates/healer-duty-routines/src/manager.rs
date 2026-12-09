@@ -1,22 +1,28 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fmt,
-    path::{Path, PathBuf},
+    fmt, fs,
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use healer_duty_core::{
     BaseStat, BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
-    BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, PartyContext, PartyDecision,
-    RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError,
+    BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcRole, PartyContext,
+    PartyDecision, RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
+use sha2::{Digest, Sha256};
 
 use crate::{
     lua_runtime::{
         Invocation, LuaProgram, optional_state, optional_string, output_object, required_string,
         sanitize_error, validate_state,
     },
-    manifest::{LoadedRevision, LoadedRoutine, RoutineKind, load_revision},
+    manifest::{
+        LoadedModule, LoadedRevision, LoadedRoutine, MAX_SOURCE_FILE_BYTES, RoutineKind,
+        load_revision, read_bounded, read_utf8_source, resolve_file, validate_path_text,
+    },
     projection::{self, ProjectedContext},
 };
 
@@ -26,6 +32,9 @@ pub(crate) const MAX_MEMORY_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_STATE_BYTES: usize = 16 * 1024;
 const MAX_RUNTIME_INSTANCES: usize = 24;
 const MAX_DIAGNOSTICS: usize = 500;
+const MAX_PERSONAL_PROFILE_BYTES: usize = 16 * 1024;
+const MAX_PERSONAL_MODULES: usize = 16;
+static NEXT_PERSONAL_STAGE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub enum ManagerError {
@@ -118,6 +127,7 @@ pub struct ManagerStatus {
     pub active_revision: Option<String>,
     pub routine_count: usize,
     pub assigned_instance_count: usize,
+    pub routed_npc_instances: usize,
     pub quarantined_actors: usize,
     pub calls: u64,
     pub instructions_last_tick: usize,
@@ -141,6 +151,8 @@ struct RuntimeKey {
 struct RuntimeInstance {
     routine_id: String,
     routed_definition_id: Option<String>,
+    routed_npc_identity: Option<IndividualNpcIdentity>,
+    source_revision: String,
     program: LuaProgram,
     state: JsonValue,
     consecutive_errors: u8,
@@ -154,6 +166,8 @@ impl RuntimeInstance {
         Ok(Self {
             routine_id: routine.id.clone(),
             routed_definition_id: None,
+            routed_npc_identity: None,
+            source_revision: String::new(),
             program,
             state: JsonValue::Null,
             consecutive_errors: 0,
@@ -162,12 +176,54 @@ impl RuntimeInstance {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct IndividualNpcIdentity {
+    campaign_id: String,
+    character_id: String,
+    class_id: String,
+    personality_profile_id: String,
+    template_role: &'static str,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersonalProfile {
+    schema_version: u32,
+    #[serde(default)]
+    campaign_id: Option<String>,
+    #[serde(default)]
+    character_id: Option<String>,
+    class_id: String,
+    personality_profile_id: String,
+    behavior_path: String,
+    growth_path: String,
+    #[serde(default)]
+    behavior_modules: Vec<String>,
+}
+
+struct PreparedIndividual {
+    instance: RuntimeInstance,
+}
+
+#[derive(Serialize)]
+struct StoredPersonalProfile<'a> {
+    schema_version: u32,
+    campaign_id: &'a str,
+    character_id: &'a str,
+    class_id: &'a str,
+    personality_profile_id: &'a str,
+    behavior_path: &'a str,
+    growth_path: &'a str,
+    behavior_modules: &'a [String],
+}
+
 /// Host-side owner for external routine files and actor-local Lua instances.
 /// It contains no Simulation reference and is not serializable.
 pub struct RoutineManager {
     root: PathBuf,
     active: Option<LoadedRevision>,
     instances: BTreeMap<RuntimeKey, RuntimeInstance>,
+    individual_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
     builtin: BuiltinRoutineProvider,
     diagnostics: VecDeque<RoutineDiagnostic>,
     tick_budget_tick: Option<u64>,
@@ -189,6 +245,7 @@ impl RoutineManager {
             root,
             active: None,
             instances: BTreeMap::new(),
+            individual_fallbacks: BTreeMap::new(),
             builtin: BuiltinRoutineProvider,
             diagnostics: VecDeque::new(),
             tick_budget_tick: None,
@@ -219,7 +276,27 @@ impl RoutineManager {
         let candidate = self.load_candidate()?;
         validate_candidate(&candidate)?;
         let mut instances = BTreeMap::new();
+        let mut individual_fallbacks = BTreeMap::new();
+        let mut individual_errors = Vec::new();
+        let mut individual_routes = self
+            .instances
+            .iter()
+            .filter_map(|(key, instance)| {
+                instance
+                    .routed_npc_identity
+                    .as_ref()
+                    .map(|identity| (*key, identity.clone()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        individual_routes.extend(
+            self.individual_fallbacks
+                .iter()
+                .map(|(key, identity)| (*key, identity.clone())),
+        );
         for (key, previous) in &self.instances {
+            if previous.routed_npc_identity.is_some() {
+                continue;
+            }
             let (routine, routed_definition_id) = if let Some(definition_id) =
                 previous.routed_definition_id.as_deref()
             {
@@ -247,13 +324,39 @@ impl RoutineManager {
             }
             let mut instance = RuntimeInstance::new(routine)?;
             instance.routed_definition_id = routed_definition_id;
+            instance.source_revision = candidate.revision.clone();
             instances.insert(*key, instance);
         }
+        for (key, identity) in individual_routes {
+            match prepare_individual(&self.root, &candidate, identity.clone()) {
+                Ok(prepared) => {
+                    instances.insert(key, prepared.instance);
+                }
+                Err(error) => {
+                    individual_fallbacks.insert(key, identity);
+                    individual_errors.push((key, error.to_string()));
+                }
+            }
+        }
         let report = validation_from(&candidate);
+        let revision = candidate.revision.clone();
         self.active = Some(candidate);
         self.instances = instances;
+        self.individual_fallbacks = individual_fallbacks;
         self.reset_tick_budget();
         self.metrics = RoutineMetrics::default();
+        for (key, error) in individual_errors {
+            self.push_diagnostic(RoutineDiagnostic {
+                routine_id: "npc.individual".to_owned(),
+                actor_id: Some(key.actor.as_u64().to_string()),
+                revision: revision.clone(),
+                tick: None,
+                kind: RoutineDiagnosticKind::Execution,
+                error: format!("individual routine unavailable; builtin fallback: {error}"),
+                instructions: 0,
+                elapsed_micros: 0,
+            });
+        }
         Ok(report)
     }
 
@@ -280,6 +383,7 @@ impl RoutineManager {
             active_revision,
             routine_count: source.routines.len(),
             assigned_instance_count: self.instances.len(),
+            routed_npc_instances: self.routed_npc_instance_count(),
             quarantined_actors: quarantined,
             calls: self.metrics.calls,
             instructions_last_tick: self.metrics.last_tick_instructions,
@@ -357,7 +461,9 @@ impl RoutineManager {
     }
 
     pub fn unassign(&mut self, actor: EntityId, kind: RoutineKind) -> bool {
-        self.instances.remove(&RuntimeKey { actor, kind }).is_some()
+        let key = RuntimeKey { actor, kind };
+        self.individual_fallbacks.remove(&key);
+        self.instances.remove(&key).is_some()
     }
 
     /// Releases an automatically routed monster VM after its field actor retires.
@@ -378,10 +484,36 @@ impl RoutineManager {
         }
     }
 
+    /// Releases every actor-local routine and fallback marker at a simulation boundary.
+    pub fn clear_instances(&mut self) {
+        self.instances.clear();
+        self.individual_fallbacks.clear();
+        self.diagnostics.clear();
+        self.metrics = RoutineMetrics::default();
+        self.reset_tick_budget();
+    }
+
+    /// Releases a retired actor's routed behavior runtime without affecting other actors.
+    pub fn retire_actor(&mut self, actor: EntityId) -> bool {
+        let key = RuntimeKey {
+            actor,
+            kind: RoutineKind::Behavior,
+        };
+        self.individual_fallbacks.remove(&key);
+        self.instances.remove(&key).is_some()
+    }
+
     pub fn routed_monster_instance_count(&self) -> usize {
         self.instances
             .values()
             .filter(|instance| instance.routed_definition_id.is_some())
+            .count()
+    }
+
+    pub fn routed_npc_instance_count(&self) -> usize {
+        self.instances
+            .values()
+            .filter(|instance| instance.routed_npc_identity.is_some())
             .count()
     }
 
@@ -427,6 +559,8 @@ impl RoutineManager {
             return Err(ManagerError::Capacity);
         }
         let candidate = RuntimeInstance::new(routine)?;
+        let mut candidate = candidate;
+        candidate.source_revision = active.revision.clone();
         self.instances.insert(key, candidate);
         Ok(())
     }
@@ -486,12 +620,14 @@ impl RoutineManager {
         instructions: usize,
         elapsed_micros: u64,
     ) -> RoutineProviderError {
-        let revision = self.active.as_ref().map_or_else(
-            || "unavailable".to_owned(),
-            |active| active.revision.clone(),
-        );
+        let active_revision = self.active.as_ref().map(|active| active.revision.clone());
         let Some(instance) = self.instances.get_mut(&key) else {
             return RoutineProviderError::new("routine instance disappeared");
+        };
+        let revision = if instance.source_revision.is_empty() {
+            active_revision.unwrap_or_else(|| "unavailable".to_owned())
+        } else {
+            instance.source_revision.clone()
         };
         instance.consecutive_errors = instance.consecutive_errors.saturating_add(1);
         let became_quarantined = !instance.quarantined && instance.consecutive_errors >= 3;
@@ -634,9 +770,381 @@ impl RoutineManager {
         let mut instance = RuntimeInstance::new(routine)
             .map_err(|error| RoutineProviderError::new(error.to_string()))?;
         instance.routed_definition_id = Some(definition_id.to_owned());
+        instance.source_revision = self
+            .active
+            .as_ref()
+            .map_or_else(String::new, |revision| revision.revision.clone());
         debug_assert_eq!(instance.routine_id, routine_id);
         self.instances.insert(key, instance);
         Ok(())
+    }
+
+    fn sync_npc_route(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<(), RoutineProviderError> {
+        let key = RuntimeKey {
+            actor: context.actor(),
+            kind: RoutineKind::Behavior,
+        };
+        let Some(route_identity) = individual_identity(context) else {
+            if self
+                .instances
+                .get(&key)
+                .is_some_and(|instance| instance.routed_npc_identity.is_some())
+            {
+                self.instances.remove(&key);
+            }
+            self.individual_fallbacks.remove(&key);
+            return Ok(());
+        };
+        if let Some(instance) = self.instances.get(&key) {
+            if instance.routed_npc_identity.as_ref() == Some(&route_identity)
+                || instance.routed_npc_identity.is_none()
+            {
+                return Ok(());
+            }
+            self.instances.remove(&key);
+        }
+        if self.individual_fallbacks.get(&key) == Some(&route_identity) {
+            return Ok(());
+        }
+        self.individual_fallbacks.remove(&key);
+        if self.instances.len() >= MAX_RUNTIME_INSTANCES {
+            return Ok(());
+        }
+        let Some(active) = self.active.as_ref() else {
+            return Ok(());
+        };
+        match prepare_individual(&self.root, active, route_identity.clone()) {
+            Ok(prepared) => {
+                self.instances.insert(key, prepared.instance);
+                self.individual_fallbacks.remove(&key);
+                Ok(())
+            }
+            Err(error) => {
+                self.individual_fallbacks.insert(key, route_identity);
+                self.push_diagnostic(RoutineDiagnostic {
+                    routine_id: "npc.individual".to_owned(),
+                    actor_id: Some(context.actor().as_u64().to_string()),
+                    revision: active.revision.clone(),
+                    tick: Some(context.tick().to_string()),
+                    kind: RoutineDiagnosticKind::Execution,
+                    error: format!(
+                        "individual routine unavailable; builtin fallback: {}",
+                        error
+                    ),
+                    instructions: 0,
+                    elapsed_micros: 0,
+                });
+                Ok(())
+            }
+        }
+    }
+}
+
+fn individual_identity(context: &BehaviorContext<'_>) -> Option<IndividualNpcIdentity> {
+    let identity = context.character_identity()?;
+    let template_role = match (identity.class_id(), context.role()) {
+        ("guardian", NpcRole::Tank) => "tank",
+        ("striker", NpcRole::Melee) => "melee",
+        ("mage", NpcRole::Mage) => "mage",
+        _ => return None,
+    };
+    Some(IndividualNpcIdentity {
+        campaign_id: identity.campaign_id().as_str().to_owned(),
+        character_id: identity.character_id().as_u64().to_string(),
+        class_id: identity.class_id().to_owned(),
+        personality_profile_id: identity.personality_profile_id().to_owned(),
+        template_role,
+    })
+}
+
+fn prepare_individual(
+    root: &Path,
+    revision: &LoadedRevision,
+    identity: IndividualNpcIdentity,
+) -> Result<PreparedIndividual, ManagerError> {
+    let personal_root = ensure_individual_files(root, &identity)?;
+    let profile_path = resolve_file(&personal_root, Path::new("profile.toml"))?;
+    let profile_bytes = read_bounded(&profile_path, MAX_PERSONAL_PROFILE_BYTES)?;
+    let profile_text = std::str::from_utf8(&profile_bytes)
+        .map_err(|_| ManagerError::Manifest("personal profile must be UTF-8".to_owned()))?;
+    let profile: PersonalProfile = toml::from_str(profile_text)
+        .map_err(|error| ManagerError::Manifest(format!("personal profile: {error}")))?;
+    if profile.schema_version != 1
+        || profile.campaign_id.as_deref() != Some(identity.campaign_id.as_str())
+        || profile.character_id.as_deref() != Some(identity.character_id.as_str())
+        || profile.class_id != identity.class_id
+        || profile.personality_profile_id != identity.personality_profile_id
+        || profile.behavior_modules.len() > MAX_PERSONAL_MODULES
+    {
+        return Err(ManagerError::Manifest(
+            "personal profile identity or schema does not match its core character".to_owned(),
+        ));
+    }
+    validate_path_text(&profile.behavior_path)?;
+    validate_path_text(&profile.growth_path)?;
+    let mut seen_modules = BTreeSet::new();
+    let mut modules = Vec::with_capacity(profile.behavior_modules.len());
+    for module_id in &profile.behavior_modules {
+        if !valid_routine_id(module_id) || !seen_modules.insert(module_id.as_str()) {
+            return Err(ManagerError::Manifest(
+                "personal profile has an invalid or duplicate common module".to_owned(),
+            ));
+        }
+        let source = revision
+            .modules
+            .get(module_id)
+            .ok_or_else(|| ManagerError::UnknownRoutine(module_id.clone()))?;
+        modules.push(LoadedModule {
+            id: module_id.clone(),
+            source: source.clone(),
+        });
+    }
+    let behavior_path = resolve_file(&personal_root, Path::new(&profile.behavior_path))?;
+    let growth_path = resolve_file(&personal_root, Path::new(&profile.growth_path))?;
+    let behavior_source = read_utf8_source(&behavior_path)?;
+    let growth_source = read_utf8_source(&growth_path)?;
+    let behavior = LoadedRoutine {
+        id: format!(
+            "npc.individual.{}.{}",
+            identity.campaign_id, identity.character_id
+        ),
+        kind: RoutineKind::Behavior,
+        source: behavior_source.clone(),
+        modules: modules.clone(),
+    };
+    let mut program = LuaProgram::compile(&behavior)?;
+    program.validate_entrypoints()?;
+    let growth = LoadedRoutine {
+        id: format!(
+            "npc.individual.{}.{}.growth",
+            identity.campaign_id, identity.character_id
+        ),
+        kind: RoutineKind::Growth,
+        source: growth_source.clone(),
+        modules: Vec::new(),
+    };
+    let mut growth_program = LuaProgram::compile(&growth)?;
+    growth_program.validate_entrypoints()?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"healer-duty-individual-routine-v1\0");
+    hasher.update(revision.revision.as_bytes());
+    hasher.update(identity.campaign_id.as_bytes());
+    hasher.update(identity.character_id.as_bytes());
+    hasher.update(&profile_bytes);
+    hasher.update(behavior_source.as_bytes());
+    hasher.update(growth_source.as_bytes());
+    for module in &modules {
+        hasher.update(module.id.as_bytes());
+        hasher.update(module.source.as_bytes());
+    }
+    let source_revision = format!("{:x}", hasher.finalize());
+    Ok(PreparedIndividual {
+        instance: RuntimeInstance {
+            routine_id: behavior.id,
+            routed_definition_id: None,
+            routed_npc_identity: Some(identity),
+            source_revision,
+            program,
+            state: JsonValue::Null,
+            consecutive_errors: 0,
+            quarantined: false,
+        },
+    })
+}
+
+fn ensure_individual_files(
+    root: &Path,
+    identity: &IndividualNpcIdentity,
+) -> Result<PathBuf, ManagerError> {
+    let personal_relative = PathBuf::from("npcs")
+        .join(&identity.campaign_id)
+        .join(&identity.character_id);
+    validate_relative_path(&personal_relative)?;
+    match resolve_directory(root, &personal_relative, false) {
+        Ok(path) => return Ok(path),
+        Err(ManagerError::UnsafePath(message)) if message == "directory is missing" => {}
+        Err(error) => return Err(error),
+    }
+
+    let template_relative = PathBuf::from("npc_templates").join(identity.template_role);
+    let template_root = resolve_directory(root, &template_relative, false)?;
+    let template_profile_path = resolve_file(&template_root, Path::new("profile.toml"))?;
+    let template_profile_bytes = read_bounded(&template_profile_path, MAX_PERSONAL_PROFILE_BYTES)?;
+    let template_profile_text = std::str::from_utf8(&template_profile_bytes)
+        .map_err(|_| ManagerError::Manifest("NPC template profile must be UTF-8".to_owned()))?;
+    let template_profile: PersonalProfile = toml::from_str(template_profile_text)
+        .map_err(|error| ManagerError::Manifest(format!("NPC template profile: {error}")))?;
+    if template_profile.schema_version != 1
+        || template_profile.campaign_id.is_some()
+        || template_profile.character_id.is_some()
+        || template_profile.class_id != identity.class_id
+        || template_profile.personality_profile_id != identity.personality_profile_id
+        || template_profile.behavior_modules.len() > MAX_PERSONAL_MODULES
+    {
+        return Err(ManagerError::Manifest(
+            "NPC template does not match the core class/personality".to_owned(),
+        ));
+    }
+    validate_path_text(&template_profile.behavior_path)?;
+    validate_path_text(&template_profile.growth_path)?;
+    let mut seen_modules = BTreeSet::new();
+    for module_id in &template_profile.behavior_modules {
+        if !valid_routine_id(module_id) || !seen_modules.insert(module_id.as_str()) {
+            return Err(ManagerError::Manifest(
+                "NPC template has an invalid or duplicate common module".to_owned(),
+            ));
+        }
+    }
+    let mut files = BTreeMap::new();
+    for name in ["SOUL.md", "MEMORY.md"] {
+        let source = resolve_file(&template_root, Path::new(name))?;
+        files.insert(
+            name.to_owned(),
+            read_bounded(&source, MAX_SOURCE_FILE_BYTES)?,
+        );
+    }
+    for path in [
+        template_profile.behavior_path.as_str(),
+        template_profile.growth_path.as_str(),
+    ] {
+        let source = resolve_file(&template_root, Path::new(path))?;
+        files.insert(
+            path.to_owned(),
+            read_bounded(&source, MAX_SOURCE_FILE_BYTES)?,
+        );
+    }
+    let stored_profile = StoredPersonalProfile {
+        schema_version: 1,
+        campaign_id: &identity.campaign_id,
+        character_id: &identity.character_id,
+        class_id: &identity.class_id,
+        personality_profile_id: &identity.personality_profile_id,
+        behavior_path: &template_profile.behavior_path,
+        growth_path: &template_profile.growth_path,
+        behavior_modules: &template_profile.behavior_modules,
+    };
+    let profile_text = toml::to_string(&stored_profile)
+        .map_err(|error| ManagerError::Manifest(format!("personal profile: {error}")))?;
+
+    let personal_parent_relative = personal_relative.parent().ok_or_else(|| {
+        ManagerError::UnsafePath("personal routine path has no parent".to_owned())
+    })?;
+    let personal_parent = resolve_directory(root, personal_parent_relative, true)?;
+    let stage_id = NEXT_PERSONAL_STAGE.fetch_add(1, Ordering::Relaxed);
+    let stage_name = format!(
+        ".{}.stage-{}-{}",
+        identity.character_id,
+        std::process::id(),
+        stage_id
+    );
+    let stage_dir = personal_parent.join(stage_name);
+    fs::create_dir(&stage_dir).map_err(|_| {
+        ManagerError::UnsafePath("cannot create personal routine staging".to_owned())
+    })?;
+    let populate = (|| {
+        for (relative, bytes) in &files {
+            let relative = Path::new(relative);
+            validate_path_text(relative.to_str().unwrap_or_default())?;
+            let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+            if !parent.as_os_str().is_empty() {
+                resolve_directory(&stage_dir, parent, true)?;
+            }
+            let path = stage_dir.join(relative);
+            fs::write(path, bytes).map_err(|_| {
+                ManagerError::UnsafePath("cannot copy NPC template file".to_owned())
+            })?;
+        }
+        fs::write(stage_dir.join("profile.toml"), profile_text.as_bytes())
+            .map_err(|_| ManagerError::UnsafePath("cannot write personal profile".to_owned()))?;
+        Ok::<(), ManagerError>(())
+    })();
+    if let Err(error) = populate {
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(error);
+    }
+    let personal_path = resolve_directory(root, &personal_parent_relative.join(""), false)?
+        .join(identity.character_id.as_str());
+    match fs::rename(&stage_dir, &personal_path) {
+        Ok(()) => {}
+        Err(_) => {
+            let _ = fs::remove_dir_all(&stage_dir);
+            let existing = resolve_directory(root, &personal_relative, false)?;
+            return Ok(existing);
+        }
+    }
+    resolve_directory(root, &personal_relative, false)
+}
+
+fn resolve_directory(root: &Path, relative: &Path, create: bool) -> Result<PathBuf, ManagerError> {
+    validate_relative_path(relative)?;
+    let canonical_root = fs::canonicalize(root)
+        .map_err(|_| ManagerError::InvalidRoot("routine root cannot be resolved".to_owned()))?;
+    let mut current = canonical_root.clone();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err(ManagerError::UnsafePath(
+                "non-normal directory component".to_owned(),
+            ));
+        };
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if is_reparse_or_symlink(&metadata) || !metadata.is_dir() {
+                    return Err(ManagerError::UnsafePath(
+                        "personal routine directory is not a regular directory".to_owned(),
+                    ));
+                }
+            }
+            Err(_) if create => fs::create_dir(&current).map_err(|_| {
+                ManagerError::UnsafePath("cannot create personal routine directory".to_owned())
+            })?,
+            Err(_) => {
+                return Err(ManagerError::UnsafePath("directory is missing".to_owned()));
+            }
+        }
+    }
+    let canonical = fs::canonicalize(&current)
+        .map_err(|_| ManagerError::UnsafePath("directory cannot be resolved".to_owned()))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err(ManagerError::UnsafePath(
+            "directory is outside the routine root".to_owned(),
+        ));
+    }
+    Ok(canonical)
+}
+
+fn validate_relative_path(path: &Path) -> Result<(), ManagerError> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| ManagerError::UnsafePath("path is not valid UTF-8".to_owned()))?;
+    validate_path_text(text)
+}
+
+fn valid_routine_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -645,6 +1153,7 @@ impl RoutineProvider for RoutineManager {
         &mut self,
         context: &BehaviorContext<'_>,
     ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.sync_npc_route(context)?;
         self.sync_monster_route(context)?;
         let key = RuntimeKey {
             actor: context.actor(),

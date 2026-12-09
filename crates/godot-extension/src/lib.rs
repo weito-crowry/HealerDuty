@@ -6,9 +6,9 @@ use healer_duty_routines::RoutineManager;
 mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
-    AreaTargetShape, BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,
-    EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health,
-    HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
+    AreaTargetShape, BaseStat, CampaignId, CombatEvent, CombatOutcome, CombatRequest, ContentPack,
+    EntityId, EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent,
+    Health, HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
     LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
     NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
     PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
@@ -90,6 +90,26 @@ fn spatial_queries_to_array(queries: Vec<NpcSpatialQuery>) -> VarArray {
 
 #[godot_api]
 impl HealerCore {
+    #[func]
+    fn set_campaign_id(&mut self, campaign_id: GString) -> bool {
+        if self.field_mode || !self.simulation.world().entities().is_empty() {
+            self.last_error = Some("campaign IDはfield初期化前にのみ設定できます。".to_owned());
+            return false;
+        }
+        let Some(campaign_id) = CampaignId::parse(campaign_id.to_string()) else {
+            self.last_error = Some("campaign IDは小文字16進数32桁で指定してください。".to_owned());
+            return false;
+        };
+        self.simulation.set_campaign_id(campaign_id);
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn campaign_id(&self) -> GString {
+        GString::from(self.simulation.campaign_id().as_str())
+    }
+
     #[func]
     fn initialize_demo(&mut self) -> bool {
         if self.party.len() == 4 && self.training_enemy.is_some() {
@@ -414,6 +434,11 @@ impl HealerCore {
             return false;
         };
         let metadata = report_metadata_from_simulation(&candidate);
+        if let Some(manager) = self.routine_manager.as_mut() {
+            manager.clear_instances();
+        }
+        self.routine_last_error = None;
+        self.routine_failures.clear();
         self.simulation = candidate;
         self.player_id = Some(player);
         self.party = party;
@@ -1408,6 +1433,10 @@ impl HealerCore {
             manager.routed_monster_instance_count() as i64,
         );
         status.set(
+            "routed_npc_instances",
+            manager.routed_npc_instance_count() as i64,
+        );
+        status.set(
             "calls",
             i64::try_from(manager.metrics().calls).unwrap_or(i64::MAX),
         );
@@ -1515,7 +1544,7 @@ impl HealerCore {
                     monster_id,
                 } => {
                     if let Some(manager) = self.routine_manager.as_mut() {
-                        manager.retire_monster_actor(actor);
+                        manager.retire_actor(actor);
                     }
                     ("despawned", actor, region_id, monster_id)
                 }
@@ -1951,6 +1980,11 @@ impl HealerCore {
         };
         match self.simulation.return_party_to_camp(&content) {
             Ok(summary) => {
+                if let Some(manager) = self.routine_manager.as_mut() {
+                    manager.clear_instances();
+                }
+                self.routine_last_error = None;
+                self.routine_failures.clear();
                 let mut result = VarDictionary::new();
                 result.set("moved_members", i64::from(summary.moved_members()));
                 result.set("revived_members", i64::from(summary.revived_members()));

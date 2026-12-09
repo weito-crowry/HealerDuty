@@ -43,12 +43,12 @@ use crate::content::{TargetRule, ThreatMode};
 use crate::party::{PartyOrder, PartyState};
 use crate::space::evaluate_target_space;
 use crate::{
-    BaseStat, CharacterId, CharacterProgression, ContentPack, EntityId, EntityIdOverflow,
-    EntitySnapshot, Faction, Health, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcRole,
-    NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent, PerceivedEventKind,
-    PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView, PositionCommitError,
-    ProgressionError, ProgressionRole, SenseLevel, SpaceQuery, SpatialQueryError,
-    SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
+    BaseStat, CampaignId, CharacterId, CharacterProgression, ContentPack, EntityId,
+    EntityIdOverflow, EntitySnapshot, Faction, Health, ItemKind, LineOfSight, LineOfSightResults,
+    Mana, NpcRole, NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent,
+    PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView,
+    PositionCommitError, ProgressionError, ProgressionRole, SenseLevel, SpaceQuery,
+    SpatialQueryError, SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -741,6 +741,7 @@ pub struct Simulation {
     next_item_instance_id: Option<u64>,
     character_ids: BTreeMap<EntityId, CharacterId>,
     next_character_id: Option<u64>,
+    campaign_id: CampaignId,
 }
 
 impl Simulation {
@@ -772,6 +773,7 @@ impl Simulation {
             next_item_instance_id: Some(1),
             character_ids: BTreeMap::new(),
             next_character_id: Some(1),
+            campaign_id: CampaignId::default(),
         }
     }
 
@@ -801,6 +803,15 @@ impl Simulation {
     pub fn tick(&self) -> u64 {
         self.tick
     }
+    pub fn campaign_id(&self) -> &CampaignId {
+        &self.campaign_id
+    }
+
+    /// Assigns a host-generated campaign identity without consuming gameplay RNG.
+    pub fn set_campaign_id(&mut self, campaign_id: CampaignId) {
+        self.campaign_id = campaign_id;
+    }
+
     pub fn world(&self) -> &WorldState {
         &self.world
     }

@@ -3,6 +3,46 @@ use std::collections::BTreeMap;
 
 use crate::{Health, Mana, WorldPosition};
 
+/// A stable campaign identity independent of gameplay RNG and runtime entity handles.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Hash)]
+#[serde(transparent)]
+pub struct CampaignId(String);
+
+impl CampaignId {
+    pub const fn default_value() -> &'static str {
+        "00000000000000000000000000000001"
+    }
+
+    pub fn parse(value: impl Into<String>) -> Option<Self> {
+        let value = value.into();
+        (value.len() == 32
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .then_some(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for CampaignId {
+    fn default() -> Self {
+        Self(Self::default_value().to_owned())
+    }
+}
+
+impl<'de> Deserialize<'de> for CampaignId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(value).ok_or_else(|| serde::de::Error::custom("invalid campaign id"))
+    }
+}
+
 /// An entity handle unique within one simulation run.
 ///
 /// Entity IDs are monotonic handles, not persistent identifiers. They begin at

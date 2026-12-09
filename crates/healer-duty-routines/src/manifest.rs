@@ -298,7 +298,7 @@ fn validate_id(id: &str) -> Result<(), ManagerError> {
     }
 }
 
-fn validate_path_text(path: &str) -> Result<(), ManagerError> {
+pub(crate) fn validate_path_text(path: &str) -> Result<(), ManagerError> {
     if path.is_empty() || path.len() > 512 || path.contains('\0') || path.contains(':') {
         return Err(ManagerError::UnsafePath(
             "empty, oversized, or Windows alternate-stream path".to_owned(),
@@ -323,7 +323,7 @@ fn validate_path_text(path: &str) -> Result<(), ManagerError> {
     Ok(())
 }
 
-fn resolve_file(root: &Path, relative: &Path) -> Result<PathBuf, ManagerError> {
+pub(crate) fn resolve_file(root: &Path, relative: &Path) -> Result<PathBuf, ManagerError> {
     let mut path = root.to_path_buf();
     for component in relative.components() {
         let Component::Normal(part) = component else {
@@ -368,13 +368,13 @@ fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
     }
 }
 
-fn read_utf8_source(path: &Path) -> Result<String, ManagerError> {
+pub(crate) fn read_utf8_source(path: &Path) -> Result<String, ManagerError> {
     let bytes = read_bounded(path, MAX_SOURCE_FILE_BYTES)?;
     String::from_utf8(bytes)
         .map_err(|_| ManagerError::Manifest("routine sources must be UTF-8".to_owned()))
 }
 
-fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, ManagerError> {
+pub(crate) fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>, ManagerError> {
     let file = fs::File::open(path)
         .map_err(|_| ManagerError::UnsafePath("manifest source cannot be read".to_owned()))?;
     let metadata = file

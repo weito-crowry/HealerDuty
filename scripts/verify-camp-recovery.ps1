@@ -3,16 +3,31 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $godotBinary = Join-Path $repoRoot 'tools\godot\Godot_v4.7.2-stable_win64.exe'
 $projectPath = Join-Path $repoRoot 'godot'
+$sourceRoot = Join-Path $repoRoot 'routines'
 if (-not (Test-Path -LiteralPath $godotBinary)) {
     throw 'Godot 4.7.2 Standard is missing. See README.md for the official download and local tools path.'
 }
 
 $stamp = [Guid]::NewGuid().ToString('N')
+$isolatedDataPath = Join-Path $env:TEMP "healer-duty-camp-recovery-data-$stamp"
+$isolatedRoutinesPath = Join-Path $env:TEMP "healer-duty-camp-recovery-routines-$stamp"
 $stdoutPath = Join-Path $env:TEMP "healer-duty-camp-recovery-$stamp.stdout"
 $stderrPath = Join-Path $env:TEMP "healer-duty-camp-recovery-$stamp.stderr"
+$previousAppData = $env:APPDATA
+$previousLocalAppData = $env:LOCALAPPDATA
+$previousRoutineRoot = $env:HEALER_DUTY_ROUTINES_DIR
 $arguments = '--headless --path "{0}" --script res://scripts/verify_camp_recovery.gd' -f $projectPath
 
 try {
+    New-Item -ItemType Directory -Path $isolatedDataPath, $isolatedRoutinesPath -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $sourceRoot 'manifest.toml') -Destination $isolatedRoutinesPath
+    foreach ($directory in @('common', 'monsters', 'npc_templates')) {
+        Copy-Item -LiteralPath (Join-Path $sourceRoot $directory) -Destination $isolatedRoutinesPath -Recurse
+    }
+    $env:APPDATA = $isolatedDataPath
+    $env:LOCALAPPDATA = $isolatedDataPath
+    $env:HEALER_DUTY_ROUTINES_DIR = $isolatedRoutinesPath
+
     $process = Start-Process `
         -FilePath $godotBinary `
         -ArgumentList $arguments `
@@ -39,5 +54,16 @@ try {
     }
 }
 finally {
+    $env:APPDATA = $previousAppData
+    $env:LOCALAPPDATA = $previousLocalAppData
+    $env:HEALER_DUTY_ROUTINES_DIR = $previousRoutineRoot
     Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    $temporaryRoot = [System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+    foreach ($targetPath in @($isolatedDataPath, $isolatedRoutinesPath)) {
+        $targetFullPath = [System.IO.Path]::GetFullPath($targetPath)
+        if (-not $targetFullPath.StartsWith($temporaryRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove verifier data outside TEMP: $targetFullPath"
+        }
+        Remove-Item -LiteralPath $targetFullPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

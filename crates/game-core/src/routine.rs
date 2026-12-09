@@ -13,10 +13,11 @@ use crate::ai::{
 };
 use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
-    BaseStat, BaseStats, CharacterProgression, CombatRequest, CombatStatus, EntityId, LineOfSight,
-    MonsterCombatLoadout, MonsterSecondaryCondition, NpcPersonalityProfile, NpcRole,
-    PerceivedEntity, PerceptionSettings, PerceptionView, ProgressionRole, SenseLevel,
-    SkillTreeGrant, StatusObservation, TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
+    BaseStat, BaseStats, CampaignId, CharacterId, CharacterProgression, CombatRequest,
+    CombatStatus, EntityId, LineOfSight, MonsterCombatLoadout, MonsterSecondaryCondition,
+    NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
+    ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
+    TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -168,6 +169,7 @@ pub struct BehaviorSpatialTarget {
     position: WorldPosition,
     distance_m: f64,
     line_of_sight: LineOfSight,
+    facing: Option<WorldPosition>,
 }
 
 impl BehaviorSpatialTarget {
@@ -185,6 +187,103 @@ impl BehaviorSpatialTarget {
     }
     pub const fn line_of_sight_clear(self) -> bool {
         matches!(self.line_of_sight, LineOfSight::Clear)
+    }
+    pub const fn facing(self) -> Option<WorldPosition> {
+        self.facing
+    }
+}
+
+/// Persistent NPC identity projected to that actor's own behavior routine.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorCharacterIdentity {
+    campaign_id: CampaignId,
+    character_id: CharacterId,
+    class_id: String,
+    personality_profile_id: String,
+}
+
+impl BehaviorCharacterIdentity {
+    pub(crate) fn new(
+        campaign_id: CampaignId,
+        character_id: CharacterId,
+        class_id: String,
+        personality_profile_id: String,
+    ) -> Self {
+        Self {
+            campaign_id,
+            character_id,
+            class_id,
+            personality_profile_id,
+        }
+    }
+
+    pub const fn campaign_id(&self) -> &CampaignId {
+        &self.campaign_id
+    }
+    pub const fn character_id(&self) -> CharacterId {
+        self.character_id
+    }
+    pub fn class_id(&self) -> &str {
+        &self.class_id
+    }
+    pub fn personality_profile_id(&self) -> &str {
+        &self.personality_profile_id
+    }
+}
+
+/// Content-derived legal range band for the current NPC role.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BehaviorRolePositioning {
+    minimum_range_m: u16,
+    preferred_range_m: u16,
+    maximum_range_m: u16,
+}
+
+impl BehaviorRolePositioning {
+    pub const fn minimum_range_m(self) -> u16 {
+        self.minimum_range_m
+    }
+    pub const fn preferred_range_m(self) -> u16 {
+        self.preferred_range_m
+    }
+    pub const fn maximum_range_m(self) -> u16 {
+        self.maximum_range_m
+    }
+}
+
+/// Skill identities selected by the authoritative core role content.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorRoleSkills {
+    attack_skill_id: String,
+    taunt_skill_id: Option<String>,
+    defense_skill_id: Option<String>,
+    mana_restore_skill_id: Option<String>,
+    fade_skill_id: Option<String>,
+    area_skill_id: Option<String>,
+    defense_status_id: Option<String>,
+}
+
+impl BehaviorRoleSkills {
+    pub fn attack_skill_id(&self) -> &str {
+        &self.attack_skill_id
+    }
+    pub fn taunt_skill_id(&self) -> Option<&str> {
+        self.taunt_skill_id.as_deref()
+    }
+    pub fn defense_skill_id(&self) -> Option<&str> {
+        self.defense_skill_id.as_deref()
+    }
+    pub fn mana_restore_skill_id(&self) -> Option<&str> {
+        self.mana_restore_skill_id.as_deref()
+    }
+    pub fn fade_skill_id(&self) -> Option<&str> {
+        self.fade_skill_id.as_deref()
+    }
+    pub fn area_skill_id(&self) -> Option<&str> {
+        self.area_skill_id.as_deref()
+    }
+    pub fn defense_status_id(&self) -> Option<&str> {
+        self.defense_status_id.as_deref()
     }
 }
 
@@ -264,6 +363,7 @@ pub struct BehaviorMovementCandidate {
     line_of_sight: LineOfSight,
     safe_from_telegraphs: bool,
     evasion_score: f64,
+    role_position_score: Option<f64>,
 }
 
 /// An active area warning this actor has already recognized, with its existing reaction delay.
@@ -332,6 +432,9 @@ impl BehaviorMovementCandidate {
     }
     pub const fn evasion_score(self) -> f64 {
         self.evasion_score
+    }
+    pub const fn role_position_score(self) -> Option<f64> {
+        self.role_position_score
     }
 }
 
@@ -402,6 +505,15 @@ pub struct BehaviorContext<'a> {
     monster_loadout: Option<BehaviorMonsterLoadout>,
     telegraphs: Vec<BehaviorTelegraph>,
     movement_candidates: BTreeMap<EntityId, Option<Vec<BehaviorMovementCandidate>>>,
+    character_identity: Option<BehaviorCharacterIdentity>,
+    tank_target: Option<EntityId>,
+    enemy_focus_actor: bool,
+    opening_taunt_pending: bool,
+    taunt_required: bool,
+    defense_status_active: bool,
+    role_positioning: Option<BehaviorRolePositioning>,
+    role_skills: Option<BehaviorRoleSkills>,
+    follow_target: Option<EntityId>,
     builtin_input: Option<&'a NpcDecisionInput<'a>>,
 }
 
@@ -411,6 +523,7 @@ impl<'a> BehaviorContext<'a> {
         input: &'a NpcDecisionInput<'a>,
         session_targets: &[EntityId],
         telegraph_awareness: &BTreeMap<TelegraphId, TelegraphAwareness>,
+        character_identity: Option<BehaviorCharacterIdentity>,
     ) -> Self {
         let mut skill_ids = BTreeSet::new();
         if let Some(loadout) = input.monster_loadout {
@@ -480,6 +593,7 @@ impl<'a> BehaviorContext<'a> {
                                 .get(input.actor, target)
                                 .unwrap_or(LineOfSight::NotQueried)
                         },
+                        facing: input.facings.get(&target).copied(),
                     })
                 })
                 .collect()
@@ -503,27 +617,38 @@ impl<'a> BehaviorContext<'a> {
                     .candidates(input.actor, target)
                     .iter()
                     .enumerate()
-                    .map(|(index, candidate)| BehaviorMovementCandidate {
-                        id: RoutineCandidateId::behavior_spatial(input.actor, tick, target, index),
-                        reachable: candidate.reachable(),
-                        path_distance_m: candidate.path_distance_m(),
-                        target_distance_m: input
-                            .positions
-                            .get(&target)
-                            .map_or(f64::INFINITY, |target_position| {
-                                candidate.position().distance_to(*target_position)
+                    .map(|(index, candidate)| {
+                        let target_position = input.positions.get(&target).copied();
+                        let role_position_score = target_position.and_then(|target_position| {
+                            input.facings.get(&target).and_then(|facing| {
+                                behavior_facing_dot(target_position, candidate.position(), *facing)
+                            })
+                        });
+                        BehaviorMovementCandidate {
+                            id: RoutineCandidateId::behavior_spatial(
+                                input.actor,
+                                tick,
+                                target,
+                                index,
+                            ),
+                            reachable: candidate.reachable(),
+                            path_distance_m: candidate.path_distance_m(),
+                            target_distance_m: target_position.map_or(f64::INFINITY, |position| {
+                                candidate.position().distance_to(position)
                             }),
-                        line_of_sight: candidate.line_of_sight(),
-                        safe_from_telegraphs: actor_faction.is_some_and(|faction| {
-                            !candidate_is_in_telegraph_safety_margin(
-                                input,
-                                faction,
-                                candidate.position(),
-                            )
-                        }),
-                        evasion_score: actor_faction.map_or(f64::INFINITY, |faction| {
-                            evasion_candidate_score(input, faction, *candidate)
-                        }),
+                            line_of_sight: candidate.line_of_sight(),
+                            safe_from_telegraphs: actor_faction.is_some_and(|faction| {
+                                !candidate_is_in_telegraph_safety_margin(
+                                    input,
+                                    faction,
+                                    candidate.position(),
+                                )
+                            }),
+                            evasion_score: actor_faction.map_or(f64::INFINITY, |faction| {
+                                evasion_candidate_score(input, faction, *candidate)
+                            }),
+                            role_position_score,
+                        }
                     })
                     .collect()
             });
@@ -589,6 +714,47 @@ impl<'a> BehaviorContext<'a> {
                 .map(BehaviorMonsterLoadout::from_content),
             telegraphs,
             movement_candidates,
+            character_identity,
+            tank_target: input.tank_target.filter(|target| {
+                session_targets.contains(target)
+                    && input.perception.entity(*target).is_some_and(|entity| {
+                        entity.is_alive()
+                            && actor_faction
+                                .is_some_and(|faction| faction.is_hostile_to(entity.faction()))
+                    })
+                    && input.positions.contains_key(target)
+            }),
+            enemy_focus_actor: input.enemy_threat_target == Some(input.actor),
+            opening_taunt_pending: input.opening_taunt_pending,
+            taunt_required: input.taunt_required,
+            defense_status_active: input.defense_status_active,
+            role_positioning: input.content.npc_role(input.role).map(|role| {
+                BehaviorRolePositioning {
+                    minimum_range_m: role.minimum_range_m(),
+                    preferred_range_m: role.preferred_range_m(),
+                    maximum_range_m: role.maximum_range_m(),
+                }
+            }),
+            role_skills: input
+                .content
+                .npc_role(input.role)
+                .map(|role| BehaviorRoleSkills {
+                    attack_skill_id: role.attack_skill().to_owned(),
+                    taunt_skill_id: role.taunt_skill().map(str::to_owned),
+                    defense_skill_id: role.defense_skill().map(str::to_owned),
+                    mana_restore_skill_id: role.mana_restore_skill().map(str::to_owned),
+                    fade_skill_id: role.fade_skill().map(str::to_owned),
+                    area_skill_id: role.area_skill().map(str::to_owned),
+                    defense_status_id: role.defense_status().map(str::to_owned),
+                }),
+            follow_target: input.follow_target.filter(|target| {
+                session_targets.contains(target)
+                    && input
+                        .perception
+                        .entity(*target)
+                        .is_some_and(PerceivedEntity::is_alive)
+                    && input.positions.contains_key(target)
+            }),
             builtin_input: Some(input),
         }
     }
@@ -626,6 +792,33 @@ impl<'a> BehaviorContext<'a> {
     pub fn monster_definition_id(&self) -> Option<&str> {
         self.monster_definition_id.as_deref()
     }
+    pub fn character_identity(&self) -> Option<&BehaviorCharacterIdentity> {
+        self.character_identity.as_ref()
+    }
+    pub const fn tank_target(&self) -> Option<EntityId> {
+        self.tank_target
+    }
+    pub const fn enemy_focus_actor(&self) -> bool {
+        self.enemy_focus_actor
+    }
+    pub const fn opening_taunt_pending(&self) -> bool {
+        self.opening_taunt_pending
+    }
+    pub const fn taunt_required(&self) -> bool {
+        self.taunt_required
+    }
+    pub const fn defense_status_active(&self) -> bool {
+        self.defense_status_active
+    }
+    pub const fn role_positioning(&self) -> Option<BehaviorRolePositioning> {
+        self.role_positioning
+    }
+    pub fn role_skills(&self) -> Option<&BehaviorRoleSkills> {
+        self.role_skills.as_ref()
+    }
+    pub const fn follow_target(&self) -> Option<EntityId> {
+        self.follow_target
+    }
     pub const fn threat_target(&self) -> Option<EntityId> {
         self.threat_target
     }
@@ -654,6 +847,22 @@ impl<'a> BehaviorContext<'a> {
     pub(crate) fn builtin_input(&self) -> Option<&NpcDecisionInput<'a>> {
         self.builtin_input
     }
+}
+
+fn behavior_facing_dot(
+    target_position: WorldPosition,
+    actor_position: WorldPosition,
+    facing: WorldPosition,
+) -> Option<f64> {
+    let dx = f64::from(actor_position.x() - target_position.x());
+    let dz = f64::from(actor_position.z() - target_position.z());
+    let facing_x = f64::from(facing.x());
+    let facing_z = f64::from(facing.z());
+    let position_length = dx.hypot(dz);
+    let facing_length = facing_x.hypot(facing_z);
+    (position_length > 0.0001 && facing_length > 0.0001).then(|| {
+        ((dx * facing_x + dz * facing_z) / (position_length * facing_length)).clamp(-1.0, 1.0)
+    })
 }
 
 /// Host-bound ordinary combat request; actor identity is always supplied by the core.

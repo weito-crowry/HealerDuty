@@ -4,6 +4,7 @@
 /godot/.godot/
 /godot/bin/
 /godot/export/
+/routines/npcs/
 *.pdb
 *.ilk
 *.exp

@@ -90,6 +90,11 @@ func _verify_main_scene() -> void:
 		_fail("after retreat settles, the KO party should become eligible and the rescue button should enable")
 		_finish(1)
 		return
+	var routine_status_before_recovery: Dictionary = core.call("monster_routine_status")
+	if int(routine_status_before_recovery.get("routed_npc_instances", 0)) <= 0 or int(routine_status_before_recovery.get("calls", 0)) <= 0:
+		_fail("normal combat should have routed at least one individual NPC routine before rescue")
+		_finish(1)
+		return
 	var current_actor_nodes: Dictionary = main.get("actor_nodes_by_id")
 	var current_actor_roles: Dictionary = main.get("actor_roles_by_id")
 	var field_enemy_nodes: Dictionary = {}
@@ -111,6 +116,11 @@ func _verify_main_scene() -> void:
 	rescue_button.pressed.emit()
 	if int(hud.call("world_combat_number_pool_stats").get("active", -1)) != 0:
 		_fail("camp rescue should clear existing floating numbers before returning the party")
+		_finish(1)
+		return
+	var routine_status_after_recovery: Dictionary = core.call("monster_routine_status")
+	if int(routine_status_after_recovery.get("routed_npc_instances", -1)) != 0 or int(routine_status_after_recovery.get("calls", -1)) != 0 or not routine_status_after_recovery.get("last_tick_failures", []).is_empty() or not str(routine_status_after_recovery.get("last_diagnostic_error", "")).is_empty():
+		_fail("successful camp rescue should clear all old individual routine instances, metrics, and diagnostics")
 		_finish(1)
 		return
 	if core.call("combat_session_summary").get("active", false):
@@ -164,7 +174,7 @@ func _verify_main_scene() -> void:
 		_fail("camp recovery should snap the camera after the core roster and bodies synchronize")
 		_finish(1)
 		return
-	print("CAMP_RECOVERY_VERIFY_OK path=normal-field-wolf-KO+retreat+button-recovery report/progression/rest/camera=true ko_entity=%d view_entities=%d" % [knocked_out_id, view.get("entities", []).size()])
+	print("CAMP_RECOVERY_VERIFY_OK path=normal-field-wolf-KO+retreat+button-recovery report/progression/rest/camera/individual-routine-reset=true ko_entity=%d view_entities=%d" % [knocked_out_id, view.get("entities", []).size()])
 	_finish(0)
 
 

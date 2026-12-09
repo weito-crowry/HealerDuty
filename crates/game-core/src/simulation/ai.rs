@@ -8,8 +8,8 @@ use crate::ai::{
 };
 use crate::party::PartyOrder;
 use crate::routine::{
-    BehaviorContext, BuiltinRoutineProvider, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    RoutineProvider, resolve_behavior_decision,
+    BehaviorCharacterIdentity, BehaviorContext, BuiltinRoutineProvider, RoutineDomain,
+    RoutineFailure, RoutineFailureKind, RoutineProvider, resolve_behavior_decision,
 };
 use crate::{
     CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind,
@@ -811,11 +811,23 @@ impl Simulation {
                 personality: &runtime.personality,
                 party_order: self.party_state.order(),
             };
+            let character_identity = self
+                .character_id(actor)
+                .zip(self.progression_character(actor))
+                .map(|(character_id, progression)| {
+                    BehaviorCharacterIdentity::new(
+                        self.campaign_id().clone(),
+                        character_id,
+                        progression.class_id().to_owned(),
+                        runtime.personality.id().to_owned(),
+                    )
+                });
             let behavior_context = BehaviorContext::from_npc_input(
                 self.tick,
                 &input,
                 &session_targets,
                 &runtime.telegraph_awareness,
+                character_identity,
             );
             let provider_decision = match provider.decide_behavior(&behavior_context) {
                 Ok(decision) => decision,

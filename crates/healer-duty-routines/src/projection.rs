@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use healer_duty_core::{
     AreaTargetShape, BehaviorContext, BehaviorMovementCandidate, BehaviorSecondaryCondition,
-    GrowthContext, HealthCondition, HealthObservation, LineOfSight, ObservationTier, PartyContext,
-    PerceivedEntity, PerceptionAxis, RoutineCandidateId, TargetRule,
+    EntityId, Faction, GrowthContext, HealthCondition, HealthObservation, LineOfSight,
+    ObservationTier, PartyContext, PartyOrder, PerceivedEntity, PerceptionAxis, RoutineCandidateId,
+    TargetRule,
 };
 use serde_json::{Value, json};
 
@@ -60,6 +61,9 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
         .iter()
         .map(|target| {
             let position = target.position();
+            let facing = target
+                .facing()
+                .map(|facing| json!({"x": facing.x(), "y": facing.y(), "z": facing.z()}));
             json!({
                 "id": target.id().as_u64().to_string(),
                 "position": {"x": position.x(), "y": position.y(), "z": position.z()},
@@ -68,10 +72,44 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                     LineOfSight::Clear => "clear",
                     LineOfSight::Blocked => "blocked",
                     LineOfSight::NotQueried => "not_queried"
-                }
+                },
+                "facing": facing
             })
         })
         .collect::<Vec<_>>();
+    let character = context.character_identity().map(|identity| {
+        json!({
+            "campaign_id": identity.campaign_id().as_str(),
+            "character_id": identity.character_id().as_u64().to_string(),
+            "class_id": identity.class_id(),
+            "personality_profile_id": identity.personality_profile_id()
+        })
+    });
+    let npc_policy = json!({
+        "tank_target_id": context.tank_target().map(|id| id.as_u64().to_string()),
+        "enemy_focus_actor": context.enemy_focus_actor(),
+        "opening_taunt_pending": context.opening_taunt_pending(),
+        "taunt_required": context.taunt_required(),
+        "defense_status_active": context.defense_status_active()
+    });
+    let role_positioning = context.role_positioning().map(|positioning| {
+        json!({
+            "minimum_range_m": positioning.minimum_range_m(),
+            "preferred_range_m": positioning.preferred_range_m(),
+            "maximum_range_m": positioning.maximum_range_m()
+        })
+    });
+    let role_skills = context.role_skills().map(|skills| {
+        json!({
+            "attack_skill_id": skills.attack_skill_id(),
+            "taunt_skill_id": skills.taunt_skill_id(),
+            "defense_skill_id": skills.defense_skill_id(),
+            "mana_restore_skill_id": skills.mana_restore_skill_id(),
+            "fade_skill_id": skills.fade_skill_id(),
+            "area_skill_id": skills.area_skill_id(),
+            "defense_status_id": skills.defense_status_id()
+        })
+    });
     let monster_loadout = context.monster_loadout().map(|loadout| {
         let secondary_condition = loadout
             .secondary_condition()
@@ -94,23 +132,7 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
             "maximum_range_m": loadout.maximum_range_m()
         })
     });
-    let mut candidate_targets = context
-        .monster_definition_id()
-        .map(|_| {
-            let mut targets = context
-                .threat_target()
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>();
-            targets.extend(context.telegraphs().iter().map(|warning| warning.caster()));
-            targets
-        })
-        .unwrap_or_else(|| context.session_targets().iter().copied().collect());
-    candidate_targets.retain(|target| {
-        context
-            .perception()
-            .entity(*target)
-            .is_some_and(|entity| entity.is_alive())
-    });
+    let candidate_targets = behavior_candidate_targets(context);
     let mut candidates = BTreeMap::new();
     let mut candidate_json = Vec::new();
     for target in &candidate_targets {
@@ -138,6 +160,15 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
             candidate_json.push(project_behavior_candidate(candidate, target, &token));
         }
     }
+    let candidate_queries = candidate_targets
+        .iter()
+        .map(|target| {
+            json!({
+                "target_id": target.as_u64().to_string(),
+                "provided": context.movement_candidates(*target).is_some()
+            })
+        })
+        .collect::<Vec<_>>();
     let telegraphs = context
         .telegraphs()
         .iter()
@@ -191,6 +222,11 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
         "actor_id": context.actor().as_u64().to_string(),
         "tick": context.tick(),
         "monster_definition_id": context.monster_definition_id(),
+        "character": character,
+        "npc_policy": npc_policy,
+        "role_positioning": role_positioning,
+        "role_skills": role_skills,
+        "follow_target_id": context.follow_target().map(|id| id.as_u64().to_string()),
         "threat_target_id": context.threat_target().map(|id| id.as_u64().to_string()),
         "spatial_targets": spatial_targets,
         "monster_loadout": monster_loadout,
@@ -231,10 +267,52 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
         "entities": entities,
         "skills": skills,
         "telegraphs": telegraphs,
-        "movement_candidates": candidate_json
+        "movement_candidates": candidate_json,
+        "movement_candidate_queries": candidate_queries
     });
     ensure_context_size(&value)?;
     Ok(ProjectedContext { value, candidates })
+}
+
+fn behavior_candidate_targets(context: &BehaviorContext<'_>) -> BTreeSet<EntityId> {
+    let mut targets = BTreeSet::new();
+    if context.monster_definition_id().is_some() {
+        targets.extend(context.threat_target());
+    } else if let PartyOrder::Attack(target) = context.party_order()
+        && is_live_hostile(context, target)
+    {
+        targets.insert(target);
+    } else {
+        targets.extend(context.tank_target());
+        let mut nearest_hostile = None;
+        for target in context.spatial_targets() {
+            if !is_live_hostile(context, target.id()) {
+                continue;
+            }
+            if nearest_hostile.is_none_or(|(_, best_distance)| target.distance_m() < best_distance)
+            {
+                nearest_hostile = Some((target.id(), target.distance_m()));
+            }
+        }
+        targets.extend(nearest_hostile.map(|(target, _)| target));
+    }
+    targets.extend(context.telegraphs().iter().map(|warning| warning.caster()));
+    targets.retain(|target| {
+        context
+            .perception()
+            .entity(*target)
+            .is_some_and(|entity| entity.is_alive())
+    });
+    targets
+}
+
+fn is_live_hostile(context: &BehaviorContext<'_>, target: EntityId) -> bool {
+    target != context.actor()
+        && context.session_targets().contains(&target)
+        && context
+            .perception()
+            .entity(target)
+            .is_some_and(|entity| entity.is_alive() && entity.faction() == Faction::Enemy)
 }
 
 pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
@@ -421,6 +499,7 @@ fn project_behavior_candidate(
         "line_of_sight": match candidate.line_of_sight() { LineOfSight::Clear => "clear", LineOfSight::Blocked => "blocked", LineOfSight::NotQueried => "not_queried" },
         "safe_from_telegraphs": candidate.safe_from_telegraphs(),
         "evasion_score": finite(candidate.evasion_score())
+        ,"role_position_score": candidate.role_position_score().map(finite)
     })
 }
 

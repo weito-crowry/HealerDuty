@@ -42,8 +42,9 @@ pub use progression::{
     ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
 };
 pub use routine::{
-    BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMonsterLoadout,
-    BehaviorMovementCandidate, BehaviorMovementRequest, BehaviorSecondaryCondition, BehaviorSkill,
+    BehaviorCharacterIdentity, BehaviorCombatRequest, BehaviorContext, BehaviorDecision,
+    BehaviorMonsterLoadout, BehaviorMovementCandidate, BehaviorMovementRequest,
+    BehaviorRolePositioning, BehaviorRoleSkills, BehaviorSecondaryCondition, BehaviorSkill,
     BehaviorSpatialTarget, BehaviorTelegraph, BuiltinRoutineProvider, GrowthContext,
     GrowthDecision, GrowthEvaluationError, GrowthNode, GrowthNodeBlockReason, PartyContext,
     PartyDecision, PartyTargetCandidate, RoutineCandidateId, RoutineDomain, RoutineFailure,
@@ -66,4 +67,6 @@ pub use space::{
     LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
     SpaceQuery, SpatialQueryError, SpatialQueryResult,
 };
-pub use world::{CharacterId, EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState};
+pub use world::{
+    CampaignId, CharacterId, EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState,
+};

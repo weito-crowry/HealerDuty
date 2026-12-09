@@ -1,0 +1,6 @@
+schema_version = 1
+class_id = "guardian"
+personality_profile_id = "steadfast_veteran"
+behavior_path = "behavior.lua"
+growth_path = "growth.lua"
+behavior_modules = ["common.npc_combat"]

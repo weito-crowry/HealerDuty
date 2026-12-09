@@ -40,7 +40,8 @@
 | Phase 8M | player/partyの移動応答性を改善しWindows試遊候補を作成。GUI/OS keyboard/mouse/render FPSはNOT_RUN |
 | Phase 8N-A | 型付きRust routine provider/DTOとbuiltin接続を限定review修正後mainへ統合済み |
 | Phase 8N-B | Lua 5.4 runtime/managerとsandboxの限定review修正後mainへ統合済み |
-| Phase 8N-C | 通常field/bossの5 monster definitionをLua routineへrouteし、main scene/CLIで自動受入済み。ChatGPT review待ち |
+| Phase 8N-C | 通常field/bossの5 monster definitionをLua routineへrouteし、限定修正後main `d0e33cd`へ統合済み |
+| Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続。featureで自動受入、ChatGPT review待ち |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -79,7 +80,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 8I-B 森林フィールド・環境・ライティング契約](docs/design/phase8ib-forest-environment.md)
 - [Phase 8I-C モーション・戦闘エフェクト・効果音契約](docs/design/phase8ic-combat-motion-effects.md)
 - [Phase 8M 移動応答性改善契約](docs/design/phase8m-movement-responsiveness.md)
-- [Phase 8N 外部ルーチン基盤設計・8N-A実装契約](docs/design/phase8n-routine-platform.md)
+- [Phase 8N 外部ルーチン基盤設計・8N-A〜D実装契約](docs/design/phase8n-routine-platform.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -333,3 +334,17 @@ cargo run -p healer-duty-cli -- --monster-routines-scenario .\routines
 ```
 
 `--monster-routines-scenario`はfield 4種とguardianをbuiltin/Lua各3回で比較します。`verify-phase8nc-routines.ps1`は隔離APPDATAで通常main sceneを起動し、離れたpartyから実Nav/LOS adapterが返す到達可能候補、Lua由来approach destination、EntityId-local instance、実skill castとfailure/diagnosticなしを確認します。math allowlistにない`math.huge`を使用していた移動候補の比較は、nil-safeな初回候補選択に修正済みです。Cのworkspace/CLI/GDExtension回帰は[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録します。修正後Release CLIのheadless core callback p95/p99/max、Godot verifier実測、限界は[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。これはGodot physics callbackや実renderer FPSを示しません。physics callback分布3run、GUI/OS操作、実描画FPSは`NOT_RUN`です。
+
+### Phase 8N-D NPC個体別routine
+
+coreの永続`CharacterId`と`campaign_id`で`routines/npcs/<campaign_id>/<character_id>/`へTank/Melee/Mageの`SOUL.md`、`MEMORY.md`、`profile.toml`、`behavior.lua`、`growth.lua`を初回のみ作成します。Markdownは人が編集する人格/記録資料で、実行時に解釈しません。既存ファイルは上書きせず、壊れた個体だけbuiltin AIへ戻します。`growth.lua`は8N-Gまで実行しません。ルーチンrootはrepo隣の`routines`（または`HEALER_DUTY_ROUTINES_DIR`で指定）です。実行時の個体フォルダは`.gitignore`対象です。
+
+save schemaはv2でCampaignIdを保持し、v1も読み込めます。旧v1は元bytesから決定的IDを割り当てます。同じ旧saveの再読込ではIDが変わらず、read時にファイルを書き換えません。次回の明示saveでv2になります。新規gameは別CampaignIdです。通常fieldのLua NPCは既存Rust core tickに接続し、CombatRequest/skill/候補の正当性はcoreが維持します。player操作、party運用FSM、自動育成は変更しません。
+
+```powershell
+.\scripts\verify-phase8nd-routines.ps1
+.\scripts\verify-phase8nc-routines.ps1
+.\scripts\verify-camp-recovery.ps1
+```
+
+8N-Dの通常main-scene verifierは個体別routeと実skill、v1 repeated read/v2 save、invalid-load維持、同期失敗時の凍結/new-game復旧を確認します。camp-recovery verifierは救援後の個体VM/metrics/diagnostic clearも確認します。8N-D受入はworkspace 341 tests、CLI 14 entry path、Godot verifier 21/21、x64 Release GDExtension buildでPASS。3-run headless callback測定と未実施のGUI/FPSは[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)および[8N設計記録](docs/design/phase8n-routine-platform.md)に記録します。

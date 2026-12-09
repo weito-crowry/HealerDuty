@@ -470,7 +470,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤
 
-2026-12-09: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`でmainへ統合済み。続けて8N-Cを`codex/phase8nc-monster-routines`で実装・自動受入した。この記録はfeature上のレビュー待ち状態。8N-D〜Hは未着手。
+2026-12-09: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`、8N-Cは限定修正を含む`d0e33cd703988c82a1628e192731417971d36cb0`でmainへ統合済み。8N-Dは`codex/phase8nd-npc-individual-routines`で実装・自動検証し、feature commit/push後にChatGPT review待ち。8N-E〜Hは未着手。
 
 ### 8N-A 実装契約と接続
 
@@ -527,5 +527,26 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - 修正前の通常Slime Luaで`math.huge`を比較初期値に使い、B sandboxのmath allowlistに存在しないため到達可能candidateが入る実行分岐で`ProviderError`になることを再現した。math libraryは変更せず、nil-safeなbest-candidate選択へ限定修正した。Release CLI 13/13 PASSでは5 routeすべて3runでrequest/cast/主要結果一致、rejection/provider failure 0。
 - 新しいmain-scene区間は通常fieldのパーティーをSlimeから7.5m離し、実Nav/LOS adapterが返した到達可能candidateとLua由来のapproach destinationをassertする。後段で近接し実`slime_slam`を確認。今回出力: `reachable_candidate=true`, destination `(-26.0, 0.2, -18.4)`, calls_delta 6, provider_failures空, last_diagnostic空, ordinary_monsters 8。既定ルーチンでprovider failure/manager diagnosticがないことを検証する。
 - 修正後に`verify-phase8nc-routines.ps1`と全Godot suite（verify-godot.ps1と既存18、新C verifier）を同じRelease GDExtensionで20/20 PASS。Windows GUI/OS mouse/実描画FPSは`NOT_RUN`。既存通常save/settingsと8M packageは変更していない。
-- 8N-C限定review修正、回帰、設計/roadmap/READMEをfeature `codex/phase8nc-monster-routines`へcommit/pushし、mainへfast-forward統合してから8N-Dを開始する。
-- 通常save/settings、save schema v1、8M配布物、戦闘規則、8M速度/命令頻度は変更していない。Phase 9/10、8N-D〜Hは未着手。
+- C限定修正・回帰・文書を含むmain統合SHAは`d0e33cd703988c82a1628e192731417971d36cb0`。C当時のworkspace 334 tests、CLI 13/13、Godot 20 verifierはPASS。
+- C closeout時点では通常save/settings、save schema v1、8M配布物、戦闘規則、8M速度/命令頻度を変更していない。
+
+### 8N-D NPC個体別routine・campaign identity
+
+8N-DはC main `d0e33cd703988c82a1628e192731417971d36cb0`から`codex/phase8nd-npc-individual-routines`を作成。以下はD feature上の実装記録で、main未統合のreview待ち状態。
+
+- save envelopeをschema v2へ進め、32桁小文字hexのCampaignIdを保持。schema v1は読める。v1の元bytes SHA-256先頭16 bytesで決定IDを作るため同じ未移行saveを繰り返し読んでもIDは安定し、read時の自動書換えはない。次回明示saveでv2へ移行する。異なるv1 bytesは異なるID、同じbytesの複製は同一campaignを表す。新規gameはGodot hostで独立乱数IDを生成しcoreへ設定する。既存primary/backup atomicityとinvalid-load非破壊を維持。
+- `routines/npc_templates/{tank,melee,mage}/`にSOUL.md/MEMORY.md/profile.toml/behavior.lua/growth.luaの初期資料を用意。初回だけ`routines/npcs/<campaign_id>/<character_id>/`へcopyし、既存folder/fileは上書きしない。個体IDは永続CharacterIdとcampaignの組合せで、role/display name/runtime EntityIdに結び付けない。Markdownはruntime解釈しない。growth.luaは型検証だけで、8N-Gまで実行しない。`routines/npcs/`はgitignore。
+- GDExtensionが通常field非practice AI tickへ同じRoutineManagerを注入。Tank/Melee/Mage behaviorはLuaで個体別に動き、7軸profile、role loadout、taunt/defense/fade/meditation、PartyOrder Attack、既存telegraph回避を認可済みDTOで判断する。通常skill/CombatRequest/LOS/range/CD/GCD/cast/KO/session/candidate tokenの最終権限はRust core。未割当/不正個体routineは当該actorだけbuiltinへfallbackし、monster 5 routesと同じinstance上限を共有。
+- `provider_tick.rs`に、Tank/Melee/Mageのbuiltin比較に加え、8 live hostile targets×13 candidate positionsのmulti-target sessionを追加。各roleの個体Lua routeは候補総数96上限内に絞られ、provider failureなしで正規actionを出すことを確認する。候補対象は有効な明示Attack、tank focus、最近接hostile、認識済みtelegraph casterだけで、session中の全hostile候補を一律Luaへ渡さない。8N-C通常scene回帰でこの上限超過も再検出しない。
+- 通常main-scene verifierはLua call/routeと`taunt`/`melee_strike`、初回個体資料作成、v1 repeated read安定、明示v2 save、invalid load非破壊、staged loadの空間sync failure時tick停止/new game復旧を確認。camp rescue verifierは通常Wolf戦KO→Retreat→救援で個体instance/calls/diagnosticsがclearされ、report/progression/roster維持を確認する。各runnerはisolated APPDATA/LOCALAPPDATA/routine rootを使う。
+- 120 tickの同一field fixtureでbuiltin/Luaを各3run測定。`cargo test --release`のRust headless whole-core callback p50/p95/p99/max (µs)は次の通り。各Lua runは143 calls、162,500 instructions、304 candidate positions。これはGodot physics/render値ではない。
+
+| run | Builtin p50/p95/p99/max µs | 個体Lua p50/p95/p99/max µs | Lua peak call µs |
+| --- | --- | --- | ---: |
+| 1 | 22 / 43 / 60 / 242 | 564 / 2,225 / 3,600 / 3,840 | 884 |
+| 2 | 23 / 57 / 70 / 171 | 573 / 2,722 / 3,525 / 3,958 | 1,376 |
+| 3 | 30 / 85 / 101 / 121 | 574 / 2,403 / 3,647 / 3,693 | 797 |
+
+- Rust workspace 341 tests、既存12 CLI entry pathとroutine validate/monster scenarioを含む14 entry path、x64 Release GDExtension build、Godot verifier 21/21、format/check/clippyをPASS。CLI/Godotは同じRelease DLLを使用。Rust warningなし。通常save/settings・8M配布物に変更なし。初回のC回帰時にrepo既定rootへ自動生成した試験用template copyは内容照合後に削除し、それ以降は隔離routine rootで検証した。`routines/npcs/`は空の親directoryのみで、campaign/CharacterId別の個体folderは残っていない。
+- exact Rust 1.94 toolchain build、Windows GUI/OS mouse、実描画FPSは`NOT_RUN`。使用可能なrustcは1.100.1、宣言floorは1.94。性能比較はRelease `cargo test`のheadless Rust callbackで、Builtin p95は43〜85µs、個体Lua p95は2,225〜2,722µs（3 run）。描画FPSを示さない。
+- Dはfeatureへcommit/push後ChatGPT review待ち。main統合、8N-E〜H、package作成、Phase 9/10は対象外。

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -121,6 +122,637 @@ fn tick_fixture_with_mana(tank_mana: Mana) -> TickFixture {
         enemy,
         los,
     }
+}
+
+struct IndividualNpcFixture {
+    content: ContentPack,
+    simulation: Simulation,
+    tank_one: EntityId,
+    tank_two: EntityId,
+    los: LineOfSightResults,
+    spatial: NpcSpatialSnapshot,
+}
+
+fn individual_npc_fixture() -> IndividualNpcFixture {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, 4.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        simulation.allocate_character_id(player).unwrap().as_u64(),
+        1
+    );
+
+    let tank_one = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let tank_two = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, -0.5).unwrap(),
+        )
+        .unwrap();
+    let tank_one_assignment = NpcAssignment::new(tank_one, NpcRole::Tank, Some(player))
+        .with_personality_profile_id("steadfast_veteran");
+    let tank_two_assignment = NpcAssignment::new(tank_two, NpcRole::Tank, Some(player))
+        .with_personality_profile_id("steadfast_veteran");
+    for (actor, assignment) in [
+        (tank_one, tank_one_assignment.clone()),
+        (tank_two, tank_two_assignment.clone()),
+    ] {
+        simulation
+            .register_field_actor(
+                &content,
+                actor,
+                FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+                Some(assignment),
+            )
+            .unwrap();
+        simulation.allocate_character_id(actor).unwrap();
+    }
+    simulation
+        .configure_npc_roster(&content, &[tank_one_assignment, tank_two_assignment])
+        .unwrap();
+
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(250, 250),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(0.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            enemy,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "Slime"),
+            Some(NpcAssignment::new(enemy, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank_one, tank_two], &[enemy])
+        .unwrap();
+
+    let mut los = LineOfSightResults::new();
+    for actor in [player, tank_one, tank_two, enemy] {
+        for target in [player, tank_one, tank_two, enemy] {
+            if actor != target {
+                los.clear(actor, target);
+            }
+        }
+    }
+    let mut spatial = NpcSpatialSnapshot::new();
+    spatial.set_candidates(
+        tank_one,
+        enemy,
+        vec![NpcSpatialCandidate::new(
+            WorldPosition::try_new(0.5, 0.0, -1.0).unwrap(),
+            true,
+            1.118,
+            LineOfSight::Clear,
+        )],
+    );
+    IndividualNpcFixture {
+        content,
+        simulation,
+        tank_one,
+        tank_two,
+        los,
+        spatial,
+    }
+}
+
+fn write_individual_npc_templates(root: &TempRoot) {
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"test.empty\"\nkind=\"behavior\"\npath=\"empty.lua\"\n",
+    );
+    root.write(
+        "empty.lua",
+        "return { decide = function() return { decision = {} } end }\n",
+    );
+    root.write(
+        "npc_templates/tank/SOUL.md",
+        "# 人格設定\n\n前衛を維持し、仲間の安全を優先する。\n",
+    );
+    root.write(
+        "npc_templates/tank/MEMORY.md",
+        "# 記録\n\n## 経験\n\n## 関係\n\n## 教訓\n\n## 未解決\n",
+    );
+    root.write(
+        "npc_templates/tank/profile.toml",
+        "schema_version=1\nclass_id=\"guardian\"\npersonality_profile_id=\"steadfast_veteran\"\nbehavior_path=\"behavior.lua\"\ngrowth_path=\"growth.lua\"\n",
+    );
+    root.write(
+        "npc_templates/tank/behavior.lua",
+        "return { decide = function(context, state) state = state or {}; local calls = (state.calls or 0) + 1; return { decision = { movement = { kind = \"stop\" }, reason = \"npc-\" .. context.character.character_id .. \"-\" .. calls }, state = { calls = calls } } end }\n",
+    );
+    root.write(
+        "npc_templates/tank/growth.lua",
+        "return { decide_growth = function(_, state) return { decision = { kind = \"wait\" }, state = state } end }\n",
+    );
+}
+
+fn write_repository_npc_routines(root: &TempRoot) {
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[modules]]\nid=\"common.npc_combat\"\npath=\"common/npc_combat.lua\"\n\n[[routines]]\nid=\"fixture.placeholder\"\nkind=\"behavior\"\npath=\"placeholder.lua\"\n",
+    );
+    root.write(
+        "common/npc_combat.lua",
+        include_str!("../../../routines/common/npc_combat.lua"),
+    );
+    root.write("placeholder.lua", "return { decide = function() return { decision = { movement = { kind = \"stop\" } } } end }\n");
+    for role in ["tank", "melee", "mage"] {
+        for file in [
+            "SOUL.md",
+            "MEMORY.md",
+            "profile.toml",
+            "behavior.lua",
+            "growth.lua",
+        ] {
+            let relative = format!("npc_templates/{role}/{file}");
+            let source = match (role, file) {
+                ("tank", "SOUL.md") => include_str!("../../../routines/npc_templates/tank/SOUL.md"),
+                ("tank", "MEMORY.md") => {
+                    include_str!("../../../routines/npc_templates/tank/MEMORY.md")
+                }
+                ("tank", "profile.toml") => {
+                    include_str!("../../../routines/npc_templates/tank/profile.toml")
+                }
+                ("tank", "behavior.lua") => {
+                    include_str!("../../../routines/npc_templates/tank/behavior.lua")
+                }
+                ("tank", "growth.lua") => {
+                    include_str!("../../../routines/npc_templates/tank/growth.lua")
+                }
+                ("melee", "SOUL.md") => {
+                    include_str!("../../../routines/npc_templates/melee/SOUL.md")
+                }
+                ("melee", "MEMORY.md") => {
+                    include_str!("../../../routines/npc_templates/melee/MEMORY.md")
+                }
+                ("melee", "profile.toml") => {
+                    include_str!("../../../routines/npc_templates/melee/profile.toml")
+                }
+                ("melee", "behavior.lua") => {
+                    include_str!("../../../routines/npc_templates/melee/behavior.lua")
+                }
+                ("melee", "growth.lua") => {
+                    include_str!("../../../routines/npc_templates/melee/growth.lua")
+                }
+                ("mage", "SOUL.md") => include_str!("../../../routines/npc_templates/mage/SOUL.md"),
+                ("mage", "MEMORY.md") => {
+                    include_str!("../../../routines/npc_templates/mage/MEMORY.md")
+                }
+                ("mage", "profile.toml") => {
+                    include_str!("../../../routines/npc_templates/mage/profile.toml")
+                }
+                ("mage", "behavior.lua") => {
+                    include_str!("../../../routines/npc_templates/mage/behavior.lua")
+                }
+                ("mage", "growth.lua") => {
+                    include_str!("../../../routines/npc_templates/mage/growth.lua")
+                }
+                _ => unreachable!(),
+            };
+            root.write(&relative, source);
+        }
+    }
+}
+
+#[test]
+fn individual_npc_files_route_by_character_id_keep_state_separate_and_survive_reload() {
+    let mut fixture = individual_npc_fixture();
+    let root = TempRoot::new();
+    write_individual_npc_templates(&root);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let reasons = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .map(|action| (action.actor(), action.reason().to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    assert!(
+        reasons[&fixture.tank_one].starts_with("npc-2-"),
+        "reasons={reasons:?}, diagnostics={:?}",
+        manager.diagnostics().collect::<Vec<_>>()
+    );
+    assert!(
+        reasons[&fixture.tank_two].starts_with("npc-3-"),
+        "reasons={reasons:?}, diagnostics={:?}",
+        manager.diagnostics().collect::<Vec<_>>()
+    );
+    assert!(reasons[&fixture.tank_one].ends_with("-2"));
+    assert!(reasons[&fixture.tank_two].ends_with("-2"));
+
+    let campaign_id = fixture.simulation.campaign_id().as_str();
+    let soul_path = root
+        .path()
+        .join("npcs")
+        .join(campaign_id)
+        .join("3")
+        .join("SOUL.md");
+    fs::write(&soul_path, "# 個体編集\nreload後も維持\n").unwrap();
+    let edited_path = root
+        .path()
+        .join("npcs")
+        .join(campaign_id)
+        .join("3")
+        .join("behavior.lua");
+    let edited_script = "return { decide = function(context, state) state = state or {}; local calls = (state.calls or 0) + 1; return { decision = { movement = { kind = \"stop\" }, reason = \"edited-\" .. context.character.character_id .. \"-\" .. calls }, state = { calls = calls } } end }\n";
+    fs::write(&edited_path, edited_script).unwrap();
+    manager.reload().unwrap();
+
+    for _ in 0..2 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let reasons = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .map(|action| (action.actor(), action.reason().to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    assert!(reasons[&fixture.tank_one].starts_with("npc-2-"));
+    assert!(reasons[&fixture.tank_two].starts_with("edited-3-"));
+    assert_eq!(fs::read_to_string(edited_path).unwrap(), edited_script);
+    assert_eq!(
+        fs::read_to_string(soul_path).unwrap(),
+        "# 個体編集\nreload後も維持\n"
+    );
+}
+
+#[test]
+fn invalid_personal_file_falls_back_only_for_that_character_and_campaigns_are_isolated() {
+    let root = TempRoot::new();
+    write_repository_npc_routines(&root);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    let first = individual_npc_fixture();
+    let mut first_simulation = first.simulation;
+    first_simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &first.content,
+            &[],
+            &first.los,
+            &first.spatial,
+            &mut manager,
+        )
+        .unwrap();
+    let first_campaign = first_simulation.campaign_id().as_str().to_owned();
+    let second = individual_npc_fixture();
+    let mut second_simulation = second.simulation;
+    second_simulation.set_campaign_id(
+        healer_duty_core::CampaignId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    manager.clear_instances();
+    second_simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &second.content,
+            &[],
+            &second.los,
+            &second.spatial,
+            &mut manager,
+        )
+        .unwrap();
+    let second_campaign = second_simulation.campaign_id().as_str().to_owned();
+    assert_ne!(first_campaign, second_campaign);
+    assert!(
+        root.path()
+            .join("npcs")
+            .join(&first_campaign)
+            .join("2")
+            .exists()
+    );
+    assert!(
+        root.path()
+            .join("npcs")
+            .join(&second_campaign)
+            .join("2")
+            .exists()
+    );
+
+    let invalid_path = root
+        .path()
+        .join("npcs")
+        .join(&first_campaign)
+        .join("2")
+        .join("behavior.lua");
+    fs::write(&invalid_path, "return { decide = function( ").unwrap();
+    manager.clear_instances();
+    manager.reload().unwrap();
+    for _ in 0..10 {
+        first_simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &first.content,
+                &[],
+                &first.los,
+                &first.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    assert_eq!(manager.routed_npc_instance_count(), 1);
+    assert!(manager.metrics().calls > 0);
+    let failures = manager.diagnostics().collect::<Vec<_>>();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].actor_id.as_deref(), Some("2"));
+    manager.clear_instances();
+    assert_eq!(manager.routed_npc_instance_count(), 0);
+    assert_eq!(manager.status().unwrap().assigned_instance_count, 0);
+    assert_eq!(manager.metrics().calls, 0);
+    assert!(manager.diagnostics().next().is_none());
+}
+
+#[test]
+fn repository_npc_templates_run_real_role_policy_through_core_tick() {
+    let root = TempRoot::new();
+    write_repository_npc_routines(&root);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let fixture = individual_npc_fixture();
+    let mut lua_simulation = fixture.simulation.clone();
+    let mut builtin_simulation = fixture.simulation;
+    let mut builtin = BuiltinRoutineProvider;
+
+    lua_simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &fixture.spatial,
+            &mut manager,
+        )
+        .unwrap();
+    builtin_simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &fixture.spatial,
+            &mut builtin,
+        )
+        .unwrap();
+
+    let lua_actions = lua_simulation
+        .npc_actions()
+        .into_iter()
+        .filter(|action| action.actor() == fixture.tank_one || action.actor() == fixture.tank_two)
+        .collect::<Vec<_>>();
+    let builtin_actions = builtin_simulation
+        .npc_actions()
+        .into_iter()
+        .filter(|action| action.actor() == fixture.tank_one || action.actor() == fixture.tank_two)
+        .collect::<Vec<_>>();
+    assert_eq!(lua_actions.len(), 2);
+    assert_eq!(manager.metrics().calls, 2);
+    assert_eq!(manager.routed_npc_instance_count(), 2);
+    assert!(manager.diagnostics().next().is_none());
+    assert_eq!(
+        lua_actions
+            .iter()
+            .map(|action| (
+                action.actor(),
+                action.request().cloned(),
+                action.movement().kind(),
+                action.target()
+            ))
+            .collect::<Vec<_>>(),
+        builtin_actions
+            .iter()
+            .map(|action| (
+                action.actor(),
+                action.request().cloned(),
+                action.movement().kind(),
+                action.target()
+            ))
+            .collect::<Vec<_>>(),
+        "Lua role policy should preserve core choice for same seed and input"
+    );
+}
+
+#[test]
+fn repository_npc_templates_route_all_three_roles_and_match_builtin_core_actions() {
+    let root = TempRoot::new();
+    write_repository_npc_routines(&root);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, 5.5).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    simulation.allocate_character_id(player).unwrap();
+
+    let npc_specs = [
+        (
+            "tank",
+            NpcRole::Tank,
+            WorldPosition::try_new(0.0, 0.0, 0.0).unwrap(),
+            "steadfast_veteran",
+        ),
+        (
+            "melee_dps",
+            NpcRole::Melee,
+            WorldPosition::try_new(-1.0, 0.0, 0.0).unwrap(),
+            "aggressive_striker",
+        ),
+        (
+            "magic_dps",
+            NpcRole::Mage,
+            WorldPosition::try_new(0.0, 0.0, 6.0).unwrap(),
+            "disciplined_mage",
+        ),
+    ];
+    let mut party = vec![player];
+    let mut assignments = Vec::new();
+    let mut npc_ids = Vec::new();
+    for (role_id, role, position, personality) in npc_specs {
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(220, 220),
+                Mana::new(140, 140),
+                Faction::Ally,
+                position,
+            )
+            .unwrap();
+        let assignment =
+            NpcAssignment::new(actor, role, Some(player)).with_personality_profile_id(personality);
+        simulation
+            .register_field_actor(
+                &content,
+                actor,
+                FieldActorIdentity::new(FieldActorKind::PartyMember, role_id, role_id),
+                Some(assignment.clone()),
+            )
+            .unwrap();
+        simulation.allocate_character_id(actor).unwrap();
+        party.push(actor);
+        assignments.push(assignment);
+        npc_ids.push(actor);
+    }
+    let mut enemies = Vec::new();
+    for index in 0..8 {
+        let enemy = simulation
+            .spawn_entity_with_state(
+                Health::new(1_000, 1_000),
+                Mana::new(80, 80),
+                Faction::Enemy,
+                WorldPosition::try_new(6.0 + index as f32, 0.0, -2.0).unwrap(),
+            )
+            .unwrap();
+        let enemy_assignment = NpcAssignment::new(enemy, NpcRole::Enemy, None);
+        simulation
+            .register_field_actor(
+                &content,
+                enemy,
+                FieldActorIdentity::new(FieldActorKind::Monster, "slime", "Slime"),
+                Some(enemy_assignment.clone()),
+            )
+            .unwrap();
+        assignments.push(enemy_assignment);
+        enemies.push(enemy);
+    }
+    simulation
+        .start_autonomous_combat_session(&content, &party, &enemies, &assignments)
+        .unwrap();
+
+    let mut los = LineOfSightResults::new();
+    let all_actors = party
+        .iter()
+        .copied()
+        .chain(enemies.iter().copied())
+        .collect::<Vec<_>>();
+    for actor in all_actors.iter().copied() {
+        for target in all_actors.iter().copied() {
+            if actor != target {
+                los.clear(actor, target);
+            }
+        }
+    }
+    let mut spatial = NpcSpatialSnapshot::new();
+    for actor in &npc_ids {
+        let actor_position = simulation.world().entity(*actor).unwrap().position();
+        for (enemy_index, target) in enemies.iter().enumerate() {
+            let target_position = simulation.world().entity(*target).unwrap().position();
+            let candidates = (0..13)
+                .map(|candidate_index| {
+                    let offset = candidate_index as f32 * 0.04;
+                    let position = WorldPosition::try_new(
+                        target_position.x() + offset,
+                        target_position.y(),
+                        target_position.z() + enemy_index as f32 * 0.02,
+                    )
+                    .unwrap();
+                    NpcSpatialCandidate::new(
+                        position,
+                        true,
+                        actor_position.distance_to(position),
+                        LineOfSight::Clear,
+                    )
+                })
+                .collect();
+            spatial.set_candidates(*actor, *target, candidates);
+        }
+    }
+
+    let mut lua_simulation = simulation.clone();
+    let mut builtin_simulation = simulation;
+    let mut builtin = BuiltinRoutineProvider;
+    let lua_result = lua_simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut manager)
+        .unwrap();
+    builtin_simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut builtin)
+        .unwrap();
+
+    let action_signature = |simulation: &Simulation| {
+        simulation
+            .npc_actions()
+            .into_iter()
+            .filter(|action| npc_ids.contains(&action.actor()))
+            .map(|action| {
+                (
+                    action.actor(),
+                    action.request().cloned(),
+                    action.movement().kind(),
+                    action.target(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        action_signature(&lua_simulation),
+        action_signature(&builtin_simulation)
+    );
+    assert!(
+        lua_result.failures().is_empty(),
+        "ordinary NPC behavior projection should stay within the candidate budget for a multi-target session: {:?}",
+        lua_result.failures()
+    );
+    assert_eq!(manager.metrics().calls, 3);
+    assert_eq!(manager.routed_npc_instance_count(), 3);
+    assert!(manager.diagnostics().next().is_none());
 }
 
 fn registered_monster_fixture(
@@ -379,7 +1011,7 @@ fn repository_default_manifest_compiles_five_species_routines_and_shared_module(
     let mut manager = RoutineManager::new(root);
     let validation = manager.validate().unwrap();
     assert_eq!(validation.routine_count, 5);
-    assert_eq!(validation.common_module_count, 1);
+    assert_eq!(validation.common_module_count, 2);
     manager.activate().unwrap();
 }
 

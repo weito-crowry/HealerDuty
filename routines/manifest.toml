@@ -5,6 +5,10 @@ api_version = 1
 id = "common.monster_combat"
 path = "common/monster_combat.lua"
 
+[[modules]]
+id = "common.npc_combat"
+path = "common/npc_combat.lua"
+
 [[routines]]
 id = "monster.slime"
 kind = "behavior"

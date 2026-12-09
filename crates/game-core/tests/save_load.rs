@@ -1,7 +1,7 @@
 use healer_duty_core::{
-    CharacterId, CombatOutcome, CombatRequest, ContentPack, Faction, FieldActorIdentity,
-    FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
-    Simulation, WorldPosition,
+    CampaignId, CharacterId, CombatOutcome, CombatRequest, ContentPack, Faction,
+    FieldActorIdentity, FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana,
+    NpcAssignment, NpcRole, Simulation, WorldPosition,
 };
 
 const DEMO: &str = include_str!("../content/demo.json");
@@ -219,6 +219,75 @@ fn ordinary_field_snapshot_restores_persistent_party_ids_and_spawn_queue() {
 }
 
 #[test]
+fn legacy_v1_load_migrates_to_stable_campaign_identity_on_explicit_save() {
+    let (content, simulation, _) = ordinary_field();
+    let current = simulation.save_json(&content, "forest").unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_str(&current).unwrap();
+    legacy["schema_version"] = serde_json::json!(1);
+    legacy["simulation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("campaign_id");
+    let legacy = serde_json::to_string(&legacy).unwrap();
+
+    let first_load = Simulation::from_save_json(&content, "forest", &legacy).unwrap();
+    let second_load = Simulation::from_save_json(&content, "forest", &legacy).unwrap();
+    let alternate_legacy = format!("{legacy} ");
+    let alternate_load = Simulation::from_save_json(&content, "forest", &alternate_legacy).unwrap();
+    let first_saved: serde_json::Value =
+        serde_json::from_str(&first_load.save_json(&content, "forest").unwrap()).unwrap();
+    let second_saved: serde_json::Value =
+        serde_json::from_str(&second_load.save_json(&content, "forest").unwrap()).unwrap();
+
+    assert_eq!(first_saved["schema_version"], 2);
+    assert_eq!(
+        first_saved["simulation"]["campaign_id"],
+        second_saved["simulation"]["campaign_id"]
+    );
+    assert_ne!(
+        first_saved["simulation"]["campaign_id"],
+        alternate_load.campaign_id().as_str(),
+        "distinct exact legacy bytes must not share campaign-local routine data"
+    );
+    assert_eq!(
+        first_saved["simulation"]["campaign_id"]
+            .as_str()
+            .unwrap()
+            .len(),
+        32
+    );
+    assert!(!legacy.contains("campaign_id"));
+}
+
+#[test]
+fn campaign_id_is_independent_of_entity_ids_and_v2_requires_a_valid_value() {
+    let (content, first, actors) = ordinary_field();
+    let mut second = Simulation::new();
+    second.set_campaign_id(CampaignId::parse("0123456789abcdef0123456789abcdef").unwrap());
+    assert_eq!(
+        first.character_id(actors[1]),
+        Some(CharacterId::from_raw(2))
+    );
+    assert_ne!(first.campaign_id(), second.campaign_id());
+
+    let mut malformed: serde_json::Value =
+        serde_json::from_str(&first.save_json(&content, "forest").unwrap()).unwrap();
+    malformed["simulation"]["campaign_id"] = serde_json::json!("../../outside");
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &malformed.to_string()),
+        Err(healer_duty_core::SaveError::InvalidJson)
+    );
+    malformed["simulation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("campaign_id");
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &malformed.to_string()),
+        Err(healer_duty_core::SaveError::InvalidJson)
+    );
+}
+
+#[test]
 fn character_ids_are_not_reused_after_actor_retirement() {
     let (content, mut simulation, actors) = ordinary_field();
     assert!(simulation.despawn_entity(actors[0]));
@@ -401,10 +470,10 @@ fn snapshot_rejects_unknown_schema_content_and_map_without_replacing_current_sta
     let valid = source.save_json(&content, "forest").unwrap();
 
     let mut future: serde_json::Value = serde_json::from_str(&valid).unwrap();
-    future["schema_version"] = serde_json::json!(2);
+    future["schema_version"] = serde_json::json!(3);
     assert!(matches!(
         Simulation::from_save_json(&content, "forest", &future.to_string()),
-        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(2))
+        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(3))
     ));
     assert_eq!(
         Simulation::from_save_json(&content, "other_map", &valid),
@@ -468,8 +537,8 @@ fn duplicate_json_keys_and_unknown_progression_content_are_rejected() {
     let (content, simulation, _) = ordinary_field();
     let valid = simulation.save_json(&content, "forest").unwrap();
     let duplicate_key = valid.replacen(
-        "\"schema_version\":1",
-        "\"schema_version\":1,\"schema_version\":1",
+        "\"schema_version\":2",
+        "\"schema_version\":2,\"schema_version\":2",
         1,
     );
     assert_eq!(

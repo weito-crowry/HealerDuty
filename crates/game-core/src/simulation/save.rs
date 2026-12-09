@@ -3,12 +3,14 @@ use std::fmt;
 
 use serde::de::{Error as DeError, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, ProgressionRole};
 
 use super::Simulation;
 
-const SAVE_SCHEMA_VERSION: u32 = 1;
+const SAVE_SCHEMA_VERSION: u32 = 2;
+const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,7 +224,7 @@ impl Simulation {
         if content.content_version().is_empty() {
             return Err(SaveError::UnversionedContent);
         }
-        let value = serde_json::from_str::<UniqueJsonValue>(json)
+        let mut value = serde_json::from_str::<UniqueJsonValue>(json)
             .map_err(|error| {
                 if error.to_string().contains("duplicate JSON object key") {
                     SaveError::DuplicateJsonKey
@@ -236,7 +238,16 @@ impl Simulation {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(SaveError::InvalidJson)?;
-        if version != SAVE_SCHEMA_VERSION {
+        if version == LEGACY_SAVE_SCHEMA_VERSION {
+            let simulation = value
+                .get_mut("simulation")
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or(SaveError::InvalidJson)?;
+            simulation.insert(
+                "campaign_id".to_owned(),
+                serde_json::Value::String(legacy_campaign_id(json)),
+            );
+        } else if version != SAVE_SCHEMA_VERSION {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
@@ -666,6 +677,14 @@ impl Simulation {
         self.pending_combat_events.clear();
         self.field_lifecycle_events.clear();
     }
+}
+
+fn legacy_campaign_id(json: &str) -> String {
+    let digest = Sha256::digest(json.as_bytes());
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn progression_role_for_kind(
