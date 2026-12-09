@@ -8,9 +8,9 @@ mod save_storage;
 use healer_duty_core::{
     AreaTargetShape, BaseStat, BehaviorMovementRequest, CampaignId, CombatEvent, CombatOutcome,
     CombatRequest, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
-    FieldActorKind, FieldLifecycleEvent, Health, HealthCondition, HealthObservation,
-    InventoryError, ItemEffect, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcAction,
-    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
+    FieldActorKind, FieldLifecycleEvent, GrowthDecision, GrowthDomain, Health, HealthCondition,
+    HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight, LineOfSightResults, Mana,
+    NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
     ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
     RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
@@ -52,6 +52,13 @@ struct HealerCore {
     player_routine_slot: Option<String>,
     player_routine_error: Option<String>,
     player_routine_movement_target: Option<EntityId>,
+    player_growth_slot: Option<String>,
+    player_growth_stats_enabled: bool,
+    player_growth_skills_enabled: bool,
+    player_growth_error: Option<String>,
+    growth_last_attempts: BTreeMap<(EntityId, GrowthDomain), String>,
+    growth_actor_errors: BTreeMap<(EntityId, GrowthDomain), String>,
+    growth_manual_suppression: BTreeSet<(EntityId, GrowthDomain)>,
     last_error: Option<String>,
 }
 
@@ -69,6 +76,75 @@ struct ReportActorMetadata {
 
 struct GodotRayQuery {
     line_of_sight_clear: bool,
+}
+
+fn growth_attempt_fingerprint(
+    simulation: &Simulation,
+    actor: EntityId,
+    domain: GrowthDomain,
+    selected_slot: &str,
+    enabled: bool,
+    active_revision: &str,
+) -> Option<String> {
+    let character_id = simulation.character_id(actor)?;
+    let record = simulation.progression_character(actor)?;
+    let stats = record.base_stats();
+    let learned_nodes = if domain == GrowthDomain::Skills {
+        record
+            .learned_nodes()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        String::new()
+    };
+    let knocked_out = simulation
+        .world()
+        .entity(actor)
+        .is_none_or(|entity| !entity.is_alive());
+    Some(format!(
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        simulation.campaign_id().as_str(),
+        character_id.as_u64(),
+        actor.as_u64(),
+        record.class_id(),
+        format_args!("{:?}", record.role()),
+        domain.as_str(),
+        record.base_level(),
+        record.job_level(),
+        record.unspent_stat_points(),
+        record.unspent_skill_points(),
+        stats.strength(),
+        stats.vitality(),
+        stats.agility(),
+        stats.intelligence(),
+        stats.mind(),
+        stats.dexterity(),
+        stats.luck(),
+        learned_nodes,
+        knocked_out,
+        selected_slot,
+        enabled,
+        active_revision,
+        simulation.combat_active(),
+        record.learned_skills().len(),
+    ))
+}
+
+fn growth_attempt_is_new(
+    last_attempts: &mut BTreeMap<(EntityId, GrowthDomain), String>,
+    key: (EntityId, GrowthDomain),
+    signature: &str,
+) -> bool {
+    if last_attempts
+        .get(&key)
+        .is_some_and(|previous| previous == signature)
+    {
+        return false;
+    }
+    last_attempts.insert(key, signature.to_owned());
+    true
 }
 
 impl SpaceQuery for GodotRayQuery {
@@ -445,6 +521,13 @@ impl HealerCore {
         if let Some(manager) = self.routine_manager.as_mut() {
             manager.clear_instances();
         }
+        self.player_growth_slot = None;
+        self.player_growth_stats_enabled = false;
+        self.player_growth_skills_enabled = false;
+        self.player_growth_error = None;
+        self.growth_last_attempts.clear();
+        self.growth_actor_errors.clear();
+        self.growth_manual_suppression.clear();
         self.party_routine_assignment = None;
         self.party_routine_error = None;
         self.player_routine_movement_target = None;
@@ -841,6 +924,10 @@ impl HealerCore {
         {
             Ok(()) => {
                 self.last_error = None;
+                if self.player_growth_stats_enabled {
+                    self.growth_manual_suppression
+                        .insert((player, GrowthDomain::Stats));
+                }
                 true
             }
             Err(error) => {
@@ -939,6 +1026,10 @@ impl HealerCore {
         {
             Ok(()) => {
                 self.last_error = None;
+                if self.player_growth_skills_enabled {
+                    self.growth_manual_suppression
+                        .insert((player, GrowthDomain::Skills));
+                }
                 true
             }
             Err(error) => {
@@ -1442,6 +1533,12 @@ impl HealerCore {
         match candidate.activate() {
             Ok(_) => {
                 self.routine_manager = Some(candidate);
+                self.player_growth_stats_enabled = false;
+                self.player_growth_skills_enabled = false;
+                self.player_growth_error = None;
+                self.growth_last_attempts.clear();
+                self.growth_actor_errors.clear();
+                self.growth_manual_suppression.clear();
                 self.party_routine_assignment = None;
                 self.party_routine_error = None;
                 self.routine_last_error = None;
@@ -1467,6 +1564,9 @@ impl HealerCore {
         match manager.reload() {
             Ok(_) => {
                 self.routine_last_error = None;
+                self.growth_last_attempts.clear();
+                self.growth_actor_errors.clear();
+                self.growth_manual_suppression.clear();
                 self.party_routine_assignment = None;
                 self.party_routine_error = None;
                 self.sync_party_routine_assignment();
@@ -1549,6 +1649,259 @@ impl HealerCore {
     #[func]
     fn clear_player_routine_movement(&mut self) {
         self.player_routine_movement_target = None;
+    }
+
+    #[func]
+    fn player_growth_slots(&self) -> VarArray {
+        let mut result = VarArray::new();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            for slot in manager.player_growth_slots() {
+                let mut entry = VarDictionary::new();
+                entry.set("slot_id", slot.slot_id.as_str());
+                entry.set("display_name", slot.display_name.as_str());
+                entry.set("routine_id", slot.routine_id.as_str());
+                result.push(&entry);
+            }
+        }
+        result
+    }
+
+    #[func]
+    fn select_player_growth_slot(&mut self, slot_id: GString) -> bool {
+        let slot_id = slot_id.to_string();
+        if slot_id.is_empty() {
+            if let (Some(manager), Some(player)) = (self.routine_manager.as_mut(), self.player_id) {
+                manager.unassign(player, RoutineKind::Growth);
+            }
+            self.player_growth_slot = None;
+            self.player_growth_error = None;
+            self.growth_last_attempts.clear();
+            self.growth_manual_suppression
+                .retain(|(actor, _)| Some(*actor) != self.player_id);
+            return true;
+        }
+        let (Some(manager), Some(player)) = (self.routine_manager.as_mut(), self.player_id) else {
+            self.player_growth_error = Some("育成ルーチンの管理元が利用できません。".to_owned());
+            return false;
+        };
+        match manager.select_player_growth_slot(player, &slot_id) {
+            Ok(()) => {
+                self.player_growth_slot = Some(slot_id);
+                self.player_growth_error = None;
+                self.growth_last_attempts.clear();
+                self.growth_manual_suppression
+                    .retain(|(actor, _)| Some(*actor) != self.player_id);
+                true
+            }
+            Err(error) => {
+                self.player_growth_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn set_player_growth_automation(&mut self, stats_enabled: bool, skills_enabled: bool) -> bool {
+        if (stats_enabled || skills_enabled)
+            && (!self.field_mode
+                || self.practice_fixture_mode
+                || self
+                    .player_growth_slot
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty())
+        {
+            self.player_growth_error = Some("通常fieldで育成slotを選択してください。".to_owned());
+            self.player_growth_stats_enabled = false;
+            self.player_growth_skills_enabled = false;
+            return false;
+        }
+        self.player_growth_stats_enabled = stats_enabled;
+        self.player_growth_skills_enabled = skills_enabled;
+        self.player_growth_error = None;
+        self.growth_last_attempts
+            .retain(|(_, domain), _| match domain {
+                GrowthDomain::Stats => stats_enabled,
+                GrowthDomain::Skills => skills_enabled,
+            });
+        self.growth_manual_suppression
+            .retain(|(_, domain)| match domain {
+                GrowthDomain::Stats => stats_enabled,
+                GrowthDomain::Skills => skills_enabled,
+            });
+        true
+    }
+
+    #[func]
+    fn stop_player_growth_automation(&mut self) {
+        self.player_growth_stats_enabled = false;
+        self.player_growth_skills_enabled = false;
+        self.player_growth_error = None;
+        self.growth_manual_suppression
+            .retain(|(actor, _)| Some(*actor) != self.player_id);
+    }
+
+    #[func]
+    fn player_growth_status(&self) -> VarDictionary {
+        let mut status = VarDictionary::new();
+        status.set(
+            "selected_slot_id",
+            self.player_growth_slot.as_deref().unwrap_or_default(),
+        );
+        status.set("stats_enabled", self.player_growth_stats_enabled);
+        status.set("skills_enabled", self.player_growth_skills_enabled);
+        status.set(
+            "error",
+            self.player_growth_error.as_deref().unwrap_or_default(),
+        );
+        status.set("combat_active", self.simulation.combat_active());
+        status.set(
+            "active_revision",
+            self.player_id
+                .and_then(|actor| {
+                    self.routine_manager
+                        .as_ref()
+                        .and_then(|manager| manager.active_growth_revision(actor))
+                })
+                .unwrap_or_default(),
+        );
+        status
+    }
+
+    /// Called by the scene adapter only after a successful, unpaused field tick.
+    /// Actor selection stays host-owned; each actor/domain pass is attempted at most once for an
+    /// unchanged progression, slot and active source revision.
+    #[func]
+    fn process_growth_routines(&mut self) -> VarArray {
+        let mut results = VarArray::new();
+        if !self.field_mode || self.practice_fixture_mode || self.simulation.combat_active() {
+            return results;
+        }
+        let Some(content) = self.content.clone() else {
+            return results;
+        };
+        let Some(manager) = self.routine_manager.as_mut() else {
+            return results;
+        };
+        const MAX_GROWTH_ACTIONS_PER_TICK: usize = 8;
+        let characters = self.simulation.persistent_characters();
+        let mut actions = 0;
+        for (_, actor) in characters {
+            let Some((role, stat_points, skill_points)) = self
+                .simulation
+                .progression_character(actor)
+                .map(|character| {
+                    (
+                        character.role(),
+                        character.unspent_stat_points(),
+                        character.unspent_skill_points(),
+                    )
+                })
+            else {
+                continue;
+            };
+            let is_player = self.player_id == Some(actor);
+            let domains = [GrowthDomain::Stats, GrowthDomain::Skills];
+            for domain in domains {
+                if actions >= MAX_GROWTH_ACTIONS_PER_TICK {
+                    return results;
+                }
+                let enabled = if is_player {
+                    match domain {
+                        GrowthDomain::Stats => self.player_growth_stats_enabled,
+                        GrowthDomain::Skills => self.player_growth_skills_enabled,
+                    }
+                } else {
+                    domain == GrowthDomain::Stats
+                        && role != healer_duty_core::ProgressionRole::Player
+                };
+                if !enabled || (is_player && self.player_growth_slot.is_none()) {
+                    continue;
+                }
+                let key = (actor, domain);
+                if self.growth_manual_suppression.remove(&key) {
+                    continue;
+                }
+                let points_available = match domain {
+                    GrowthDomain::Stats => stat_points > 0,
+                    GrowthDomain::Skills => skill_points > 0,
+                };
+                if !points_available
+                    || self
+                        .simulation
+                        .world()
+                        .entity(actor)
+                        .is_none_or(|entity| !entity.is_alive())
+                {
+                    continue;
+                }
+                let selected_slot = if is_player {
+                    self.player_growth_slot.as_deref().unwrap_or_default()
+                } else {
+                    ""
+                };
+                let active_revision = manager
+                    .active_growth_revision(actor)
+                    .or_else(|| manager.active_revision())
+                    .unwrap_or_default();
+                let Some(signature) = growth_attempt_fingerprint(
+                    &self.simulation,
+                    actor,
+                    domain,
+                    selected_slot,
+                    enabled,
+                    active_revision,
+                ) else {
+                    continue;
+                };
+                if !growth_attempt_is_new(&mut self.growth_last_attempts, key, &signature) {
+                    continue;
+                }
+                actions += 1;
+                let result = self
+                    .simulation
+                    .apply_growth_routine(&content, actor, domain, manager);
+                match result {
+                    Ok(Some(GrowthDecision::Wait)) | Ok(None) => {
+                        self.growth_actor_errors.remove(&key);
+                    }
+                    Ok(Some(decision)) => {
+                        self.growth_actor_errors.remove(&key);
+                        if is_player {
+                            self.player_growth_error = None;
+                        }
+                        let mut entry = VarDictionary::new();
+                        entry.set("actor_id", godot_id(actor));
+                        entry.set("domain", domain.as_str());
+                        match decision {
+                            GrowthDecision::AllocateStat { stat, count } => {
+                                entry.set("kind", "allocate_stat");
+                                entry.set("stat", stat.key());
+                                entry.set("count", i64::from(count));
+                            }
+                            GrowthDecision::LearnSkillNode { node_id } => {
+                                entry.set("kind", "learn_skill_node");
+                                entry.set("node_id", node_id.as_str());
+                            }
+                            GrowthDecision::Wait => unreachable!(),
+                        }
+                        results.push(&entry);
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.growth_actor_errors.insert(key, message.clone());
+                        if is_player {
+                            match domain {
+                                GrowthDomain::Stats => self.player_growth_stats_enabled = false,
+                                GrowthDomain::Skills => self.player_growth_skills_enabled = false,
+                            }
+                            self.player_growth_error = Some(message);
+                        }
+                    }
+                }
+            }
+        }
+        results
     }
 
     #[func]
@@ -2128,6 +2481,7 @@ impl HealerCore {
                 if let Some(manager) = self.routine_manager.as_mut() {
                     manager.clear_instances();
                 }
+                self.reset_player_growth_after_camp_recovery();
                 self.party_routine_assignment = None;
                 self.party_routine_error = None;
                 self.player_routine_movement_target = None;
@@ -3490,6 +3844,22 @@ impl HealerCore {
 }
 
 impl HealerCore {
+    fn reset_player_growth_after_camp_recovery(&mut self) {
+        if let (Some(manager), Some(player), Some(slot_id)) = (
+            self.routine_manager.as_mut(),
+            self.player_id,
+            self.player_growth_slot.as_deref(),
+        ) {
+            let _ = manager.select_player_growth_slot(player, slot_id);
+        }
+        self.player_growth_stats_enabled = false;
+        self.player_growth_skills_enabled = false;
+        self.player_growth_error = None;
+        self.growth_last_attempts.clear();
+        self.growth_actor_errors.clear();
+        self.growth_manual_suppression.clear();
+    }
+
     fn save_boundary_blocking_reason(&self) -> Option<&'static str> {
         if !self.field_mode {
             return Some("通常フィールドが初期化されていません。");
@@ -4232,6 +4602,35 @@ mod phase8cd_tests {
     use super::*;
 
     #[test]
+    fn growth_routine_attempts_do_not_repeat_for_an_unchanged_fingerprint() {
+        let actor = EntityId::from_raw(17);
+        let stats_key = (actor, GrowthDomain::Stats);
+        let skills_key = (actor, GrowthDomain::Skills);
+        let mut last_attempts = BTreeMap::new();
+
+        assert!(growth_attempt_is_new(
+            &mut last_attempts,
+            stats_key,
+            "same-inputs-and-revision"
+        ));
+        assert!(!growth_attempt_is_new(
+            &mut last_attempts,
+            stats_key,
+            "same-inputs-and-revision"
+        ));
+        assert!(growth_attempt_is_new(
+            &mut last_attempts,
+            stats_key,
+            "changed-points-or-revision"
+        ));
+        assert!(growth_attempt_is_new(
+            &mut last_attempts,
+            skills_key,
+            "same-inputs-and-revision"
+        ));
+    }
+
+    #[test]
     fn camp_recovery_is_unavailable_while_a_combat_request_is_pending() {
         let content = ContentPack::embedded_demo().unwrap();
         let mut simulation = Simulation::new();
@@ -4285,6 +4684,13 @@ mod phase8cd_tests {
             player_routine_slot: None,
             player_routine_error: None,
             player_routine_movement_target: None,
+            player_growth_slot: None,
+            player_growth_stats_enabled: false,
+            player_growth_skills_enabled: false,
+            player_growth_error: None,
+            growth_last_attempts: BTreeMap::new(),
+            growth_actor_errors: BTreeMap::new(),
+            growth_manual_suppression: BTreeSet::new(),
             last_error: None,
         };
 
@@ -4302,5 +4708,16 @@ mod phase8cd_tests {
             core.camp_recovery_blocking_reason(),
             "未処理の戦闘requestを処理した後に救援帰還できます。"
         );
+        core.pending_requests.clear();
+        core.player_growth_slot = Some("balanced".to_owned());
+        core.player_growth_stats_enabled = true;
+        core.player_growth_skills_enabled = true;
+        core.simulation
+            .return_party_to_camp(core.content.as_ref().unwrap())
+            .unwrap();
+        core.reset_player_growth_after_camp_recovery();
+        assert_eq!(core.player_growth_slot.as_deref(), Some("balanced"));
+        assert!(!core.player_growth_stats_enabled);
+        assert!(!core.player_growth_skills_enabled);
     }
 }

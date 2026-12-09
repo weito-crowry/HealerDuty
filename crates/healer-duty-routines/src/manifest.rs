@@ -16,6 +16,7 @@ pub(crate) const MAX_REVISION_BYTES: usize = 512 * 1024;
 pub(crate) const MAX_MODULES: usize = 128;
 pub(crate) const MAX_ROUTINES: usize = 128;
 pub(crate) const MAX_PLAYER_SLOTS: usize = 32;
+pub(crate) const MAX_PLAYER_GROWTH_SLOTS: usize = 32;
 pub(crate) const MAX_DEPENDENCY_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -54,11 +55,21 @@ struct RawManifest {
     routines: Vec<RawRoutine>,
     #[serde(default)]
     player_slots: Vec<RawPlayerSlot>,
+    #[serde(default)]
+    player_growth_slots: Vec<RawPlayerGrowthSlot>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPlayerSlot {
+    slot_id: String,
+    display_name: String,
+    routine_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlayerGrowthSlot {
     slot_id: String,
     display_name: String,
     routine_id: String,
@@ -107,11 +118,19 @@ pub(crate) struct LoadedPlayerSlot {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct LoadedPlayerGrowthSlot {
+    pub slot_id: String,
+    pub display_name: String,
+    pub routine_id: String,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct LoadedRevision {
     pub revision: String,
     pub routines: BTreeMap<String, LoadedRoutine>,
     pub monster_routines_by_definition: BTreeMap<String, String>,
     pub player_slots: BTreeMap<String, LoadedPlayerSlot>,
+    pub player_growth_slots: BTreeMap<String, LoadedPlayerGrowthSlot>,
     pub modules: BTreeMap<String, String>,
     pub ordered_modules: Vec<LoadedModule>,
     pub module_count: usize,
@@ -135,6 +154,7 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
         || manifest.routines.is_empty()
         || manifest.routines.len() > MAX_ROUTINES
         || manifest.player_slots.len() > MAX_PLAYER_SLOTS
+        || manifest.player_growth_slots.len() > MAX_PLAYER_GROWTH_SLOTS
     {
         return Err(ManagerError::Manifest(
             "manifest item count is outside the supported range".to_owned(),
@@ -213,6 +233,41 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
         }
     }
 
+    let mut player_growth_slots = BTreeMap::new();
+    for slot in manifest.player_growth_slots {
+        validate_id(&slot.slot_id)?;
+        validate_id(&slot.routine_id)?;
+        if slot.display_name.trim().is_empty()
+            || slot.display_name.chars().count() > 64
+            || slot.display_name.chars().any(char::is_control)
+        {
+            return Err(ManagerError::Manifest(
+                "player growth slot display_name must contain 1-64 visible characters".to_owned(),
+            ));
+        }
+        let Some(routine) = routine_defs.get(&slot.routine_id) else {
+            return Err(ManagerError::Manifest(format!(
+                "player growth slot references unknown routine: {}",
+                slot.routine_id
+            )));
+        };
+        if routine.kind != RoutineKind::Growth || routine.definition_id.is_some() {
+            return Err(ManagerError::Manifest(
+                "player growth slots require an un-routed growth routine".to_owned(),
+            ));
+        }
+        let loaded = LoadedPlayerGrowthSlot {
+            slot_id: slot.slot_id.clone(),
+            display_name: slot.display_name,
+            routine_id: slot.routine_id,
+        };
+        if player_growth_slots.insert(slot.slot_id, loaded).is_some() {
+            return Err(ManagerError::Manifest(
+                "duplicate player growth slot id".to_owned(),
+            ));
+        }
+    }
+
     let mut sources = BTreeMap::<String, String>::new();
     sources.insert("manifest.toml".to_owned(), manifest_text.to_owned());
     let mut total_source_bytes = manifest_bytes.len();
@@ -286,6 +341,7 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
         routines,
         monster_routines_by_definition,
         player_slots,
+        player_growth_slots,
         modules: module_defs
             .iter()
             .map(|(id, definition)| (id.clone(), sources[&definition.path].clone()))

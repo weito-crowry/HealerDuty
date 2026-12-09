@@ -3,6 +3,7 @@ extends Control
 signal action_requested(action: String)
 signal settings_changed(settings: Dictionary)
 signal routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool)
+signal growth_control_requested(slot_id: String, stats_enabled: bool, skills_enabled: bool)
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
@@ -11,6 +12,10 @@ var _routine_slot_option: OptionButton
 var _routine_auto_toggle: CheckButton
 var _routine_movement_toggle: CheckButton
 var _routine_status: Label
+var _growth_slot_option: OptionButton
+var _growth_stats_toggle: CheckButton
+var _growth_skills_toggle: CheckButton
+var _growth_status: Label
 var _resume_button: Button
 var _save_button: Button
 var _load_button: Button
@@ -39,6 +44,10 @@ var _routine_slots: Array = []
 var _routine_selected_slot := ""
 var _routine_auto_enabled := false
 var _routine_movement_enabled := false
+var _growth_slots: Array = []
+var _growth_selected_slot := ""
+var _growth_stats_enabled := false
+var _growth_skills_enabled := false
 var _pause_active := false
 var _syncing_settings := false
 
@@ -54,6 +63,7 @@ func _ready() -> void:
 		"sfx_volume": 50,
 		"sfx_muted": false,
 		"player_behavior_slot_id": "",
+		"player_growth_slot_id": "",
 	}
 	_build_ui()
 	hide()
@@ -281,10 +291,46 @@ func _build_ui() -> void:
 	_routine_status.custom_minimum_size.y = 42
 	_routine_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_routine_page.add_child(_routine_status)
+	var growth_title := Label.new()
+	growth_title.text = "育成ルーチン"
+	growth_title.add_theme_font_size_override("font_size", 15)
+	_routine_page.add_child(growth_title)
+	var growth_slot_row := HBoxContainer.new()
+	growth_slot_row.add_child(_setting_label("育成slot", 130))
+	_growth_slot_option = OptionButton.new()
+	_growth_slot_option.name = "PlayerGrowthSlot"
+	_growth_slot_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_growth_slot_option.focus_mode = Control.FOCUS_NONE
+	_growth_slot_option.item_selected.connect(_on_growth_slot_selected)
+	growth_slot_row.add_child(_growth_slot_option)
+	_routine_page.add_child(growth_slot_row)
+	var growth_toggle_row := HBoxContainer.new()
+	_growth_stats_toggle = CheckButton.new()
+	_growth_stats_toggle.name = "PlayerGrowthStatsEnabled"
+	_growth_stats_toggle.text = "能力値を自動配分"
+	_growth_stats_toggle.focus_mode = Control.FOCUS_NONE
+	_growth_stats_toggle.toggled.connect(_on_growth_stats_toggled)
+	growth_toggle_row.add_child(_growth_stats_toggle)
+	_growth_skills_toggle = CheckButton.new()
+	_growth_skills_toggle.name = "PlayerGrowthSkillsEnabled"
+	_growth_skills_toggle.text = "スキルを自動習得"
+	_growth_skills_toggle.focus_mode = Control.FOCUS_NONE
+	_growth_skills_toggle.toggled.connect(_on_growth_skills_toggled)
+	growth_toggle_row.add_child(_growth_skills_toggle)
+	_routine_page.add_child(growth_toggle_row)
+	_growth_status = Label.new()
+	_growth_status.name = "PlayerGrowthStatus"
+	_growth_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_growth_status.custom_minimum_size.y = 34
+	_growth_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_routine_page.add_child(_growth_status)
 	var routine_buttons := HBoxContainer.new()
 	var routine_stop := _plain_button("RoutineStopButton", "停止")
 	routine_stop.pressed.connect(_stop_player_routine)
 	routine_buttons.add_child(routine_stop)
+	var growth_stop := _plain_button("GrowthRoutineStopButton", "育成停止")
+	growth_stop.pressed.connect(_stop_growth_routine)
+	routine_buttons.add_child(growth_stop)
 	var routine_back := _plain_button("RoutineBackButton", "戻る")
 	routine_back.pressed.connect(show_main)
 	routine_buttons.add_child(routine_back)
@@ -474,6 +520,33 @@ func set_routine_state(slots: Array, selected_slot: String, behavior_enabled: bo
 	_routine_movement_toggle.disabled = selected_slot.is_empty() or not behavior_enabled
 
 
+func set_growth_routine_state(slots: Array, selected_slot: String, stats_enabled: bool, skills_enabled: bool, status_text: String) -> void:
+	_growth_slots = slots.duplicate(true)
+	_growth_selected_slot = selected_slot
+	_growth_stats_enabled = stats_enabled
+	_growth_skills_enabled = skills_enabled
+	_growth_slot_option.clear()
+	_growth_slot_option.add_item("未選択")
+	_growth_slot_option.set_item_metadata(0, "")
+	var selected_index := 0
+	for slot in slots:
+		if not slot is Dictionary:
+			continue
+		var slot_id := str(slot.get("slot_id", ""))
+		if slot_id.is_empty():
+			continue
+		_growth_slot_option.add_item(str(slot.get("display_name", slot_id)))
+		_growth_slot_option.set_item_metadata(_growth_slot_option.item_count - 1, slot_id)
+		if slot_id == selected_slot:
+			selected_index = _growth_slot_option.item_count - 1
+	_growth_slot_option.select(selected_index)
+	_growth_stats_toggle.set_pressed_no_signal(stats_enabled)
+	_growth_skills_toggle.set_pressed_no_signal(skills_enabled)
+	_growth_stats_toggle.disabled = selected_slot.is_empty()
+	_growth_skills_toggle.disabled = selected_slot.is_empty()
+	_growth_status.text = status_text
+
+
 func is_pause_active() -> bool:
 	return _pause_active
 
@@ -550,6 +623,33 @@ func _stop_player_routine() -> void:
 	_routine_movement_toggle.set_pressed_no_signal(false)
 	_routine_movement_toggle.disabled = true
 	routine_control_requested.emit(_routine_selected_slot, false, false)
+
+
+func _on_growth_slot_selected(index: int) -> void:
+	if index < 0 or index >= _growth_slot_option.item_count:
+		return
+	_growth_selected_slot = str(_growth_slot_option.get_item_metadata(index))
+	_settings["player_growth_slot_id"] = _growth_selected_slot
+	settings_changed.emit(_settings.duplicate(true))
+	growth_control_requested.emit(_growth_selected_slot, _growth_stats_enabled, _growth_skills_enabled)
+
+
+func _on_growth_stats_toggled(enabled: bool) -> void:
+	_growth_stats_enabled = enabled and not _growth_selected_slot.is_empty()
+	growth_control_requested.emit(_growth_selected_slot, _growth_stats_enabled, _growth_skills_enabled)
+
+
+func _on_growth_skills_toggled(enabled: bool) -> void:
+	_growth_skills_enabled = enabled and not _growth_selected_slot.is_empty()
+	growth_control_requested.emit(_growth_selected_slot, _growth_stats_enabled, _growth_skills_enabled)
+
+
+func _stop_growth_routine() -> void:
+	_growth_stats_enabled = false
+	_growth_skills_enabled = false
+	_growth_stats_toggle.set_pressed_no_signal(false)
+	_growth_skills_toggle.set_pressed_no_signal(false)
+	growth_control_requested.emit(_growth_selected_slot, false, false)
 
 
 func _on_fullscreen_toggled(value: bool) -> void:

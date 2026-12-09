@@ -1,8 +1,8 @@
 use healer_duty_core::{
     BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
     BehaviorTelegraph, BuiltinRoutineProvider, ContentPack, EntityId, Faction, FieldActorIdentity,
-    FieldActorKind, GrowthDecision, Health, HealthObservation, LineOfSightResults, Mana,
-    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
+    FieldActorKind, GrowthDecision, GrowthDomain, Health, HealthObservation, LineOfSightResults,
+    Mana, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
     PartyDecision, PartyOrder, PerceptionAxis, RoutineFailureKind, RoutineMovementKind,
     RoutineProvider, RoutineProviderError, SenseLevel, Simulation, TrainingCommand, WorldPosition,
 };
@@ -1747,11 +1747,11 @@ fn growth_provider_receives_actor_projection_without_applying_a_decision() {
         .clone();
     let context = fixture
         .simulation
-        .growth_context(&fixture.content, fixture.tank)
+        .growth_context(&fixture.content, fixture.tank, GrowthDomain::Stats)
         .unwrap();
     assert_eq!(context.actor(), fixture.tank);
     assert!(!context.can_apply_now(), "combat is active");
-    assert!(!context.npc_skill_tree_available());
+    assert!(!context.skill_tree_available());
     assert!(
         context.nodes().is_empty(),
         "NPC skill tree is not implemented"
@@ -1759,7 +1759,12 @@ fn growth_provider_receives_actor_projection_without_applying_a_decision() {
 
     let decision = fixture
         .simulation
-        .evaluate_growth_routine(&fixture.content, fixture.tank, &mut NoGrowth)
+        .evaluate_growth_routine(
+            &fixture.content,
+            fixture.tank,
+            GrowthDomain::Stats,
+            &mut NoGrowth,
+        )
         .unwrap();
 
     assert_eq!(decision, Some(GrowthDecision::Wait));
@@ -1794,7 +1799,7 @@ fn growth_proposal_is_checked_with_existing_progression_rules_without_mutation()
         .clone();
     let context = fixture
         .simulation
-        .growth_context(&fixture.content, fixture.tank)
+        .growth_context(&fixture.content, fixture.tank, GrowthDomain::Stats)
         .unwrap();
     assert_eq!(context.unspent_stat_points(), 0);
     assert!(context.maximum_base_stat().is_some());
@@ -1802,6 +1807,7 @@ fn growth_proposal_is_checked_with_existing_progression_rules_without_mutation()
     let result = fixture.simulation.evaluate_growth_routine(
         &fixture.content,
         fixture.tank,
+        GrowthDomain::Stats,
         &mut SpendUnavailableStatPoint,
     );
 

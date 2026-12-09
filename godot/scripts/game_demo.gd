@@ -80,6 +80,7 @@ var _player_manual_movement_active := false
 var _player_routine_movement_target_id := -1
 var _player_routine_last_navigation_target_id := -1
 var _player_routine_ui_signature: Dictionary = {}
+var _player_growth_ui_signature: Dictionary = {}
 
 
 func _ready() -> void:
@@ -110,6 +111,7 @@ func _ready() -> void:
 			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
 		_apply_player_routine_slot(core)
+		_apply_player_growth_slot(core)
 		field_mode = true
 		hud.set_practice_fixture_mode(bool(core.call("is_practice_fixture_mode")))
 		if not _sync_core_roster():
@@ -159,6 +161,7 @@ func _connect_hud() -> void:
 	hud.pause_action_requested.connect(_handle_pause_action)
 	hud.settings_changed.connect(_save_and_apply_settings)
 	hud.routine_control_requested.connect(_on_player_routine_control_requested)
+	hud.growth_control_requested.connect(_on_player_growth_control_requested)
 
 
 func _update_save_controls() -> void:
@@ -187,10 +190,12 @@ func _pause_game() -> void:
 		combat_presentation.set_gameplay_paused(true)
 	if get_tree().paused:
 		hud.close_open_dock()
+		_update_player_growth_routine_ui()
 		hud.open_pause_menu()
 		return
 	get_tree().paused = true
 	hud.set_gameplay_paused(true)
+	_update_player_growth_routine_ui()
 	hud.open_pause_menu()
 
 
@@ -222,6 +227,7 @@ func _save_and_apply_settings(settings: Dictionary) -> void:
 	hud.set_settings(_active_settings)
 	if core != null and is_instance_valid(core):
 		_apply_player_routine_slot(core)
+		_apply_player_growth_slot(core)
 	hud.set_settings_feedback("設定を保存しました。")
 
 
@@ -280,6 +286,7 @@ func _load_from_slot(restore_backup: bool) -> void:
 		_update_save_controls()
 		return
 	_apply_player_routine_slot(candidate_core)
+	_apply_player_growth_slot(candidate_core)
 	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
 	if not bool(staged_scene.get("ok", false)):
 		hud.set_feedback("field再構築の事前確認に失敗しました。現在のfieldとsaveを維持しています。%s" % str(staged_scene.get("error", "")))
@@ -423,6 +430,7 @@ func _discard_staged_field_scene(staged_scene: Dictionary) -> void:
 
 func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary, selected_role: String) -> void:
 	_stop_player_routine_runtime()
+	_stop_player_growth_runtime()
 	_clear_combat_presentations()
 	_clear_telegraphs()
 	_clear_floating_numbers()
@@ -533,6 +541,7 @@ func _start_new_game() -> void:
 		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
 	_apply_player_routine_slot(candidate_core)
+	_apply_player_growth_slot(candidate_core)
 	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
 	if not bool(staged_scene.get("ok", false)):
 		hud.set_feedback("新規fieldの事前確認に失敗しました。現在のfieldとsave slotを維持しています。%s" % str(staged_scene.get("error", "")))
@@ -1140,6 +1149,7 @@ func _enable_training_fixture_for_verification() -> bool:
 	if training_fixture_mode:
 		return true
 	_stop_player_routine_runtime()
+	_stop_player_growth_runtime()
 	_movement_cadence_combat_active = false
 	_clear_telegraphs()
 	_clear_floating_numbers()
@@ -1732,6 +1742,9 @@ func _advance_core_combat_tick() -> int:
 		_consume_combat_feedback()
 		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
 		_update_player_routine_ui()
+		if not get_tree().paused and not _load_sync_pending:
+			_process_growth_routines()
+		_update_player_growth_routine_ui()
 	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
 
@@ -1830,6 +1843,18 @@ func _apply_player_routine_slot(target_core: Object) -> bool:
 	return selected
 
 
+func _apply_player_growth_slot(target_core: Object) -> bool:
+	if target_core == null or not is_instance_valid(target_core) or not target_core.has_method("select_player_growth_slot"):
+		return false
+	var slot_id := str(_active_settings.get("player_growth_slot_id", ""))
+	var selected := bool(target_core.call("select_player_growth_slot", slot_id))
+	if not selected:
+		if target_core.has_method("set_player_growth_automation"):
+			target_core.call("set_player_growth_automation", false, false)
+	_player_growth_ui_signature.clear()
+	return selected
+
+
 func _on_player_routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool) -> void:
 	if core == null or not is_instance_valid(core):
 		return
@@ -1852,6 +1877,22 @@ func _on_player_routine_control_requested(slot_id: String, behavior_enabled: boo
 	_update_player_routine_ui()
 
 
+func _on_player_growth_control_requested(slot_id: String, stats_enabled: bool, skills_enabled: bool) -> void:
+	if core == null or not is_instance_valid(core) or not core.has_method("set_player_growth_automation"):
+		return
+	if not bool(core.call("select_player_growth_slot", slot_id)):
+		core.call("set_player_growth_automation", false, false)
+		_update_player_growth_routine_ui()
+		return
+	var can_enable := field_mode and not training_fixture_mode and not _load_sync_pending
+	var stats := stats_enabled and can_enable
+	var skills := skills_enabled and can_enable
+	if not bool(core.call("set_player_growth_automation", stats, skills)):
+		core.call("set_player_growth_automation", false, false)
+	_player_growth_ui_signature.clear()
+	_update_player_growth_routine_ui()
+
+
 func _stop_player_routine_runtime() -> void:
 	_player_routine_auto_enabled = false
 	_player_routine_movement_enabled = false
@@ -1860,6 +1901,87 @@ func _stop_player_routine_runtime() -> void:
 	_clear_player_routine_movement()
 	_player_routine_ui_signature.clear()
 	_update_player_routine_ui()
+
+
+func _stop_player_growth_runtime() -> void:
+	if core != null and is_instance_valid(core) and core.has_method("stop_player_growth_automation"):
+		core.call("stop_player_growth_automation")
+	_player_growth_ui_signature.clear()
+	_update_player_growth_routine_ui()
+
+
+func _process_growth_routines() -> void:
+	if core == null or not is_instance_valid(core) or not core.has_method("process_growth_routines"):
+		return
+	var applied: Array = core.call("process_growth_routines")
+	for item in applied:
+		if not item is Dictionary:
+			continue
+		var actor_id := int(item.get("actor_id", -1))
+		var domain := str(item.get("domain", ""))
+		var description := ""
+		match str(item.get("kind", "")):
+			"allocate_stat":
+				var stat_name := _growth_stat_name(str(item.get("stat", "")))
+				description = "%sを%d point配分" % [stat_name, int(item.get("count", 0))]
+			"learn_skill_node":
+				var node_id := str(item.get("node_id", ""))
+				description = "%sを習得" % str(_node_display_name(node_id))
+		if description.is_empty():
+			continue
+		var subject := "自分" if actor_id == int(entity_ids_by_role.get("player", -1)) else _actor_display_name(actor_id)
+		hud.append_message("system", "育成", "%sの自動育成: %s (%s)" % [subject, description, "能力" if domain == "stats" else "スキル"])
+	_player_growth_ui_signature.clear()
+
+
+func _growth_stat_name(stat: String) -> String:
+	return {
+		"str": "力", "vit": "体力", "agi": "敏捷", "int": "知力",
+		"mnd": "精神", "dex": "器用", "luk": "運"
+	}.get(stat, stat)
+
+
+func _update_player_growth_routine_ui() -> void:
+	if core == null or not is_instance_valid(core) or not is_instance_valid(hud):
+		return
+	if not core.has_method("player_growth_slots") or not core.has_method("player_growth_status"):
+		return
+	var slots: Array = core.call("player_growth_slots")
+	var status: Dictionary = core.call("player_growth_status")
+	var selected_slot := str(status.get("selected_slot_id", ""))
+	var stats_enabled := bool(status.get("stats_enabled", false))
+	var skills_enabled := bool(status.get("skills_enabled", false))
+	var error_message := str(status.get("error", ""))
+	var selected_name := ""
+	for slot in slots:
+		if slot is Dictionary and str(slot.get("slot_id", "")) == selected_slot:
+			selected_name = str(slot.get("display_name", selected_slot))
+			break
+	var status_text := ""
+	if _load_sync_pending:
+		status_text = "空間同期中は自動育成を停止します。"
+	elif not error_message.is_empty():
+		status_text = "自動育成を停止しました: %s" % error_message
+	elif selected_slot.is_empty():
+		status_text = "プレイヤー自動育成はOFFです。仲間は非戦闘時に未使用能力ptを自動配分し、未定義の技能ptは温存します。"
+	elif selected_name.is_empty():
+		status_text = "選択slotがmanifestにありません。別slotを選んでください。"
+	else:
+		status_text = "%s: 能力値 %s / スキル %s。手動操作が優先され、適用は非戦闘時だけです。仲間の技能ptは職業別tree未定義のため温存します。" % [
+			selected_name,
+			"ON" if stats_enabled else "OFF",
+			"ON" if skills_enabled else "OFF"
+		]
+	var next_state := {
+		"slots": slots,
+		"selected_slot": selected_slot,
+		"stats_enabled": stats_enabled,
+		"skills_enabled": skills_enabled,
+		"status_text": status_text,
+	}
+	if next_state != _player_growth_ui_signature:
+		hud.set_player_growth_routine_state(slots, selected_slot, stats_enabled, skills_enabled, status_text)
+		_player_growth_ui_signature = next_state.duplicate(true)
 
 
 func _update_player_routine_ui() -> void:
@@ -2434,6 +2556,7 @@ func _return_party_to_camp() -> void:
 		_refresh_hud()
 		return
 	_stop_player_routine_runtime()
+	_stop_player_growth_runtime()
 	_clear_combat_presentations()
 	_clear_floating_numbers()
 	if not _sync_core_roster(true):

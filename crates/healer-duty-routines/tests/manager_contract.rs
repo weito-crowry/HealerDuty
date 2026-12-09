@@ -6,7 +6,7 @@ use std::{
 };
 
 use healer_duty_core::EntityId;
-use healer_duty_routines::{ManagerError, RoutineManager};
+use healer_duty_routines::{ManagerError, RoutineKind, RoutineManager};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -198,6 +198,39 @@ fn manifest_player_slots_resolve_behavior_sources_and_switch_actor_state() {
         manager
             .select_player_slot(EntityId::from_raw(2), "missing")
             .is_err()
+    );
+}
+
+#[test]
+fn manifest_player_growth_slots_resolve_only_growth_sources() {
+    let root = TempRoot::new("player-growth-slots");
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"player.growth_balanced\"\nkind=\"growth\"\npath=\"growth.lua\"\n\n[[player_growth_slots]]\nslot_id=\"balanced\"\ndisplay_name=\"堅実な育成\"\nroutine_id=\"player.growth_balanced\"\n",
+    );
+    root.write(
+        "growth.lua",
+        "return { decide_growth = function(ctx, state) return { decision = { kind = 'wait' }, state = state } end }",
+    );
+
+    let mut manager = RoutineManager::new(root.path());
+    manager.validate().unwrap();
+    manager.activate().unwrap();
+    let slots = manager.player_growth_slots();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].slot_id, "balanced");
+    assert!(
+        manager
+            .select_player_growth_slot(EntityId::from_raw(1), "balanced")
+            .is_ok()
+    );
+    assert_eq!(
+        manager.player_growth_slot_for(EntityId::from_raw(1)),
+        Some("balanced")
+    );
+    assert_eq!(
+        manager.assigned_routine(EntityId::from_raw(1), RoutineKind::Growth),
+        Some("player.growth_balanced")
     );
 }
 

@@ -20,6 +20,7 @@ func default_settings() -> Dictionary:
 		"sfx_volume": 50,
 		"sfx_muted": false,
 		"player_behavior_slot_id": "",
+		"player_growth_slot_id": "",
 	}
 
 
@@ -53,6 +54,9 @@ func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
 	var behavior_slot: Variant = config.get_value("routines", "player_behavior_slot_id", settings["player_behavior_slot_id"])
 	if behavior_slot is String and _is_slot_id_valid(behavior_slot):
 		settings["player_behavior_slot_id"] = behavior_slot
+	var growth_slot: Variant = config.get_value("routines", "player_growth_slot_id", settings["player_growth_slot_id"])
+	if growth_slot is String and _is_slot_id_valid(growth_slot):
+		settings["player_growth_slot_id"] = growth_slot
 	return settings
 
 
@@ -71,6 +75,7 @@ func save_settings(path: String, settings: Dictionary) -> bool:
 	config.set_value("audio", "sfx_volume", settings["sfx_volume"])
 	config.set_value("audio", "sfx_muted", settings["sfx_muted"])
 	config.set_value("routines", "player_behavior_slot_id", str(settings.get("player_behavior_slot_id", "")))
+	config.set_value("routines", "player_growth_slot_id", str(settings.get("player_growth_slot_id", "")))
 	return config.save(path) == OK
 
 
@@ -95,7 +100,8 @@ func _settings_are_valid(settings: Dictionary) -> bool:
 		and settings["sfx_volume"] >= 0 \
 		and settings["sfx_volume"] <= 100 \
 		and typeof(settings["sfx_muted"]) == TYPE_BOOL \
-		and (not settings.has("player_behavior_slot_id") or (typeof(settings["player_behavior_slot_id"]) == TYPE_STRING and _is_slot_id_valid(settings["player_behavior_slot_id"])))
+		and (not settings.has("player_behavior_slot_id") or (typeof(settings["player_behavior_slot_id"]) == TYPE_STRING and _is_slot_id_valid(settings["player_behavior_slot_id"]))) \
+		and (not settings.has("player_growth_slot_id") or (typeof(settings["player_growth_slot_id"]) == TYPE_STRING and _is_slot_id_valid(settings["player_growth_slot_id"])))
 
 
 func _is_slot_id_valid(value: String) -> bool:

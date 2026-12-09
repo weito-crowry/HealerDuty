@@ -7,9 +7,10 @@ use std::{
 
 use healer_duty_core::{
     BuiltinRoutineProvider, CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity,
-    FieldActorKind, GrowthDecision, GrowthEvaluationError, Health, LineOfSight, LineOfSightResults,
-    Mana, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
-    PartyHuntingMode, PerceptionAxis, SenseLevel, Simulation, WorldPosition,
+    FieldActorKind, GrowthDecision, GrowthDomain, GrowthEvaluationError, Health, LineOfSight,
+    LineOfSightResults, Mana, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot,
+    ObservationTier, PartyHuntingMode, PerceptionAxis, RoutineProvider, SenseLevel, Simulation,
+    WorldPosition,
 };
 use healer_duty_routines::RoutineManager;
 
@@ -218,8 +219,9 @@ fn repository_player_slots_compile_and_run_through_the_core_projection() {
         .join("routines");
     let mut manager = RoutineManager::new(routines_root);
     let validation = manager.activate().unwrap();
-    assert_eq!(validation.routine_count, 11);
+    assert_eq!(validation.routine_count, 15);
     assert_eq!(manager.player_slots().len(), 4);
+    assert_eq!(manager.player_growth_slots().len(), 4);
 
     let content = ContentPack::embedded_demo().unwrap();
     let mut simulation = Simulation::new();
@@ -606,6 +608,124 @@ fn individual_npc_files_route_by_character_id_keep_state_separate_and_survive_re
         fs::read_to_string(soul_path).unwrap(),
         "# 個体編集\nreload後も維持\n"
     );
+}
+
+#[test]
+fn npc_growth_source_reloads_independently_and_keeps_previous_growth_on_invalid_candidate() {
+    let mut fixture = individual_npc_fixture();
+    let root = TempRoot::new();
+    write_individual_npc_templates(&root);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+
+    let actor = fixture.tank_one;
+    let campaign_id = fixture.simulation.campaign_id().as_str();
+    let individual_root = root.path().join("npcs").join(campaign_id).join("2");
+    let growth_path = individual_root.join("growth.lua");
+    let behavior_path = individual_root.join("behavior.lua");
+    let prior_growth_revision = manager.active_growth_revision(actor).unwrap().to_owned();
+
+    let edited_behavior = "return { decide = function(context, state) state = state or {}; local calls = (state.calls or 0) + 1; return { decision = { movement = { kind = \"stop\" }, reason = \"growth-independent-\" .. context.character.character_id .. \"-\" .. calls }, state = { calls = calls } } end }\n";
+    fs::write(&behavior_path, edited_behavior).unwrap();
+    fs::write(&growth_path, "return { decide_growth = function( ").unwrap();
+    manager.reload().unwrap();
+    assert_eq!(
+        manager.active_growth_revision(actor),
+        Some(prior_growth_revision.as_str())
+    );
+    assert!(
+        manager
+            .active_growth_revision(fixture.tank_two)
+            .is_some_and(|revision| !revision.is_empty())
+    );
+
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let reason = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == actor)
+        .unwrap()
+        .reason()
+        .to_owned();
+    assert!(reason.starts_with("growth-independent-2-"));
+    assert_eq!(
+        manager.active_growth_revision(actor),
+        Some(prior_growth_revision.as_str())
+    );
+
+    let context = fixture
+        .simulation
+        .growth_context(
+            &fixture.content,
+            actor,
+            healer_duty_core::GrowthDomain::Stats,
+        )
+        .unwrap();
+    assert_eq!(
+        manager.decide_growth(&context).unwrap(),
+        GrowthDecision::Wait
+    );
+
+    fs::write(&behavior_path, "return { decide = function( ").unwrap();
+    fs::write(
+        &growth_path,
+        "return { decide_growth = function(context, state) return { decision = { kind = \"wait\" }, state = state } end }\n",
+    )
+    .unwrap();
+    manager.reload().unwrap();
+    assert_ne!(
+        manager.active_growth_revision(actor),
+        Some(prior_growth_revision.as_str())
+    );
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let reason = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == actor)
+        .unwrap()
+        .reason()
+        .to_owned();
+    assert!(reason.starts_with("growth-independent-2-"));
+    assert!(manager.diagnostics().any(|diagnostic| {
+        diagnostic.actor_id.as_deref() == Some("2")
+            && diagnostic.error.contains("preserving active revision")
+    }));
 }
 
 #[test]
@@ -1242,7 +1362,7 @@ fn repository_default_manifest_compiles_five_species_routines_and_shared_module(
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
     let mut manager = RoutineManager::new(root);
     let validation = manager.validate().unwrap();
-    assert_eq!(validation.routine_count, 11);
+    assert_eq!(validation.routine_count, 15);
     assert_eq!(validation.common_module_count, 3);
     manager.activate().unwrap();
 }
@@ -2437,22 +2557,22 @@ fn growth_state_is_actor_local_failed_results_do_not_commit_and_proposals_are_ad
 
     assert_eq!(
         simulation
-            .evaluate_growth_routine(&content, actors[0], &mut manager)
+            .evaluate_growth_routine(&content, actors[0], GrowthDomain::Stats, &mut manager)
             .unwrap(),
         Some(GrowthDecision::Wait)
     );
     assert!(matches!(
-        simulation.evaluate_growth_routine(&content, actors[0], &mut manager),
+        simulation.evaluate_growth_routine(&content, actors[0], GrowthDomain::Stats, &mut manager),
         Err(GrowthEvaluationError::Provider(_))
     ));
     assert_eq!(
         simulation
-            .evaluate_growth_routine(&content, actors[1], &mut manager)
+            .evaluate_growth_routine(&content, actors[1], GrowthDomain::Stats, &mut manager)
             .unwrap(),
         Some(GrowthDecision::Wait)
     );
     assert!(matches!(
-        simulation.evaluate_growth_routine(&content, actors[0], &mut manager),
+        simulation.evaluate_growth_routine(&content, actors[0], GrowthDomain::Stats, &mut manager),
         Err(GrowthEvaluationError::Provider(_))
     ));
     assert_eq!(

@@ -122,7 +122,7 @@ func _verify_main_scene() -> void:
 	var camera := main.get("camera") as Camera3D
 	var zoom_before := camera.size
 	main.call("_adjust_camera_zoom", 2.0)
-	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18, "sfx_volume": 75, "sfx_muted": true, "player_behavior_slot_id": ""}
+	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18, "sfx_volume": 75, "sfx_muted": true, "player_behavior_slot_id": "", "player_growth_slot_id": ""}
 	if settings_probe.saved_path != "user://HealerDuty/settings.cfg" or settings_probe.saved_settings != expected_settings or Engine.max_fps != 120 or not is_equal_approx(float(main.get("_camera_follow_rate")), 8.0) or not is_equal_approx(camera.size, zoom_before + 3.5) or int(hud.get("_hp_warning_threshold")) != 18:
 		_fail("settings controls should persist through the independent settings store and change live FPS/camera/HUD threshold behavior")
 		_finish(1)
@@ -340,8 +340,8 @@ func _verify_settings_store() -> bool:
 		return false
 	var store: Object = settings_script.new()
 	var defaults: Dictionary = store.call("default_settings")
-	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 10.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10, "sfx_volume": 50, "sfx_muted": false, "player_behavior_slot_id": ""}:
-		_fail("settings defaults should include the optional 8N-E player slot id")
+	if defaults != {"fullscreen": false, "fps_limit": 60, "camera_follow_rate": 10.0, "zoom_sensitivity": 2.0, "hp_warning_threshold": 10, "sfx_volume": 50, "sfx_muted": false, "player_behavior_slot_id": "", "player_growth_slot_id": ""}:
+		_fail("settings defaults should include optional independent 8N-E behavior and 8N-G growth slot ids")
 		return false
 	var path := "user://HealerDuty/pause-settings-verify.cfg"
 	var changed := defaults.duplicate(true)
@@ -352,8 +352,9 @@ func _verify_settings_store() -> bool:
 	changed["sfx_volume"] = 73
 	changed["sfx_muted"] = false
 	changed["player_behavior_slot_id"] = "attack-support"
+	changed["player_growth_slot_id"] = "offensive-magic"
 	if not bool(store.call("save_settings", path, changed)) or store.call("load_settings", path) != changed:
-		_fail("window, fps, camera, zoom, and the selected player slot should persist independently of the game save")
+		_fail("window, fps, camera, zoom, and independent behavior/growth selections should persist outside the game save")
 		return false
 	var old_config := ConfigFile.new()
 	old_config.set_value("display", "fps_limit", 60)
@@ -362,8 +363,8 @@ func _verify_settings_store() -> bool:
 		_fail("legacy settings fixture should be writable")
 		return false
 	var migrated_settings: Dictionary = store.call("load_settings", path)
-	if migrated_settings.get("player_behavior_slot_id", "missing") != "" or float(migrated_settings.get("camera_follow_rate", -1.0)) != 5.0:
-		_fail("legacy settings without a player slot should load with an empty slot and preserve existing values")
+	if migrated_settings.get("player_behavior_slot_id", "missing") != "" or migrated_settings.get("player_growth_slot_id", "missing") != "" or float(migrated_settings.get("camera_follow_rate", -1.0)) != 5.0:
+		_fail("legacy settings without routine slots should load empty selections and preserve existing values")
 		return false
 	var invalid_config := ConfigFile.new()
 	invalid_config.set_value("display", "fullscreen", "yes")
@@ -383,6 +384,11 @@ func _verify_settings_store() -> bool:
 	invalid_change["player_behavior_slot_id"] = "../escape"
 	if bool(store.call("save_settings", path, invalid_change)):
 		_fail("player slot settings should reject path-like ids")
+		return false
+	invalid_change = changed.duplicate(true)
+	invalid_change["player_growth_slot_id"] = "../escape"
+	if bool(store.call("save_settings", path, invalid_change)):
+		_fail("player growth slot settings should reject path-like ids")
 		return false
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	return true

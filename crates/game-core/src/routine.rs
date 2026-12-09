@@ -1102,12 +1102,45 @@ impl BehaviorDecision {
     }
 }
 
-/// Growth context is a snapshot only; this phase never applies a growth decision.
+/// Which independent growth pass is being evaluated.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum GrowthDomain {
+    Stats,
+    Skills,
+}
+
+impl GrowthDomain {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stats => "stats",
+            Self::Skills => "skills",
+        }
+    }
+}
+
+pub(crate) struct GrowthContextInput<'a> {
+    pub actor: EntityId,
+    pub tick: u64,
+    pub domain: GrowthDomain,
+    pub record: &'a CharacterProgression,
+    pub character_identity: Option<BehaviorCharacterIdentity>,
+    pub tree: Option<&'a crate::SkillTreeDefinition>,
+    pub can_apply_now: bool,
+    pub knocked_out: bool,
+    pub skill_tree_available: bool,
+    pub maximum_base_stat: Option<u16>,
+}
+
+/// Growth context is a read-only snapshot for one explicitly selected growth pass.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GrowthContext {
     actor: EntityId,
+    tick: u64,
+    domain: GrowthDomain,
+    knocked_out: bool,
     class_id: String,
     role: ProgressionRole,
+    character_identity: Option<BehaviorCharacterIdentity>,
     base_level: u8,
     job_level: u8,
     unspent_stat_points: u32,
@@ -1118,18 +1151,23 @@ pub struct GrowthContext {
     learned_skills: BTreeSet<String>,
     nodes: Vec<GrowthNode>,
     can_apply_now: bool,
-    npc_skill_tree_available: bool,
+    skill_tree_available: bool,
 }
 
 impl GrowthContext {
-    pub(crate) fn from_progression(
-        actor: EntityId,
-        record: &CharacterProgression,
-        tree: Option<&crate::SkillTreeDefinition>,
-        can_apply_now: bool,
-        npc_skill_tree_available: bool,
-        maximum_base_stat: Option<u16>,
-    ) -> Self {
+    pub(crate) fn from_progression(input: GrowthContextInput<'_>) -> Self {
+        let GrowthContextInput {
+            actor,
+            tick,
+            domain,
+            record,
+            character_identity,
+            tree,
+            can_apply_now,
+            knocked_out,
+            skill_tree_available,
+            maximum_base_stat,
+        } = input;
         let learned_nodes = record.learned_nodes().clone();
         let learned_skills = record.learned_skills().clone();
         let nodes = tree
@@ -1173,8 +1211,12 @@ impl GrowthContext {
             .collect();
         Self {
             actor,
+            tick,
+            domain,
+            knocked_out,
             class_id: record.class_id().to_owned(),
             role: record.role(),
+            character_identity,
             base_level: record.base_level(),
             job_level: record.job_level(),
             unspent_stat_points: record.unspent_stat_points(),
@@ -1185,18 +1227,30 @@ impl GrowthContext {
             learned_skills,
             nodes,
             can_apply_now,
-            npc_skill_tree_available,
+            skill_tree_available,
         }
     }
 
     pub const fn actor(&self) -> EntityId {
         self.actor
     }
+    pub const fn tick(&self) -> u64 {
+        self.tick
+    }
+    pub const fn domain(&self) -> GrowthDomain {
+        self.domain
+    }
+    pub const fn is_knocked_out(&self) -> bool {
+        self.knocked_out
+    }
     pub fn class_id(&self) -> &str {
         &self.class_id
     }
     pub const fn role(&self) -> ProgressionRole {
         self.role
+    }
+    pub fn character_identity(&self) -> Option<&BehaviorCharacterIdentity> {
+        self.character_identity.as_ref()
     }
     pub const fn base_level(&self) -> u8 {
         self.base_level
@@ -1228,8 +1282,8 @@ impl GrowthContext {
     pub const fn can_apply_now(&self) -> bool {
         self.can_apply_now
     }
-    pub const fn npc_skill_tree_available(&self) -> bool {
-        self.npc_skill_tree_available
+    pub const fn skill_tree_available(&self) -> bool {
+        self.skill_tree_available
     }
     pub const fn unconnected_combat_stats(&self) -> [BaseStat; 3] {
         [BaseStat::Agility, BaseStat::Dexterity, BaseStat::Luck]
@@ -1335,12 +1389,14 @@ pub(crate) fn validate_growth_decision(
     content: &crate::ContentPack,
     record: &CharacterProgression,
     combat_active: bool,
+    knocked_out: bool,
+    domain: GrowthDomain,
     decision: &GrowthDecision,
 ) -> bool {
     match decision {
         GrowthDecision::Wait => true,
         GrowthDecision::AllocateStat { stat, count } => {
-            if combat_active {
+            if combat_active || knocked_out || domain != GrowthDomain::Stats {
                 return false;
             }
             content.progression().is_some_and(|rules| {
@@ -1349,7 +1405,11 @@ pub(crate) fn validate_growth_decision(
             })
         }
         GrowthDecision::LearnSkillNode { node_id } => {
-            if combat_active || record.role() != ProgressionRole::Player {
+            if combat_active
+                || knocked_out
+                || domain != GrowthDomain::Skills
+                || record.role() != ProgressionRole::Player
+            {
                 return false;
             }
             let Some(tree) = content.skill_tree(record.class_id()) else {

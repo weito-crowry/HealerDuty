@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 8N-0詳細設計を完了。8N-A〜Eは限定review修正を含めmainへ統合済み。8N-Fは実装・自動受入済みでfeature branchのChatGPT review待ち。8N-G/Hは未着手。
+- 状態: 8N-0詳細設計を完了。8N-A〜Fは限定review修正を含めmainへ統合済み。8N-Gは実装・自動受入済みでfeature branchのChatGPT review待ち。8N-Hは未着手。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -44,7 +44,7 @@
 - `PartyOrder::Attack(live_target)`の間、味方NPCのhostile skill要求、hostile focus、hostile対象へのApproach/Repositionを指定targetへ束縛する。hostile skill targetとhostile focusの矛盾も拒否する。friendly/self supportと、別casterの認識済み危険予兆からのEvadeは妨げない。Enemy actorにはparty命令を強制しない。指定targetが死亡またはsession外になった場合は束縛を解除し、既存fallback対象選択を保つ。現在のNPC loadoutに蘇生skillはない。playerの蘇生は8N-Eで通常の`FriendlyKnockedOut` combat target規則を使う。
 - 組み込みNPC providerは既存 `decide_npc_action` を同じ入力参照で呼び、判定規則を複製しない。判断周期、KO skip、role/EntityId順、active danger処理、query plannerは据え置く。入力snapshotを深くcloneせず参照で渡す。provider error/不正decision時はfailure種別を残してbuiltin判断へ戻す。
 - `PartyContext` は8N-A時点ではcore FSMが検索を許可したtickの合法候補だけを返し、builtin/外部providerが候補を選ぶ契約だった。8N-Fではこの型付きseamへ運用方針を接続し、tankの認可済みexact HP/MP、Tank observerが見られるparty health、personalityのcaution/resource-management、phase/state/order/mode、合法候補のID・anchor距離・同一spawn内4m近傍の生存敵数を投影する。LuaはVictory/Search/RecoveryCheck/RecoveryのRest/ResumeSearch/Wait/StartEncounter等を提案する。候補作成、opaque IDのactor/tick/snapshot束縛と再検証、状態遷移、手動order/KO/Return/grace/leash/natural aggro/session/reward/Rest実回復はcore正本である。8N-A時点の「候補選択のみ」は歴史記録として保持し、現在の実装契約は§16を参照する。
-- `GrowthContext` は既存progression recordとplayer skill treeのread-only投影。NPC用skill treeはなく、NPCではnode一覧なし・`npc_skill_tree_available=false`。`evaluate_growth_routine` はprovider提案を既存progression recordのcloneへ `allocate_base_stat` / `learn_node` と同じ規則で仮適用して合法性を返すだけで、本体は変更しない。実際の配分/習得は既存APIを呼ぶ後続phaseまで未接続。
+- 8N-A初期の`GrowthContext`は既存progression record/player treeのread-only投影で、NPC treeはなくnode一覧なしだった。当時のfield名`npc_skill_tree_available`は後続実装前の案で、現在は`skill_tree_available`を使う。8N-Gでは同じread-only境界を保ったまま、domain別提案を通常coreの配分/習得APIで検証・適用する。
 - provider error textは160 UTF-8 byte以下に制限する。behavior/partyは`ProviderError`を記録してbuiltinへfallback、growthは`GrowthEvaluationError::Provider`で呼出元へ返す。失敗と合法なWait、通常combat rejectionを混同しない。
 - 8N-Aは8L `effective_hp_amount` の投影/感知契約を変更しない。coreは依然として唯一のゲーム状態正本で、routine moduleにLua、filesystem、Godot、network依存はない。save schema v1・settings・既存手動配分/UI・8M速度/経路規則は変更しない。
 
@@ -58,7 +58,7 @@
 - behavior Lua inputは8N-Aの公開DTOから生成し、BehaviorContextは最大64 KiB、entities 96件、skills 64件、movement candidates 96件。Behavior/Growth/Party決定は厳格decodeし、unknown field/kind、非有限数値、循環/余分キー/不連続array、未知/期限切れcandidate tokenをprovider errorにする。EntityIdは10進stringでLua number精度損失を避ける。`combat` requestは最大1件をhost actorへ束縛し、skill/MP/CD/GCD/cast/range/LOS/session/命令/KO等の最終権威は既存coreに残す。既知だがloadout外のskillは不正decision、未知skillや合法要求のMP不足等は従来core rejectionと区別する。
 - sandboxは基本関数と限定math/string/table/utf8 allowlistだけを持ち、os/io/debug/package/load/dofile/loadfile/require/ffi/coroutine/pcall/xpcall、自由random/実時刻、raw access/metatable変更、string binary関数、table sort/pack/unpackを公開しない。Lua命令hookは100命令ごとに確認し、1call 50,000 / behavior+party全体1tick 200,000命令。Growthは現在tick schedulerに接続せず1評価につき50,000命令。hook確認の粒度により、予算超過時の実行は最大100命令分まで進み得るが、超過callのdecision/stateはcommitしない。各VM 4 MiB heap、同時runtime instance 24個まででLua heapの理論上限は96 MiB。Lua側stateはJSON相当で最大16 KiB/depth8、DTO投影64 KiB、戻り値は4096 node/depth12/string16KiBまでとする。native C libraryの`math.min/max`引数、`table.concat/insert/remove`対象列、`string.rep` count/outputも個別に制限する。string method呼出しもglobal `string`と同じallowlist/wrapperを通る。stdlib proxyへの直接代入と、`table.insert`等を使った間接変更も拒否する。
 - instanceは`(EntityId, RoutineKind)`ごとに分離し、同じscript sourceを使ってもstateは共有しない。stateはLua出力のdecode/size validation後にだけcommitし、異常時は直前stateを維持する。coreの合法な拒否（例: 未知skillやMP不足）はLua実行失敗ではないため、decode済みstateはcommitされたまま通常core拒否として扱い、隔離回数にも加えない。core arbiterが不正decisionと判定した要求はAの契約どおり`InvalidDecision`として処理し、Lua provider実行例外とは区別する。provider execution/decode/budget errorが3回連続したactor-kind instanceを隔離し、builtinへfallbackする。正常結果で連続error数を戻し、成功した明示reloadでruntime/state/quarantineを作り直す。
-- GrowthはSimulationの`evaluate_growth_routine`を通すadvisory提案で、既存`allocate_base_stat`/`learn_skill_node`と同じ合法性のみ確認しSimulationを変更しない。NPC技能treeは未実装のまま。Partyは8N-B時点ではcoreが選択可能と認めたtarget候補から`wait/start_encounter`を選ぶだけで、core FSM/明示命令/KO/recovery/報酬を変えない。8N-Fでpartyの運用判断をLuaへ接続した経緯と現在の契約は§16を参照する。builtin providerは未割当時とruntime error時の既定であり、Bでは既定Rust AIをLuaへ移植しない。
+- 8N-B時点のGrowth providerは`evaluate_growth_routine`によるadvisory検証だけでSimulationを変更しなかった。8N-Gでその後段にcore所有の適用APIを接続した現在契約は§17を参照する。NPC技能treeは未実装のまま。Partyは8N-B時点ではcoreが選択可能と認めたtarget候補から`wait/start_encounter`を選ぶだけだった。8N-Fでpartyの運用判断をLuaへ接続した現在契約は§16を参照する。builtin providerは未割当時とruntime error時の既定であり、Bでは既定Rust AIをLuaへ移植しない。
 - CLIは`healer-duty-cli --routines-validate <root>`で明示rootのmanifest・module・entrypointを検証する。GDExtensionは`HealerRoutineManager` classからroot設定/validate/activate/reload/status/diagnosticsを提供する。Bではこのmanagerを通常`HealerCore`のgameplay tickへ自動接続せず、既存ゲームはbuiltinのまま。実Luaのbehavior/party/growthをAのRoutineProviderへ割り当て、通常core tick/evaluate経路を通すRust統合fixtureを受入とする。個体/種族routing用のdefinition_id/CharacterId対応、player実行、party FSM移行は後続C/D/E/F。
 - 選定依存は`mlua 0.12.3`、`mlua-sys 0.14.0`、`lua-src 551.1.1`。各crate package metadataのlicenseはMIT、Lua sourceもlua-src同梱license範囲。mlua/mlua-sysの宣言Rust floorは1.88でworkspaceは1.94。実buildはWindows MSVC x64 Releaseで行い、Lua DLLを別sidecarにしない。release/exportの実dependency確認と配布noticeは8N-Hで行う。
 
@@ -126,7 +126,7 @@ SOUL/MEMORYはLuaの実行コードでも戦闘時の状態でもない。実行
 
 ## 6. Lua API v1（実装契約案）
 
-Lua sourceはUTF-8テキスト、moduleがtableを返す。エントリポイント: behavior `decide(ctx)`、growth `allocate_stats(ctx)` / `learn_skill(ctx)`、party `decide(ctx)`。未実装entryはload時に検出し、任意のgrowth片側はno-op。戻り値は型付きDTOとして厳格にdecode（未知kind、型不一致、非有限値、過大文字列、他actor指定を拒否）。Luaで生成したtableはただの要求で、権威ある状態を書き換えない。
+Lua sourceはUTF-8テキスト、moduleがtableを返す。エントリポイント: behavior `decide(ctx)`、growth `allocate_stats(ctx)` / `learn_skill(ctx)`、party `decide(ctx)`。未実装entryはload時に検出し、任意のgrowth片側はno-op。戻り値は型付きDTOとして厳格にdecode（未知kind、型不一致、非有限値、過大文字列、他actor指定を拒否）。Luaで生成したtableはただの要求で、権威ある状態を書き換えない。このgrowth entry案は初期記述であり、実装されたAPI/domain分離は§17を正本とする。
 
 ### 6.1 観測（すべて読み取り専用・actor視点）
 
@@ -291,7 +291,7 @@ manifest v1のbehavior routeへ任意の`definition_id`を付ける。8N-Cでは
 
 DTOはactor視点のPerceptionView、self CombatStatus、実loadout skillとready/cooldown、現行threat target/公開位置/当tick LOS、core発行のopaque movement候補、認識済みtelegraphだけを含む。boss phase別skill集合は現core loadoutから投影する。候補context上限96件は維持し、species routineにはそのactorの現threat targetと認識済みtelegraph casterの候補だけを渡す。通常session全員の候補を並べると実fieldの複数敵sessionで上限を超え、provider error/fallbackする問題をmain-scene verifierで再現したため、不要候補をactor個別に絞った。other behavior/party projectionのAPI契約は変えない。
 
-Lua sourceの判断は現行content loadout/secondary condition/range/cooldown/LOSを読み、攻撃/secondary/fallbackとcandidate-based approach/reposition/evadeの優先を選ぶ。Luaから絶対位置、速度、HP/MP/stat、spawn/session/threatをsetできない。passive/proactive aggro、social link、leash/patrol、respawn cadence、boss phase entry/summon/telegraph、reward/KOはcore rulesのまま。未移植のNPC/player/growth/party behaviorはbuiltin/advisory契約のままである。
+Lua sourceの判断は現行content loadout/secondary condition/range/cooldown/LOSを読み、攻撃/secondary/fallbackとcandidate-based approach/reposition/evadeの優先を選ぶ。Luaから絶対位置、速度、HP/MP/stat、spawn/session/threatをsetできない。passive/proactive aggro、social link、leash/patrol、respawn cadence、boss phase entry/summon/telegraph、reward/KOはcore rulesのまま。この記述は8N-C時点の記録で、現在のplayer/party/growth接続は各後続節を参照する。
 
 ### 13.2 C検証と通常main scene接続
 
@@ -404,7 +404,7 @@ Lua ONの2 runにtail spikeがあった。24 core tickの短いbatchからGodot 
 
 既存verifier適合では、隔離routine fixtureがmanifest参照先の`player/`をコピーしておらず、8N-C/D/camp manager起動時にmanifestが不完全となる問題を直した。8I-A verifierの旧「playerにNavigationAgentなし」期待は、Eの移動機能に合わせ既存party Nav寸法0.52/1.7とplayer速度6.0を検証するよう更新。collision/既存NPC速度は変更していない。
 
-GUI/OS keyboard/OS mouse/実描画FPS、exact Rust 1.94 toolchainは`NOT_RUN`。通常save/settings、8M packageは変更していない。Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`でmainへ統合済み。Fはfeature branchでreview待ち、G/H、package、Phase 9/10は対象外。
+GUI/OS keyboard/OS mouse/実描画FPS、exact Rust 1.94 toolchainは`NOT_RUN`。通常save/settings、8M packageは変更していない。Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`、Fは`176bf2b039b6419b0bae5056f2b2e05d8cf03aec`でmainへ統合済み。8N-Gの実装記録は§17を参照。package/H/Phase 9/10は未実施。
 
 ## 16. 8N-F party自律狩りroutine実装・検証
 
@@ -427,3 +427,36 @@ CLI timing excludes adapter preparation in `core` and uses a lightweight CLI LOS
 `verify-phase8nf-party-routines.ps1` uses isolated APPDATA/LOCALAPPDATA and a copied routine root, launches ordinary non-practice `main.tscn`, checks default OFF/unassigned, Camp/Mobile route assignment, edited Mobile Wait, H OFF and explicit Wait no-pull, then uses actual normal field target projections and Navigation/LOS adapter. For the deterministic post-victory segment it parks only non-target monsters at legal field positions to prevent natural wolf join from changing the test case, and temporarily edits the isolated Camp route to request Rest at Victory; the standard common Recovery/Search policy is then restored. This makes Victory→core Recover→Lua research→new session observable without changing default game balance. The recorded run selected target 6 by Lua, completed a one-target ordinary combat Victory, entered Recover, then Lua selected target 14 for the next session; party provider failure was zero and 78 party calls were observed before H OFF. Main-scene enemy positions in this verifier are test setup, not a product behavior change.
 
 F Rust tests compare builtin/default Lua on same contexts and test threshold boundaries, Victory/Search/Recovery, legal candidate ordering, explicit stop/KO/Retreat/mode and invalid/stale token fallback, alternate Rest/Wait/target policies, and provider co-existence. Final `cargo test --workspace -- --quiet` was **358 passed / 0 failed**. `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `git diff --check`, VS 2022 x64 Release GDExtension build/copy, and Release CLI build all passed. The existing 14 CLI entry paths plus `--party-routines-scenario` passed 15/15. Existing 22 Godot verifiers plus the new normal-main-scene F verifier passed 23/23. Manifest validation reported 11 routines/3 modules/34,243 source bytes. The final F main-scene run recorded Victory, core Recover, new Lua-selected target 14, 78 party calls before H OFF, and zero party provider failures. No ObjectDB warning appeared in the F verifier; the same full batch emitted a known 4 ObjectDB exit warning from the existing 8N-D verifier with exit 0. This is a verifier observation, not a claim about a game memory leak; H will check reproducibility. Exact Rust 1.94, Windows GUI/OS input and renderer FPS remain `NOT_RUN`. Ordinary save/settings and the 8M package were not changed.
+## 17. 8N-G 育成routine実装・検証
+
+8N-GはF統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成した。GはNPC個体別stat配分とplayerの独立育成slotを通常fieldへ接続する。以下の設計/実装記録はfeature branchの受入内容であり、main統合はreview後に行う。
+
+### Typed Growth contract
+
+- `GrowthDomain::{Stats,Skills}`で独立passを型付けする。`GrowthContext`はhostが対象actorを束縛し、tick、domain、KO/適用可否、class/role、CampaignId/CharacterId、Base/Job Lv、未使用point、自己のbase stats、上限、習得済みnode/skill、skill treeがある場合だけ公開nodeとeligible/blocking reasonを含むread-only snapshotを持つ。NPC tree未定義時は`skill_tree_available=false`でnodesなしと明示し、player tree情報をNPCへ流用しない。
+- Lua entryは`decide_growth(context, state)`ひとつだが、hostはStats/Skillsを別々のcontext/domainで評価する。返却decisionは`allocate_stat(stat,count)`、`learn_skill_node(node_id)`または`wait`。stat decisionをSkills passから、skill decisionをStats passから返した場合は拒否する。1 passで最大1要求だけ評価・適用し、次回の通常scheduler passでpointが残っていれば続行する。
+- core `Simulation::evaluate_growth_routine`は公開contextで提案を評価し、既存progressionのcloneへ正規`allocate_base_stat`/`learn_node`を適用して合法性を確認する。`apply_growth_routine`は対象actor/domain、combatなし、KOなし、job/class/tree/point/上限/前提を再検証し、既存core APIを通じて実適用する。LuaはHP/MP/XP/point/stat/nodeを直接変更できず、EntityIdはhostからのみ渡す。最大資源増加時current値保持、KO自動復活なしを維持する。
+- NPCは個体`routines/npcs/<campaign_id>/<character_id>/growth.lua`をbehaviorとは別にvalidate/activateし、VM/state/source revisionも分離する。invalid candidate時は同一identityの旧正常版/stateを維持し、初回invalid/missingはstat point温存のno-op。growth failureはbehavior routeに波及しない。初回個体資料の既存ファイルは上書きせず、以前作成されたwait-only growthは明示編集/reloadが必要。
+- NPCのstat自動化は通常fieldで有効、skill passはNPC tree未実装のため実行せずpointsを保持する。既定stat例はTank VIT→MND、Melee STR→VIT、Mage INT→MND→VIT。profile/人格資料に合わせた暫定優先順位であり、既存未使用pointのみを各passで1 point消費する。職業別NPC treeと未使用skill pointの自動配布は別設計へ残す。AGI/DEX/LUKは正当なenumとして配分できるが現行戦闘式に効果がない点をUI/資料で明示する。
+- player育成slotはbehavior slotから独立し、manifest `[[player_growth_slots]]`へstable `slot_id/display_name/routine_id`を登録する。標準例`balanced`、`recovery-first`、`durability`、`offensive-magic`は実contentのbase statとskill tree node IDを参照する。選択slot IDだけを独立Godot settingsへ保存し、stat/skill auto flagは起動/load/new game/rescue時OFF、通常save schema v2へ追加しない。slot未選択またはinvalidならautomationは停止しpointを温存する。
+- player stat/skill autoは独立toggle。pause内「ルーチン」pageでslot選択、各toggle、active/error status、停止を操作できる。pause内で設定できるが実適用はresume後の通常field・非practice・非combat・生存・同期完了後のみ。既存育成画面の手動配分/習得は優先し、同passに手動成功操作があれば該当domainのLua適用をその回だけ抑制する。自動routineのwait/errorはattempt fingerprintで同じprogression/slot/revisionに対する無限再試行を抑える。構文/runtime/provider errorはplayer該当domain autoを停止して診断し、NPCはその個体だけno-op/fallbackする。
+- schedulerは永続CharacterId安定順、1 tick最大8 action、actor/domainのstat/skillを各1要求までに制限する。NPCはstat domainのみ。routine sourceは起動/明示reload時にvalidateし、毎tick filesystem read/compileをしない。routine VM/stateはsaveへ含めず、成功load/new game/rescue/reloadで旧runtime attempt/suppressionをclear。load/new game/rescue後はplayer auto OFF。behavior/party/monster runtimeとはmanager共通resource capの下で別growth instanceを使う。
+
+### 標準ルーチンと編集
+
+`routines/manifest.toml`に4 player growth slotを定義し、`routines/player/growth/`にLua examplesを置く。NPC templatesはTank VIT/MND、Melee STR/VIT、Mage INT/MND/VITのstat priorityを指定する。routine更新は明示rootの該当Luaを直接編集してRoutineManager reload APIを呼ぶ。Lua戻り値はcoreが再検証するため、ポイント不足/上限/未習得node/不適切class/KO/戦闘中の提案からprogressionを直接変更できない。通常player manual growth UIとpoint表示は残す。NPC treeがないためNPC skill pointsは温存し、その理由をroutine status/説明へ表示する。
+
+### G検証
+
+`verify-phase8ng-growth-routines.ps1`は通常non-practice `main.tscn`を隔離APPDATA/routines rootから起動し、3 viewportでpause「ルーチン」UI、初期slot/auto OFF、behavior slotからの独立、settingsはslot IDだけ保存、legacy settings、通常field戦闘勝利報酬からのNPC stat配分、player初期OFF、手動配分/習得、manual優先の同pass抑止、明示ON後のplayer stat/skill配分、wait時points温存、load/new game後auto OFFを実core pathで検証する。救援後auto OFFはRust unit testで通常coreのcamp return成功とgrowth runtime reset helperを通して確認する。通常対戦のenemy HP/XPを直書きしない。隔離APPDATAでのみroutine folder/settings/saveを作り、既存user save/settingsには触れない。
+
+Rust testsはGrowthDomainごとのcore適用、cross-domain/KO/combat拒否、NPC tree未定義時のskill point温存、個体growth reload/invalid保持/behavior独立、player growth slots/manifest、既存provider/resource lifecycleを確認する。Rust/CLI/Godot/Release buildのG closeout結果はPhase 8 roadmapとREADMEへ記録する。Windows GUI/OS input/実renderer FPS、exact Rust 1.94は未実施なら`NOT_RUN`とする。G feature branch/commit/pushの状態とmain統合は分けて記録する。
+
+### G closeout検証記録
+
+- `cargo test --workspace -- --quiet`: **364 passed / 0 failed**。`growth_routine_attempts_do_not_repeat_for_an_unchanged_fingerprint`は同じactor/domain/fingerprintを再試行扱いにせず、fingerprint更新と別domainは評価可能なことを確認する。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`git diff --check`、VS 2022 x64 Release GDExtension build/copy、Release CLI buildはPASS。
+- Release CLIは既存15 entry pathを15/15 PASS。routine validatorは`routines=15`, `modules=3`, `source_bytes=39557`を報告した。
+- Godot verifierは24/24 PASS（既存23 + G）。Windows PowerShell 5.1で一部既存wrapperのprocess exit codeが取得できなかったため該当16 verifierをPowerShell 7で再実行し、すべてexit 0を確認した。8N-C verifierは追加growth route分のactive routine countを15へ更新し、通常sceneの到達可能candidate/Lua接敵/実core skill回帰を維持して再検証した。
+- 8N-Cと8N-D verifier終了時にObjectDB 2件/4件のwarningを観測したが、いずれもprocess exit 0。実game memory leakの証拠とは扱わず、8N-Hで再現性を確認する既知観測として記録する。
+- Growth schedulerの最大8要求/tickと同条件のattempt fingerprint抑制はコード・回帰で確認。G固有の複数run timing benchmarkは実施していないため、growthの定量性能比較は`NOT_RUN`で8N-Hの区間測定へ引き継ぐ。Rust 1.94 exact toolchain、Windows GUI/OS input/実描画FPSも`NOT_RUN`。
+- 通常user save/settings、8M package、save schemaは変更していない。G featureはcommit/push後にChatGPT review待ちとし、main統合・H・packageは未実施。

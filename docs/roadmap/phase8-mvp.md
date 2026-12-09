@@ -470,7 +470,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤
 
-2026-12-10: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`、8N-Cは限定修正を含む`d0e33cd703988c82a1628e192731417971d36cb0`、8N-Dは限定修正を含む`ead6c29cffb0bde47634c83d8941afe841e407ff`、8N-Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`でmainへ統合済み。8N-Fはfeature branchで実装・自動受入済み、ChatGPT review待ち。8N-G/Hは未着手。
+2026-12-10: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`、8N-Cは限定修正を含む`d0e33cd703988c82a1628e192731417971d36cb0`、8N-Dは限定修正を含む`ead6c29cffb0bde47634c83d8941afe841e407ff`、8N-Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`、8N-Fは`176bf2b039b6419b0bae5056f2b2e05d8cf03aec`でmainへ統合済み。F reviewで受入。回復閾値の4tick確認周期による最大150ms遅延は許容値として記録し、E guardian短時間比較のtailはHで区間分解する。D verifierのObjectDB 4件warning/exit 0はHで再現性を確認し、実game leakとは断定しない。8N-Gはfeature branchで実装・自動受入済み、ChatGPT review待ち。8N-Hは未着手。
 
 ### 8N-A 実装契約と接続
 
@@ -579,3 +579,12 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - 通常save/settings、8M配布物、save schema、8M移動速度・戦闘バランスは変更していない。Windows GUI/OS keyboard/mouse/renderer FPS/exact Rust 1.94 buildは`NOT_RUN`。F feature branchでChatGPT review待ちであり、main統合/package/G/H/Phase 9/10は未実施。
 - 8N-Eの24tick×3run Lua ONではp95 10.154〜48.228ms/max51.904msが観測されたがOFF/ONでactor action・候補数が異なり、Luaのみの費用とは言えない。8N-C/D verifier終了時のObjectDB 2/4 instance warningは過去の既知観測で、実game leakと断定しない。8N-H性能受入では同一snapshot/inputの十分な長さの比較、core/LOS/Nav/adapter/UI/Lua projection/runtime各区間、p50/p95/p99/max/50ms超tick数を記録し、可能なら実renderer FPS/frametimeを測る。headless callbackで代用しない。
 - Windows GUI/OS keyboard/mouse/renderer FPS、正確なRust 1.94 buildは`NOT_RUN`。Fはfeature branch上で自動受入済み・ChatGPT review待ち。main統合/package/G/H/Phase 9/10は行っていない。
+
+### 8N-G 育成ルーチン feature受入
+
+- F統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成した。Gはplayer行動slotと独立するgrowth slot、NPC個体別stat配分、pause内設定、通常field非戦闘境界を実装。mainへの統合はChatGPT review後。
+- GrowthDomain別の型付き提案をcoreの既存配分/習得APIで再検証する。player stat/skill autoは独立し初期OFF、slot IDのみをsettingsへ保存する。手動配分/習得は同passのautoを抑止する。load/new game/rescue後にauto OFF。NPCはTank VIT/MND、Melee STR/VIT、Mage INT/MND/VITを既定例とし、NPC用skill tree未定義のためskill pointは保持する。wait/error/同条件はattempt fingerprint、1 tickあたり8要求上限により無制限な再試行を防ぐ。
+- `routines/manifest.toml`には15 routine/3 moduleがあり、4 player growth slotを追加した。追加後のroutine総数に合わせ、8N-C main-scene verifierのactive routine countを従来の11から「5 monster + 4 behavior + 4 growth + 2 party = 15」へ更新した。8N-Cの通常field到達可能candidate/Lua接敵/実core skill検査は保持し、修正後に再PASSした。
+- `cargo test --workspace -- --quiet`は**364 passed / 0 failed**。同じactor/domain/input fingerprintでGrowth providerを繰返し呼ばず、point/source revision等が変わった場合と別domainでは再試行できるunit testを含む。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copy、Release CLI buildはPASS。CLI 15/15 entry pathsもPASS。
+- `verify-phase8ng-growth-routines.ps1`は通常main sceneのVictory報酬からのNPC stat配分、手動優先、player stat/skill auto、save/load/new game OFF、3 viewportのpause UIを確認。既存23 verifierと合わせGodot **24/24** PASS。先行wrapper確認でWindows PowerShell 5.1の`WaitForExit()`後ExitCode空値と一部`Start-Process` option非対応が見えたため、該当16 verifierをPowerShell 7で再実行した。8N-C verifierの件数不一致を修正後、8N-C/Dでは終了コード0とともにObjectDB 2/4件warningを観測した。これはverifier終了時の出力で、実ゲームのmemory leakとは断定せず、8N-Hで再現性を確認する。
+- Growth schedulerの8要求上限と同条件での再試行抑制はコード/回帰で確認した。G専用の3run timing benchmarkは未実施で、定量的なgrowth負荷比較は`NOT_RUN`として8N-Hの全体区間測定へ引き継ぐ。Rust exact 1.94、Windows GUI/OS input/実描画FPSも`NOT_RUN`。通常save/settings、8M配布物は変更せず、G packageは作成しない。8N-G feature branchをpushしてChatGPT review待ちとし、main統合・8N-H・Phase 9/10は未実施。

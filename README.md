@@ -43,7 +43,8 @@
 | Phase 8N-C | 通常field/bossの5 monster definitionをLua routineへrouteし、限定修正後main `d0e33cd`へ統合済み |
 | Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続し、限定review修正後mainへ統合済み |
 | Phase 8N-E | player行動slot/手動優先/pause管理を実装し、`7b9d2090`でmainへ統合済み |
-| Phase 8N-F | party自律狩りのCamp/Mobile方針をLuaへ接続。feature自動受入済み、ChatGPT review待ち |
+| Phase 8N-F | party自律狩りのCamp/Mobile方針をLuaへ接続し、`176bf2b0`でmainへ統合済み |
+| Phase 8N-G | NPC個体の自動ステ配分とplayer育成slotを通常fieldへ接続。feature自動受入済み、ChatGPT review待ち |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -374,4 +375,21 @@ cargo run --release -p healer-duty-cli -- --party-routines-scenario .\routines
 
 CLI scenarioはparty policyのみをBuiltin/Luaで比較し、他domainをBuiltinに揃えます。通常main-scene verifierは隔離APPDATAとコピーrootでCamp/Mobile route、変更したpolicyのreload、H OFF/Wait停止、通常fieldのLua pull、Victory→Recover→次のLua選択を確認します。後半の再現可能なfixtureでは非対象の敵だけを離し、隔離したCamp Luaで勝利時Restを選んでcoreの回復・再索敵を通します。通常の敵配置や既定ゲームバランスは変更しません。
 
-Release CLIの同一snapshot 120 tick×3回は、party Lua/Builtinともparty call 1、query row 1、合法候補1、LOS/Nav candidate 7,880 positionsで一致し、core/CLI adapter全区間に50ms超tickはありませんでした。workspace 358 tests、CLI 15/15 entry paths、Godot 23/23 verifiers、VS 2022 x64 Release GDExtension build/copyもPASSです。headless callback値でGodot physics/render FPSを示しません。8N-Eの短いguardian比較にはstate/候補数の差をLua費用だけへ帰属できないtailがあり、8N-Hでは長い同一入力比較でcore・LOS/Nav・adapter・Lua区間を分け、実renderer測定が可能なら別途記録します。full regressionでは既存8N-D verifier終了時にObjectDB 4件warning/exit 0、F verifierではwarningなしでした。これは実game leakの証明ではなく、Hで再現性を確認します。GUI/OS keyboard・mouse/実FPS/exact Rust 1.94は`NOT_RUN`です。詳しい測定・回帰は[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。8N-Fはfeature branchでChatGPT review待ちです。
+Release CLIの同一snapshot 120 tick×3回は、party Lua/Builtinともparty call 1、query row 1、合法候補1、LOS/Nav candidate 7,880 positionsで一致し、core/CLI adapter全区間に50ms超tickはありませんでした。workspace 358 tests、CLI 15/15 entry paths、Godot 23/23 verifiers、VS 2022 x64 Release GDExtension build/copyもPASSです。headless callback値でGodot physics/render FPSを示しません。8N-Eの短いguardian比較にはstate/候補数の差をLua費用だけへ帰属できないtailがあり、8N-Hでは長い同一入力比較でcore・LOS/Nav・adapter・Lua区間を分け、実renderer測定が可能なら別途記録します。full regressionでは既存8N-D verifier終了時にObjectDB 4件warning/exit 0、F verifierではwarningなしでした。これは実game leakの証明ではなく、Hで再現性を確認します。GUI/OS keyboard・mouse/実FPS/exact Rust 1.94は`NOT_RUN`です。詳しい測定・回帰は[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。8N-Fは`176bf2b039b6419b0bae5056f2b2e05d8cf03aec`でmainへ統合済みです。
+
+
+### Phase 8N-G 育成ルーチン
+
+NPCは通常fieldで報酬から得た未使用stat pointを、TankはVIT/MND、MeleeはSTR/VIT、MageはINT/MND/VITの暫定優先順位で1 pointずつ自動配分します。NPC用skill treeは未定義のためskill pointは温存します。AGI/DEX/LUKは配分できますが、現状は戦闘式への効果がありません。
+
+playerは行動slotと独立した育成slotを選び、stat autoとskill autoを別々に開始できます。初期は両方OFFです。pause menuの「ルーチン」でslot/autoを操作し、Escで再開した後の通常fieldの非戦闘時に適用します。既存の育成画面で手動配分/習得したpassはその回の自動適用を抑止します。load/new game/救援後はauto OFFです。
+
+標準slotはバランス、回復優先、耐久、攻撃魔法です。選択slot IDだけを`user://settings.cfg`へ保存し、auto状態やLua stateは通常saveへ保存しません。未使用pointがない、条件不足、wait、routineエラー時は不正な状態変更をせず、同じ条件で無限再試行しません。スキル習得条件、stat上限、非戦闘/生存はcoreが再検証します。
+
+```powershell
+.\scripts\verify-phase8ng-growth-routines.ps1
+```
+
+このmain-scene verifierは通常fieldの勝利報酬、NPC/playerの自動配分、手動優先、slot独立、3 viewportのpause UI、save/load/new game後のauto OFFを隔離APPDATAで確認します。GUI/OS input/実FPSは自動受入と区別し、未実施なら`NOT_RUN`です。8N-Gの設計/API・Rust/Godot検証結果は[8N設計](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
+
+8N-G自動受入ではworkspace 364 Rust tests、CLI 15経路、Godot 24 verifier、Release CLI/GDExtension buildを確認しました。growth schedulerは同じ入力/revisionでの再試行抑制と1 tick最大8要求を検査しています。既存8N-C verifierはmanifestに加わった4 growth routineを含む15件を数えるよう更新しています。Windows GUI/OS keyboard・mouse/実描画FPSとRust 1.94 exact toolchainは`NOT_RUN`です。featureはmainへ統合せず、review待ちです。

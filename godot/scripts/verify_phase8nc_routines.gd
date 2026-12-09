@@ -6,6 +6,7 @@ const MAX_NAV_WAIT_FRAMES := 360
 const MAX_FIELD_SETUP_TICKS := 36
 const APPROACH_TICKS_TO_OBSERVE := 24
 const COMBAT_TICKS_TO_OBSERVE := 120
+const EXPECTED_ACTIVE_ROUTINE_COUNT := 5 + 4 + 4 + 2
 
 var _finished := false
 var _failures: Array[String] = []
@@ -81,8 +82,8 @@ func _run() -> void:
 		return
 	if active_revision.is_empty() or active_revision != source_revision:
 		_fail("startup should activate the validated source revision")
-	if int(status.get("active_routine_count", 0)) != 11:
-		_fail("five monster routes, four player slots, and two party modes should be active; got %d" % int(status.get("active_routine_count", 0)))
+	if int(status.get("active_routine_count", 0)) != EXPECTED_ACTIVE_ROUTINE_COUNT:
+		_fail("five monster routes, four player behavior slots, four player growth slots, and two party modes should be active; got %d" % int(status.get("active_routine_count", 0)))
 	var target := _find_monster(core, main, "slime")
 	if target.is_empty():
 		target = _find_any_routable_monster(core, main)

@@ -69,6 +69,26 @@ kind = "behavior"
 path = "player/behavior/slot_04.lua"
 
 [[routines]]
+id = "player.growth_balanced"
+kind = "growth"
+path = "player/growth/balanced.lua"
+
+[[routines]]
+id = "player.growth_recovery"
+kind = "growth"
+path = "player/growth/recovery.lua"
+
+[[routines]]
+id = "player.growth_durability"
+kind = "growth"
+path = "player/growth/durability.lua"
+
+[[routines]]
+id = "player.growth_offensive_magic"
+kind = "growth"
+path = "player/growth/offensive_magic.lua"
+
+[[routines]]
 id = "party.camp_hunting"
 kind = "party"
 path = "party/camp_hunting.lua"
@@ -99,3 +119,23 @@ routine_id = "player.mp_conserve"
 slot_id = "boss-support"
 display_name = "ボス向け支援"
 routine_id = "player.boss_support"
+
+[[player_growth_slots]]
+slot_id = "balanced"
+display_name = "バランス型"
+routine_id = "player.growth_balanced"
+
+[[player_growth_slots]]
+slot_id = "recovery-first"
+display_name = "回復優先"
+routine_id = "player.growth_recovery"
+
+[[player_growth_slots]]
+slot_id = "durability"
+display_name = "耐久型"
+routine_id = "player.growth_durability"
+
+[[player_growth_slots]]
+slot_id = "offensive-magic"
+display_name = "攻撃魔法"
+routine_id = "player.growth_offensive_magic"

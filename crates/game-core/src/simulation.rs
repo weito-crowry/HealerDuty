@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
 use crate::routine::{
-    BehaviorSkill, BuiltinRoutineProvider, GrowthContext, GrowthDecision, GrowthEvaluationError,
-    PlayerBehaviorContext, PlayerBehaviorResult, RoutineProvider, RoutineProviderError,
-    RoutineTickResult, resolve_player_behavior_decision, validate_growth_decision,
+    BehaviorCharacterIdentity, BehaviorSkill, BuiltinRoutineProvider, GrowthContext,
+    GrowthContextInput, GrowthDecision, GrowthDomain, GrowthEvaluationError, PlayerBehaviorContext,
+    PlayerBehaviorResult, RoutineProvider, RoutineProviderError, RoutineTickResult,
+    resolve_player_behavior_decision, validate_growth_decision,
 };
 
 mod ai;
@@ -804,6 +805,9 @@ impl Simulation {
     pub fn tick(&self) -> u64 {
         self.tick
     }
+    pub fn combat_active(&self) -> bool {
+        self.combat_session.rosters().is_some()
+    }
     pub fn campaign_id(&self) -> &CampaignId {
         &self.campaign_id
     }
@@ -1075,32 +1079,57 @@ impl Simulation {
             .map_err(|()| RoutineProviderError::new("invalid player behavior decision"))
     }
 
-    /// Returns the actor's own typed growth projection. Decisions are advisory in 8N-A and are
-    /// never applied automatically; callers must use the existing stat/skill core commands.
-    pub fn growth_context(&self, content: &ContentPack, actor: EntityId) -> Option<GrowthContext> {
+    /// Returns the actor's typed, read-only projection for one independent growth pass.
+    pub fn growth_context(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+        domain: GrowthDomain,
+    ) -> Option<GrowthContext> {
         let record = self.progression.get(&actor)?;
         let can_apply_now = self.combat_session.rosters().is_none();
         let tree = (record.role() == ProgressionRole::Player)
             .then(|| content.skill_tree(record.class_id()))
             .flatten();
-        Some(GrowthContext::from_progression(
+        let character_identity = self
+            .character_id(actor)
+            .zip(self.progression.get(&actor))
+            .zip(self.npc_actors.get(&actor))
+            .map(|((character_id, progression), runtime)| {
+                BehaviorCharacterIdentity::new(
+                    self.campaign_id.clone(),
+                    character_id,
+                    progression.class_id().to_owned(),
+                    runtime.personality.id().to_owned(),
+                )
+            });
+        let knocked_out = self
+            .world
+            .entity(actor)
+            .is_none_or(|entity| !entity.is_alive());
+        Some(GrowthContext::from_progression(GrowthContextInput {
             actor,
+            tick: self.tick,
+            domain,
             record,
+            character_identity,
             tree,
             can_apply_now,
-            false,
-            content.progression().map(|rules| rules.maximum_base_stat()),
-        ))
+            knocked_out,
+            skill_tree_available: tree.is_some(),
+            maximum_base_stat: content.progression().map(|rules| rules.maximum_base_stat()),
+        }))
     }
 
-    /// Asks a provider for one actor-bound growth proposal without mutating the simulation.
+    /// Asks a provider for one actor-bound proposal without mutating the simulation.
     pub fn evaluate_growth_routine(
         &self,
         content: &ContentPack,
         actor: EntityId,
+        domain: GrowthDomain,
         provider: &mut dyn RoutineProvider,
     ) -> Result<Option<GrowthDecision>, GrowthEvaluationError> {
-        let Some(context) = self.growth_context(content, actor) else {
+        let Some(context) = self.growth_context(content, actor, domain) else {
             return Ok(None);
         };
         let decision = provider
@@ -1114,10 +1143,37 @@ impl Simulation {
             content,
             record,
             self.combat_session.rosters().is_some(),
+            context.is_knocked_out(),
+            domain,
             &decision,
         ) {
             return Err(GrowthEvaluationError::InvalidDecision);
         }
+        Ok(Some(decision))
+    }
+
+    /// Evaluates one independent growth pass and applies at most its single proposal through the
+    /// same core commands used by the manual progression UI.
+    pub fn apply_growth_routine(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        domain: GrowthDomain,
+        provider: &mut dyn RoutineProvider,
+    ) -> Result<Option<GrowthDecision>, GrowthEvaluationError> {
+        let Some(decision) = self.evaluate_growth_routine(content, actor, domain, provider)? else {
+            return Ok(None);
+        };
+        let result = match &decision {
+            GrowthDecision::Wait => return Ok(Some(decision)),
+            GrowthDecision::AllocateStat { stat, count } => {
+                self.allocate_base_stat(content, actor, *stat, *count)
+            }
+            GrowthDecision::LearnSkillNode { node_id } => {
+                self.learn_skill_node(content, actor, node_id)
+            }
+        };
+        result.map_err(|_| GrowthEvaluationError::InvalidDecision)?;
         Ok(Some(decision))
     }
 
@@ -2963,6 +3019,167 @@ mod tests {
                         CombatRejectionReason::NotEnoughMana,
                     ),
                 })
+        );
+    }
+}
+
+#[cfg(test)]
+mod growth_routine_tests {
+    use super::*;
+    use crate::routine::GrowthDomain;
+
+    struct FixedGrowthDecision(GrowthDecision);
+
+    impl RoutineProvider for FixedGrowthDecision {
+        fn decide_growth(
+            &mut self,
+            _context: &GrowthContext,
+        ) -> Result<GrowthDecision, RoutineProviderError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn player_with_points(current_hp: u32) -> (ContentPack, Simulation, EntityId) {
+        let content = ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new();
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(current_hp, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                actor,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&actor).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds()[1],
+        );
+        (content, simulation, actor)
+    }
+
+    #[test]
+    fn growth_routines_apply_one_core_owned_action_in_the_requested_domain() {
+        let (content, mut simulation, player) = player_with_points(60);
+        let mut stat_provider = FixedGrowthDecision(GrowthDecision::AllocateStat {
+            stat: BaseStat::Vitality,
+            count: 1,
+        });
+
+        assert_eq!(
+            simulation
+                .apply_growth_routine(&content, player, GrowthDomain::Stats, &mut stat_provider)
+                .unwrap(),
+            Some(GrowthDecision::AllocateStat {
+                stat: BaseStat::Vitality,
+                count: 1,
+            })
+        );
+        let record = simulation.progression_character(player).unwrap();
+        assert_eq!(record.unspent_stat_points(), 2);
+        assert_eq!(record.base_stats().vitality(), 11);
+        assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 60);
+        assert_eq!(simulation.world().entity(player).unwrap().maximum_hp(), 112);
+
+        let mut skill_provider = FixedGrowthDecision(GrowthDecision::LearnSkillNode {
+            node_id: "greater_heal".to_owned(),
+        });
+        assert_eq!(
+            simulation
+                .apply_growth_routine(&content, player, GrowthDomain::Skills, &mut skill_provider)
+                .unwrap(),
+            Some(GrowthDecision::LearnSkillNode {
+                node_id: "greater_heal".to_owned(),
+            })
+        );
+        let record = simulation.progression_character(player).unwrap();
+        assert_eq!(record.unspent_skill_points(), 0);
+        assert!(record.knows_skill("greater_heal"));
+    }
+
+    #[test]
+    fn growth_routine_rejects_cross_domain_decisions_and_does_not_revive_ko() {
+        let (content, mut simulation, player) = player_with_points(0);
+        let before = simulation.progression_character(player).unwrap().clone();
+        let mut provider = FixedGrowthDecision(GrowthDecision::AllocateStat {
+            stat: BaseStat::Vitality,
+            count: 1,
+        });
+        assert!(matches!(
+            simulation.apply_growth_routine(&content, player, GrowthDomain::Stats, &mut provider),
+            Err(GrowthEvaluationError::InvalidDecision)
+        ));
+        assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 0);
+        assert_eq!(simulation.progression_character(player).unwrap(), &before);
+
+        let mut cross_domain = FixedGrowthDecision(GrowthDecision::LearnSkillNode {
+            node_id: "greater_heal".to_owned(),
+        });
+        assert!(matches!(
+            simulation.apply_growth_routine(
+                &content,
+                player,
+                GrowthDomain::Stats,
+                &mut cross_domain
+            ),
+            Err(GrowthEvaluationError::InvalidDecision)
+        ));
+        assert_eq!(simulation.progression_character(player).unwrap(), &before);
+    }
+
+    #[test]
+    fn npc_growth_keeps_skill_points_when_its_class_tree_is_undefined() {
+        let content = ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new();
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation.initialize_progression_actor(&content, actor, ProgressionRole::Tank);
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&actor).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds()[1],
+        );
+
+        let context = simulation
+            .growth_context(&content, actor, GrowthDomain::Skills)
+            .unwrap();
+        assert!(!context.skill_tree_available());
+        assert!(context.nodes().is_empty());
+        let points_before = simulation
+            .progression_character(actor)
+            .unwrap()
+            .unspent_skill_points();
+        assert!(points_before > 0);
+
+        let mut builtin = BuiltinRoutineProvider;
+        assert_eq!(
+            simulation
+                .apply_growth_routine(&content, actor, GrowthDomain::Skills, &mut builtin)
+                .unwrap(),
+            Some(GrowthDecision::Wait)
+        );
+        assert_eq!(
+            simulation
+                .progression_character(actor)
+                .unwrap()
+                .unspent_skill_points(),
+            points_before
         );
     }
 }

@@ -8,8 +8,8 @@ use std::{
 use healer_duty_core::{
     BaseStat, BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
     BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcRole, PartyContext,
-    PartyDecision, PlayerBehaviorContext, RoutineCandidateId, RoutineMovementKind, RoutineProvider,
-    RoutineProviderError,
+    PartyDecision, PlayerBehaviorContext, ProgressionRole, RoutineCandidateId, RoutineMovementKind,
+    RoutineProvider, RoutineProviderError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -121,6 +121,13 @@ pub struct PlayerRoutineSlot {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlayerGrowthRoutineSlot {
+    pub slot_id: String,
+    pub display_name: String,
+    pub routine_id: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RoutineValidation {
     pub source_revision: String,
     pub routine_count: usize,
@@ -214,7 +221,8 @@ struct PersonalProfile {
 
 struct PreparedIndividual {
     instance: RuntimeInstance,
-    growth_diagnostic: Option<String>,
+    growth_instance: Option<RuntimeInstance>,
+    growth_error: Option<String>,
 }
 
 struct IndividualPrepareError {
@@ -259,7 +267,9 @@ pub struct RoutineManager {
     active: Option<LoadedRevision>,
     instances: BTreeMap<RuntimeKey, RuntimeInstance>,
     player_slot_assignments: BTreeMap<EntityId, String>,
+    player_growth_slot_assignments: BTreeMap<EntityId, String>,
     individual_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
+    individual_growth_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
     builtin: BuiltinRoutineProvider,
     diagnostics: VecDeque<RoutineDiagnostic>,
     tick_budget_tick: Option<u64>,
@@ -282,7 +292,9 @@ impl RoutineManager {
             active: None,
             instances: BTreeMap::new(),
             player_slot_assignments: BTreeMap::new(),
+            player_growth_slot_assignments: BTreeMap::new(),
             individual_fallbacks: BTreeMap::new(),
+            individual_growth_fallbacks: BTreeMap::new(),
             builtin: BuiltinRoutineProvider,
             diagnostics: VecDeque::new(),
             tick_budget_tick: None,
@@ -315,25 +327,46 @@ impl RoutineManager {
         validate_candidate(&candidate)?;
         let mut instances = BTreeMap::new();
         let mut individual_fallbacks = BTreeMap::new();
+        let mut individual_growth_fallbacks = BTreeMap::new();
         let mut individual_diagnostics = Vec::new();
-        let mut individual_routes = self
-            .instances
-            .iter()
-            .filter_map(|(key, instance)| {
-                instance
-                    .routed_npc_identity
-                    .as_ref()
-                    .map(|identity| (*key, identity.clone()))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut individual_routes = BTreeMap::new();
+        for (key, instance) in &self.instances {
+            if let Some(identity) = &instance.routed_npc_identity {
+                individual_routes.insert(
+                    RuntimeKey {
+                        actor: key.actor,
+                        kind: RoutineKind::Behavior,
+                    },
+                    identity.clone(),
+                );
+            }
+        }
         individual_routes.extend(
             self.individual_fallbacks
                 .iter()
                 .map(|(key, identity)| (*key, identity.clone())),
         );
+        individual_routes.extend(
+            self.individual_growth_fallbacks
+                .iter()
+                .map(|(key, identity)| {
+                    (
+                        RuntimeKey {
+                            actor: key.actor,
+                            kind: RoutineKind::Behavior,
+                        },
+                        identity.clone(),
+                    )
+                }),
+        );
         for (key, previous) in &self.instances {
             if key.kind == RoutineKind::Behavior
                 && self.player_slot_assignments.contains_key(&key.actor)
+            {
+                continue;
+            }
+            if key.kind == RoutineKind::Growth
+                && self.player_growth_slot_assignments.contains_key(&key.actor)
             {
                 continue;
             }
@@ -371,17 +404,43 @@ impl RoutineManager {
             instances.insert(*key, instance);
         }
         for (key, identity) in individual_routes {
+            let growth_key = RuntimeKey {
+                actor: key.actor,
+                kind: RoutineKind::Growth,
+            };
             match prepare_individual(&self.root, &candidate, identity.clone()) {
                 Ok(prepared) => {
                     let source_revision = prepared.instance.source_revision.clone();
-                    if let Some(error) = prepared.growth_diagnostic {
+                    instances.insert(key, prepared.instance);
+                    if let Some(growth_instance) = prepared.growth_instance {
+                        instances.insert(growth_key, growth_instance);
+                        self.individual_growth_fallbacks.remove(&growth_key);
+                    } else if let Some(previous) = self
+                        .instances
+                        .remove(&growth_key)
+                        .filter(|instance| instance.routed_npc_identity.as_ref() == Some(&identity))
+                    {
+                        let active_revision = previous.source_revision.clone();
+                        instances.insert(growth_key, previous);
+                        individual_growth_fallbacks.insert(growth_key, identity.clone());
                         individual_diagnostics.push((
-                            key,
+                            growth_key,
                             source_revision.clone(),
-                            format!("growth material validation failed; behavior remains active: {error}"),
+                            format!(
+                                "growth source failed; preserving active revision {active_revision}"
+                            ),
+                        ));
+                    } else {
+                        individual_growth_fallbacks.insert(growth_key, identity.clone());
+                    }
+                    if let Some(error) = prepared.growth_error {
+                        individual_diagnostics.push((
+                            growth_key,
+                            source_revision.clone(),
+                            format!("growth routine unavailable; behavior remains active: {error}"),
                         ));
                     }
-                    instances.insert(key, prepared.instance);
+                    self.individual_fallbacks.remove(&key);
                 }
                 Err(error) => {
                     let source_revision = error
@@ -403,7 +462,7 @@ impl RoutineManager {
                             ),
                         ));
                     } else {
-                        individual_fallbacks.insert(key, identity);
+                        individual_fallbacks.insert(key, identity.clone());
                         individual_diagnostics.push((
                             key,
                             source_revision.clone(),
@@ -412,6 +471,34 @@ impl RoutineManager {
                                 error.message
                             ),
                         ));
+                    }
+                    match prepare_individual_growth(&self.root, &candidate, identity.clone()) {
+                        Ok(growth_instance) => {
+                            instances.insert(growth_key, growth_instance);
+                        }
+                        Err(growth_error) => {
+                            if let Some(previous) =
+                                self.instances.remove(&growth_key).filter(|instance| {
+                                    instance.routed_npc_identity.as_ref() == Some(&identity)
+                                })
+                            {
+                                let active_revision = previous.source_revision.clone();
+                                instances.insert(growth_key, previous);
+                                individual_diagnostics.push((
+                                    growth_key,
+                                    candidate.revision.clone(),
+                                    format!("growth source failed; preserving active revision {active_revision}: {growth_error}"),
+                                ));
+                                individual_growth_fallbacks.insert(growth_key, identity);
+                            } else {
+                                individual_growth_fallbacks.insert(growth_key, identity.clone());
+                                individual_diagnostics.push((
+                                    growth_key,
+                                    candidate.revision.clone(),
+                                    format!("growth routine unavailable; points retained: {growth_error}"),
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -433,10 +520,28 @@ impl RoutineManager {
                 instance,
             );
         }
+        for (actor, slot_id) in &self.player_growth_slot_assignments {
+            let Some(slot) = candidate.player_growth_slots.get(slot_id) else {
+                continue;
+            };
+            let Some(routine) = candidate.routines.get(&slot.routine_id) else {
+                continue;
+            };
+            let mut instance = RuntimeInstance::new(routine)?;
+            instance.source_revision = candidate.revision.clone();
+            instances.insert(
+                RuntimeKey {
+                    actor: *actor,
+                    kind: RoutineKind::Growth,
+                },
+                instance,
+            );
+        }
         let report = validation_from(&candidate);
         self.active = Some(candidate);
         self.instances = instances;
         self.individual_fallbacks = individual_fallbacks;
+        self.individual_growth_fallbacks = individual_growth_fallbacks;
         self.reset_tick_budget();
         self.metrics = RoutineMetrics::default();
         for (key, source_revision, error) in individual_diagnostics {
@@ -524,6 +629,23 @@ impl RoutineManager {
             .unwrap_or_default()
     }
 
+    pub fn player_growth_slots(&self) -> Vec<PlayerGrowthRoutineSlot> {
+        self.active
+            .as_ref()
+            .map(|revision| {
+                revision
+                    .player_growth_slots
+                    .values()
+                    .map(|slot| PlayerGrowthRoutineSlot {
+                        slot_id: slot.slot_id.clone(),
+                        display_name: slot.display_name.clone(),
+                        routine_id: slot.routine_id.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Assigns one manifest-declared player slot. Re-selecting the active slot preserves its
     /// actor-local state; changing the slot builds a fresh isolated Lua instance.
     pub fn select_player_slot(
@@ -571,6 +693,55 @@ impl RoutineManager {
 
     pub fn player_slot_for(&self, actor: EntityId) -> Option<&str> {
         self.player_slot_assignments.get(&actor).map(String::as_str)
+    }
+
+    pub fn select_player_growth_slot(
+        &mut self,
+        actor: EntityId,
+        slot_id: &str,
+    ) -> Result<(), ManagerError> {
+        let active = self.active.as_ref().ok_or(ManagerError::NotReady)?;
+        let slot = active
+            .player_growth_slots
+            .get(slot_id)
+            .ok_or_else(|| ManagerError::UnknownRoutine(slot_id.to_owned()))?;
+        if self
+            .player_growth_slot_assignments
+            .get(&actor)
+            .is_some_and(|current| current == slot_id)
+            && self
+                .instances
+                .get(&RuntimeKey {
+                    actor,
+                    kind: RoutineKind::Growth,
+                })
+                .is_some_and(|instance| instance.routine_id == slot.routine_id)
+        {
+            return Ok(());
+        }
+        let routine = active
+            .routines
+            .get(&slot.routine_id)
+            .ok_or_else(|| ManagerError::UnknownRoutine(slot.routine_id.clone()))?;
+        let key = RuntimeKey {
+            actor,
+            kind: RoutineKind::Growth,
+        };
+        if !self.instances.contains_key(&key) && self.instances.len() >= MAX_RUNTIME_INSTANCES {
+            return Err(ManagerError::Capacity);
+        }
+        let mut instance = RuntimeInstance::new(routine)?;
+        instance.source_revision = active.revision.clone();
+        self.instances.insert(key, instance);
+        self.player_growth_slot_assignments
+            .insert(actor, slot_id.to_owned());
+        Ok(())
+    }
+
+    pub fn player_growth_slot_for(&self, actor: EntityId) -> Option<&str> {
+        self.player_growth_slot_assignments
+            .get(&actor)
+            .map(String::as_str)
     }
 
     pub fn get_source(&self, routine_id: &str) -> Result<&str, ManagerError> {
@@ -624,8 +795,11 @@ impl RoutineManager {
         let key = RuntimeKey { actor, kind };
         if kind == RoutineKind::Behavior {
             self.player_slot_assignments.remove(&actor);
+        } else if kind == RoutineKind::Growth {
+            self.player_growth_slot_assignments.remove(&actor);
         }
         self.individual_fallbacks.remove(&key);
+        self.individual_growth_fallbacks.remove(&key);
         self.instances.remove(&key).is_some()
     }
 
@@ -651,7 +825,9 @@ impl RoutineManager {
     pub fn clear_instances(&mut self) {
         self.instances.clear();
         self.player_slot_assignments.clear();
+        self.player_growth_slot_assignments.clear();
         self.individual_fallbacks.clear();
+        self.individual_growth_fallbacks.clear();
         self.diagnostics.clear();
         self.metrics = RoutineMetrics::default();
         self.reset_tick_budget();
@@ -659,13 +835,29 @@ impl RoutineManager {
 
     /// Releases a retired actor's routed behavior runtime without affecting other actors.
     pub fn retire_actor(&mut self, actor: EntityId) -> bool {
-        let key = RuntimeKey {
-            actor,
-            kind: RoutineKind::Behavior,
-        };
-        self.individual_fallbacks.remove(&key);
+        let keys = [
+            RuntimeKey {
+                actor,
+                kind: RoutineKind::Behavior,
+            },
+            RuntimeKey {
+                actor,
+                kind: RoutineKind::Growth,
+            },
+            RuntimeKey {
+                actor,
+                kind: RoutineKind::Party,
+            },
+        ];
+        let mut removed = false;
+        for key in keys {
+            self.individual_fallbacks.remove(&key);
+            self.individual_growth_fallbacks.remove(&key);
+            removed |= self.instances.remove(&key).is_some();
+        }
         self.player_slot_assignments.remove(&actor);
-        self.instances.remove(&key).is_some()
+        self.player_growth_slot_assignments.remove(&actor);
+        removed
     }
 
     pub fn routed_monster_instance_count(&self) -> usize {
@@ -677,8 +869,10 @@ impl RoutineManager {
 
     pub fn routed_npc_instance_count(&self) -> usize {
         self.instances
-            .values()
-            .filter(|instance| instance.routed_npc_identity.is_some())
+            .iter()
+            .filter(|(key, instance)| {
+                key.kind == RoutineKind::Behavior && instance.routed_npc_identity.is_some()
+            })
             .count()
     }
 
@@ -706,6 +900,15 @@ impl RoutineManager {
         self.instances
             .get(&RuntimeKey { actor, kind })
             .map(|instance| instance.routine_id.as_str())
+    }
+
+    pub fn active_growth_revision(&self, actor: EntityId) -> Option<&str> {
+        self.instances
+            .get(&RuntimeKey {
+                actor,
+                kind: RoutineKind::Growth,
+            })
+            .map(|instance| instance.source_revision.as_str())
     }
 
     fn assign(
@@ -967,21 +1170,62 @@ impl RoutineManager {
                 self.instances.remove(&key);
             }
             self.individual_fallbacks.remove(&key);
+            let growth_key = RuntimeKey {
+                actor: context.actor(),
+                kind: RoutineKind::Growth,
+            };
+            if self
+                .instances
+                .get(&growth_key)
+                .is_some_and(|instance| instance.routed_npc_identity.is_some())
+            {
+                self.instances.remove(&growth_key);
+            }
+            self.individual_growth_fallbacks.remove(&growth_key);
             return Ok(());
         };
-        if let Some(instance) = self.instances.get(&key) {
-            if instance.routed_npc_identity.as_ref() == Some(&route_identity)
-                || instance.routed_npc_identity.is_none()
-            {
-                return Ok(());
-            }
+        let growth_key = RuntimeKey {
+            actor: context.actor(),
+            kind: RoutineKind::Growth,
+        };
+        let behavior_ready = self
+            .instances
+            .get(&key)
+            .is_some_and(|instance| instance.routed_npc_identity.as_ref() == Some(&route_identity));
+        if self
+            .instances
+            .get(&key)
+            .is_some_and(|instance| instance.routed_npc_identity.is_none())
+        {
+            return Ok(());
+        }
+        let growth_ready =
+            self.instances.get(&growth_key).is_some_and(|instance| {
+                instance.routed_npc_identity.as_ref() == Some(&route_identity)
+            }) || self.individual_growth_fallbacks.get(&growth_key) == Some(&route_identity);
+        if behavior_ready && growth_ready {
+            return Ok(());
+        }
+        if !behavior_ready && self.instances.contains_key(&key) {
             self.instances.remove(&key);
+        }
+        if self
+            .instances
+            .get(&growth_key)
+            .is_some_and(|instance| instance.routed_npc_identity.as_ref() != Some(&route_identity))
+        {
+            self.instances.remove(&growth_key);
+        }
+        if self.individual_growth_fallbacks.get(&growth_key) != Some(&route_identity) {
+            self.individual_growth_fallbacks.remove(&growth_key);
         }
         if self.individual_fallbacks.get(&key) == Some(&route_identity) {
             return Ok(());
         }
         self.individual_fallbacks.remove(&key);
-        if self.instances.len() >= MAX_RUNTIME_INSTANCES {
+        let missing_instances = usize::from(!self.instances.contains_key(&key))
+            + usize::from(!self.instances.contains_key(&growth_key));
+        if self.instances.len().saturating_add(missing_instances) > MAX_RUNTIME_INSTANCES {
             return Ok(());
         }
         let Some(active) = self.active.as_ref() else {
@@ -992,12 +1236,24 @@ impl RoutineManager {
             Ok(prepared) => {
                 let PreparedIndividual {
                     instance,
-                    growth_diagnostic,
+                    growth_instance,
+                    growth_error,
                 } = prepared;
                 let source_revision = instance.source_revision.clone();
-                self.instances.insert(key, instance);
-                self.individual_fallbacks.remove(&key);
-                if let Some(error) = growth_diagnostic {
+                if !behavior_ready {
+                    self.instances.insert(key, instance);
+                    self.individual_fallbacks.remove(&key);
+                }
+                if let Some(growth_instance) = growth_instance {
+                    self.instances.insert(growth_key, growth_instance);
+                    self.individual_growth_fallbacks.remove(&growth_key);
+                } else if self.instances.get(&growth_key).is_none_or(|active| {
+                    active.routed_npc_identity.as_ref() != Some(&route_identity)
+                }) {
+                    self.individual_growth_fallbacks
+                        .insert(growth_key, route_identity.clone());
+                }
+                if let Some(error) = growth_error {
                     self.push_diagnostic(RoutineDiagnostic {
                         routine_id: "npc.individual.growth".to_owned(),
                         actor_id: Some(context.actor().as_u64().to_string()),
@@ -1005,7 +1261,7 @@ impl RoutineManager {
                         tick: Some(context.tick().to_string()),
                         kind: RoutineDiagnosticKind::Execution,
                         error: format!(
-                            "growth material validation failed; behavior remains active: {error}"
+                            "growth routine unavailable; behavior remains active: {error}"
                         ),
                         instructions: 0,
                         elapsed_micros: 0,
@@ -1015,6 +1271,10 @@ impl RoutineManager {
             }
             Err(error) => {
                 self.individual_fallbacks.insert(key, route_identity);
+                if !self.instances.contains_key(&growth_key) {
+                    self.individual_growth_fallbacks
+                        .insert(growth_key, self.individual_fallbacks[&key].clone());
+                }
                 let source_revision = error
                     .source_revision
                     .unwrap_or_else(|| active_revision.clone());
@@ -1035,6 +1295,61 @@ impl RoutineManager {
             }
         }
     }
+
+    fn sync_npc_growth_route(
+        &mut self,
+        context: &GrowthContext,
+    ) -> Result<(), RoutineProviderError> {
+        let key = RuntimeKey {
+            actor: context.actor(),
+            kind: RoutineKind::Growth,
+        };
+        let Some(identity) = individual_growth_identity(context) else {
+            return Ok(());
+        };
+        if self
+            .instances
+            .get(&key)
+            .is_some_and(|instance| instance.routed_npc_identity.as_ref() == Some(&identity))
+            || self.individual_growth_fallbacks.get(&key) == Some(&identity)
+        {
+            return Ok(());
+        }
+        if self.instances.get(&key).is_some_and(|instance| {
+            instance.routed_npc_identity.is_some()
+                && instance.routed_npc_identity.as_ref() != Some(&identity)
+        }) {
+            self.instances.remove(&key);
+        }
+        self.individual_growth_fallbacks.remove(&key);
+        if self.instances.len() >= MAX_RUNTIME_INSTANCES {
+            self.individual_growth_fallbacks.insert(key, identity);
+            return Ok(());
+        }
+        let Some(active) = self.active.clone() else {
+            return Ok(());
+        };
+        match prepare_individual_growth(&self.root, &active, identity.clone()) {
+            Ok(instance) => {
+                self.instances.insert(key, instance);
+                self.individual_growth_fallbacks.remove(&key);
+            }
+            Err(error) => {
+                self.individual_growth_fallbacks.insert(key, identity);
+                self.push_diagnostic(RoutineDiagnostic {
+                    routine_id: "npc.individual.growth".to_owned(),
+                    actor_id: Some(context.actor().as_u64().to_string()),
+                    revision: active.revision,
+                    tick: Some(context.tick().to_string()),
+                    kind: RoutineDiagnosticKind::Execution,
+                    error: format!("individual growth unavailable; points retained: {error}"),
+                    instructions: 0,
+                    elapsed_micros: 0,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 fn individual_identity(context: &BehaviorContext<'_>) -> Option<IndividualNpcIdentity> {
@@ -1043,6 +1358,26 @@ fn individual_identity(context: &BehaviorContext<'_>) -> Option<IndividualNpcIde
         ("guardian", NpcRole::Tank) => "tank",
         ("striker", NpcRole::Melee) => "melee",
         ("mage", NpcRole::Mage) => "mage",
+        _ => return None,
+    };
+    Some(IndividualNpcIdentity {
+        campaign_id: identity.campaign_id().as_str().to_owned(),
+        character_id: identity.character_id().as_u64().to_string(),
+        class_id: identity.class_id().to_owned(),
+        personality_profile_id: identity.personality_profile_id().to_owned(),
+        template_role,
+    })
+}
+
+fn individual_growth_identity(context: &GrowthContext) -> Option<IndividualNpcIdentity> {
+    if context.role() == ProgressionRole::Player {
+        return None;
+    }
+    let identity = context.character_identity()?;
+    let template_role = match (identity.class_id(), context.role()) {
+        ("guardian", ProgressionRole::Tank) => "tank",
+        ("striker", ProgressionRole::Melee) => "melee",
+        ("mage", ProgressionRole::Mage) => "mage",
         _ => return None,
     };
     Some(IndividualNpcIdentity {
@@ -1126,9 +1461,16 @@ fn prepare_individual(
     program.validate_entrypoints().map_err(|error| {
         IndividualPrepareError::with_source_revision(source_revision.clone(), error)
     })?;
-    let growth_diagnostic = validate_growth_material(&personal_root, &profile, &identity)
-        .err()
-        .map(|error| error.to_string());
+    let (growth_instance, growth_error) = match prepare_individual_growth_from_profile(
+        &personal_root,
+        revision,
+        &profile_bytes,
+        &profile,
+        identity.clone(),
+    ) {
+        Ok(instance) => (Some(instance), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
     Ok(PreparedIndividual {
         instance: RuntimeInstance {
             routine_id: behavior.id,
@@ -1140,29 +1482,73 @@ fn prepare_individual(
             consecutive_errors: 0,
             quarantined: false,
         },
-        growth_diagnostic,
+        growth_instance,
+        growth_error,
     })
 }
 
-fn validate_growth_material(
+fn prepare_individual_growth(
+    root: &Path,
+    revision: &LoadedRevision,
+    identity: IndividualNpcIdentity,
+) -> Result<RuntimeInstance, ManagerError> {
+    let personal_root = ensure_individual_files(root, &identity)?;
+    let profile_path = resolve_file(&personal_root, Path::new("profile.toml"))?;
+    let profile_bytes = read_bounded(&profile_path, MAX_PERSONAL_PROFILE_BYTES)?;
+    let profile_text = std::str::from_utf8(&profile_bytes)
+        .map_err(|_| ManagerError::Manifest("personal profile must be UTF-8".to_owned()))?;
+    let profile: PersonalProfile = toml::from_str(profile_text)
+        .map_err(|error| ManagerError::Manifest(format!("personal profile: {error}")))?;
+    if profile.schema_version != 1
+        || profile.campaign_id.as_deref() != Some(identity.campaign_id.as_str())
+        || profile.character_id.as_deref() != Some(identity.character_id.as_str())
+        || profile.class_id != identity.class_id
+        || profile.personality_profile_id != identity.personality_profile_id
+    {
+        return Err(ManagerError::Manifest(
+            "personal profile identity or schema does not match its core character".to_owned(),
+        ));
+    }
+    prepare_individual_growth_from_profile(
+        &personal_root,
+        revision,
+        &profile_bytes,
+        &profile,
+        identity,
+    )
+}
+
+fn prepare_individual_growth_from_profile(
     personal_root: &Path,
+    revision: &LoadedRevision,
+    profile_bytes: &[u8],
     profile: &PersonalProfile,
-    identity: &IndividualNpcIdentity,
-) -> Result<(), ManagerError> {
+    identity: IndividualNpcIdentity,
+) -> Result<RuntimeInstance, ManagerError> {
     validate_path_text(&profile.growth_path)?;
     let growth_path = resolve_file(personal_root, Path::new(&profile.growth_path))?;
     let growth_source = read_utf8_source(&growth_path)?;
+    let routine_id = format!(
+        "npc.individual.{}.{}.growth",
+        identity.campaign_id, identity.character_id
+    );
     let growth = LoadedRoutine {
-        id: format!(
-            "npc.individual.{}.{}.growth",
-            identity.campaign_id, identity.character_id
-        ),
+        id: routine_id,
         kind: RoutineKind::Growth,
-        source: growth_source,
+        source: growth_source.clone(),
         modules: Vec::new(),
     };
-    let mut growth_program = LuaProgram::compile(&growth)?;
-    growth_program.validate_entrypoints()
+    let mut instance = RuntimeInstance::new(&growth)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"healer-duty-individual-growth-v1\\0");
+    hasher.update(revision.revision.as_bytes());
+    hasher.update(identity.campaign_id.as_bytes());
+    hasher.update(identity.character_id.as_bytes());
+    hasher.update(profile_bytes);
+    hasher.update(growth_source.as_bytes());
+    instance.source_revision = format!("{:x}", hasher.finalize());
+    instance.routed_npc_identity = Some(identity);
+    Ok(instance)
 }
 
 fn ensure_individual_files(
@@ -1515,6 +1901,7 @@ impl RoutineProvider for RoutineManager {
         &mut self,
         context: &GrowthContext,
     ) -> Result<GrowthDecision, RoutineProviderError> {
+        self.sync_npc_growth_route(context)?;
         let key = RuntimeKey {
             actor: context.actor(),
             kind: RoutineKind::Growth,
@@ -1525,8 +1912,27 @@ impl RoutineProvider for RoutineManager {
         if instance.quarantined {
             return Ok(GrowthDecision::Wait);
         }
+        let tick = context.tick();
+        let remaining = self.begin_tick(tick);
+        if remaining == 0 {
+            return Err(self.record_failure(
+                key,
+                Some(tick),
+                RoutineDiagnosticKind::InstructionBudget,
+                "per-tick Lua instruction budget exhausted".to_owned(),
+                0,
+                0,
+            ));
+        }
         let projected = projection::growth(context).map_err(|message| {
-            self.record_failure(key, None, RoutineDiagnosticKind::Decode, message, 0, 0)
+            self.record_failure(
+                key,
+                Some(tick),
+                RoutineDiagnosticKind::Decode,
+                message,
+                0,
+                0,
+            )
         })?;
         let state = self
             .instances
@@ -1540,15 +1946,15 @@ impl RoutineProvider for RoutineManager {
                     candidates: BTreeMap::new(),
                 },
                 &state,
-                MAX_CALL_INSTRUCTIONS,
+                remaining.min(MAX_CALL_INSTRUCTIONS),
             )
             .map_err(|(kind, message, instructions, elapsed)| {
-                self.record_failure(key, None, kind, message, instructions, elapsed)
+                self.record_failure(key, Some(tick), kind, message, instructions, elapsed)
             })?;
         let (decision, next_state) = decode_growth(invocation.output).map_err(|message| {
             self.record_failure(
                 key,
-                None,
+                Some(tick),
                 RoutineDiagnosticKind::Decode,
                 message,
                 invocation.instructions,

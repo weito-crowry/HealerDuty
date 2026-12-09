@@ -394,6 +394,14 @@ fn is_live_hostile(context: &BehaviorContext<'_>, target: EntityId) -> bool {
 }
 
 pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
+    let character_identity = context.character_identity().map(|identity| {
+        json!({
+            "campaign_id": identity.campaign_id().as_str(),
+            "character_id": identity.character_id().as_u64().to_string(),
+            "class_id": identity.class_id(),
+            "personality_profile_id": identity.personality_profile_id()
+        })
+    });
     let nodes = context
         .nodes()
         .iter()
@@ -424,6 +432,10 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
     let value = json!({
         "api_version": 1,
         "actor_id": context.actor().as_u64().to_string(),
+        "tick": context.tick(),
+        "domain": context.domain().as_str(),
+        "knocked_out": context.is_knocked_out(),
+        "character_identity": character_identity,
         "class_id": context.class_id(),
         "role": format!("{:?}", context.role()).to_ascii_lowercase(),
         "base_level": context.base_level(),
@@ -445,7 +457,7 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
         "learned_skills": context.learned_skills(),
         "nodes": nodes,
         "can_apply_now": context.can_apply_now(),
-        "npc_skill_tree_available": context.npc_skill_tree_available()
+        "skill_tree_available": context.skill_tree_available()
     });
     ensure_context_size(&value)?;
     Ok(value)
