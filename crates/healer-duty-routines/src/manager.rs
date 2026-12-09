@@ -203,6 +203,30 @@ struct PersonalProfile {
 
 struct PreparedIndividual {
     instance: RuntimeInstance,
+    growth_diagnostic: Option<String>,
+}
+
+struct IndividualPrepareError {
+    source_revision: Option<String>,
+    message: String,
+}
+
+impl From<ManagerError> for IndividualPrepareError {
+    fn from(error: ManagerError) -> Self {
+        Self {
+            source_revision: None,
+            message: error.to_string(),
+        }
+    }
+}
+
+impl IndividualPrepareError {
+    fn with_source_revision(source_revision: String, error: ManagerError) -> Self {
+        Self {
+            source_revision: Some(source_revision),
+            message: error.to_string(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -270,14 +294,15 @@ impl RoutineManager {
         Ok(validation_from(&candidate))
     }
 
-    /// Swaps the complete source revision only after all scripts/modules and currently assigned
-    /// actor instances can be prepared. Failed reload leaves the active revision untouched.
+    /// Activates a fully validated source revision. Failed global validation leaves the complete
+    /// active revision untouched; failed personal preparation preserves a matching actor's prior
+    /// active instance and falls back only when that identity has no working instance.
     pub fn activate(&mut self) -> Result<RoutineValidation, ManagerError> {
         let candidate = self.load_candidate()?;
         validate_candidate(&candidate)?;
         let mut instances = BTreeMap::new();
         let mut individual_fallbacks = BTreeMap::new();
-        let mut individual_errors = Vec::new();
+        let mut individual_diagnostics = Vec::new();
         let mut individual_routes = self
             .instances
             .iter()
@@ -330,29 +355,63 @@ impl RoutineManager {
         for (key, identity) in individual_routes {
             match prepare_individual(&self.root, &candidate, identity.clone()) {
                 Ok(prepared) => {
+                    let source_revision = prepared.instance.source_revision.clone();
+                    if let Some(error) = prepared.growth_diagnostic {
+                        individual_diagnostics.push((
+                            key,
+                            source_revision.clone(),
+                            format!("growth material validation failed; behavior remains active: {error}"),
+                        ));
+                    }
                     instances.insert(key, prepared.instance);
                 }
                 Err(error) => {
-                    individual_fallbacks.insert(key, identity);
-                    individual_errors.push((key, error.to_string()));
+                    let source_revision = error
+                        .source_revision
+                        .clone()
+                        .unwrap_or_else(|| candidate.revision.clone());
+                    let previous = self.instances.remove(&key).filter(|instance| {
+                        instance.routed_npc_identity.as_ref() == Some(&identity)
+                    });
+                    if let Some(previous) = previous {
+                        let active_revision = previous.source_revision.clone();
+                        instances.insert(key, previous);
+                        individual_diagnostics.push((
+                            key,
+                            source_revision.clone(),
+                            format!(
+                                "source revision {source_revision} failed; preserving active revision {active_revision}: {}",
+                                error.message
+                            ),
+                        ));
+                    } else {
+                        individual_fallbacks.insert(key, identity);
+                        individual_diagnostics.push((
+                            key,
+                            source_revision.clone(),
+                            format!(
+                                "source revision {source_revision} failed; individual behavior unavailable; builtin fallback: {}",
+                                error.message
+                            ),
+                        ));
+                    }
                 }
             }
         }
         let report = validation_from(&candidate);
-        let revision = candidate.revision.clone();
         self.active = Some(candidate);
         self.instances = instances;
         self.individual_fallbacks = individual_fallbacks;
         self.reset_tick_budget();
         self.metrics = RoutineMetrics::default();
-        for (key, error) in individual_errors {
+        for (key, source_revision, error) in individual_diagnostics {
             self.push_diagnostic(RoutineDiagnostic {
                 routine_id: "npc.individual".to_owned(),
                 actor_id: Some(key.actor.as_u64().to_string()),
-                revision: revision.clone(),
+                revision: source_revision,
                 tick: None,
                 kind: RoutineDiagnosticKind::Execution,
-                error: format!("individual routine unavailable; builtin fallback: {error}"),
+                error,
                 instructions: 0,
                 elapsed_micros: 0,
             });
@@ -816,23 +875,46 @@ impl RoutineManager {
         let Some(active) = self.active.as_ref() else {
             return Ok(());
         };
+        let active_revision = active.revision.clone();
         match prepare_individual(&self.root, active, route_identity.clone()) {
             Ok(prepared) => {
-                self.instances.insert(key, prepared.instance);
+                let PreparedIndividual {
+                    instance,
+                    growth_diagnostic,
+                } = prepared;
+                let source_revision = instance.source_revision.clone();
+                self.instances.insert(key, instance);
                 self.individual_fallbacks.remove(&key);
+                if let Some(error) = growth_diagnostic {
+                    self.push_diagnostic(RoutineDiagnostic {
+                        routine_id: "npc.individual.growth".to_owned(),
+                        actor_id: Some(context.actor().as_u64().to_string()),
+                        revision: source_revision,
+                        tick: Some(context.tick().to_string()),
+                        kind: RoutineDiagnosticKind::Execution,
+                        error: format!(
+                            "growth material validation failed; behavior remains active: {error}"
+                        ),
+                        instructions: 0,
+                        elapsed_micros: 0,
+                    });
+                }
                 Ok(())
             }
             Err(error) => {
                 self.individual_fallbacks.insert(key, route_identity);
+                let source_revision = error
+                    .source_revision
+                    .unwrap_or_else(|| active_revision.clone());
                 self.push_diagnostic(RoutineDiagnostic {
                     routine_id: "npc.individual".to_owned(),
                     actor_id: Some(context.actor().as_u64().to_string()),
-                    revision: active.revision.clone(),
+                    revision: source_revision.clone(),
                     tick: Some(context.tick().to_string()),
                     kind: RoutineDiagnosticKind::Execution,
                     error: format!(
-                        "individual routine unavailable; builtin fallback: {}",
-                        error
+                        "source revision {source_revision} failed; individual behavior unavailable; builtin fallback: {}",
+                        error.message
                     ),
                     instructions: 0,
                     elapsed_micros: 0,
@@ -864,7 +946,7 @@ fn prepare_individual(
     root: &Path,
     revision: &LoadedRevision,
     identity: IndividualNpcIdentity,
-) -> Result<PreparedIndividual, ManagerError> {
+) -> Result<PreparedIndividual, IndividualPrepareError> {
     let personal_root = ensure_individual_files(root, &identity)?;
     let profile_path = resolve_file(&personal_root, Path::new("profile.toml"))?;
     let profile_bytes = read_bounded(&profile_path, MAX_PERSONAL_PROFILE_BYTES)?;
@@ -881,17 +963,18 @@ fn prepare_individual(
     {
         return Err(ManagerError::Manifest(
             "personal profile identity or schema does not match its core character".to_owned(),
-        ));
+        )
+        .into());
     }
     validate_path_text(&profile.behavior_path)?;
-    validate_path_text(&profile.growth_path)?;
     let mut seen_modules = BTreeSet::new();
     let mut modules = Vec::with_capacity(profile.behavior_modules.len());
     for module_id in &profile.behavior_modules {
         if !valid_routine_id(module_id) || !seen_modules.insert(module_id.as_str()) {
             return Err(ManagerError::Manifest(
                 "personal profile has an invalid or duplicate common module".to_owned(),
-            ));
+            )
+            .into());
         }
         let source = revision
             .modules
@@ -903,9 +986,7 @@ fn prepare_individual(
         });
     }
     let behavior_path = resolve_file(&personal_root, Path::new(&profile.behavior_path))?;
-    let growth_path = resolve_file(&personal_root, Path::new(&profile.growth_path))?;
     let behavior_source = read_utf8_source(&behavior_path)?;
-    let growth_source = read_utf8_source(&growth_path)?;
     let behavior = LoadedRoutine {
         id: format!(
             "npc.individual.{}.{}",
@@ -915,20 +996,6 @@ fn prepare_individual(
         source: behavior_source.clone(),
         modules: modules.clone(),
     };
-    let mut program = LuaProgram::compile(&behavior)?;
-    program.validate_entrypoints()?;
-    let growth = LoadedRoutine {
-        id: format!(
-            "npc.individual.{}.{}.growth",
-            identity.campaign_id, identity.character_id
-        ),
-        kind: RoutineKind::Growth,
-        source: growth_source.clone(),
-        modules: Vec::new(),
-    };
-    let mut growth_program = LuaProgram::compile(&growth)?;
-    growth_program.validate_entrypoints()?;
-
     let mut hasher = Sha256::new();
     hasher.update(b"healer-duty-individual-routine-v1\0");
     hasher.update(revision.revision.as_bytes());
@@ -936,12 +1003,20 @@ fn prepare_individual(
     hasher.update(identity.character_id.as_bytes());
     hasher.update(&profile_bytes);
     hasher.update(behavior_source.as_bytes());
-    hasher.update(growth_source.as_bytes());
     for module in &modules {
         hasher.update(module.id.as_bytes());
         hasher.update(module.source.as_bytes());
     }
     let source_revision = format!("{:x}", hasher.finalize());
+    let mut program = LuaProgram::compile(&behavior).map_err(|error| {
+        IndividualPrepareError::with_source_revision(source_revision.clone(), error)
+    })?;
+    program.validate_entrypoints().map_err(|error| {
+        IndividualPrepareError::with_source_revision(source_revision.clone(), error)
+    })?;
+    let growth_diagnostic = validate_growth_material(&personal_root, &profile, &identity)
+        .err()
+        .map(|error| error.to_string());
     Ok(PreparedIndividual {
         instance: RuntimeInstance {
             routine_id: behavior.id,
@@ -953,7 +1028,29 @@ fn prepare_individual(
             consecutive_errors: 0,
             quarantined: false,
         },
+        growth_diagnostic,
     })
+}
+
+fn validate_growth_material(
+    personal_root: &Path,
+    profile: &PersonalProfile,
+    identity: &IndividualNpcIdentity,
+) -> Result<(), ManagerError> {
+    validate_path_text(&profile.growth_path)?;
+    let growth_path = resolve_file(personal_root, Path::new(&profile.growth_path))?;
+    let growth_source = read_utf8_source(&growth_path)?;
+    let growth = LoadedRoutine {
+        id: format!(
+            "npc.individual.{}.{}.growth",
+            identity.campaign_id, identity.character_id
+        ),
+        kind: RoutineKind::Growth,
+        source: growth_source,
+        modules: Vec::new(),
+    };
+    let mut growth_program = LuaProgram::compile(&growth)?;
+    growth_program.validate_entrypoints()
 }
 
 fn ensure_individual_files(

@@ -337,7 +337,7 @@ cargo run -p healer-duty-cli -- --monster-routines-scenario .\routines
 
 ### Phase 8N-D NPC個体別routine
 
-coreの永続`CharacterId`と`campaign_id`で`routines/npcs/<campaign_id>/<character_id>/`へTank/Melee/Mageの`SOUL.md`、`MEMORY.md`、`profile.toml`、`behavior.lua`、`growth.lua`を初回のみ作成します。Markdownは人が編集する人格/記録資料で、実行時に解釈しません。既存ファイルは上書きせず、壊れた個体だけbuiltin AIへ戻します。`growth.lua`は8N-Gまで実行しません。ルーチンrootはrepo隣の`routines`（または`HEALER_DUTY_ROUTINES_DIR`で指定）です。実行時の個体フォルダは`.gitignore`対象です。
+coreの永続`CharacterId`と`campaign_id`で`routines/npcs/<campaign_id>/<character_id>/`へTank/Melee/Mageの`SOUL.md`、`MEMORY.md`、`profile.toml`、`behavior.lua`、`growth.lua`を初回のみ作成します。Markdownは人が編集する人格/記録資料で、実行時に解釈しません。既存ファイルは上書きせず、初回に有効な個体routineがない場合だけ不正なbehaviorをbuiltin AIへ戻します。同一identityのactive behaviorをreloadできない場合は、旧Lua/revision/stateを維持して診断にsource/active revisionを記録します。growth資料のcompile失敗はbehavior fallbackにしません。`growth.lua`は8N-Gまで実行しません。`profile.toml`の既存7軸overrideは未実装で、core profile ID照合のみです。ルーチンrootはrepo隣の`routines`（または`HEALER_DUTY_ROUTINES_DIR`で指定）です。実行時の個体フォルダは`.gitignore`対象です。
 
 save schemaはv2でCampaignIdを保持し、v1も読み込めます。旧v1は元bytesから決定的IDを割り当てます。同じ旧saveの再読込ではIDが変わらず、read時にファイルを書き換えません。次回の明示saveでv2になります。新規gameは別CampaignIdです。通常fieldのLua NPCは既存Rust core tickに接続し、CombatRequest/skill/候補の正当性はcoreが維持します。player操作、party運用FSM、自動育成は変更しません。
 

@@ -398,9 +398,17 @@ fn individual_npc_files_route_by_character_id_keep_state_separate_and_survive_re
         .join("behavior.lua");
     let edited_script = "return { decide = function(context, state) state = state or {}; local calls = (state.calls or 0) + 1; return { decision = { movement = { kind = \"stop\" }, reason = \"edited-\" .. context.character.character_id .. \"-\" .. calls }, state = { calls = calls } } end }\n";
     fs::write(&edited_path, edited_script).unwrap();
+
+    let preserved_path = root
+        .path()
+        .join("npcs")
+        .join(campaign_id)
+        .join("2")
+        .join("behavior.lua");
+    fs::write(&preserved_path, "return { decide = function( ").unwrap();
     manager.reload().unwrap();
 
-    for _ in 0..2 {
+    for _ in 0..4 {
         fixture
             .simulation
             .advance_autonomous_combat_tick_with_provider(
@@ -418,12 +426,96 @@ fn individual_npc_files_route_by_character_id_keep_state_separate_and_survive_re
         .into_iter()
         .map(|action| (action.actor(), action.reason().to_owned()))
         .collect::<BTreeMap<_, _>>();
-    assert!(reasons[&fixture.tank_one].starts_with("npc-2-"));
+    assert_eq!(reasons[&fixture.tank_one], "npc-2-4");
     assert!(reasons[&fixture.tank_two].starts_with("edited-3-"));
+    let reload_diagnostic = manager
+        .diagnostics()
+        .find(|diagnostic| diagnostic.actor_id.as_deref() == Some("2"))
+        .expect("failed personal reload should be diagnosed");
+    assert!(reload_diagnostic.error.contains("source revision"));
+    assert!(
+        reload_diagnostic
+            .error
+            .contains("preserving active revision")
+    );
+
+    let recovered_script = "return { decide = function(context, state) state = state or {}; local calls = (state.calls or 0) + 1; return { decision = { movement = { kind = \"stop\" }, reason = \"recovered-\" .. context.character.character_id .. \"-\" .. calls }, state = { calls = calls } } end }\n";
+    fs::write(&preserved_path, recovered_script).unwrap();
+    manager.reload().unwrap();
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let reasons = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .map(|action| (action.actor(), action.reason().to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(reasons[&fixture.tank_one], "recovered-2-2");
     assert_eq!(fs::read_to_string(edited_path).unwrap(), edited_script);
     assert_eq!(
         fs::read_to_string(soul_path).unwrap(),
         "# 個体編集\nreload後も維持\n"
+    );
+}
+
+#[test]
+fn invalid_growth_template_does_not_fallback_npc_behavior() {
+    let root = TempRoot::new();
+    write_repository_npc_routines(&root);
+    root.write(
+        "npc_templates/tank/growth.lua",
+        "return { decide_growth = function( ",
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let mut fixture = individual_npc_fixture();
+
+    for _ in 0..4 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+
+    let routed_actions = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .filter(|action| action.actor() == fixture.tank_one || action.actor() == fixture.tank_two)
+        .collect::<Vec<_>>();
+    assert_eq!(manager.routed_npc_instance_count(), 2);
+    assert_eq!(routed_actions.len(), 2);
+    let diagnostics = manager.diagnostics().collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 2, "diagnostics={diagnostics:?}");
+    assert!(diagnostics.iter().all(|diagnostic| {
+        diagnostic.error.contains("growth") && diagnostic.error.contains("behavior remains active")
+    }));
+    assert_eq!(
+        fs::read_to_string(
+            root.path()
+                .join("npcs")
+                .join(fixture.simulation.campaign_id().as_str())
+                .join("2")
+                .join("growth.lua")
+        )
+        .unwrap(),
+        "return { decide_growth = function( "
     );
 }
 
