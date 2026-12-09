@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/game-core", "crates/healer-cli", "crates/godot-extension"]
+members = ["crates/game-core", "crates/healer-cli", "crates/godot-extension", "crates/healer-duty-routines"]
 resolver = "3"
 
 [workspace.package]

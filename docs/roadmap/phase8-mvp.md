@@ -1,6 +1,6 @@
 # Phase 8 MVP ロードマップ
 
-Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補、8K/8L試遊後UI改善、8M移動応答性改善を扱う。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)、8K契約は[試遊後UI改善](../design/phase8k-playtest-ui-refinement.md)、8L契約は[戦闘feedback表示](../design/phase8l-combat-feedback-ui.md)、8M契約は[移動応答性改善](../design/phase8m-movement-responsiveness.md)に記録する。
+Phase 8は現在の4人party/forest fieldをMVPとして、実行性能と初回からの遊びやすさを整え、8C実戦バランス/8D統合受入・配布、8Eカメラ・救援帰還、8F HUD/pause、8G skill/party overlay、8H下部tab/通知/log、8I-A actor model/8I-B環境/8I-C motion・effect・audio、8J改善版Windows試遊候補、8K/8L試遊後UI改善、8M移動応答性改善、8N外部ルーチン基盤の段階実装を扱う。8A/Bの確定範囲と受入契約は[性能・操作性契約](../design/phase8ab-performance-playability.md)、8E契約は[カメラ・救援帰還契約](../design/phase8e-camera-camp-recovery.md)、8F契約は[HUD基盤・ポーズメニュー契約](../design/phase8f-hud-pause-menu.md)、8G契約は[skill icon・仲間表示契約](../design/phase8g-skill-party-overlays.md)、8H契約は[下部tab・操作・log契約](../design/phase8h-tabbed-command-log.md)、8I-A契約は[ボクセル風Actorモデル](../design/phase8ia-voxel-actors.md)、8I-B契約は[森林環境](../design/phase8ib-forest-environment.md)、8I-C契約は[モーション・演出・音](../design/phase8ic-combat-motion-effects.md)、8J契約は[Windows試遊パッケージ](../design/phase8j-windows-playtest-package.md)、8K契約は[試遊後UI改善](../design/phase8k-playtest-ui-refinement.md)、8L契約は[戦闘feedback表示](../design/phase8l-combat-feedback-ui.md)、8M契約は[移動応答性改善](../design/phase8m-movement-responsiveness.md)、8N設計は[外部ルーチン基盤](../design/phase8n-routine-platform.md)に記録する。
 
 ## 境界
 
@@ -468,9 +468,9 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - 旧8J ZIP SHA D3B6CF514ACC151D34493602DFB3AAD3C6A522143C60F7AC4B78F4D8720B9DE7、8K ZIP SHA 3BC81310A262828D13CB1B55B85B0248A6EDC81090B63FFF7754EC300889AE05、8L ZIP SHA 97671F25E8DB63117743D09FB32D595E3066F7FF8B4445B49855B833A9532E71、8L-hotfix ZIP SHA C2E715D9A6C597EC1B858C8E79813083682A2685AC3712D17C2FBD2FAE1F7244を再確認し、すべて一致した。旧package directoriesとZIPは変更していない。
 - 対話GUI/OS mouse・keyboard/実描画FPS・frametime/実聴/配布版GUI save-load-restartはNOT_RUN。通常save/settingsは変更せず、release/tagは作成していない。8Mの暫定速度/追従設定を実試遊で確認する段階としてcloseoutする。Phase 9/10は開始しない。
 
-## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤（詳細設計案）
+## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤
 
-2026-12-09: 8Mの移動調整はユーザー試遊で受入。詳細設計[#540/#541](../design/phase8n-routine-platform.md)を元に、今回#542の8N-Aをfeature branch `codex/phase8na-routine-contract`（base design tip `68d1d3d55bfa8aea4070e803a746c2ed28fe4504`）で実装し、ChatGPT review待ち。mainには未統合。8N-B〜H #543〜549は未着手。
+2026-12-09: 8Mの移動調整はユーザー試遊で受入。詳細設計[#540/#541](../design/phase8n-routine-platform.md)を元に8N-Aを実装し、限定review修正後にmainへ統合した。続けて#543の8N-Bを`codex/phase8nb-lua-runtime-manager`で実装・自動受入し、ChatGPT review待ち。現在mainは`c6c154e64e12ab58e7b1e3d384be4959c83ed154`、8N-B featureはこのSHAを基点にしている。8N-C〜Hは未着手。
 
 ### 8N-A 実装契約と接続
 
@@ -496,3 +496,15 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - 追加11件の実core regression testを含め、`phase8na_routine_contract.rs` 30 tests、workspace 293 testsがPASS。許可skillのNotEnoughMana通常拒否、通常slimeとguardianのphase 0/1、他hostileへの攻撃/接近拒否、許可攻撃・self support・別caster回避・死亡対象fallbackを確認した。前回の282 tests/19 routine testsの証跡は上記A実装時の結果として保持する。
 - `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copyがPASS。CLI現行12 mode、Godot headless verifier 19/19がPASS。各Godot verifierは個別の隔離APPDATAで実行し、8I-Cの既知fixture parent directoryも隔離先だけに作成。通常save/settingsは変更していない。
 - Windows GUI/OS mouse/実描画FPSは今回も`NOT_RUN`。headless結果は実画面/実機操作の受入を示さない。
+
+### 8N-B Lua runtime・manager
+
+- 8N-A限定review修正commitを含むmain `c6c154e64e12ab58e7b1e3d384be4959c83ed154`から`codex/phase8nb-lua-runtime-manager`を作成した。8N-Bはこのfeature上で実装・自動受入し、ChatGPT review待ち。mainへのB統合、package/export、通常save/settings・8M配布物の変更は行っていない。
+- `healer-duty-routines`をworkspaceへ追加し、mlua 0.12.3 Lua 5.4 vendored backendを`Cargo.lock`固定。manifest schema/API v1、明示rootとdefault-root helper、UTF-8日本語の相対path、root外/絶対/親参照/ADS/symlink/reparse拒否、依存moduleの決定的compile、source/active SHA-256 revision、atomic activation/failed reload rollbackを実装した。CLI `--routines-validate <root>`とGDExtension `HealerRoutineManager`から明示操作できる。
+- actor別のBehavior/Growth/Party provider instanceを既存8N-A DTOへ接続した。実Lua behavior/party/growthが通常core tick/evaluate経路を通る統合fixtureを用意し、未割当時のbuiltin維持、growth advisory、partyの候補選択/Waitまでを確認した。通常main sceneのAI移行・個体/種族routing・player自動化・自動育成・party FSM移行は対象外のまま。
+- Luaは基本関数と限定math/string/table/utf8 allowlistに限定し、OS/FS/process/time/random/任意module/pcall等を公開しない。1 call 50,000命令、Behavior+Party合算200,000命令/tick、Growth 50,000命令/評価、Lua VM 4MiB、最大24 instance、actor/kindごとの16KiB/depth8 state、失敗時のみ未commit、3回連続runtime/decode/budget異常で隔離・builtin fallback、明示reloadで解除を実装した。C libraryの大きな処理も引数/出力上限を設けた。
+- workspace `cargo test --workspace -- --quiet`: **318 passed / 0 failed**。内訳として8N-A contract 30、8N-B manager 7、Lua provider 16、provider perf 1を含む。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`git diff --check`もPASS。
+- CLI既存12 modeをRelease binaryで再実行し12/12 PASS。`--routines-validate`では日本語root/relative filename/common moduleのvalid fixtureがexit 0、unsupported API versionがexit 1で拒否された。VS 2022 x64 Developer環境でRelease GDExtensionをbuild/copyし、Godot 4.7.2で`verify-godot.ps1`と19 verifier（verify-godot/field/hud/field-roster/boss/progression/save/balance/camp-recovery/pause/phase8g/phase8h/phase8ia/phase8ib/phase8ic/phase8k/phase8l/phase8l-live-combat-numbers/phase8m-movement）を19/19 PASS。新しいGDExtension runtime manager classの日本語path検証・activate・reloadも含む。
+- 通常fieldとguardian bossのmanual core tickを各120 tick×3 run、builtin/Lua同一fixtureで比較。全Lua runのcallback p95は1ms以内（field 337〜614µs、boss 534〜736µs）。boss Lua run 3のp99は1.155ms、max 1.404ms。field候補32/tick、boss128/tickは両providerで一致。各runのp50/p95/p99/max、decision/call/instruction数とLua peak call時間は[8N設計・測定記録](../design/phase8n-routine-platform.md)に記載。これはheadless Rust callback測定で、描画FPSではない。
+- DLLはx64 Releaseでload/build成功し、`dumpbin /DEPENDENTS`でLua側の外部runtime DLLなしを確認（Lua 5.4はvendored static）。依存crateのpackage metadata licenseはMIT。コンパイラは現在利用可能なrustc 1.100.1、workspace floorは1.94。exact 1.94 toolchainでのbuildは`NOT_RUN`。
+- Windows GUI/OS mouse/実描画FPS/通常main sceneへのLua割当/8N-B package/exportは`NOT_RUN`または対象外。test fixtureは既存save/settingsや8M packageを使わず、Godot verifierは隔離APPDATAで実行した。Phase 9/10は開始していない。

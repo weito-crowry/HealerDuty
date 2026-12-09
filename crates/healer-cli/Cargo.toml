@@ -8,4 +8,5 @@ publish = false
 
 [dependencies]
 healer-duty-core = { path = "../game-core" }
+healer-duty-routines = { path = "../healer-duty-routines" }
 serde_json = "1.0"

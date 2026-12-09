@@ -7,6 +7,7 @@ use healer_duty_core::{
     PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult, TrainingCommand,
     WorldPosition,
 };
+use healer_duty_routines::RoutineManager;
 
 mod boss;
 mod field;
@@ -15,6 +16,25 @@ mod progression;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if let [flag, root] = args.as_slice()
+        && flag == "--routines-validate"
+    {
+        let manager = RoutineManager::new(root);
+        match manager.validate() {
+            Ok(report) => println!(
+                "8N-B routines valid: revision={} routines={} modules={} source_bytes={}",
+                report.source_revision,
+                report.routine_count,
+                report.common_module_count,
+                report.source_bytes
+            ),
+            Err(error) => {
+                eprintln!("routine validation error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
     if let [flag, path] = args.as_slice()
         && flag == "--read-save-smoke"
     {
@@ -42,7 +62,7 @@ fn main() {
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>]"
             );
             process::exit(2);
         }

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use godot::prelude::*;
+mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
     AreaTargetShape, BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,

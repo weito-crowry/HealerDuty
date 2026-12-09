@@ -1,0 +1,15 @@
+[package]
+name = "healer-duty-routines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+healer-duty-core = { path = "../game-core" }
+mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.9"

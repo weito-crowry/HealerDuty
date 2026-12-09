@@ -38,7 +38,8 @@
 | Phase 8K | 試遊指摘に基づく育成modal/中央skill tree、頭上表示、上部skill/右party領域の改善を実装。GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8L | 頭上HP/MP固定、pause最上段のゲームに戻るbutton、公開実量の独立float数値を実装。GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8M | player/partyの移動応答性を改善しWindows試遊候補を作成。GUI/OS keyboard/mouse/render FPSはNOT_RUN |
-| Phase 8N-A | 型付きRust routine provider/DTOとbuiltin接続をfeature branchで実装。レビュー待ち、Lua実行基盤は未実装 |
+| Phase 8N-A | 型付きRust routine provider/DTOとbuiltin接続を限定review修正後mainへ統合済み |
+| Phase 8N-B | mlua Lua 5.4 manager、manifest/root/sandbox、CLI/GDExtension接続をfeature branchで実装・自動受入済み。ChatGPT review待ち |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -306,4 +307,14 @@ ZIP展開後の47 checksum entriesはすべて一致し、展開EXEの隔離APPD
 
 8N-AはRust coreに`RoutineProvider`とBehavior/Growth/Partyの型付きcontext・decisionを追加し、既存Rust NPC判断を`BuiltinRoutineProvider`へ接続します。既存tick APIは引き続きbuiltinを使い、provider注入APIから同じcore処理へ外部providerを差し替えられます。観測はactor視点の投影と候補に限り、combat request/移動candidateはcoreが通常規則で検証します。Growthは既存配分/習得要求の検証だけを行うadvisory APIで、実際の配分や自動化は行いません。自律狩りはcore FSMとcore順位付けが正本で、8N-Aでは合法候補の選択だけをprovider化しています。
 
-8N-Aは`codex/phase8na-routine-contract`でレビュー待ちです。Rust workspace 282 tests、CLI 11 mode、Godot 19 verifier、VS 2022 x64 Release GDExtension、`cargo check`、warningなしの`cargo clippy --workspace --all-targets`がPASSしました。builtin注入との同条件戦闘/狩り比較はaction/query/tick/report/reward一致を検査します。現コードのboss verifier 574 tick headless計測2回はphysics callback p50/p95/p99/maxが1.105/23.482/42.498/91.823ms、1.139/23.460/43.446/120.083msで、query candidateは両方118,800件でした。事前の同条件baseline値がないため回帰比較の結論には使いません。headless値は実描画FPSではありません。8N-AではLua/mlua・filesystem・manager、player自動化、NPC自動育成、save/schema・settings・配布変更を行いません。Windows GUI/実描画FPSは`NOT_RUN`です。
+8N-Aは限定review修正後にmainへ統合済みです。actor視点の公開DTO、builtin provider接続、通常core命令/skill/loadout/candidate検証、明示Attack target束縛を実装し、通常save/schema/settingsと8M移動契約を維持しました。A時点の証跡はworkspace 293 tests、CLI既存12 mode、Godot 19 verifier、VS 2022 x64 Release GDExtension、format/check/clippy PASSです。builtinの同条件比較とboss headless p50/p95/p99/maxは[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。headless callbackは実描画FPSではありません。
+
+### Phase 8N-B Lua runtime・manager
+
+`healer-duty-routines`はmlua 0.12.3のvendored Lua 5.4を使うRust crateです。coreにLua/FS/Godot依存はなく、CLIの`--routines-validate <root>`とGDExtensionの`HealerRoutineManager`が外部rootを明示管理します。manifest/source/moduleはUTF-8相対pathだけを読み、root外/絶対/親参照/ADS/symlink/reparseを拒否します。source revisionとactive revisionを分け、compile/validateに失敗したreloadはactive版を維持します。
+
+Luaにはactor視点のA公開DTO、host束縛decision、同一tickのcore候補IDだけが渡ります。behavior/growth/partyは既存core APIへ返し、未割当routineはRust builtin、growthはadvisory、partyはBでは既存FSM内の候補選択/Waitまでです。Luaは既定の通常field AIへまだ接続されず、CLI/GDExtension managerを明示使用する段階です。memory/命令/配列/状態/戻り値を制限し、OS/filesystem/process/clock/random/任意module実行やglobal/closureの暗黙状態は提供しません。具体的manifest/API/制限は[8N設計記録](docs/design/phase8n-routine-platform.md)を参照してください。
+
+`cargo run --release -p healer-duty-cli -- --routines-validate <routine-root>`はsource/manifest/module/entrypointを検証します。実際のLua behavior/party/growthをRoutineProviderに割り当てるRust fixtureは通常core tick/evaluate経路を使い、感知境界、request権限、provider失敗fallback、instance state、命令/heap/C library上限を検査します。Windows Rust/MSVC Release buildとGodot 19 verifierでGDExtension runtime class/loadも確認します。通常main sceneへのLua割当、Windows GUI/OS mouse/実描画FPSは未実施です。8N-C以降、個体ファイル/save migration、player自動化、NPC自動育成、package/exportは対象外です。
+
+8N-Bの最終自動受入はworkspace 318 tests、既存CLI 12 mode、Godot 19 verifierがPASS。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copyもPASSです。通常field/bossの120 core tick×3 run比較ではLua callback p95が全runで1ms未満でした。一部boss p99は1msを超え、各runのp50/p95/p99/max、call/instruction countと候補数を[Phase 8N roadmap](docs/roadmap/phase8-mvp.md)へ記録しています。これらはheadless Rust callback値で、Godot描画FPSではありません。現在のbranchは`codex/phase8nb-lua-runtime-manager`でChatGPT review待ち、main未統合です。Rust exact 1.94 build、GUI/OS mouse/render FPS、通常main sceneへのLua割当、8N-B exportは`NOT_RUN`または対象外です。

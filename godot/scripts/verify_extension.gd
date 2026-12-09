@@ -13,6 +13,36 @@ func _init() -> void:
 	if status != GDExtensionManager.LOAD_STATUS_OK and status != GDExtensionManager.LOAD_STATUS_ALREADY_LOADED:
 		_fail("load_extension returned %s" % status)
 		return
+	var routine_manager: Object = ClassDB.instantiate(&"HealerRoutineManager")
+	if routine_manager == null:
+		_fail("Lua routine manager GDExtension class could not be instantiated")
+		return
+	var routine_root := ProjectSettings.globalize_path("user://8nb-routine-verify-%s-%s" % [OS.get_process_id(), Time.get_ticks_usec()])
+	if DirAccess.make_dir_recursive_absolute(routine_root) != OK:
+		_fail("isolated Lua routine fixture directory could not be created")
+		return
+	if not _write_routine_file(routine_root.path_join("manifest.toml"), "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"verify.behavior\"\nkind=\"behavior\"\npath=\"behavior.lua\"\n"):
+		_fail("isolated Lua routine manifest could not be written")
+		return
+	if not _write_routine_file(routine_root.path_join("behavior.lua"), "return { decide = function(ctx) return { decision = { reason = 'verify' } } end }"):
+		_fail("isolated Lua routine source could not be written")
+		return
+	if not routine_manager.call("configure_root", routine_root):
+		_fail("Lua routine manager could not accept an explicit source root")
+		return
+	if not routine_manager.call("validate_sources") or not routine_manager.call("activate_sources"):
+		_fail("Lua routine manager could not validate and activate the isolated Lua source")
+		return
+	var routine_status: Dictionary = routine_manager.call("get_status")
+	if routine_status.get("routine_count") != 1 or routine_status.get("source_revision", "").is_empty() or routine_status.get("active_revision") != routine_status.get("source_revision"):
+		_fail("Lua routine manager status must expose the activated source revision")
+		return
+	if not routine_manager.call("reload_sources"):
+		_fail("Lua routine manager could not reload an unchanged valid revision")
+		return
+	DirAccess.remove_absolute(routine_root.path_join("behavior.lua"))
+	DirAccess.remove_absolute(routine_root.path_join("manifest.toml"))
+	DirAccess.remove_absolute(routine_root)
 
 	var core: Object = ClassDB.instantiate(&"HealerCore")
 	if core == null or not core.call("initialize_demo"):
@@ -622,6 +652,15 @@ func _actor_report(report: Dictionary, actor_id: int) -> Dictionary:
 		if actor is Dictionary and actor.get("actor_id") == actor_id:
 			return actor
 	return {}
+
+
+func _write_routine_file(path: String, contents: String) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(contents)
+	file.close()
+	return true
 
 
 func _fail(message: String) -> void:
