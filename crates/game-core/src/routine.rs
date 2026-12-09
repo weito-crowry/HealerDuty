@@ -120,6 +120,33 @@ pub struct BehaviorSkill {
 }
 
 impl BehaviorSkill {
+    pub(crate) fn from_content(
+        skill: &crate::SkillDefinition,
+        id: String,
+        combat_status: &CombatStatus,
+        cooldown_remaining_ticks: u32,
+    ) -> Self {
+        Self {
+            id,
+            display_name: skill.display_name().to_owned(),
+            description: skill.description().to_owned(),
+            target: skill.target(),
+            range_m: skill.range_m(),
+            requires_line_of_sight: skill.requires_line_of_sight(),
+            mana_cost: skill.mana_cost(),
+            cast_ticks: skill.cast_ticks(),
+            cooldown_ticks: skill.cooldown_ticks(),
+            gcd_ticks: skill.gcd_ticks(),
+            recovery_ticks: skill.recovery_ticks(),
+            cooldown_remaining_ticks,
+            ready: combat_status.cast().is_none()
+                && combat_status.current_mp() >= skill.mana_cost()
+                && cooldown_remaining_ticks == 0
+                && combat_status.global_cooldown_remaining_ticks() == 0
+                && combat_status.recovery_remaining_ticks() == 0,
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -468,6 +495,22 @@ impl RoutinePerceptionView {
         }
     }
 
+    fn from_player(perception: &PerceptionView, authorized_targets: &[EntityId]) -> Self {
+        let mut authorized = authorized_targets.to_vec();
+        authorized.push(perception.observer());
+        authorized.sort_unstable();
+        authorized.dedup();
+        Self {
+            observer: perception.observer(),
+            settings: perception.settings(),
+            entities: authorized
+                .into_iter()
+                .filter_map(|target| perception.entity(target).cloned())
+                .collect(),
+            self_statuses: perception.self_statuses().to_vec(),
+        }
+    }
+
     pub const fn observer(&self) -> EntityId {
         self.observer
     }
@@ -485,6 +528,107 @@ impl RoutinePerceptionView {
     }
     pub fn self_statuses(&self) -> &[StatusObservation] {
         &self.self_statuses
+    }
+}
+
+/// Player-only read projection for an explicitly enabled behavior slot. It contains learned
+/// skills and permitted party/session targets; it never includes an NPC role or arbitrary actor
+/// control capability.
+pub struct PlayerBehaviorContext<'a> {
+    actor: EntityId,
+    tick: u64,
+    perception: RoutinePerceptionView,
+    combat_status: &'a CombatStatus,
+    skills: Vec<BehaviorSkill>,
+    selected_target: Option<EntityId>,
+    selected_target_distance_m: Option<f64>,
+    selected_target_line_of_sight: LineOfSight,
+    party_targets: Vec<EntityId>,
+    hostile_session_targets: Vec<EntityId>,
+}
+
+impl<'a> PlayerBehaviorContext<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        actor: EntityId,
+        tick: u64,
+        perception: &PerceptionView,
+        combat_status: &'a CombatStatus,
+        skills: Vec<BehaviorSkill>,
+        selected_target: Option<EntityId>,
+        selected_target_distance_m: Option<f64>,
+        selected_target_line_of_sight: LineOfSight,
+        party_targets: Vec<EntityId>,
+        hostile_session_targets: Vec<EntityId>,
+    ) -> Self {
+        let mut authorized = party_targets.clone();
+        authorized.extend(hostile_session_targets.iter().copied());
+        authorized.extend(selected_target);
+        Self {
+            actor,
+            tick,
+            perception: RoutinePerceptionView::from_player(perception, &authorized),
+            combat_status,
+            skills,
+            selected_target,
+            selected_target_distance_m: selected_target_distance_m
+                .filter(|distance| distance.is_finite() && *distance >= 0.0),
+            selected_target_line_of_sight,
+            party_targets,
+            hostile_session_targets,
+        }
+    }
+
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub const fn tick(&self) -> u64 {
+        self.tick
+    }
+    pub fn perception(&self) -> &RoutinePerceptionView {
+        &self.perception
+    }
+    pub fn combat_status(&self) -> &CombatStatus {
+        self.combat_status
+    }
+    pub fn skills(&self) -> &[BehaviorSkill] {
+        &self.skills
+    }
+    pub const fn selected_target(&self) -> Option<EntityId> {
+        self.selected_target
+    }
+    pub const fn selected_target_distance_m(&self) -> Option<f64> {
+        self.selected_target_distance_m
+    }
+    pub const fn selected_target_line_of_sight(&self) -> LineOfSight {
+        self.selected_target_line_of_sight
+    }
+    pub fn party_targets(&self) -> &[EntityId] {
+        &self.party_targets
+    }
+    pub fn hostile_session_targets(&self) -> &[EntityId] {
+        &self.hostile_session_targets
+    }
+}
+
+/// Core-checked result of one player slot call. Movement follows a currently eligible entity;
+/// Lua cannot supply coordinates or speed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlayerBehaviorResult {
+    request: Option<CombatRequest>,
+    movement: Option<BehaviorMovementRequest>,
+    reason: String,
+}
+
+impl PlayerBehaviorResult {
+    pub fn request(&self) -> Option<&CombatRequest> {
+        self.request.as_ref()
+    }
+    pub const fn movement(&self) -> Option<BehaviorMovementRequest> {
+        self.movement
+    }
+    pub fn reason(&self) -> &str {
+        &self.reason
     }
 }
 
@@ -1387,6 +1531,13 @@ pub trait RoutineProvider {
         Ok(BehaviorDecision::default())
     }
 
+    fn decide_player_behavior(
+        &mut self,
+        _context: &PlayerBehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        Ok(BehaviorDecision::default())
+    }
+
     fn decide_growth(
         &mut self,
         _context: &GrowthContext,
@@ -1400,6 +1551,108 @@ pub trait RoutineProvider {
     ) -> Result<PartyDecision, RoutineProviderError> {
         Ok(PartyDecision::Wait)
     }
+}
+
+pub(crate) fn resolve_player_behavior_decision(
+    context: &PlayerBehaviorContext<'_>,
+    decision: &BehaviorDecision,
+    movement_allowed: bool,
+) -> Result<PlayerBehaviorResult, ()> {
+    let actor = context.actor();
+    let authorized_target = |target: EntityId| context.perception().entity(target).is_some();
+    if decision
+        .target()
+        .is_some_and(|target| !authorized_target(target))
+    {
+        return Err(());
+    }
+
+    let request = match decision.combat() {
+        Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
+            let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
+                return Err(());
+            };
+            if !authorized_target(*target) {
+                return Err(());
+            }
+            let target_view = context.perception().entity(*target).ok_or(())?;
+            let actor_view = context.perception().entity(actor).ok_or(())?;
+            let valid = match skill.target() {
+                TargetRule::SelfOnly => *target == actor,
+                TargetRule::Friendly => {
+                    target_view.is_alive()
+                        && context.party_targets().contains(target)
+                        && actor_view.faction().is_friendly_to(target_view.faction())
+                }
+                TargetRule::FriendlyKnockedOut => {
+                    *target != actor
+                        && !target_view.is_alive()
+                        && context.party_targets().contains(target)
+                        && actor_view.faction().is_friendly_to(target_view.faction())
+                }
+                TargetRule::Hostile => {
+                    target_view.is_alive()
+                        && context.hostile_session_targets().contains(target)
+                        && actor_view.faction().is_hostile_to(target_view.faction())
+                }
+            };
+            if !valid {
+                return Err(());
+            }
+            Some(CombatRequest::use_skill(actor, *target, skill_id.clone()))
+        }
+        // Player routines never cancel a cast or spend items. Cast interruption remains a
+        // deliberate manual action; item use stays on the existing manual request path.
+        Some(BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. }) => {
+            return Err(());
+        }
+        None => None,
+    };
+
+    let movement = if !movement_allowed {
+        None
+    } else {
+        match decision.movement() {
+            None => None,
+            Some(BehaviorMovementRequest::Stop) => Some(BehaviorMovementRequest::Stop),
+            Some(BehaviorMovementRequest::Follow { target }) => {
+                if context.selected_target() != Some(target)
+                    || !context.hostile_session_targets().contains(&target)
+                    || !authorized_target(target)
+                    || !context
+                        .perception()
+                        .entity(target)
+                        .is_some_and(|entity| entity.is_alive())
+                {
+                    return Err(());
+                }
+                Some(BehaviorMovementRequest::Follow { target })
+            }
+            Some(BehaviorMovementRequest::SelectCandidate { .. }) => return Err(()),
+        }
+    };
+    if let (
+        Some(CombatRequest::UseSkill {
+            target, skill_id, ..
+        }),
+        Some(BehaviorMovementRequest::Follow {
+            target: movement_target,
+        }),
+    ) = (&request, movement)
+        && context
+            .skills()
+            .iter()
+            .find(|skill| skill.id() == skill_id)
+            .is_some_and(|skill| skill.target() == TargetRule::Hostile)
+        && target != &movement_target
+    {
+        return Err(());
+    }
+    Ok(PlayerBehaviorResult {
+        request,
+        movement,
+        reason: decision.reason().to_owned(),
+    })
 }
 
 /// Existing Rust NPC decisions and party target ranking, used by all legacy tick APIs.
@@ -1777,4 +2030,123 @@ fn bounded_reason(mut value: String) -> String {
         value.truncate(boundary);
     }
     value
+}
+
+#[cfg(test)]
+mod player_behavior_tests {
+    use super::{
+        BehaviorCombatRequest, BehaviorDecision, BehaviorSkill, PlayerBehaviorContext,
+        resolve_player_behavior_decision,
+    };
+    use crate::{
+        ContentPack, Faction, FieldActorIdentity, FieldActorKind, Health, LineOfSight, Mana,
+        NpcAssignment, NpcRole, Simulation, WorldPosition,
+    };
+
+    #[test]
+    fn learned_resurrection_can_target_only_a_knocked_out_party_member() {
+        let content = ContentPack::embedded_demo().expect("demo content");
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(80, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .expect("player entity");
+        let downed = simulation
+            .spawn_entity_with_state(
+                Health::new(0, 180),
+                Mana::new(0, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .expect("knocked out party entity");
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+                None,
+            )
+            .expect("register player");
+        simulation
+            .register_field_actor(
+                &content,
+                downed,
+                FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+                Some(NpcAssignment::new(downed, NpcRole::Tank, Some(player))),
+            )
+            .expect("register party member");
+
+        let skill = content.skill("resurrection").expect("resurrection skill");
+        let player_status = simulation
+            .combat_status(player)
+            .expect("player combat status");
+        let behavior_skill =
+            BehaviorSkill::from_content(skill, "resurrection".to_owned(), &player_status, 0);
+        let perception = simulation
+            .perception_view(player)
+            .expect("player perception");
+        let context = PlayerBehaviorContext::new(
+            player,
+            simulation.tick(),
+            &perception,
+            &player_status,
+            vec![behavior_skill],
+            Some(downed),
+            None,
+            LineOfSight::Clear,
+            vec![player, downed],
+            Vec::new(),
+        );
+        let decision = BehaviorDecision::default().with_combat(BehaviorCombatRequest::UseSkill {
+            skill_id: "resurrection".to_owned(),
+            target: downed,
+        });
+        let result = resolve_player_behavior_decision(&context, &decision, false)
+            .expect("valid learned resurrection target");
+        assert!(matches!(
+            result.request(),
+            Some(crate::CombatRequest::UseSkill { actor, target, skill_id })
+                if *actor == player && *target == downed && skill_id == "resurrection"
+        ));
+
+        let living = simulation
+            .spawn_entity_with_state(
+                Health::new(30, 180),
+                Mana::new(20, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .expect("living party entity");
+        let mut invalid_targets = vec![player, downed, living];
+        invalid_targets.sort_unstable();
+        let invalid_perception = simulation
+            .perception_view(player)
+            .expect("updated perception");
+        let invalid_context = PlayerBehaviorContext::new(
+            player,
+            simulation.tick(),
+            &invalid_perception,
+            &player_status,
+            vec![BehaviorSkill::from_content(
+                skill,
+                "resurrection".to_owned(),
+                &player_status,
+                0,
+            )],
+            Some(living),
+            None,
+            LineOfSight::Clear,
+            invalid_targets,
+            Vec::new(),
+        );
+        let invalid = BehaviorDecision::default().with_combat(BehaviorCombatRequest::UseSkill {
+            skill_id: "resurrection".to_owned(),
+            target: living,
+        });
+        assert!(resolve_player_behavior_decision(&invalid_context, &invalid, false).is_err());
+    }
 }

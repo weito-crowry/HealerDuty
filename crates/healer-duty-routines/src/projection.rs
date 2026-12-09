@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use healer_duty_core::{
     AreaTargetShape, BehaviorContext, BehaviorMovementCandidate, BehaviorSecondaryCondition,
     EntityId, Faction, GrowthContext, HealthCondition, HealthObservation, LineOfSight,
-    ObservationTier, PartyContext, PartyOrder, PerceivedEntity, PerceptionAxis, RoutineCandidateId,
-    TargetRule,
+    ObservationTier, PartyContext, PartyOrder, PerceivedEntity, PerceptionAxis,
+    PlayerBehaviorContext, RoutineCandidateId, TargetRule,
 };
 use serde_json::{Value, json};
 
@@ -272,6 +272,84 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
     });
     ensure_context_size(&value)?;
     Ok(ProjectedContext { value, candidates })
+}
+
+pub(crate) fn player_behavior(
+    context: &PlayerBehaviorContext<'_>,
+) -> Result<ProjectedContext, String> {
+    if context.perception().entities().len() > MAX_CONTEXT_ENTITIES
+        || context.skills().len() > MAX_CONTEXT_SKILLS
+    {
+        return Err("player behavior context exceeds entity or skill limits".to_owned());
+    }
+    let skills = context
+        .skills()
+        .iter()
+        .map(|skill| {
+            json!({
+                "id": skill.id(),
+                "display_name": skill.display_name(),
+                "description": skill.description(),
+                "target": target_rule(skill.target()),
+                "range_m": skill.range_m(),
+                "requires_line_of_sight": skill.requires_line_of_sight(),
+                "mana_cost": skill.mana_cost(),
+                "cast_ticks": skill.cast_ticks(),
+                "cooldown_ticks": skill.cooldown_ticks(),
+                "gcd_ticks": skill.gcd_ticks(),
+                "recovery_ticks": skill.recovery_ticks(),
+                "cooldown_remaining_ticks": skill.cooldown_remaining_ticks(),
+                "ready": skill.ready()
+            })
+        })
+        .collect::<Vec<_>>();
+    let perception = context.perception();
+    let status = context.combat_status();
+    let cast = status.cast().map(|cast| {
+        json!({
+            "skill_id": cast.skill_id(),
+            "target_id": cast.target().as_u64().to_string(),
+            "started_at_tick": cast.started_at_tick(),
+            "completes_at_tick": cast.completes_at_tick()
+        })
+    });
+    let value = json!({
+        "api_version": 1,
+        "actor_id": context.actor().as_u64().to_string(),
+        "tick": context.tick(),
+        "selected_target_id": context.selected_target().map(|id| id.as_u64().to_string()),
+        "selected_target_distance_m": context.selected_target_distance_m().map(finite),
+        "selected_target_line_of_sight": match context.selected_target_line_of_sight() { LineOfSight::Clear => "clear", LineOfSight::Blocked => "blocked", LineOfSight::NotQueried => "not_queried" },
+        "party_target_ids": context.party_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
+        "hostile_session_target_ids": context.hostile_session_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
+        "self": {
+            "id": context.actor().as_u64().to_string(),
+            "combat_status": {
+                "current_mp": status.current_mp(),
+                "maximum_mp": status.maximum_mp(),
+                "cast": cast,
+                "global_cooldown_remaining_ticks": status.global_cooldown_remaining_ticks(),
+                "recovery_remaining_ticks": status.recovery_remaining_ticks(),
+                "cooldowns": status.cooldowns()
+            },
+            "statuses": perception.self_statuses().iter().map(project_status_observation).collect::<Vec<_>>()
+        },
+        "perception": {
+            "observer_id": perception.observer().as_u64().to_string(),
+            "sense_level": match perception.sense_level() { healer_duty_core::SenseLevel::Untrained => "untrained", healer_duty_core::SenseLevel::LifeSense => "life_sense", healer_duty_core::SenseLevel::Precise => "precise" },
+            "mana_tier": observation_tier(perception.settings().tier(PerceptionAxis::Mana)),
+            "statuses_tier": observation_tier(perception.settings().tier(PerceptionAxis::Statuses)),
+            "threat_tier": observation_tier(perception.settings().tier(PerceptionAxis::Threat)),
+            "telegraph_tier": observation_tier(perception.settings().tier(PerceptionAxis::Telegraph))
+        },
+        "entities": perception.entities().iter().map(project_entity).collect::<Vec<_>>(),
+        "skills": skills
+    });
+    ensure_context_size(&value)?;
+    Ok(ProjectedContext {
+        value,
+        candidates: BTreeMap::new(),
+    })
 }
 
 fn behavior_candidate_targets(context: &BehaviorContext<'_>) -> BTreeSet<EntityId> {

@@ -41,7 +41,8 @@
 | Phase 8N-A | 型付きRust routine provider/DTOとbuiltin接続を限定review修正後mainへ統合済み |
 | Phase 8N-B | Lua 5.4 runtime/managerとsandboxの限定review修正後mainへ統合済み |
 | Phase 8N-C | 通常field/bossの5 monster definitionをLua routineへrouteし、限定修正後main `d0e33cd`へ統合済み |
-| Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続。featureで自動受入、ChatGPT review待ち |
+| Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続し、限定review修正後mainへ統合済み |
+| Phase 8N-E | player行動slot/手動優先/ pause管理を実装。feature自動受入済み、ChatGPT review待ち |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -348,3 +349,15 @@ save schemaはv2でCampaignIdを保持し、v1も読み込めます。旧v1は�
 ```
 
 8N-Dの通常main-scene verifierは個体別routeと実skill、v1 repeated read/v2 save、invalid-load維持、同期失敗時の凍結/new-game復旧を確認します。camp-recovery verifierは救援後の個体VM/metrics/diagnostic clearも確認します。8N-D受入はworkspace 341 tests、CLI 14 entry path、Godot verifier 21/21、x64 Release GDExtension buildでPASS。3-run headless callback測定と未実施のGUI/FPSは[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)および[8N設計記録](docs/design/phase8n-routine-platform.md)に記録します。
+
+### Phase 8N-E player行動slot
+
+Esc pause menuの「ルーチン」ページで行動slotを選び、行動autoと自動移動を個別にON/OFFできます。標準slotは回復優先、攻撃支援、MP温存、ボス向け支援です。選択slotだけがsettings.cfgへ保存され、起動・load・new game・救援後はauto OFFから始まります。
+
+Lua行動は既存player skill/target規則に従います。未習得skillや別actor操作は使えず、手動skill/item/cancelは同tickのauto行動より優先します。手動WASD/明示移動は自動followを止め、10tickの抑止後に再開します。自動移動は初期OFFで、選択中の有効な戦闘対象に既存NavigationAgentで追従します。手動操作、スキルツリー、既存の戦闘ルールは維持します。
+
+```powershell
+.\scripts\verify-phase8ne-player-routines.ps1
+```
+
+このverifierは通常fieldで実Luaの攻撃/回復要求、pause内のslot操作、入力優先、詠唱とX cancel、Nav follow、load/new-game後のauto OFFを確認します。通常guardian戦闘のOFF/ON各3回headless比較も記録し、Godot GUI/OS keyboard・mouse/実描画FPSとは区別します。自動受入結果と性能値は[8N設計記録](docs/design/phase8n-routine-platform.md)および[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)にあります。GUI/OS入力と実FPSは`NOT_RUN`です。8N-Eはfeature branchのreview待ちで、main統合や8N-F以降はまだ行っていません。

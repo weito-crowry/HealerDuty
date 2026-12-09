@@ -73,12 +73,12 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 		var nav := body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
-		if role == "player" and nav != null:
-			_fail("the player must retain its existing no-navigation-agent setup")
+		if nav == null or not is_equal_approx(nav.radius, 0.52) or not is_equal_approx(nav.height, 1.7):
+			_fail("party navigation dimensions must remain unchanged for %s" % role)
 			_finish(1)
 			return
-		if role != "player" and (nav == null or not is_equal_approx(nav.radius, 0.52) or not is_equal_approx(nav.height, 1.7)):
-			_fail("party navigation dimensions must remain unchanged for %s" % role)
+		if role == "player" and not is_equal_approx(nav.max_speed, 6.0):
+			_fail("player NavigationAgent should retain the Phase 8M movement speed")
 			_finish(1)
 			return
 

@@ -43,3 +43,43 @@ kind = "behavior"
 path = "monsters/forest_guardian/behavior.lua"
 modules = ["common.monster_combat"]
 definition_id = "forest_guardian"
+
+[[routines]]
+id = "player.heal_first"
+kind = "behavior"
+path = "player/behavior/slot_01.lua"
+
+[[routines]]
+id = "player.attack_support"
+kind = "behavior"
+path = "player/behavior/slot_02.lua"
+
+[[routines]]
+id = "player.mp_conserve"
+kind = "behavior"
+path = "player/behavior/slot_03.lua"
+
+[[routines]]
+id = "player.boss_support"
+kind = "behavior"
+path = "player/behavior/slot_04.lua"
+
+[[player_slots]]
+slot_id = "heal-first"
+display_name = "回復優先"
+routine_id = "player.heal_first"
+
+[[player_slots]]
+slot_id = "attack-support"
+display_name = "攻撃支援"
+routine_id = "player.attack_support"
+
+[[player_slots]]
+slot_id = "mp-conserve"
+display_name = "MP温存"
+routine_id = "player.mp_conserve"
+
+[[player_slots]]
+slot_id = "boss-support"
+display_name = "ボス向け支援"
+routine_id = "player.boss_support"

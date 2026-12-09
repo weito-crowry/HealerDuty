@@ -20,7 +20,7 @@ $previousRoutineRoot = $env:HEALER_DUTY_ROUTINES_DIR
 try {
 	New-Item -ItemType Directory -Path $isolatedDataPath, $isolatedRoutinesPath -Force | Out-Null
 	Copy-Item -LiteralPath (Join-Path $sourceRoot 'manifest.toml') -Destination $isolatedRoutinesPath
-	foreach ($directory in @('common', 'monsters', 'npc_templates')) {
+	foreach ($directory in @('common', 'monsters', 'npc_templates', 'player')) {
 		Copy-Item -LiteralPath (Join-Path $sourceRoot $directory) -Destination $isolatedRoutinesPath -Recurse
 	}
 	$env:APPDATA = $isolatedDataPath

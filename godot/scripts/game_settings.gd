@@ -19,6 +19,7 @@ func default_settings() -> Dictionary:
 		"hp_warning_threshold": 10,
 		"sfx_volume": 50,
 		"sfx_muted": false,
+		"player_behavior_slot_id": "",
 	}
 
 
@@ -49,6 +50,9 @@ func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
 	var sfx_muted: Variant = config.get_value("audio", "sfx_muted", settings["sfx_muted"])
 	if typeof(sfx_muted) == TYPE_BOOL:
 		settings["sfx_muted"] = sfx_muted
+	var behavior_slot: Variant = config.get_value("routines", "player_behavior_slot_id", settings["player_behavior_slot_id"])
+	if behavior_slot is String and _is_slot_id_valid(behavior_slot):
+		settings["player_behavior_slot_id"] = behavior_slot
 	return settings
 
 
@@ -66,6 +70,7 @@ func save_settings(path: String, settings: Dictionary) -> bool:
 	config.set_value("hud", "hp_warning_threshold", settings["hp_warning_threshold"])
 	config.set_value("audio", "sfx_volume", settings["sfx_volume"])
 	config.set_value("audio", "sfx_muted", settings["sfx_muted"])
+	config.set_value("routines", "player_behavior_slot_id", str(settings.get("player_behavior_slot_id", "")))
 	return config.save(path) == OK
 
 
@@ -89,7 +94,19 @@ func _settings_are_valid(settings: Dictionary) -> bool:
 		and typeof(settings["sfx_volume"]) == TYPE_INT \
 		and settings["sfx_volume"] >= 0 \
 		and settings["sfx_volume"] <= 100 \
-		and typeof(settings["sfx_muted"]) == TYPE_BOOL
+		and typeof(settings["sfx_muted"]) == TYPE_BOOL \
+		and (not settings.has("player_behavior_slot_id") or (typeof(settings["player_behavior_slot_id"]) == TYPE_STRING and _is_slot_id_valid(settings["player_behavior_slot_id"])))
+
+
+func _is_slot_id_valid(value: String) -> bool:
+	if value.is_empty():
+		return true
+	if value.length() > 64:
+		return false
+	for character_code in value.to_ascii_buffer():
+		if not ((character_code >= 48 and character_code <= 57) or (character_code >= 65 and character_code <= 90) or (character_code >= 97 and character_code <= 122) or character_code in [45, 46, 95]):
+			return false
+	return true
 
 
 func _is_number(value: Variant) -> bool:

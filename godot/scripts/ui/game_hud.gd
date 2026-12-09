@@ -32,6 +32,7 @@ signal pause_requested
 signal resume_requested
 signal pause_action_requested(action: String)
 signal settings_changed(settings: Dictionary)
+signal routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool)
 
 const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
@@ -269,6 +270,7 @@ func _connect_controls() -> void:
 	message_scroll.get_v_scroll_bar().value_changed.connect(_on_message_scroll_value_changed)
 	_pause_menu.action_requested.connect(_on_pause_menu_action)
 	_pause_menu.settings_changed.connect(func(settings: Dictionary): settings_changed.emit(settings))
+	_pause_menu.routine_control_requested.connect(func(slot_id: String, behavior_enabled: bool, movement_enabled: bool): routine_control_requested.emit(slot_id, behavior_enabled, movement_enabled))
 
 
 func _update_command_panel_layout() -> void:
@@ -762,6 +764,16 @@ func set_settings_feedback(message: String) -> void:
 	_pause_menu.call("set_settings_feedback", message)
 
 
+func set_player_routine_state(slots: Array, selected_slot: String, behavior_enabled: bool, movement_enabled: bool, status_text: String) -> void:
+	_pause_menu.call("set_routine_state", slots, selected_slot, behavior_enabled, movement_enabled, status_text)
+
+
+func set_player_routine_indicator(enabled: bool, label_text: String) -> void:
+	var indicator := $Layout/PlayerRoutineIndicator as Label
+	indicator.text = label_text
+	indicator.add_theme_color_override("font_color", Color("#a7e5be") if enabled else Color("#b8c2c8"))
+
+
 func set_pause_save_state(path: String, has_primary: bool, has_backup: bool, allowed: bool, recovery_available: bool, reason: String, sync_pending: bool, sync_error: String) -> void:
 	_pause_menu.call("set_save_state", path, has_primary, has_backup, allowed, recovery_available, reason, sync_pending, sync_error)
 
@@ -777,6 +789,7 @@ func _on_pause_menu_action(action: String) -> void:
 			_pause_menu.call("open_external_view")
 			_set_open_dock("help")
 		"progression": open_external_management("progression")
+		"routines": _pause_menu.call("show_routines")
 		"inventory": open_external_management("inventory")
 		"shop": open_external_management("shop")
 		"quit_confirmed": pause_action_requested.emit("quit_confirmed")

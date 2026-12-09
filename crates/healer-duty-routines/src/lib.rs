@@ -4,7 +4,7 @@ mod manifest;
 mod projection;
 
 pub use manager::{
-    ManagerError, ManagerStatus, RoutineDiagnostic, RoutineDiagnosticKind, RoutineInfo,
-    RoutineManager, RoutineMetrics, RoutineValidation,
+    ManagerError, ManagerStatus, PlayerRoutineSlot, RoutineDiagnostic, RoutineDiagnosticKind,
+    RoutineInfo, RoutineManager, RoutineMetrics, RoutineValidation,
 };
 pub use manifest::RoutineKind;

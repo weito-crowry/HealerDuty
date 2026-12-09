@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
 use crate::routine::{
-    BuiltinRoutineProvider, GrowthContext, GrowthDecision, GrowthEvaluationError, RoutineProvider,
-    RoutineTickResult, validate_growth_decision,
+    BehaviorSkill, BuiltinRoutineProvider, GrowthContext, GrowthDecision, GrowthEvaluationError,
+    PlayerBehaviorContext, PlayerBehaviorResult, RoutineProvider, RoutineProviderError,
+    RoutineTickResult, resolve_player_behavior_decision, validate_growth_decision,
 };
 
 mod ai;
@@ -953,6 +954,125 @@ impl Simulation {
         self.progression
             .iter()
             .map(|(&actor, record)| (actor, record))
+    }
+
+    /// Runs the explicitly enabled player slot on its 4-tick cadence. Requests are returned as
+    /// ordinary core CombatRequests and still pass through the regular tick validator.
+    pub fn decide_player_behavior(
+        &self,
+        content: &ContentPack,
+        selected_target: Option<EntityId>,
+        line_of_sight: &LineOfSightResults,
+        allow_movement: bool,
+        manual_request_pending: bool,
+        provider: &mut dyn RoutineProvider,
+    ) -> Result<Option<PlayerBehaviorResult>, RoutineProviderError> {
+        let decision_tick = self.tick.saturating_add(1);
+        if !decision_tick.is_multiple_of(4) || manual_request_pending {
+            return Ok(None);
+        }
+        let Some(actor) = self.progression.iter().find_map(|(actor, record)| {
+            (record.role() == ProgressionRole::Player
+                && self
+                    .world
+                    .entity(*actor)
+                    .is_some_and(|entity| entity.is_alive()))
+            .then_some(*actor)
+        }) else {
+            return Ok(None);
+        };
+        let Some(combat_status) = self.combat_status(actor) else {
+            return Ok(None);
+        };
+        // Never let a slot cancel or replace an in-progress manual or automatic cast.
+        if combat_status.cast().is_some() {
+            return Ok(None);
+        }
+        let perception = self
+            .perception_view(actor)
+            .map_err(|error| RoutineProviderError::new(error.to_string()))?;
+        let Some(progression) = self.progression_character(actor) else {
+            return Ok(None);
+        };
+        let skills = progression
+            .learned_skills()
+            .iter()
+            .filter_map(|skill_id| {
+                let definition = content.skill(skill_id)?;
+                let cooldown_remaining_ticks = combat_status.cooldown_remaining_ticks(skill_id);
+                Some(BehaviorSkill::from_content(
+                    definition,
+                    skill_id.clone(),
+                    &combat_status,
+                    cooldown_remaining_ticks,
+                ))
+            })
+            .collect::<Vec<_>>();
+        let party_targets = self
+            .field_actors
+            .iter()
+            .filter_map(|(target, registration)| {
+                matches!(
+                    registration.identity.kind(),
+                    FieldActorKind::Player | FieldActorKind::PartyMember
+                )
+                .then_some(*target)
+            })
+            .filter(|target| {
+                self.world
+                    .entity(*target)
+                    .is_some_and(|entity| entity.faction() == Faction::Ally)
+                    && perception.entity(*target).is_some()
+            })
+            .collect::<Vec<_>>();
+        let hostile_session_targets = self
+            .combat_session
+            .rosters()
+            .map(|(_, enemies)| {
+                enemies
+                    .iter()
+                    .copied()
+                    .filter(|target| {
+                        self.world
+                            .entity(*target)
+                            .is_some_and(|entity| entity.is_alive())
+                            && perception.entity(*target).is_some()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let selected_target = selected_target.filter(|target| perception.entity(*target).is_some());
+        let selected_target_is_authorized = selected_target.is_some_and(|target| {
+            party_targets.contains(&target) || hostile_session_targets.contains(&target)
+        });
+        let selected_target_line_of_sight = selected_target
+            .filter(|_| selected_target_is_authorized)
+            .and_then(|target| line_of_sight.get(actor, target))
+            .unwrap_or(LineOfSight::NotQueried);
+        let selected_target_distance_m = selected_target
+            .filter(|_| selected_target_is_authorized)
+            .and_then(|target| {
+                self.world
+                    .entity(actor)
+                    .zip(self.world.entity(target))
+                    .map(|(actor, target)| actor.position().distance_to(target.position()))
+            });
+        let context = PlayerBehaviorContext::new(
+            actor,
+            decision_tick,
+            &perception,
+            &combat_status,
+            skills,
+            selected_target,
+            selected_target_distance_m,
+            selected_target_line_of_sight,
+            party_targets,
+            hostile_session_targets,
+        );
+        let decision = provider.decide_player_behavior(&context)?;
+        resolve_player_behavior_decision(&context, &decision, allow_movement)
+            .map(Some)
+            .map_err(|()| RoutineProviderError::new("invalid player behavior decision"))
     }
 
     /// Returns the actor's own typed growth projection. Decisions are advisory in 8N-A and are

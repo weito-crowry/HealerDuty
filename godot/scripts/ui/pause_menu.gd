@@ -2,9 +2,15 @@ extends Control
 
 signal action_requested(action: String)
 signal settings_changed(settings: Dictionary)
+signal routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool)
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
+var _routine_page: VBoxContainer
+var _routine_slot_option: OptionButton
+var _routine_auto_toggle: CheckButton
+var _routine_movement_toggle: CheckButton
+var _routine_status: Label
 var _resume_button: Button
 var _save_button: Button
 var _load_button: Button
@@ -28,6 +34,11 @@ var _sfx_muted: CheckButton
 var _exit_confirmation: ConfirmationDialog
 var _settings: Dictionary = {}
 var _settings_page_open := false
+var _routine_page_open := false
+var _routine_slots: Array = []
+var _routine_selected_slot := ""
+var _routine_auto_enabled := false
+var _routine_movement_enabled := false
 var _pause_active := false
 var _syncing_settings := false
 
@@ -42,6 +53,7 @@ func _ready() -> void:
 		"hp_warning_threshold": 10,
 		"sfx_volume": 50,
 		"sfx_muted": false,
+		"player_behavior_slot_id": "",
 	}
 	_build_ui()
 	hide()
@@ -107,6 +119,7 @@ func _build_ui() -> void:
 	_backup_button = _menu_button(actions, "BackupButton", "backup復元", "backup")
 	_new_game_button = _menu_button(actions, "NewGameButton", "新規開始", "new_game")
 	_menu_button(actions, "SettingsButton", "設定", "settings")
+	_menu_button(actions, "RoutinesButton", "ルーチン", "routines")
 	_menu_button(actions, "HelpButton", "操作説明", "help")
 	_menu_button(actions, "ProgressionButton", "育成・スキル", "progression")
 	_menu_button(actions, "InventoryButton", "所持品・装備", "inventory")
@@ -225,6 +238,58 @@ func _build_ui() -> void:
 	settings_buttons.add_child(back_button)
 	_settings_page.add_child(settings_buttons)
 
+	_routine_page = VBoxContainer.new()
+	_routine_page.name = "Routines"
+	_routine_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_routine_page.add_theme_constant_override("separation", 10)
+	_routine_page.hide()
+	pages.add_child(_routine_page)
+	var routine_title := Label.new()
+	routine_title.text = "プレイヤー行動ルーチン"
+	routine_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	routine_title.add_theme_font_size_override("font_size", 20)
+	_routine_page.add_child(routine_title)
+	var routine_description := Label.new()
+	routine_description.text = "習得済みskillと公開情報を使います。手動skillと移動入力が優先されます。"
+	routine_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	routine_description.add_theme_font_size_override("font_size", 12)
+	_routine_page.add_child(routine_description)
+	var slot_row := HBoxContainer.new()
+	slot_row.add_child(_setting_label("行動slot", 130))
+	_routine_slot_option = OptionButton.new()
+	_routine_slot_option.name = "PlayerBehaviorSlot"
+	_routine_slot_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_routine_slot_option.focus_mode = Control.FOCUS_NONE
+	_routine_slot_option.item_selected.connect(_on_routine_slot_selected)
+	slot_row.add_child(_routine_slot_option)
+	_routine_page.add_child(slot_row)
+	_routine_auto_toggle = CheckButton.new()
+	_routine_auto_toggle.name = "PlayerBehaviorEnabled"
+	_routine_auto_toggle.text = "行動ルーチンを有効化"
+	_routine_auto_toggle.focus_mode = Control.FOCUS_NONE
+	_routine_auto_toggle.toggled.connect(_on_routine_auto_toggled)
+	_routine_page.add_child(_routine_auto_toggle)
+	_routine_movement_toggle = CheckButton.new()
+	_routine_movement_toggle.name = "PlayerAutoMovementEnabled"
+	_routine_movement_toggle.text = "選択中の交戦対象へ自動移動"
+	_routine_movement_toggle.focus_mode = Control.FOCUS_NONE
+	_routine_movement_toggle.toggled.connect(_on_routine_movement_toggled)
+	_routine_page.add_child(_routine_movement_toggle)
+	_routine_status = Label.new()
+	_routine_status.name = "PlayerRoutineStatus"
+	_routine_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_routine_status.custom_minimum_size.y = 42
+	_routine_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_routine_page.add_child(_routine_status)
+	var routine_buttons := HBoxContainer.new()
+	var routine_stop := _plain_button("RoutineStopButton", "停止")
+	routine_stop.pressed.connect(_stop_player_routine)
+	routine_buttons.add_child(routine_stop)
+	var routine_back := _plain_button("RoutineBackButton", "戻る")
+	routine_back.pressed.connect(show_main)
+	routine_buttons.add_child(routine_back)
+	_routine_page.add_child(routine_buttons)
+
 	_exit_confirmation = ConfirmationDialog.new()
 	_exit_confirmation.name = "ExitConfirmation"
 	_exit_confirmation.title = "終了確認"
@@ -338,9 +403,11 @@ func open_for_pause() -> void:
 func close_pause_menu() -> void:
 	_pause_active = false
 	_settings_page_open = false
+	_routine_page_open = false
 	hide()
 	_main_page.show()
 	_settings_page.hide()
+	_routine_page.hide()
 
 
 func open_external_view() -> void:
@@ -355,16 +422,56 @@ func return_to_pause_menu() -> void:
 
 func show_main() -> void:
 	_settings_page_open = false
+	_routine_page_open = false
 	_main_page.show()
 	_settings_page.hide()
+	_routine_page.hide()
 	show()
 
 
 func show_settings() -> void:
 	_settings_page_open = true
+	_routine_page_open = false
 	_main_page.hide()
+	_routine_page.hide()
 	_settings_page.show()
 	show()
+
+
+func show_routines() -> void:
+	_routine_page_open = true
+	_settings_page_open = false
+	_main_page.hide()
+	_settings_page.hide()
+	_routine_page.show()
+	show()
+
+
+func set_routine_state(slots: Array, selected_slot: String, behavior_enabled: bool, movement_enabled: bool, status_text: String) -> void:
+	_routine_slots = slots.duplicate(true)
+	_routine_selected_slot = selected_slot
+	_routine_auto_enabled = behavior_enabled
+	_routine_movement_enabled = movement_enabled
+	_routine_status.text = status_text
+	_routine_slot_option.clear()
+	_routine_slot_option.add_item("未選択")
+	_routine_slot_option.set_item_metadata(0, "")
+	var selected_index := 0
+	for slot in _routine_slots:
+		if not slot is Dictionary:
+			continue
+		var slot_id := str(slot.get("slot_id", ""))
+		if slot_id.is_empty():
+			continue
+		_routine_slot_option.add_item(str(slot.get("display_name", slot_id)))
+		_routine_slot_option.set_item_metadata(_routine_slot_option.item_count - 1, slot_id)
+		if slot_id == selected_slot:
+			selected_index = _routine_slot_option.item_count - 1
+	_routine_slot_option.select(selected_index)
+	_routine_auto_toggle.set_pressed_no_signal(behavior_enabled)
+	_routine_movement_toggle.set_pressed_no_signal(movement_enabled)
+	_routine_auto_toggle.disabled = selected_slot.is_empty()
+	_routine_movement_toggle.disabled = selected_slot.is_empty() or not behavior_enabled
 
 
 func is_pause_active() -> bool:
@@ -373,6 +480,10 @@ func is_pause_active() -> bool:
 
 func is_settings_open() -> bool:
 	return _settings_page_open
+
+
+func is_routines_open() -> bool:
+	return _routine_page_open
 
 
 func has_exit_confirmation() -> bool:
@@ -386,6 +497,9 @@ func handle_escape() -> bool:
 	if _settings_page_open:
 		show_main()
 		return true
+	if _routine_page_open:
+		show_main()
+		return true
 	return false
 
 
@@ -397,10 +511,45 @@ func _on_menu_action(action: String) -> void:
 	match action:
 		"settings":
 			show_settings()
+		"routines":
+			show_routines()
 		"exit":
 			_exit_confirmation.popup_centered(Vector2i(480, 170))
 		_:
 			action_requested.emit(action)
+
+
+func _on_routine_slot_selected(index: int) -> void:
+	if index < 0 or index >= _routine_slot_option.item_count:
+		return
+	var slot_id := str(_routine_slot_option.get_item_metadata(index))
+	_routine_selected_slot = slot_id
+	_settings["player_behavior_slot_id"] = slot_id
+	settings_changed.emit(_settings.duplicate(true))
+	routine_control_requested.emit(slot_id, _routine_auto_enabled, _routine_movement_enabled)
+
+
+func _on_routine_auto_toggled(enabled: bool) -> void:
+	_routine_auto_enabled = enabled and not _routine_selected_slot.is_empty()
+	if not _routine_auto_enabled:
+		_routine_movement_enabled = false
+		_routine_movement_toggle.set_pressed_no_signal(false)
+	_routine_movement_toggle.disabled = not _routine_auto_enabled
+	routine_control_requested.emit(_routine_selected_slot, _routine_auto_enabled, _routine_movement_enabled)
+
+
+func _on_routine_movement_toggled(enabled: bool) -> void:
+	_routine_movement_enabled = enabled and _routine_auto_enabled
+	routine_control_requested.emit(_routine_selected_slot, _routine_auto_enabled, _routine_movement_enabled)
+
+
+func _stop_player_routine() -> void:
+	_routine_auto_enabled = false
+	_routine_movement_enabled = false
+	_routine_auto_toggle.set_pressed_no_signal(false)
+	_routine_movement_toggle.set_pressed_no_signal(false)
+	_routine_movement_toggle.disabled = true
+	routine_control_requested.emit(_routine_selected_slot, false, false)
 
 
 func _on_fullscreen_toggled(value: bool) -> void:

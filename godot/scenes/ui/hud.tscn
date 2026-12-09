@@ -121,6 +121,17 @@ layout_mode = 2
 focus_mode = 0
 text = "対象情報"
 
+[node name="PlayerRoutineIndicator" type="Label" parent="Layout"]
+anchors_preset = 0
+offset_left = 18.0
+offset_top = 190.0
+offset_right = 264.0
+offset_bottom = 210.0
+mouse_filter = 2
+theme_override_font_sizes/font_size = 11
+theme_override_colors/font_color = Color(0.72, 0.8, 0.82, 1)
+text = "行動ルーチン OFF"
+
 [node name="PartyPanel" type="PanelContainer" parent="Layout"]
 custom_minimum_size = Vector2(250, 0)
 anchors_preset = 0

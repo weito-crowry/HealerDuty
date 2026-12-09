@@ -81,8 +81,8 @@ func _run() -> void:
 		return
 	if active_revision.is_empty() or active_revision != source_revision:
 		_fail("startup should activate the validated source revision")
-	if int(status.get("active_routine_count", 0)) != 5:
-		_fail("five definition_id routes should be active; got %d" % int(status.get("active_routine_count", 0)))
+	if int(status.get("active_routine_count", 0)) != 9:
+		_fail("five monster routes and four player slots should be active; got %d" % int(status.get("active_routine_count", 0)))
 	var target := _find_monster(core, main, "slime")
 	if target.is_empty():
 		target = _find_any_routable_monster(core, main)

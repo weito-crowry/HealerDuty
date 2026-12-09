@@ -5,6 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use healer_duty_core::EntityId;
 use healer_duty_routines::{ManagerError, RoutineManager};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -153,6 +154,50 @@ fn routines_and_common_modules_are_listed_after_activation() {
             .get_module_source("common.derived")
             .unwrap()
             .contains("common.base")
+    );
+}
+
+#[test]
+fn manifest_player_slots_resolve_behavior_sources_and_switch_actor_state() {
+    let root = TempRoot::new("player-slots");
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"player.heal\"\nkind=\"behavior\"\npath=\"heal.lua\"\n\n[[routines]]\nid=\"player.attack\"\nkind=\"behavior\"\npath=\"attack.lua\"\n\n[[player_slots]]\nslot_id=\"heal-first\"\ndisplay_name=\"回復優先\"\nroutine_id=\"player.heal\"\n\n[[player_slots]]\nslot_id=\"attack-support\"\ndisplay_name=\"攻撃支援\"\nroutine_id=\"player.attack\"\n",
+    );
+    root.write("heal.lua", "return { decide = function(ctx, state) return { decision = { reason = 'heal' }, state = { count = (state.count or 0) + 1 } } end }");
+    root.write(
+        "attack.lua",
+        "return { decide = function(ctx) return { decision = { reason = 'attack' } } end }",
+    );
+
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let slots = manager.player_slots();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].slot_id, "attack-support");
+    assert_eq!(slots[1].slot_id, "heal-first");
+    assert!(
+        manager
+            .select_player_slot(EntityId::from_raw(1), "heal-first")
+            .is_ok()
+    );
+    assert_eq!(
+        manager.player_slot_for(EntityId::from_raw(1)),
+        Some("heal-first")
+    );
+    assert!(
+        manager
+            .select_player_slot(EntityId::from_raw(1), "attack-support")
+            .is_ok()
+    );
+    assert_eq!(
+        manager.player_slot_for(EntityId::from_raw(1)),
+        Some("attack-support")
+    );
+    assert!(
+        manager
+            .select_player_slot(EntityId::from_raw(2), "missing")
+            .is_err()
     );
 }
 

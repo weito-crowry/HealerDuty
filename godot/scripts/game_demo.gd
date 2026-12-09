@@ -9,7 +9,7 @@ const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
 const SAVE_SLOT_URI := "user://HealerDuty/save.json"
-const PLAYER_SPEED := 6.0
+const PLAYER_SPEED := FieldBuilder.PLAYER_NAVIGATION_SPEED
 const GRAVITY := 24.0
 const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
@@ -73,6 +73,13 @@ var _settings_store: Object
 var _active_settings: Dictionary = {}
 var _camera_follow_rate := 10.0
 var _zoom_sensitivity := 2.0
+var _player_routine_auto_enabled := false
+var _player_routine_movement_enabled := false
+var _player_routine_manual_suppression_ticks := 0
+var _player_manual_movement_active := false
+var _player_routine_movement_target_id := -1
+var _player_routine_last_navigation_target_id := -1
+var _player_routine_ui_signature: Dictionary = {}
 
 
 func _ready() -> void:
@@ -102,6 +109,7 @@ func _ready() -> void:
 		if not core.call("initialize_field"):
 			hud.set_feedback("森林フィールド初期化に失敗しました: %s" % core.call("last_error"))
 			return
+		_apply_player_routine_slot(core)
 		field_mode = true
 		hud.set_practice_fixture_mode(bool(core.call("is_practice_fixture_mode")))
 		if not _sync_core_roster():
@@ -150,6 +158,7 @@ func _connect_hud() -> void:
 	hud.resume_requested.connect(_resume_game)
 	hud.pause_action_requested.connect(_handle_pause_action)
 	hud.settings_changed.connect(_save_and_apply_settings)
+	hud.routine_control_requested.connect(_on_player_routine_control_requested)
 
 
 func _update_save_controls() -> void:
@@ -211,6 +220,8 @@ func _save_and_apply_settings(settings: Dictionary) -> void:
 	_active_settings = settings.duplicate(true)
 	_apply_game_settings(_active_settings)
 	hud.set_settings(_active_settings)
+	if core != null and is_instance_valid(core):
+		_apply_player_routine_slot(core)
 	hud.set_settings_feedback("設定を保存しました。")
 
 
@@ -268,6 +279,7 @@ func _load_from_slot(restore_backup: bool) -> void:
 		hud.set_feedback("セーブを検証できませんでした。現在のfieldを維持しています。%s" % str(candidate_core.call("last_error")))
 		_update_save_controls()
 		return
+	_apply_player_routine_slot(candidate_core)
 	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
 	if not bool(staged_scene.get("ok", false)):
 		hud.set_feedback("field再構築の事前確認に失敗しました。現在のfieldとsaveを維持しています。%s" % str(staged_scene.get("error", "")))
@@ -410,6 +422,7 @@ func _discard_staged_field_scene(staged_scene: Dictionary) -> void:
 
 
 func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary, selected_role: String) -> void:
+	_stop_player_routine_runtime()
 	_clear_combat_presentations()
 	_clear_telegraphs()
 	_clear_floating_numbers()
@@ -428,6 +441,8 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 	if is_instance_valid(_pending_loaded_stage_root):
 		_pending_loaded_stage_root.queue_free()
 	core = candidate_core
+	if core.has_method("clear_player_routine_movement"):
+		core.call("clear_player_routine_movement")
 	party_nodes = staged_scene["party_nodes"]
 	actor_nodes_by_id = staged_scene["actor_nodes"]
 	actor_roles_by_id = staged_scene["actor_roles"]
@@ -455,6 +470,7 @@ func _commit_loaded_field_scene(candidate_core: Object, staged_scene: Dictionary
 	_clear_nav_closest_point_cache()
 	_load_sync_pending = true
 	_load_sync_error = ""
+	_player_routine_ui_signature.clear()
 	_refresh_hud()
 	_refresh_telegraphs()
 
@@ -516,6 +532,7 @@ func _start_new_game() -> void:
 	if not bool(candidate_core.call("initialize_field")):
 		hud.set_feedback("新規fieldを初期化できませんでした。現在のfieldとsave slotを維持しています。")
 		return
+	_apply_player_routine_slot(candidate_core)
 	var staged_scene: Dictionary = _stage_loaded_field_scene(candidate_core)
 	if not bool(staged_scene.get("ok", false)):
 		hud.set_feedback("新規fieldの事前確認に失敗しました。現在のfieldとsave slotを維持しています。%s" % str(staged_scene.get("error", "")))
@@ -755,14 +772,71 @@ func _move_player(delta: float) -> void:
 	var movement := Vector3.ZERO
 	if not knocked_out_roles.get("player", false):
 		movement = _movement_input_direction()
-	player.velocity.x = movement.x * PLAYER_SPEED
-	player.velocity.z = movement.z * PLAYER_SPEED
-	if player.is_on_floor():
-		if player.velocity.y < 0.0:
-			player.velocity.y = 0.0
-	else:
-		player.velocity.y -= GRAVITY * delta
-	player.move_and_slide()
+	_player_manual_movement_active = movement.length_squared() > 0.0001
+	if _player_manual_movement_active:
+		if _player_routine_auto_enabled and _player_routine_movement_enabled:
+			_player_routine_manual_suppression_ticks = 10
+			_clear_player_routine_movement()
+		_move_follower_body(player, movement, delta)
+		return
+	if _move_player_with_routine(delta):
+		return
+	_move_follower_body(player, Vector3.ZERO, delta)
+
+
+func _move_player_with_routine(delta: float) -> bool:
+	if not _player_routine_auto_enabled or not _player_routine_movement_enabled or _player_routine_manual_suppression_ticks > 0:
+		return false
+	if knocked_out_roles.get("player", false):
+		_move_follower_body(player, Vector3.ZERO, delta)
+		return true
+	var target_id := _player_routine_movement_target_id
+	var target_body := actor_nodes_by_id.get(target_id) as CharacterBody3D
+	if target_id < 0 or target_body == null or knocked_out_roles.get(target_id, false):
+		if target_id >= 0:
+			_clear_player_routine_movement()
+		return false
+	var toward_target := target_body.global_position - player.global_position
+	toward_target.y = 0.0
+	var distance := toward_target.length()
+	if distance <= FOLLOW_STOP_DISTANCE:
+		_move_follower_body(player, Vector3.ZERO, delta)
+		return true
+	var navigation_agent := player.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+	if navigation_agent == null:
+		_player_routine_auto_enabled = false
+		_player_routine_movement_enabled = false
+		_clear_player_routine_movement()
+		_update_player_routine_ui()
+		return false
+	var goal := target_body.global_position - toward_target.normalized() * FOLLOW_STOP_DISTANCE
+	goal.y = player.global_position.y
+	navigation_agent.target_desired_distance = 0.2
+	var target_changed := target_id != _player_routine_last_navigation_target_id
+	if _update_follow_target("player_routine", navigation_agent, goal, target_changed, _movement_cadence_combat_active):
+		_player_routine_last_navigation_target_id = target_id
+	var next_path_position := navigation_agent.get_next_path_position()
+	var path_direction := next_path_position - player.global_position
+	path_direction.y = 0.0
+	if not navigation_agent.is_target_reachable() or navigation_agent.is_navigation_finished() or path_direction.length_squared() <= 0.0001:
+		_move_follower_body(player, Vector3.ZERO, delta)
+		return true
+	_move_follower_body(player, path_direction.normalized(), delta)
+	return true
+
+
+func _clear_player_routine_movement() -> void:
+	_player_routine_movement_target_id = -1
+	_player_routine_last_navigation_target_id = -1
+	last_follow_targets.erase("player_routine")
+	last_follow_target_frames.erase("player_routine")
+	force_next_target_update.erase("player_routine")
+	if core != null and is_instance_valid(core) and core.has_method("clear_player_routine_movement"):
+		core.call("clear_player_routine_movement")
+	if is_instance_valid(player):
+		var navigation_agent := player.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+		if navigation_agent != null:
+			navigation_agent.target_position = player.global_position
 
 
 func _move_followers(delta: float) -> void:
@@ -1065,6 +1139,7 @@ func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 func _enable_training_fixture_for_verification() -> bool:
 	if training_fixture_mode:
 		return true
+	_stop_player_routine_runtime()
 	_movement_cadence_combat_active = false
 	_clear_telegraphs()
 	_clear_floating_numbers()
@@ -1612,17 +1687,51 @@ func _advance_core_combat_tick() -> int:
 	_record_performance_since("core_los_replan", plan_started_usec, _spatial_query_pair_count(queries))
 	var spatial: Dictionary = _collect_npc_spatial_results(queries)
 	var core_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
-	var result := int(core.call(
-		"advance_combat_tick_with_space",
-		line_of_sight,
-		spatial.get("ids", PackedInt64Array()),
-		spatial.get("values", PackedFloat64Array())
-	))
+	var result := -2
+	var player_routine_running := _player_routine_auto_enabled and field_mode and not training_fixture_mode and not _load_sync_pending
+	if player_routine_running and core.has_method("advance_combat_tick_with_player_routine"):
+		var player_id := int(entity_ids_by_role.get("player", -1))
+		var player_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
+		var cast_value: Variant = player_status.get("cast", {})
+		var cast_active: bool = cast_value is Dictionary and not cast_value.is_empty()
+		var movement_suppressed := _player_manual_movement_active or _player_routine_manual_suppression_ticks > 0
+		var allow_movement: bool = _player_routine_movement_enabled and not movement_suppressed and not cast_active
+		result = int(core.call(
+			"advance_combat_tick_with_player_routine",
+			line_of_sight,
+			spatial.get("ids", PackedInt64Array()),
+			spatial.get("values", PackedFloat64Array()),
+			selected_entity_id,
+			allow_movement,
+			_player_manual_movement_active or _player_routine_manual_suppression_ticks > 0
+		))
+		if result >= 0:
+			var routine_status: Dictionary = core.call("player_routine_status")
+			var routine_error := str(routine_status.get("error", ""))
+			if not routine_error.is_empty():
+				_player_routine_auto_enabled = false
+				_player_routine_movement_enabled = false
+				_clear_player_routine_movement()
+			elif allow_movement:
+				_player_routine_movement_target_id = int(routine_status.get("movement_target_id", -1))
+			else:
+				_player_routine_movement_target_id = -1
+				_player_routine_last_navigation_target_id = -1
+	else:
+		result = int(core.call(
+			"advance_combat_tick_with_space",
+			line_of_sight,
+			spatial.get("ids", PackedInt64Array()),
+			spatial.get("values", PackedFloat64Array())
+		))
+	if result >= 0 and not _player_manual_movement_active and _player_routine_manual_suppression_ticks > 0:
+		_player_routine_manual_suppression_ticks -= 1
 	_record_performance_since("core_advance", core_started_usec, 1)
 	if result >= 0:
 		_apply_field_lifecycle_events()
 		_consume_combat_feedback()
 		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
+		_update_player_routine_ui()
 	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
 
@@ -1706,6 +1815,99 @@ func _configure_monster_routines(target_core: Object) -> void:
 		selected_root = OS.get_executable_path().get_base_dir().path_join("routines")
 	if not bool(target_core.call("configure_monster_routines_root", selected_root)):
 		push_warning("種族別ルーチンを有効化できませんでした。組込AIで通常fieldを続行します。")
+
+
+func _apply_player_routine_slot(target_core: Object) -> bool:
+	if target_core == null or not is_instance_valid(target_core) or not target_core.has_method("select_player_behavior_slot"):
+		return false
+	var slot_id := str(_active_settings.get("player_behavior_slot_id", ""))
+	var selected := bool(target_core.call("select_player_behavior_slot", slot_id))
+	if not selected:
+		_player_routine_auto_enabled = false
+		_player_routine_movement_enabled = false
+		_player_routine_movement_target_id = -1
+	_player_routine_ui_signature.clear()
+	return selected
+
+
+func _on_player_routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool) -> void:
+	if core == null or not is_instance_valid(core):
+		return
+	if not bool(core.call("select_player_behavior_slot", slot_id)):
+		_player_routine_auto_enabled = false
+		_player_routine_movement_enabled = false
+		_clear_player_routine_movement()
+		_update_player_routine_ui()
+		return
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	var player_is_ko: bool = bool(knocked_out_roles.get(player_id, false)) or bool(knocked_out_roles.get("player", false))
+	var can_enable: bool = field_mode and not training_fixture_mode and not _load_sync_pending and not player_is_ko
+	_player_routine_auto_enabled = behavior_enabled and not slot_id.is_empty() and can_enable
+	_player_routine_movement_enabled = movement_enabled and _player_routine_auto_enabled
+	if not _player_routine_movement_enabled:
+		_clear_player_routine_movement()
+	else:
+		_player_routine_movement_target_id = -1
+		_player_routine_last_navigation_target_id = -1
+	_update_player_routine_ui()
+
+
+func _stop_player_routine_runtime() -> void:
+	_player_routine_auto_enabled = false
+	_player_routine_movement_enabled = false
+	_player_routine_manual_suppression_ticks = 0
+	_player_manual_movement_active = false
+	_clear_player_routine_movement()
+	_player_routine_ui_signature.clear()
+	_update_player_routine_ui()
+
+
+func _update_player_routine_ui() -> void:
+	if core == null or not is_instance_valid(core) or not is_instance_valid(hud):
+		return
+	if not core.has_method("player_behavior_slots") or not core.has_method("player_routine_status"):
+		hud.set_player_routine_indicator(false, "行動ルーチン OFF")
+		return
+	var slots: Array = core.call("player_behavior_slots")
+	var routine_status: Dictionary = core.call("player_routine_status")
+	var selected_slot := str(routine_status.get("selected_slot_id", ""))
+	var error_message := str(routine_status.get("error", ""))
+	if not error_message.is_empty() and _player_routine_auto_enabled:
+		_player_routine_auto_enabled = false
+		_player_routine_movement_enabled = false
+		_clear_player_routine_movement()
+	var selected_name := ""
+	for slot_value in slots:
+		if slot_value is Dictionary and str(slot_value.get("slot_id", "")) == selected_slot:
+			selected_name = str(slot_value.get("display_name", selected_slot))
+			break
+	var status_text := ""
+	if _load_sync_pending:
+		status_text = _load_sync_error if not _load_sync_error.is_empty() else "空間同期中は行動ルーチンを停止します。"
+	elif knocked_out_roles.get("player", false):
+		status_text = "KO中は行動ルーチンを停止します。"
+	elif not error_message.is_empty():
+		status_text = "自動実行を停止しました: %s" % error_message
+	elif selected_slot.is_empty():
+		status_text = "slotを選ぶと行動ルーチンを利用できます。起動・ロード・新規開始時は自動OFFです。"
+	elif selected_name.is_empty():
+		status_text = "選択slotが現在のmanifestにありません。別slotを選んでください。"
+	elif _player_routine_auto_enabled:
+		status_text = "%sを実行中です。%s" % [selected_name, "選択中の交戦対象へ移動します。" if _player_routine_movement_enabled else "移動は手動操作のみです。"]
+	else:
+		status_text = "%sを選択中です。実行はOFFです。" % selected_name
+	var indicator_text := "行動ルーチン ON: %s" % selected_name if _player_routine_auto_enabled and not selected_name.is_empty() else ("行動ルーチン ON" if _player_routine_auto_enabled else "行動ルーチン OFF")
+	hud.set_player_routine_indicator(_player_routine_auto_enabled, indicator_text)
+	var next_ui_state := {
+		"slots": slots,
+		"selected_slot": selected_slot,
+		"behavior_enabled": _player_routine_auto_enabled,
+		"movement_enabled": _player_routine_movement_enabled,
+		"status_text": status_text,
+	}
+	if next_ui_state != _player_routine_ui_signature:
+		hud.set_player_routine_state(slots, selected_slot, _player_routine_auto_enabled, _player_routine_movement_enabled, status_text)
+		_player_routine_ui_signature = next_ui_state.duplicate(true)
 
 
 func _set_fresh_campaign_id(target_core: Object) -> bool:
@@ -1832,7 +2034,10 @@ func _select_entity(entity_id: int) -> void:
 		return
 	for entity in core.call("perception_view").get("entities", []):
 		if entity is Dictionary and int(entity.get("id", -1)) == entity_id:
+			var previous_selection := selected_entity_id
 			selected_entity_id = entity_id
+			if previous_selection != selected_entity_id and _player_routine_movement_target_id >= 0:
+				_clear_player_routine_movement()
 			_refresh_hud()
 			return
 	hud.set_feedback("その対象は現在選択できません。")
@@ -2143,6 +2348,7 @@ func _refresh_hud() -> void:
 	_refresh_camp_recovery_state()
 	_update_save_controls()
 	_refresh_npc_ai()
+	_update_player_routine_ui()
 
 
 func _refresh_camp_recovery_state() -> void:
@@ -2227,6 +2433,7 @@ func _return_party_to_camp() -> void:
 		hud.set_feedback(_core_feedback("camp救援を受け付けられませんでした。"))
 		_refresh_hud()
 		return
+	_stop_player_routine_runtime()
 	_clear_combat_presentations()
 	_clear_floating_numbers()
 	if not _sync_core_roster(true):

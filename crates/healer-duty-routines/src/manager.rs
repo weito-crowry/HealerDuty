@@ -8,7 +8,8 @@ use std::{
 use healer_duty_core::{
     BaseStat, BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
     BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcRole, PartyContext,
-    PartyDecision, RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError,
+    PartyDecision, PlayerBehaviorContext, RoutineCandidateId, RoutineMovementKind, RoutineProvider,
+    RoutineProviderError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -110,6 +111,13 @@ pub struct RoutineInfo {
     pub kind: RoutineKind,
     pub source_bytes: usize,
     pub common_module_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlayerRoutineSlot {
+    pub slot_id: String,
+    pub display_name: String,
+    pub routine_id: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,6 +255,7 @@ pub struct RoutineManager {
     root: PathBuf,
     active: Option<LoadedRevision>,
     instances: BTreeMap<RuntimeKey, RuntimeInstance>,
+    player_slot_assignments: BTreeMap<EntityId, String>,
     individual_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
     builtin: BuiltinRoutineProvider,
     diagnostics: VecDeque<RoutineDiagnostic>,
@@ -269,6 +278,7 @@ impl RoutineManager {
             root,
             active: None,
             instances: BTreeMap::new(),
+            player_slot_assignments: BTreeMap::new(),
             individual_fallbacks: BTreeMap::new(),
             builtin: BuiltinRoutineProvider,
             diagnostics: VecDeque::new(),
@@ -319,6 +329,11 @@ impl RoutineManager {
                 .map(|(key, identity)| (*key, identity.clone())),
         );
         for (key, previous) in &self.instances {
+            if key.kind == RoutineKind::Behavior
+                && self.player_slot_assignments.contains_key(&key.actor)
+            {
+                continue;
+            }
             if previous.routed_npc_identity.is_some() {
                 continue;
             }
@@ -398,6 +413,23 @@ impl RoutineManager {
                 }
             }
         }
+        for (actor, slot_id) in &self.player_slot_assignments {
+            let Some(slot) = candidate.player_slots.get(slot_id) else {
+                continue;
+            };
+            let Some(routine) = candidate.routines.get(&slot.routine_id) else {
+                continue;
+            };
+            let mut instance = RuntimeInstance::new(routine)?;
+            instance.source_revision = candidate.revision.clone();
+            instances.insert(
+                RuntimeKey {
+                    actor: *actor,
+                    kind: RoutineKind::Behavior,
+                },
+                instance,
+            );
+        }
         let report = validation_from(&candidate);
         self.active = Some(candidate);
         self.instances = instances;
@@ -472,6 +504,72 @@ impl RoutineManager {
             .unwrap_or_default()
     }
 
+    pub fn player_slots(&self) -> Vec<PlayerRoutineSlot> {
+        self.active
+            .as_ref()
+            .map(|revision| {
+                revision
+                    .player_slots
+                    .values()
+                    .map(|slot| PlayerRoutineSlot {
+                        slot_id: slot.slot_id.clone(),
+                        display_name: slot.display_name.clone(),
+                        routine_id: slot.routine_id.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Assigns one manifest-declared player slot. Re-selecting the active slot preserves its
+    /// actor-local state; changing the slot builds a fresh isolated Lua instance.
+    pub fn select_player_slot(
+        &mut self,
+        actor: EntityId,
+        slot_id: &str,
+    ) -> Result<(), ManagerError> {
+        let active = self.active.as_ref().ok_or(ManagerError::NotReady)?;
+        let slot = active
+            .player_slots
+            .get(slot_id)
+            .ok_or_else(|| ManagerError::UnknownRoutine(slot_id.to_owned()))?;
+        if self
+            .player_slot_assignments
+            .get(&actor)
+            .is_some_and(|current| current == slot_id)
+            && self
+                .instances
+                .get(&RuntimeKey {
+                    actor,
+                    kind: RoutineKind::Behavior,
+                })
+                .is_some_and(|instance| instance.routine_id == slot.routine_id)
+        {
+            return Ok(());
+        }
+        let routine = active
+            .routines
+            .get(&slot.routine_id)
+            .ok_or_else(|| ManagerError::UnknownRoutine(slot.routine_id.clone()))?;
+        let key = RuntimeKey {
+            actor,
+            kind: RoutineKind::Behavior,
+        };
+        if !self.instances.contains_key(&key) && self.instances.len() >= MAX_RUNTIME_INSTANCES {
+            return Err(ManagerError::Capacity);
+        }
+        let mut instance = RuntimeInstance::new(routine)?;
+        instance.source_revision = active.revision.clone();
+        self.instances.insert(key, instance);
+        self.player_slot_assignments
+            .insert(actor, slot_id.to_owned());
+        Ok(())
+    }
+
+    pub fn player_slot_for(&self, actor: EntityId) -> Option<&str> {
+        self.player_slot_assignments.get(&actor).map(String::as_str)
+    }
+
     pub fn get_source(&self, routine_id: &str) -> Result<&str, ManagerError> {
         let revision = self.active.as_ref().ok_or(ManagerError::NotReady)?;
         revision
@@ -521,6 +619,9 @@ impl RoutineManager {
 
     pub fn unassign(&mut self, actor: EntityId, kind: RoutineKind) -> bool {
         let key = RuntimeKey { actor, kind };
+        if kind == RoutineKind::Behavior {
+            self.player_slot_assignments.remove(&actor);
+        }
         self.individual_fallbacks.remove(&key);
         self.instances.remove(&key).is_some()
     }
@@ -546,6 +647,7 @@ impl RoutineManager {
     /// Releases every actor-local routine and fallback marker at a simulation boundary.
     pub fn clear_instances(&mut self) {
         self.instances.clear();
+        self.player_slot_assignments.clear();
         self.individual_fallbacks.clear();
         self.diagnostics.clear();
         self.metrics = RoutineMetrics::default();
@@ -559,6 +661,7 @@ impl RoutineManager {
             kind: RoutineKind::Behavior,
         };
         self.individual_fallbacks.remove(&key);
+        self.player_slot_assignments.remove(&actor);
         self.instances.remove(&key).is_some()
     }
 
@@ -1316,6 +1419,84 @@ impl RoutineProvider for RoutineManager {
                 invocation.elapsed_micros,
             );
             return Err(error);
+        }
+        self.commit_state(key, next_state);
+        Ok(decision)
+    }
+
+    fn decide_player_behavior(
+        &mut self,
+        context: &PlayerBehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        let key = RuntimeKey {
+            actor: context.actor(),
+            kind: RoutineKind::Behavior,
+        };
+        if !self.player_slot_assignments.contains_key(&context.actor()) {
+            return Ok(BehaviorDecision::default());
+        }
+        let Some(instance) = self.instances.get(&key) else {
+            return Err(RoutineProviderError::new(
+                "selected player slot is not active",
+            ));
+        };
+        if instance.quarantined {
+            return Err(RoutineProviderError::new(
+                "selected player slot is quarantined",
+            ));
+        }
+        let tick = context.tick();
+        let remaining = self.begin_tick(tick);
+        if remaining == 0 {
+            return Err(self.record_failure(
+                key,
+                Some(tick),
+                RoutineDiagnosticKind::InstructionBudget,
+                "per-tick Lua instruction budget exhausted".to_owned(),
+                0,
+                0,
+            ));
+        }
+        let projected = projection::player_behavior(context).map_err(|message| {
+            self.record_failure(
+                key,
+                Some(tick),
+                RoutineDiagnosticKind::Decode,
+                message,
+                0,
+                0,
+            )
+        })?;
+        let state = self
+            .instances
+            .get(&key)
+            .map_or(JsonValue::Null, |instance| instance.state.clone());
+        let call_limit = remaining.min(MAX_CALL_INSTRUCTIONS);
+        let (invocation, _) = self.invoked(key, &projected, &state, call_limit).map_err(
+            |(kind, message, instructions, elapsed)| {
+                self.record_failure(key, Some(tick), kind, message, instructions, elapsed)
+            },
+        )?;
+        let (decision, next_state) = decode_behavior(invocation.output, &projected.candidates)
+            .map_err(|message| {
+                self.record_failure(
+                    key,
+                    Some(tick),
+                    RoutineDiagnosticKind::Decode,
+                    message,
+                    invocation.instructions,
+                    invocation.elapsed_micros,
+                )
+            })?;
+        if let Err(message) = validate_optional_state(&next_state) {
+            return Err(self.record_failure(
+                key,
+                Some(tick),
+                RoutineDiagnosticKind::Decode,
+                message,
+                invocation.instructions,
+                invocation.elapsed_micros,
+            ));
         }
         self.commit_state(key, next_state);
         Ok(decision)

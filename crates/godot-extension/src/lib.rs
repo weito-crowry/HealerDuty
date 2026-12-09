@@ -6,15 +6,16 @@ use healer_duty_routines::RoutineManager;
 mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
-    AreaTargetShape, BaseStat, CampaignId, CombatEvent, CombatOutcome, CombatRequest, ContentPack,
-    EntityId, EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent,
-    Health, HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
-    LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
-    NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
-    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
-    ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
-    RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillTreeGrant, SpaceQuery,
-    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
+    AreaTargetShape, BaseStat, BehaviorMovementRequest, CampaignId, CombatEvent, CombatOutcome,
+    CombatRequest, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
+    FieldActorKind, FieldLifecycleEvent, Health, HealthCondition, HealthObservation,
+    InventoryError, ItemEffect, ItemKind, LineOfSight, LineOfSightResults, Mana, NpcAction,
+    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
+    ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
+    PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
+    RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
+    SenseLevel, Simulation, SimulationError, SkillTreeGrant, SpaceQuery, StatusClassification,
+    TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -46,6 +47,9 @@ struct HealerCore {
     routine_manager: Option<RoutineManager>,
     routine_last_error: Option<String>,
     routine_failures: Vec<RoutineFailure>,
+    player_routine_slot: Option<String>,
+    player_routine_error: Option<String>,
+    player_routine_movement_target: Option<EntityId>,
     last_error: Option<String>,
 }
 
@@ -437,6 +441,8 @@ impl HealerCore {
         if let Some(manager) = self.routine_manager.as_mut() {
             manager.clear_instances();
         }
+        self.player_routine_movement_target = None;
+        self.player_routine_error = None;
         self.routine_last_error = None;
         self.routine_failures.clear();
         self.simulation = candidate;
@@ -1410,6 +1416,78 @@ impl HealerCore {
     }
 
     #[func]
+    fn player_behavior_slots(&self) -> VarArray {
+        let mut result = VarArray::new();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            for slot in manager.player_slots() {
+                let mut entry = VarDictionary::new();
+                entry.set("slot_id", slot.slot_id.as_str());
+                entry.set("display_name", slot.display_name.as_str());
+                entry.set("routine_id", slot.routine_id.as_str());
+                result.push(&entry);
+            }
+        }
+        result
+    }
+
+    #[func]
+    fn select_player_behavior_slot(&mut self, slot_id: GString) -> bool {
+        let slot_id = slot_id.to_string();
+        if slot_id.is_empty() {
+            if let (Some(manager), Some(player)) = (self.routine_manager.as_mut(), self.player_id) {
+                manager.unassign(player, healer_duty_routines::RoutineKind::Behavior);
+            }
+            self.player_routine_slot = None;
+            self.player_routine_error = None;
+            self.player_routine_movement_target = None;
+            return true;
+        }
+        let (Some(manager), Some(player)) = (self.routine_manager.as_mut(), self.player_id) else {
+            self.player_routine_error = Some("行動ルーチンの管理元が利用できません。".to_owned());
+            return false;
+        };
+        match manager.select_player_slot(player, &slot_id) {
+            Ok(()) => {
+                self.player_routine_slot = Some(slot_id);
+                self.player_routine_error = None;
+                self.player_routine_movement_target = None;
+                true
+            }
+            Err(error) => {
+                self.player_routine_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn player_routine_status(&self) -> VarDictionary {
+        let mut status = VarDictionary::new();
+        status.set(
+            "selected_slot_id",
+            self.player_routine_slot.as_deref().unwrap_or(""),
+        );
+        status.set(
+            "movement_target_id",
+            self.player_routine_movement_target.map_or(-1, godot_id),
+        );
+        status.set("error", self.player_routine_error.as_deref().unwrap_or(""));
+        status.set(
+            "active_revision",
+            self.routine_manager
+                .as_ref()
+                .and_then(RoutineManager::active_revision)
+                .unwrap_or(""),
+        );
+        status
+    }
+
+    #[func]
+    fn clear_player_routine_movement(&mut self) {
+        self.player_routine_movement_target = None;
+    }
+
+    #[func]
     fn monster_routine_status(&self) -> VarDictionary {
         let mut status = VarDictionary::new();
         let Some(manager) = self.routine_manager.as_ref() else {
@@ -1983,6 +2061,8 @@ impl HealerCore {
                 if let Some(manager) = self.routine_manager.as_mut() {
                     manager.clear_instances();
                 }
+                self.player_routine_movement_target = None;
+                self.player_routine_error = None;
                 self.routine_last_error = None;
                 self.routine_failures.clear();
                 let mut result = VarDictionary::new();
@@ -2253,6 +2333,42 @@ impl HealerCore {
         packed_spatial_ids: PackedInt64Array,
         packed_spatial_values: PackedFloat64Array,
     ) -> i64 {
+        self.advance_combat_tick_with_player_options(
+            packed_los,
+            packed_spatial_ids,
+            packed_spatial_values,
+            None,
+        )
+    }
+
+    #[func]
+    fn advance_combat_tick_with_player_routine(
+        &mut self,
+        packed_los: PackedInt64Array,
+        packed_spatial_ids: PackedInt64Array,
+        packed_spatial_values: PackedFloat64Array,
+        selected_target_id: i64,
+        allow_movement: bool,
+        manual_movement: bool,
+    ) -> i64 {
+        let selected_target = u64::try_from(selected_target_id)
+            .ok()
+            .map(EntityId::from_raw);
+        self.advance_combat_tick_with_player_options(
+            packed_los,
+            packed_spatial_ids,
+            packed_spatial_values,
+            Some((selected_target, allow_movement, manual_movement)),
+        )
+    }
+
+    fn advance_combat_tick_with_player_options(
+        &mut self,
+        packed_los: PackedInt64Array,
+        packed_spatial_ids: PackedInt64Array,
+        packed_spatial_values: PackedFloat64Array,
+        player_options: Option<(Option<EntityId>, bool, bool)>,
+    ) -> i64 {
         let mut line_of_sight = LineOfSightResults::new();
         if !packed_los.len().is_multiple_of(3) {
             self.last_error =
@@ -2383,6 +2499,68 @@ impl HealerCore {
             self.last_error = Some("demo core is not initialized".to_owned());
             return -2;
         };
+        if let Some((selected_target, allow_movement, manual_movement)) = player_options {
+            if manual_movement
+                || !allow_movement
+                || self
+                    .player_routine_movement_target
+                    .is_some_and(|target| Some(target) != selected_target)
+            {
+                self.player_routine_movement_target = None;
+            }
+            self.player_routine_error = None;
+            if self.field_mode
+                && !self.practice_fixture_mode
+                && self.player_routine_slot.is_some()
+                && let Some(manager) = self.routine_manager.as_mut()
+            {
+                let slot_id = self.player_routine_slot.as_deref().unwrap_or_default();
+                if manager.player_slot_for(observer) != Some(slot_id)
+                    && let Err(error) = manager.select_player_slot(observer, slot_id)
+                {
+                    self.player_routine_error = Some(error.to_string());
+                }
+                if self.player_routine_error.is_none() {
+                    let manual_request_pending =
+                        self.pending_requests.iter().any(|request| match request {
+                            CombatRequest::UseSkill { actor, .. }
+                            | CombatRequest::CancelCast { actor }
+                            | CombatRequest::UseItem { actor, .. } => *actor == observer,
+                        });
+                    if manual_request_pending {
+                        self.player_routine_movement_target = None;
+                    }
+                    match self.simulation.decide_player_behavior(
+                        content,
+                        selected_target,
+                        &line_of_sight,
+                        allow_movement && !manual_movement && !manual_request_pending,
+                        manual_request_pending,
+                        manager,
+                    ) {
+                        Ok(Some(decision)) => {
+                            if let Some(request) = decision.request() {
+                                self.pending_requests.push(request.clone());
+                                self.player_routine_movement_target = None;
+                            } else {
+                                match decision.movement() {
+                                    Some(BehaviorMovementRequest::Follow { target }) => {
+                                        self.player_routine_movement_target = Some(target);
+                                    }
+                                    Some(BehaviorMovementRequest::Stop) => {
+                                        self.player_routine_movement_target = None;
+                                    }
+                                    Some(BehaviorMovementRequest::SelectCandidate { .. })
+                                    | None => {}
+                                }
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => self.player_routine_error = Some(error.message().to_owned()),
+                    }
+                }
+            }
+        }
         let result = match if self.field_mode
             && !self.practice_fixture_mode
             && let Some(manager) = self.routine_manager.as_mut()
@@ -3965,6 +4143,9 @@ mod phase8cd_tests {
             routine_manager: None,
             routine_last_error: None,
             routine_failures: Vec::new(),
+            player_routine_slot: None,
+            player_routine_error: None,
+            player_routine_movement_target: None,
             last_error: None,
         };
 

@@ -15,6 +15,7 @@ pub(crate) const MAX_SOURCE_FILE_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_REVISION_BYTES: usize = 512 * 1024;
 pub(crate) const MAX_MODULES: usize = 128;
 pub(crate) const MAX_ROUTINES: usize = 128;
+pub(crate) const MAX_PLAYER_SLOTS: usize = 32;
 pub(crate) const MAX_DEPENDENCY_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -51,6 +52,16 @@ struct RawManifest {
     #[serde(default)]
     modules: Vec<RawModule>,
     routines: Vec<RawRoutine>,
+    #[serde(default)]
+    player_slots: Vec<RawPlayerSlot>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlayerSlot {
+    slot_id: String,
+    display_name: String,
+    routine_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -89,10 +100,18 @@ pub(crate) struct LoadedRoutine {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct LoadedPlayerSlot {
+    pub slot_id: String,
+    pub display_name: String,
+    pub routine_id: String,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct LoadedRevision {
     pub revision: String,
     pub routines: BTreeMap<String, LoadedRoutine>,
     pub monster_routines_by_definition: BTreeMap<String, String>,
+    pub player_slots: BTreeMap<String, LoadedPlayerSlot>,
     pub modules: BTreeMap<String, String>,
     pub ordered_modules: Vec<LoadedModule>,
     pub module_count: usize,
@@ -115,6 +134,7 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
     if manifest.modules.len() > MAX_MODULES
         || manifest.routines.is_empty()
         || manifest.routines.len() > MAX_ROUTINES
+        || manifest.player_slots.len() > MAX_PLAYER_SLOTS
     {
         return Err(ManagerError::Manifest(
             "manifest item count is outside the supported range".to_owned(),
@@ -155,6 +175,41 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
         }
         if routine_defs.insert(routine.id.clone(), routine).is_some() {
             return Err(ManagerError::Manifest("duplicate routine id".to_owned()));
+        }
+    }
+
+    let mut player_slots = BTreeMap::new();
+    for slot in manifest.player_slots {
+        validate_id(&slot.slot_id)?;
+        validate_id(&slot.routine_id)?;
+        if slot.display_name.trim().is_empty()
+            || slot.display_name.chars().count() > 64
+            || slot.display_name.chars().any(char::is_control)
+        {
+            return Err(ManagerError::Manifest(
+                "player slot display_name must contain 1-64 visible characters".to_owned(),
+            ));
+        }
+        let Some(routine) = routine_defs.get(&slot.routine_id) else {
+            return Err(ManagerError::Manifest(format!(
+                "player slot references unknown routine: {}",
+                slot.routine_id
+            )));
+        };
+        if routine.kind != RoutineKind::Behavior || routine.definition_id.is_some() {
+            return Err(ManagerError::Manifest(
+                "player slots require an un-routed behavior routine".to_owned(),
+            ));
+        }
+        let loaded = LoadedPlayerSlot {
+            slot_id: slot.slot_id.clone(),
+            display_name: slot.display_name,
+            routine_id: slot.routine_id,
+        };
+        if player_slots.insert(slot.slot_id, loaded).is_some() {
+            return Err(ManagerError::Manifest(
+                "duplicate player slot id".to_owned(),
+            ));
         }
     }
 
@@ -230,6 +285,7 @@ pub(crate) fn load_revision(root: &Path) -> Result<LoadedRevision, ManagerError>
         revision,
         routines,
         monster_routines_by_definition,
+        player_slots,
         modules: module_defs
             .iter()
             .map(|(id, definition)| (id.clone(), sources[&definition.path].clone()))

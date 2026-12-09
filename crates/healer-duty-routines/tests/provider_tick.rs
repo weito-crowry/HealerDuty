@@ -6,9 +6,9 @@ use std::{
 };
 
 use healer_duty_core::{
-    BuiltinRoutineProvider, ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind,
-    GrowthDecision, GrowthEvaluationError, Health, LineOfSight, LineOfSightResults, Mana,
-    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
+    BuiltinRoutineProvider, CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity,
+    FieldActorKind, GrowthDecision, GrowthEvaluationError, Health, LineOfSight, LineOfSightResults,
+    Mana, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
     PartyHuntingMode, PerceptionAxis, SenseLevel, Simulation, WorldPosition,
 };
 use healer_duty_routines::RoutineManager;
@@ -122,6 +122,146 @@ fn tick_fixture_with_mana(tank_mana: Mana) -> TickFixture {
         enemy,
         los,
     }
+}
+
+#[test]
+fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"player.heal\"\nkind=\"behavior\"\npath=\"player/heal.lua\"\n\n[[routines]]\nid=\"player.support\"\nkind=\"behavior\"\npath=\"player/support.lua\"\n\n[[player_slots]]\nslot_id=\"heal-first\"\ndisplay_name=\"回復優先\"\nroutine_id=\"player.heal\"\n\n[[player_slots]]\nslot_id=\"attack-support\"\ndisplay_name=\"攻撃支援\"\nroutine_id=\"player.support\"\n",
+    );
+    root.write(
+        "player/heal.lua",
+        "return { decide = function(ctx, state) state = state or {}; local found = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'basic_heal' then found = true end end; if not found then error('learned skill missing') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'basic_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
+    );
+    root.write(
+        "player/support.lua",
+        "return { decide = function(ctx, state) state = state or {}; local count = (state.count or 0) + 1; return { decision = { reason = 'support-' .. tostring(count) }, state = { count = count } } end }",
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(70, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    manager.select_player_slot(player, "heal-first").unwrap();
+
+    for _ in 0..3 {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+    }
+    let first = simulation
+        .decide_player_behavior(
+            &content,
+            Some(player),
+            &LineOfSightResults::new(),
+            false,
+            false,
+            &mut manager,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.reason(), "1");
+    assert!(matches!(
+        first.request(),
+        Some(CombatRequest::UseSkill { actor, target, skill_id })
+            if *actor == player && *target == player && skill_id == "basic_heal"
+    ));
+    assert_eq!(manager.metrics().calls, 1);
+
+    simulation
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .unwrap();
+    manager
+        .select_player_slot(player, "attack-support")
+        .unwrap();
+    for _ in 0..3 {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+    }
+    let switched = simulation
+        .decide_player_behavior(
+            &content,
+            Some(player),
+            &LineOfSightResults::new(),
+            false,
+            false,
+            &mut manager,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(switched.reason(), "support-1");
+}
+
+#[test]
+fn repository_player_slots_compile_and_run_through_the_core_projection() {
+    let routines_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("routines");
+    let mut manager = RoutineManager::new(routines_root);
+    let validation = manager.activate().unwrap();
+    assert_eq!(validation.routine_count, 9);
+    assert_eq!(manager.player_slots().len(), 4);
+
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(70, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    let mut observed_reasons = Vec::new();
+    for slot in manager.player_slots() {
+        manager.select_player_slot(player, &slot.slot_id).unwrap();
+        while !(simulation.tick() + 1).is_multiple_of(4) {
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        let result = simulation
+            .decide_player_behavior(
+                &content,
+                None,
+                &LineOfSightResults::new(),
+                false,
+                false,
+                &mut manager,
+            )
+            .unwrap()
+            .expect("each repository slot should execute on cadence");
+        observed_reasons.push(result.reason().to_owned());
+    }
+    assert_eq!(observed_reasons.len(), 4);
+    assert_eq!(manager.metrics().calls, 4);
 }
 
 struct IndividualNpcFixture {
@@ -1102,7 +1242,7 @@ fn repository_default_manifest_compiles_five_species_routines_and_shared_module(
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
     let mut manager = RoutineManager::new(root);
     let validation = manager.validate().unwrap();
-    assert_eq!(validation.routine_count, 5);
+    assert_eq!(validation.routine_count, 9);
     assert_eq!(validation.common_module_count, 2);
     manager.activate().unwrap();
 }

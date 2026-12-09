@@ -470,7 +470,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤
 
-2026-12-09: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`、8N-Cは限定修正を含む`d0e33cd703988c82a1628e192731417971d36cb0`でmainへ統合済み。8N-Dの限定review修正を`codex/phase8nd-npc-individual-routines`へ反映し、検証・main統合を実施中。8N-E〜Hは未着手。
+2026-12-10: 8Mの移動調整はユーザー試遊で受入。8N-Aは限定review修正後main `c6c154e64e12ab58e7b1e3d384be4959c83ed154`へ統合済み。8N-Bは限定review修正を含む`e1d5bd9f84f381eb5c8f808cb76b84b452ce7ac3`、8N-Cは限定修正を含む`d0e33cd703988c82a1628e192731417971d36cb0`、8N-Dは限定修正を含む`ead6c29cffb0bde47634c83d8941afe841e407ff`でmainへ統合済み。8N-Eはfeature branchで実装・自動受入済み、ChatGPT review待ち。8N-F〜Hは未着手。
 
 ### 8N-A 実装契約と接続
 
@@ -532,7 +532,7 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ### 8N-D NPC個体別routine・campaign identity
 
-8N-DはC main `d0e33cd703988c82a1628e192731417971d36cb0`から`codex/phase8nd-npc-individual-routines`を作成。以下はD feature上の実装記録で、main未統合のreview待ち状態。
+8N-DはC main `d0e33cd703988c82a1628e192731417971d36cb0`から`codex/phase8nd-npc-individual-routines`を作成し、限定review修正後main `ead6c29cffb0bde47634c83d8941afe841e407ff`へ統合済み。以下はD実装・closeout記録。
 
 - save envelopeをschema v2へ進め、32桁小文字hexのCampaignIdを保持。schema v1は読める。v1の元bytes SHA-256先頭16 bytesで決定IDを作るため同じ未移行saveを繰り返し読んでもIDは安定し、read時の自動書換えはない。次回明示saveでv2へ移行する。異なるv1 bytesは異なるID、同じbytesの複製は同一campaignを表す。新規gameはGodot hostで独立乱数IDを生成しcoreへ設定する。既存primary/backup atomicityとinvalid-load非破壊を維持。
 - `routines/npc_templates/{tank,melee,mage}/`にSOUL.md/MEMORY.md/profile.toml/behavior.lua/growth.luaの初期資料を用意。初回だけ`routines/npcs/<campaign_id>/<character_id>/`へcopyし、既存folder/fileは上書きしない。個体IDは永続CharacterIdとcampaignの組合せで、role/display name/runtime EntityIdに結び付けない。Markdownはruntime解釈しない。growth.luaは型検証だけで、8N-Gまで実行しない。`routines/npcs/`はgitignore。
@@ -551,4 +551,17 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 - D限定修正後のRust workspaceは342 tests、CLI14経路、x64 Release GDExtension、Godot verifier 21/21、format/check/clippyがPASS。Godot 8N-C verifierはprovider failure/diagnosticなしを再確認。`verify-phase8ia.ps1`と8N-C verifierはそれぞれ終了時に2 ObjectDB instance warningを出したがprocess exitは0だった。既知警告を深追いせず、実game leakとは扱わない。通常save/settings・8M配布物は変更なし。初回のC回帰時にrepo既定rootへ自動生成した試験用template copyは内容照合後に削除し、それ以降は隔離routine rootで検証した。`routines/npcs/`は空の親directoryのみで、campaign/CharacterId別の個体folderは残っていない。
 - exact Rust 1.94 toolchain build、Windows GUI/OS mouse、実描画FPSは`NOT_RUN`。使用可能なrustcは1.100.1、宣言floorは1.94。性能比較はRelease `cargo test`のheadless Rust callbackで、Builtin p95は43〜85µs、個体Lua p95は2,225〜2,722µs（3 run）。描画FPSを示さない。
-- Dはfeatureへcommit/push後ChatGPT review待ち。main統合、8N-E〜H、package作成、Phase 9/10は対象外。
+- D限定修正は同一identityのactive behavior/revision/state維持とgrowth資料compile失敗の独立に限定。`profile.toml`の7軸override未実装を記録し、Hで検討する。修正後workspace 342 tests、CLI14経路、Godot 21/21、Release GDExtension、format/check/clippyをPASSし、mainへ統合済み。
+
+### 8N-E player行動slot・手動優先
+
+- EはD closeout main `ead6c29cffb0bde47634c83d8941afe841e407ff`から`codex/phase8ne-player-behavior-slots`を作成。player専用typed context/providerを追加し、通常player CombatRequestをcoreへ戻す。Luaが扱えるskillは習得済みのみ。targetは既存PerceptionView、party/active session、自己/selected targetへ束縛し、KO味方蘇生は同partyの他actorだけ。NPC role偽装、未習得skill、他actor操作、任意座標/速度/状態変更は不可。
+- `routines/manifest.toml`に安定slot ID/表示名/behavior pathを追加。初期例は`heal-first`、`attack-support`、`mp-conserve`、`boss-support`の4 slot、manifest上限32。選択とauto実行は別操作で、同時実行は1 slot。runtime stateはactor/slot切替で初期化。
+- auto行動は4 core tick周期で、起動/load/new game/rescue/KO/nav sync中にOFF。settingsは選択slot IDだけ保持し、既存settings互換を維持する。手動skill/item/cancel requestは拒否時も同tickのauto combatより優先。Luaはcast cancelを要求できず、手動X cancelとauto castの中断は通常経路を使う。auto toggleで進行中castを中断しない。
+- 自動移動は独立設定で初期OFF。選択中の有効session targetへのfollowだけを許可し、通常NavigationAgent/8M速度を使う。WASD/明示移動で経路をclearし、入力後10tick抑止する。失敗時はautoを停止して手動playを保つ。
+- Esc pause内にslot選択、行動/移動toggle、停止、状態/エラー表示を追加し、通常HUDにauto状態を表示する。3 viewport layout、pause tick停止、Escape階層復帰を実sceneで検証。
+- `verify-phase8ne-player-routines.ps1`は通常field/practiceなしで、manual rejection優先、手動cast保護/X cancel、Lua由来magic_bolt/basic_heal、公開HP projection、KO蘇生core規則、Nav follow/WASD抑止、runtime failure auto OFF、isolated load/newgame auto OFFを確認した。Rustの`phase8ne_player_routines.rs` 5 testsに加え、蘇生対象限定testも個別PASS。
+- 同Godot verifierの最後にactive guardian combatでOFF/ON各24 tick×3runを測定し、functional checks後に保存済みisolated snapshotへloadして戻す。各runのheadless p50/p95/p99/max、provider calls、cast events、候補数は[8N設計記録](../design/phase8n-routine-platform.md)へ記載。Lua ONの2 runにtail spikeが出たが、短いheadless batchからLua費用/renderer FPSへ帰属できないため参考値とし、全体最適化を行わない。
+- `cargo test --workspace -- --quiet`: **351 passed / 0 failed**。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copy、Release CLI build、`git diff --check` PASS。CLIは従来11 mode、routine validate/monster scenario、save scenario内のnew-process read-save smokeを含む14 entry path PASS。manifest validateは9 routines/2 modules。
+- 既存21+8N-E Godot verifierは22/22 PASS。8N-C/D/camp用isolated routine rootへ新player sourceを追加コピーし、8I-Aのplayer NavigationAgent期待を既存寸法0.52/1.7と8M player速度6.0の検証へ更新した。8I-A変更は今回の追加NavAgentだけを受け入れ、collision/既存NPC速度の検査は保つ。
+- Windows GUI、OS keyboard/mouse、実renderer FPS、exact Rust 1.94 toolchainは`NOT_RUN`。通常user save/settingsと8M packageは変更していない。Eはfeatureへcommit/push後ChatGPT review待ちで停止し、main統合・8N-F/G/H・package・Phase 9/10は対象外。
