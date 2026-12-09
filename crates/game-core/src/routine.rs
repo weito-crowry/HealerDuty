@@ -295,7 +295,12 @@ impl<'a> BehaviorContext<'a> {
         telegraph_awareness: &BTreeMap<TelegraphId, TelegraphAwareness>,
     ) -> Self {
         let mut skill_ids = BTreeSet::new();
-        if let Some(role) = input.content.npc_role(input.role) {
+        if let Some(loadout) = input.monster_loadout {
+            skill_ids.insert(loadout.attack_skill_id().to_owned());
+            if let Some(secondary) = loadout.secondary_skill() {
+                skill_ids.insert(secondary.skill_id().to_owned());
+            }
+        } else if let Some(role) = input.content.npc_role(input.role) {
             skill_ids.extend(
                 std::iter::once(role.attack_skill())
                     .chain(role.taunt_skill())
@@ -305,12 +310,6 @@ impl<'a> BehaviorContext<'a> {
                     .chain(role.fade_skill())
                     .map(str::to_owned),
             );
-        }
-        if let Some(loadout) = input.monster_loadout {
-            skill_ids.insert(loadout.attack_skill_id().to_owned());
-            if let Some(secondary) = loadout.secondary_skill() {
-                skill_ids.insert(secondary.skill_id().to_owned());
-            }
         }
         let skills = skill_ids
             .into_iter()
@@ -1063,6 +1062,14 @@ pub(crate) fn resolve_behavior_decision(
     }
 
     let actor = context.actor();
+    if let Some(BehaviorCombatRequest::UseSkill { skill_id, .. }) = decision.combat()
+        && input.content.skill(skill_id).is_some()
+        && !context.skills().iter().any(|skill| skill.id() == skill_id)
+    {
+        return Err(());
+    }
+
+    let attack_order_target = designated_party_attack_target(input, context);
     let assignment = NpcAssignment::new(actor, context.role(), input.follow_target);
     let request = match decision.combat() {
         Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
@@ -1082,9 +1089,63 @@ pub(crate) fn resolve_behavior_decision(
         _ => None,
     };
 
+    if let (
+        Some(focus_target),
+        Some(request_target),
+        Some(BehaviorCombatRequest::UseSkill { skill_id, .. }),
+    ) = (decision.target(), request_target, decision.combat())
+        && input
+            .content
+            .skill(skill_id)
+            .is_some_and(|skill| skill.target() == TargetRule::Hostile)
+        && focus_target != request_target
+    {
+        return Err(());
+    }
+
     let requested_target = decision.target().or(request_target);
     if requested_target.is_some_and(|target| !live_session_target(input, context, target)) {
         return Err(());
+    }
+
+    if let Some(order_target) = attack_order_target {
+        let actor_faction = context
+            .perception()
+            .entity(actor)
+            .map(PerceivedEntity::faction)
+            .ok_or(())?;
+        let focus_conflicts = decision.target().is_some_and(|target| {
+            target != order_target
+                && context
+                    .perception()
+                    .entity(target)
+                    .is_some_and(|entity| actor_faction.is_hostile_to(entity.faction()))
+        });
+        let attack_conflicts = match decision.combat() {
+            Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
+                *target != order_target
+                    && input
+                        .content
+                        .skill(skill_id)
+                        .is_some_and(|skill| skill.target() == TargetRule::Hostile)
+            }
+            _ => false,
+        };
+        let approach_conflicts = match decision.movement() {
+            Some(BehaviorMovementRequest::SelectCandidate { candidate, kind })
+                if kind != RoutineMovementKind::Evade =>
+            {
+                candidate.target() != order_target
+                    && context
+                        .perception()
+                        .entity(candidate.target())
+                        .is_some_and(|entity| actor_faction.is_hostile_to(entity.faction()))
+            }
+            _ => false,
+        };
+        if focus_conflicts || attack_conflicts || approach_conflicts {
+            return Err(());
+        }
     }
 
     let movement = decision.movement();
@@ -1229,6 +1290,28 @@ fn live_session_target(
             .perception
             .entity(target)
             .is_some_and(PerceivedEntity::is_alive)
+}
+
+fn designated_party_attack_target(
+    input: &NpcDecisionInput<'_>,
+    context: &BehaviorContext<'_>,
+) -> Option<EntityId> {
+    if context.role() == NpcRole::Enemy {
+        return None;
+    }
+    let PartyOrder::Attack(target) = context.party_order() else {
+        return None;
+    };
+    let actor_faction = context.perception().entity(context.actor())?.faction();
+    let target_entity = context.perception().entity(target)?;
+    (context.session_contains(target)
+        && target_entity.is_alive()
+        && actor_faction.is_hostile_to(target_entity.faction())
+        && input
+            .perception
+            .entity(target)
+            .is_some_and(PerceivedEntity::is_alive))
+    .then_some(target)
 }
 
 fn behavior_movement_ranges(input: &NpcDecisionInput<'_>) -> (u16, u16, u16) {

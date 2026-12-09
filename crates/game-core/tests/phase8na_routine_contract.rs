@@ -1,9 +1,10 @@
 use healer_duty_core::{
     BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
-    BehaviorTelegraph, BuiltinRoutineProvider, ContentPack, EntityId, Faction, GrowthDecision,
-    Health, HealthObservation, LineOfSightResults, Mana, NpcAssignment, NpcRole, ObservationTier,
-    PartyDecision, PerceptionAxis, RoutineFailureKind, RoutineMovementKind, RoutineProvider,
-    RoutineProviderError, SenseLevel, Simulation, TrainingCommand, WorldPosition,
+    BehaviorTelegraph, BuiltinRoutineProvider, ContentPack, EntityId, Faction, FieldActorIdentity,
+    FieldActorKind, GrowthDecision, Health, HealthObservation, LineOfSightResults, Mana,
+    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
+    PartyDecision, PartyOrder, PerceptionAxis, RoutineFailureKind, RoutineMovementKind,
+    RoutineProvider, RoutineProviderError, SenseLevel, Simulation, TrainingCommand, WorldPosition,
 };
 
 struct Fixture {
@@ -71,6 +72,327 @@ fn fixture() -> Fixture {
         enemy,
         outsider,
         los,
+    }
+}
+
+fn ordered_two_enemy_fixture() -> (
+    ContentPack,
+    Simulation,
+    EntityId,
+    EntityId,
+    EntityId,
+    EntityId,
+    LineOfSightResults,
+) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(2.0, 0.0, 1.0).unwrap(),
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(2.0, 0.0, 0.5).unwrap(),
+        )
+        .unwrap();
+    let first_enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::try_new(0.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    let second_enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Enemy,
+            WorldPosition::try_new(-0.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    let tank_assignment = NpcAssignment::new(tank, NpcRole::Tank, Some(player));
+    let caster_assignment = NpcAssignment::new(second_enemy, NpcRole::Enemy, None);
+    simulation
+        .start_autonomous_combat_session(
+            &content,
+            &[player, tank],
+            &[first_enemy, second_enemy],
+            &[tank_assignment, caster_assignment],
+        )
+        .unwrap();
+    simulation
+        .set_party_order(&content, PartyOrder::Attack(first_enemy))
+        .unwrap();
+
+    let mut los = LineOfSightResults::new();
+    for source in [player, tank, first_enemy, second_enemy] {
+        for target in [player, tank, first_enemy, second_enemy] {
+            if source != target {
+                los.clear(source, target);
+            }
+        }
+    }
+    (
+        content,
+        simulation,
+        player,
+        tank,
+        first_enemy,
+        second_enemy,
+        los,
+    )
+}
+
+fn registered_monster_fixture(
+    definition_id: &str,
+    monster_mana: Mana,
+) -> (
+    ContentPack,
+    Simulation,
+    EntityId,
+    EntityId,
+    EntityId,
+    LineOfSightResults,
+) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(150, 150),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, 0.5).unwrap(),
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let slime = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            monster_mana,
+            Faction::Enemy,
+            WorldPosition::try_new(0.5, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            slime,
+            FieldActorIdentity::new(FieldActorKind::Monster, definition_id, "試験モンスター"),
+            Some(NpcAssignment::new(slime, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    let tank_assignment = NpcAssignment::new(tank, NpcRole::Tank, Some(player));
+    simulation
+        .start_autonomous_combat_session(
+            &content,
+            &[player, tank],
+            &[slime],
+            &[
+                tank_assignment,
+                NpcAssignment::new(slime, NpcRole::Enemy, None),
+            ],
+        )
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    for (source, target) in [(player, tank), (player, slime), (tank, slime)] {
+        los.clear(source, target);
+        los.clear(target, source);
+    }
+    (content, simulation, player, tank, slime, los)
+}
+
+fn guardian_routine_fixture() -> (
+    ContentPack,
+    Simulation,
+    EntityId,
+    EntityId,
+    EntityId,
+    LineOfSightResults,
+) {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    simulation
+        .configure_boss_encounter(&content, "forest_guardian")
+        .unwrap();
+    simulation
+        .set_boss_spawn_candidates(&content, "forest_guardian", &[0])
+        .unwrap();
+    let guardian = simulation.boss_actor("forest_guardian").unwrap();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(500, 500),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, -22.0).unwrap(),
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(500, 500),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(0.0, 0.0, -23.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    let tank_assignment = NpcAssignment::new(tank, NpcRole::Tank, Some(player));
+    simulation
+        .register_field_actor(
+            &content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(tank_assignment.clone()),
+        )
+        .unwrap();
+    simulation
+        .start_autonomous_combat_session(
+            &content,
+            &[player, tank],
+            &[guardian],
+            &[
+                tank_assignment,
+                NpcAssignment::new(guardian, NpcRole::Enemy, None),
+            ],
+        )
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    for source in [player, tank, guardian] {
+        for target in [player, tank, guardian] {
+            if source != target {
+                los.clear(source, target);
+            }
+        }
+    }
+    (content, simulation, player, tank, guardian, los)
+}
+
+struct FixedActorDecision {
+    actor: EntityId,
+    decision: BehaviorDecision,
+}
+
+impl RoutineProvider for FixedActorDecision {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        if context.actor() == self.actor {
+            Ok(self.decision.clone())
+        } else {
+            Ok(BehaviorDecision::default())
+        }
+    }
+}
+
+struct ProbeMonsterSkills {
+    actor: EntityId,
+    target: EntityId,
+    skill_id: &'static str,
+    observed: Vec<String>,
+}
+
+impl RoutineProvider for ProbeMonsterSkills {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        if context.actor() != self.actor {
+            return Ok(BehaviorDecision::default());
+        }
+        self.observed = context
+            .skills()
+            .iter()
+            .map(|skill| skill.id().to_owned())
+            .collect();
+        Ok(
+            BehaviorDecision::default().with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: self.skill_id.to_owned(),
+                target: self.target,
+            }),
+        )
+    }
+}
+
+struct ChooseApproachCandidate {
+    actor: EntityId,
+    focus_target: EntityId,
+    movement_target: EntityId,
+}
+
+impl RoutineProvider for ChooseApproachCandidate {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        if context.actor() != self.actor {
+            return Ok(BehaviorDecision::default());
+        }
+        let candidate = context
+            .movement_candidates(self.movement_target)
+            .and_then(|candidates| candidates.first())
+            .ok_or_else(|| RoutineProviderError::new("test movement candidate missing"))?;
+        Ok(BehaviorDecision::default()
+            .with_target(self.focus_target)
+            .with_movement(BehaviorMovementRequest::SelectCandidate {
+                candidate: candidate.id(),
+                kind: RoutineMovementKind::Approach,
+            }))
+    }
+}
+
+struct EvadeUnorderedCaster {
+    actor: EntityId,
+    focus_target: EntityId,
+    caster: EntityId,
+    selected: bool,
+}
+
+impl RoutineProvider for EvadeUnorderedCaster {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        if context.actor() != self.actor
+            || !context
+                .telegraphs()
+                .iter()
+                .any(|warning| warning.caster() == self.caster && warning.reaction_ready())
+        {
+            return Ok(BehaviorDecision::default());
+        }
+        let candidate = context
+            .movement_candidates(self.caster)
+            .and_then(|candidates| candidates.get(1))
+            .ok_or_else(|| RoutineProviderError::new("test evade candidate missing"))?;
+        self.selected = true;
+        Ok(BehaviorDecision::default()
+            .with_target(self.focus_target)
+            .with_movement(BehaviorMovementRequest::SelectCandidate {
+                candidate: candidate.id(),
+                kind: RoutineMovementKind::Evade,
+            }))
     }
 }
 
@@ -338,6 +660,470 @@ fn injected_provider_uses_host_bound_actor_and_the_normal_combat_request_path() 
             if *actor == fixture.tank && *target == fixture.enemy && skill_id == "taunt"
     ));
     assert!(result.failures().is_empty());
+}
+
+#[test]
+fn external_monster_context_and_requests_are_limited_to_its_current_loadout() {
+    let (content, mut simulation, player, _tank, slime, los) =
+        registered_monster_fixture("slime", Mana::default());
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = ProbeMonsterSkills {
+        actor: slime,
+        target: player,
+        skill_id: "enemy_strike",
+        observed: Vec::new(),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert_eq!(provider.observed, ["slime_slam"]);
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(slime) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    assert!(
+        !result
+            .tick_result()
+            .combat_rejections()
+            .iter()
+            .any(|rejection| {
+                rejection.actor() == slime
+                    && rejection.reason() == healer_duty_core::CombatRejectionReason::UnknownSkill
+            })
+    );
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == slime)
+        .unwrap();
+    assert!(!matches!(
+        action.request(),
+        Some(healer_duty_core::CombatRequest::UseSkill { skill_id, .. })
+            if skill_id == "enemy_strike"
+    ));
+}
+
+#[test]
+fn an_authorized_monster_skill_still_uses_the_normal_mana_rejection() {
+    let (content, mut simulation, player, _tank, caster, los) =
+        registered_monster_fixture("forest_caster", Mana::new(0, 60));
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = ProbeMonsterSkills {
+        actor: caster,
+        target: player,
+        skill_id: "caster_bolt",
+        observed: Vec::new(),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert_eq!(provider.observed, ["caster_bolt", "caster_staff"]);
+    assert!(!result.failures().iter().any(|failure| {
+        failure.actor() == Some(caster) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    assert!(
+        result
+            .tick_result()
+            .combat_rejections()
+            .iter()
+            .any(|rejection| {
+                rejection.actor() == caster
+                    && rejection.reason() == healer_duty_core::CombatRejectionReason::NotEnoughMana
+            })
+    );
+}
+
+#[test]
+fn explicit_party_attack_rejects_an_external_hostile_request_for_another_enemy() {
+    let (content, mut simulation, _player, tank, first_enemy, second_enemy, los) =
+        ordered_two_enemy_fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: tank,
+        decision: BehaviorDecision::default()
+            .with_target(second_enemy)
+            .with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: "taunt".to_owned(),
+                target: second_enemy,
+            }),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    assert_eq!(simulation.party_order(), PartyOrder::Attack(first_enemy));
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == tank)
+        .unwrap();
+    assert!(!matches!(
+        action.request(),
+        Some(healer_duty_core::CombatRequest::UseSkill { target, .. })
+            if *target == second_enemy
+    ));
+}
+
+#[test]
+fn explicit_party_attack_keeps_a_designated_hostile_request_legal() {
+    let (content, mut simulation, _player, tank, first_enemy, _second_enemy, los) =
+        ordered_two_enemy_fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: tank,
+        decision: BehaviorDecision::default()
+            .with_target(first_enemy)
+            .with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: "taunt".to_owned(),
+                target: first_enemy,
+            }),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(!result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == tank)
+        .unwrap();
+    assert!(matches!(
+        action.request(),
+        Some(healer_duty_core::CombatRequest::UseSkill { target, skill_id, .. })
+            if *target == first_enemy && skill_id == "taunt"
+    ));
+}
+
+#[test]
+fn hostile_focus_and_combat_targets_must_not_contradict_each_other() {
+    let (content, mut simulation, _player, tank, first_enemy, second_enemy, los) =
+        ordered_two_enemy_fixture();
+    simulation
+        .set_party_order(&content, PartyOrder::Wait)
+        .unwrap();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: tank,
+        decision: BehaviorDecision::default()
+            .with_target(first_enemy)
+            .with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: "taunt".to_owned(),
+                target: second_enemy,
+            }),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+}
+
+#[test]
+fn designated_hostile_focus_can_keep_a_friendly_self_support_request() {
+    let (content, mut simulation, _player, tank, first_enemy, _second_enemy, los) =
+        ordered_two_enemy_fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: tank,
+        decision: BehaviorDecision::default()
+            .with_target(first_enemy)
+            .with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: "tank_guard".to_owned(),
+                target: tank,
+            }),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(!result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == tank)
+        .unwrap();
+    assert!(matches!(
+        action.request(),
+        Some(healer_duty_core::CombatRequest::UseSkill { target, skill_id, .. })
+            if *target == tank && skill_id == "tank_guard"
+    ));
+}
+
+#[test]
+fn party_attack_order_does_not_bind_an_enemy_actor_to_the_party_target() {
+    let (content, mut simulation, _player, tank, first_enemy, caster, los) =
+        ordered_two_enemy_fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: caster,
+        decision: BehaviorDecision::default().with_target(tank).with_combat(
+            BehaviorCombatRequest::UseSkill {
+                skill_id: "enemy_sweep".to_owned(),
+                target: tank,
+            },
+        ),
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert_eq!(simulation.party_order(), PartyOrder::Attack(first_enemy));
+    assert!(!result.failures().iter().any(|failure| {
+        failure.actor() == Some(caster) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    assert!(simulation.npc_actions().into_iter().any(|action| {
+        action.actor() == caster
+            && matches!(
+                action.request(),
+                Some(healer_duty_core::CombatRequest::UseSkill { target, skill_id, .. })
+                    if *target == tank && skill_id == "enemy_sweep"
+            )
+    }));
+}
+
+#[test]
+fn explicit_party_attack_rejects_an_approach_candidate_for_another_hostile() {
+    let (content, mut simulation, _player, tank, first_enemy, second_enemy, los) =
+        ordered_two_enemy_fixture();
+    let mut spatial = NpcSpatialSnapshot::new();
+    spatial.set_candidates(
+        tank,
+        second_enemy,
+        vec![NpcSpatialCandidate::new(
+            WorldPosition::try_new(0.0, 0.0, -2.0).unwrap(),
+            true,
+            1.0,
+            healer_duty_core::LineOfSight::Clear,
+        )],
+    );
+    let mut provider = ChooseApproachCandidate {
+        actor: tank,
+        focus_target: first_enemy,
+        movement_target: second_enemy,
+    };
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == tank)
+        .unwrap();
+    assert_ne!(
+        action.movement().kind(),
+        healer_duty_core::NpcMovementKind::Approach
+    );
+}
+
+#[test]
+fn a_dead_party_attack_target_keeps_the_existing_live_target_fallback() {
+    let (content, mut simulation, _player, tank, first_enemy, second_enemy, los) =
+        ordered_two_enemy_fixture();
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[TrainingCommand::Damage {
+                source: tank,
+                target: first_enemy,
+                amount: 150,
+            }],
+            &los,
+        )
+        .unwrap();
+    assert!(!simulation.world().entity(first_enemy).unwrap().is_alive());
+    assert_eq!(simulation.party_order(), PartyOrder::Attack(first_enemy));
+
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut provider = FixedActorDecision {
+        actor: tank,
+        decision: BehaviorDecision::default()
+            .with_target(second_enemy)
+            .with_combat(BehaviorCombatRequest::UseSkill {
+                skill_id: "taunt".to_owned(),
+                target: second_enemy,
+            }),
+    };
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut provider)
+        .unwrap();
+
+    assert!(!result.failures().iter().any(|failure| {
+        failure.actor() == Some(tank) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+    assert!(simulation.npc_actions().into_iter().any(|action| {
+        action.actor() == tank
+            && matches!(
+                action.request(),
+                Some(healer_duty_core::CombatRequest::UseSkill { target, skill_id, .. })
+                    if *target == second_enemy && skill_id == "taunt"
+            )
+    }));
+}
+
+#[test]
+fn boss_behavior_skills_follow_the_active_phase_loadout() {
+    let (content, mut simulation, player, _tank, guardian, los) = guardian_routine_fixture();
+    let spatial = NpcSpatialSnapshot::with_generated_candidate_fallback();
+    let mut before_phase = ProbeMonsterSkills {
+        actor: guardian,
+        target: player,
+        skill_id: "guardian_venom",
+        observed: Vec::new(),
+    };
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &content,
+            &[],
+            &los,
+            &spatial,
+            &mut before_phase,
+        )
+        .unwrap();
+
+    assert_eq!(before_phase.observed, ["guardian_crush", "guardian_strike"]);
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(guardian) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+
+    simulation
+        .advance_combat_tick_with_training(
+            &content,
+            &[],
+            &[],
+            &[TrainingCommand::Damage {
+                source: player,
+                target: guardian,
+                amount: 300,
+            }],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(simulation.boss_phase_index("forest_guardian"), Some(1));
+
+    let mut after_phase = ProbeMonsterSkills {
+        actor: guardian,
+        target: player,
+        skill_id: "guardian_venom",
+        observed: Vec::new(),
+    };
+    let mut phase_result = None;
+    for _ in 0..8 {
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut after_phase,
+            )
+            .unwrap();
+        if !after_phase.observed.is_empty() {
+            phase_result = Some(result);
+            break;
+        }
+    }
+    assert_eq!(after_phase.observed, ["guardian_strike", "guardian_venom"]);
+    assert!(!phase_result.unwrap().failures().iter().any(|failure| {
+        failure.actor() == Some(guardian) && failure.kind() == RoutineFailureKind::InvalidDecision
+    }));
+}
+
+#[test]
+fn an_external_provider_can_evade_a_non_ordered_caster() {
+    let (content, mut simulation, _player, tank, first_enemy, caster, los) =
+        ordered_two_enemy_fixture();
+    let opening = simulation
+        .advance_autonomous_combat_tick(&content, &[], &los)
+        .unwrap();
+    assert!(opening.combat_events().iter().any(|event| matches!(
+        event,
+        healer_duty_core::CombatEvent::CastStarted { actor, skill_id, .. }
+            if *actor == caster && skill_id == "enemy_sweep"
+    )));
+
+    let mut spatial = NpcSpatialSnapshot::new();
+    spatial.set_candidates(
+        tank,
+        caster,
+        vec![
+            NpcSpatialCandidate::new(
+                WorldPosition::try_new(4.5, 0.0, 0.5).unwrap(),
+                true,
+                1.0,
+                healer_duty_core::LineOfSight::Clear,
+            ),
+            NpcSpatialCandidate::new(
+                WorldPosition::try_new(0.0, 0.0, 3.0).unwrap(),
+                true,
+                4.0,
+                healer_duty_core::LineOfSight::Clear,
+            ),
+        ],
+    );
+    let mut provider = EvadeUnorderedCaster {
+        actor: tank,
+        focus_target: first_enemy,
+        caster,
+        selected: false,
+    };
+    let mut evaded = false;
+    for _ in 0..20 {
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut provider,
+            )
+            .unwrap();
+        if provider.selected {
+            assert!(!result.failures().iter().any(|failure| {
+                failure.actor() == Some(tank)
+                    && failure.kind() == RoutineFailureKind::InvalidDecision
+            }));
+            evaded = simulation.npc_actions().into_iter().any(|action| {
+                action.actor() == tank
+                    && action.movement().kind() == healer_duty_core::NpcMovementKind::Evade
+                    && action.movement().target() == Some(caster)
+            });
+            break;
+        }
+    }
+    assert!(
+        provider.selected,
+        "the recognized warning should become actionable"
+    );
+    assert!(
+        evaded,
+        "an evade movement is allowed while another enemy is the focus"
+    );
+    assert_eq!(simulation.party_order(), PartyOrder::Attack(first_enemy));
 }
 
 struct InvalidTarget(EntityId);

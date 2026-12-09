@@ -488,3 +488,11 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - Release DLLでGodot verifier 19/19 PASS: verify-godot/field/hud/field-roster/boss/progression/save/balance/camp-recovery/pause/phase8g/phase8h/phase8ia/phase8ib/phase8ic/phase8k/phase8l/8l-live-combat-numbers/8m-movement。field/HUD/save/roster/boss/camp/progression/balanceおよび8G/H/IA/B/C/K/L/M既存契約を維持。
 - 現コードのboss headless 574 tick 2runはcallback p50/p95/p99/maxが1.105/23.482/42.498/91.823msと1.139/23.460/43.446/120.083ms、候補118,800件・query pair 7,350・candidate LOS ray 152,368件で同数。既存main scene verifierはbuiltin APIを使う。過去ロードマップには同じscene/sampling条件での8N直前callback baselineがないためp99の単純な前後判定はしていない。Rust parity testは毎tickのquery list/candidate、action/request/result/report/rewardをlegacyと注入builtinで直接比較する。Headless callback時間は実描画FPSではない。
 - `git diff --check` PASS。Windows GUI/OS mouse/実描画FPSは`NOT_RUN`。通常save/settings、8M packageは未変更。featureをpush後、ChatGPT review待ちで停止し、main統合/8N-B/配布作成は行わない。
+
+### 8N-A 限定review修正とcloseout
+
+- review指摘に合わせ、外部providerのBehaviorContext skill一覧を通常role skillまたは現monster/boss loadoutのattack/secondaryに限定した。既知だが許可されていないskillは`InvalidDecision`、未知skillと許可skillのMP/CD/GCD/射程等は既存combat validatorへ渡す。boss phase変更後は現在phaseのloadoutだけを次のdecisionへ投影する。
+- 現在の`PartyOrder::Attack(live_target)`に対し、味方NPCのhostile skill/focus/Approach/Repositionを指定対象へ束縛し、hostile focusとcombat targetの不一致を拒否する。self/friendly support、別caster由来の認識済み危険へのEvade、敵actorの判断は制限しない。指定対象死亡後は既存fallbackを維持。現NPCに蘇生skillはなく、将来のplayer蘇生は8N-Eの`FriendlyKnockedOut`規則を使う。
+- 追加11件の実core regression testを含め、`phase8na_routine_contract.rs` 30 tests、workspace 293 testsがPASS。許可skillのNotEnoughMana通常拒否、通常slimeとguardianのphase 0/1、他hostileへの攻撃/接近拒否、許可攻撃・self support・別caster回避・死亡対象fallbackを確認した。前回の282 tests/19 routine testsの証跡は上記A実装時の結果として保持する。
+- `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copyがPASS。CLI現行12 mode、Godot headless verifier 19/19がPASS。各Godot verifierは個別の隔離APPDATAで実行し、8I-Cの既知fixture parent directoryも隔離先だけに作成。通常save/settingsは変更していない。
+- Windows GUI/OS mouse/実描画FPSは今回も`NOT_RUN`。headless結果は実画面/実機操作の受入を示さない。
