@@ -1,11 +1,14 @@
 use std::{collections::BTreeSet, fmt::Write as _, path::Path, time::Instant};
 
 use healer_duty_core::{
-    CombatEvent, CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind,
-    FieldLifecycleEvent, Health, LineOfSightResults, Mana, NpcAssignment, NpcRole,
-    NpcSpatialSnapshot, Simulation, SimulationEvent, WorldPosition,
+    BehaviorContext, BehaviorDecision, BuiltinRoutineProvider, CombatEvent, CombatRequest,
+    ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent,
+    GrowthContext, GrowthDecision, Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment,
+    NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, PartyContext, PartyDecision,
+    PartyHuntingMode, PlayerBehaviorContext, RoutineProvider, RoutineProviderError, Simulation,
+    SimulationEvent, WorldPosition,
 };
-use healer_duty_routines::RoutineManager;
+use healer_duty_routines::{RoutineKind, RoutineManager};
 
 const RUNS: usize = 3;
 const MAX_FIELD_TICKS: usize = 480;
@@ -139,6 +142,463 @@ pub fn run_scenario(root: &str) -> Result<String, String> {
         "measurement=3 deterministic repetitions per provider; core tick timings are headless callback timings, not renderer FPS; practice_fixture=false; training_access=false"
     )
     .unwrap();
+    Ok(output)
+}
+
+pub fn run_party_scenario(root: &str) -> Result<String, String> {
+    let root = Path::new(root);
+    let mut source: serde_json::Value =
+        serde_json::from_str(include_str!("../../game-core/content/demo.json"))
+            .map_err(|error| error.to_string())?;
+    let region = &mut source["spawn_regions"][0];
+    region["maximum_count"] = serde_json::json!(1);
+    region["initial_monsters"] = serde_json::json!(["slime"]);
+    region["monster_cycle"] = serde_json::json!(["slime"]);
+    region["respawn_ticks"] = serde_json::json!(2000);
+    region["spawn_points"] = serde_json::json!([{"x": -16.0, "y": 0.0, "z": -24.0}]);
+    let content = ContentPack::load_json("8nf-party-routine-cli.json", &source.to_string())
+        .map_err(|error| error.to_string())?;
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-24.0, 0.0, -24.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-24.0, 0.0, -24.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let melee = simulation
+        .spawn_entity_with_state(
+            Health::new(110, 110),
+            Mana::new(0, 0),
+            Faction::Ally,
+            WorldPosition::try_new(-24.5, 0.0, -24.5).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let mage = simulation
+        .spawn_entity_with_state(
+            Health::new(120, 120),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::try_new(-23.5, 0.0, -24.5).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    let assignments = [
+        NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+        NpcAssignment::new(melee, NpcRole::Melee, Some(tank)),
+        NpcAssignment::new(mage, NpcRole::Mage, Some(tank)),
+    ];
+    simulation
+        .configure_npc_roster(&content, &assignments)
+        .map_err(|error| error.to_string())?;
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "healer", "プレイヤー"),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    simulation
+        .configure_field_spawns(&content, "forest")
+        .map_err(|error| error.to_string())?;
+    simulation
+        .set_field_spawn_candidates("forest", &[0])
+        .map_err(|error| error.to_string())?;
+    simulation
+        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+        .map_err(|error| error.to_string())?;
+    let target = simulation
+        .take_field_lifecycle_events()
+        .into_iter()
+        .find_map(|event| match event {
+            FieldLifecycleEvent::Spawned { actor, .. } => Some(actor),
+            FieldLifecycleEvent::Despawned { .. } => None,
+        })
+        .ok_or_else(|| "normal field routine fixture did not spawn its slime".to_owned())?;
+    simulation
+        .set_party_hunting_mode(PartyHuntingMode::Camp)
+        .map_err(|error| error.to_string())?;
+    simulation
+        .set_autonomous_hunting_enabled(true)
+        .map_err(|error| error.to_string())?;
+    let owner = simulation
+        .party_hunting_owner()
+        .ok_or_else(|| "party routine owner is unavailable".to_owned())?;
+    let mut manager = RoutineManager::new(root);
+    let validation = manager.activate().map_err(|error| error.to_string())?;
+    manager
+        .assign_party(owner, "party.camp_hunting")
+        .map_err(|error| error.to_string())?;
+    let benchmark_initial = simulation.clone();
+    let mut failures = 0;
+    for _ in 0..8 {
+        let mut line_of_sight = LineOfSightResults::new();
+        for first in simulation.world().entities() {
+            for second in simulation.world().entities() {
+                if first.id() != second.id() {
+                    line_of_sight.clear(first.id(), second.id());
+                }
+            }
+        }
+        let queries = simulation.npc_spatial_queries_with_los(&content, &line_of_sight);
+        let mut spatial = NpcSpatialSnapshot::new();
+        for query in queries {
+            let Some(actor_position) = simulation
+                .world()
+                .entity(query.actor())
+                .map(|entity| entity.position())
+            else {
+                continue;
+            };
+            spatial.set_candidates(
+                query.actor(),
+                query.target(),
+                query
+                    .candidates()
+                    .iter()
+                    .copied()
+                    .map(|position| {
+                        NpcSpatialCandidate::new(
+                            position,
+                            true,
+                            actor_position.distance_to(position),
+                            LineOfSight::Clear,
+                        )
+                    })
+                    .collect(),
+            );
+        }
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &line_of_sight,
+                &spatial,
+                &mut manager,
+            )
+            .map_err(|error| error.to_string())?;
+        failures += result.failures().len();
+        if simulation.combat_session_summary().is_some() {
+            break;
+        }
+    }
+    if manager.metrics().party_calls == 0
+        || failures != 0
+        || simulation.autonomous_hunting_target() != Some(target)
+    {
+        return Err(format!(
+            "Camp Lua party route failed: calls={} failures={} target={:?}",
+            manager.metrics().party_calls,
+            failures,
+            simulation.autonomous_hunting_target()
+        ));
+    }
+    simulation
+        .set_party_hunting_mode(PartyHuntingMode::MoveWithPlayer)
+        .map_err(|error| error.to_string())?;
+    manager.unassign(owner, RoutineKind::Party);
+    manager
+        .assign_party(owner, "party.mobile_hunting")
+        .map_err(|error| error.to_string())?;
+    if manager.assigned_routine(owner, RoutineKind::Party) != Some("party.mobile_hunting") {
+        return Err("MoveWithPlayer mode did not resolve its dedicated party route".to_owned());
+    }
+    let performance = party_performance_comparison(root, &content, &benchmark_initial, target)?;
+    let mut output = format!(
+        "Phase 8N-F party routine scenario: revision={} mode_routes=camp,mobile party_calls={} provider_failures={} selected_target={} status=PASS\n",
+        validation.source_revision,
+        manager.metrics().party_calls,
+        failures,
+        target.as_u64()
+    );
+    output.push_str(&performance);
+    Ok(output)
+}
+
+const PARTY_PERFORMANCE_TICKS: usize = 120;
+
+#[derive(Default)]
+struct CountingBuiltinPartyProvider {
+    builtin: BuiltinRoutineProvider,
+    party_calls: u64,
+    party_candidate_rows: u64,
+    party_candidates: u64,
+}
+
+impl RoutineProvider for CountingBuiltinPartyProvider {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.builtin.decide_behavior(context)
+    }
+
+    fn decide_player_behavior(
+        &mut self,
+        context: &PlayerBehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.builtin.decide_player_behavior(context)
+    }
+
+    fn decide_growth(
+        &mut self,
+        context: &GrowthContext,
+    ) -> Result<GrowthDecision, RoutineProviderError> {
+        self.builtin.decide_growth(context)
+    }
+
+    fn decide_party(
+        &mut self,
+        context: &PartyContext,
+    ) -> Result<PartyDecision, RoutineProviderError> {
+        self.party_calls = self.party_calls.saturating_add(1);
+        self.party_candidate_rows = self.party_candidate_rows.saturating_add(1);
+        self.party_candidates = self
+            .party_candidates
+            .saturating_add(context.candidates().len() as u64);
+        self.builtin.decide_party(context)
+    }
+}
+
+/// Keeps the performance comparison focused on the party policy. The full manager
+/// auto-routes NPC and monster behavior during behavior decisions, which would make
+/// those unrelated Lua routines differ from the builtin baseline.
+struct PartyOnlyLuaProvider {
+    builtin: BuiltinRoutineProvider,
+    party: RoutineManager,
+}
+
+impl RoutineProvider for PartyOnlyLuaProvider {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.builtin.decide_behavior(context)
+    }
+
+    fn decide_player_behavior(
+        &mut self,
+        context: &PlayerBehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        self.builtin.decide_player_behavior(context)
+    }
+
+    fn decide_growth(
+        &mut self,
+        context: &GrowthContext,
+    ) -> Result<GrowthDecision, RoutineProviderError> {
+        self.builtin.decide_growth(context)
+    }
+
+    fn decide_party(
+        &mut self,
+        context: &PartyContext,
+    ) -> Result<PartyDecision, RoutineProviderError> {
+        self.party.decide_party(context)
+    }
+}
+
+fn party_adapter_inputs(
+    simulation: &Simulation,
+    content: &ContentPack,
+) -> (LineOfSightResults, NpcSpatialSnapshot, usize, usize) {
+    let line_of_sight = clear_all_los(simulation);
+    let queries = simulation.npc_spatial_queries_with_los(content, &line_of_sight);
+    let query_rows = queries.len();
+    let candidate_positions = queries
+        .iter()
+        .map(|query| query.candidates().len())
+        .sum::<usize>();
+    let mut spatial = NpcSpatialSnapshot::new();
+    for query in queries {
+        let Some(actor_position) = simulation
+            .world()
+            .entity(query.actor())
+            .map(|entity| entity.position())
+        else {
+            continue;
+        };
+        spatial.set_candidates(
+            query.actor(),
+            query.target(),
+            query
+                .candidates()
+                .iter()
+                .copied()
+                .map(|position| {
+                    NpcSpatialCandidate::new(
+                        position,
+                        true,
+                        actor_position.distance_to(position),
+                        LineOfSight::Clear,
+                    )
+                })
+                .collect(),
+        );
+    }
+    (line_of_sight, spatial, query_rows, candidate_positions)
+}
+
+fn party_performance_comparison(
+    root: &Path,
+    content: &ContentPack,
+    initial: &Simulation,
+    expected_target: EntityId,
+) -> Result<String, String> {
+    let mut output = String::new();
+    writeln!(
+        output,
+        "party_perf=3 runs x {PARTY_PERFORMANCE_TICKS} ticks/provider; same initial core snapshot per pair; core_tick excludes adapter preparation; cli_los_nav_adapter includes clear LOS and candidate generation; headless only, not Godot physics/render FPS"
+    )
+    .unwrap();
+    for run in 1..=RUNS {
+        let mut builtin_simulation = initial.clone();
+        let mut lua_simulation = initial.clone();
+        let owner = initial
+            .party_hunting_owner()
+            .ok_or_else(|| "party performance fixture has no living owner".to_owned())?;
+        let mut builtin = CountingBuiltinPartyProvider::default();
+        let mut party_manager = RoutineManager::new(root);
+        party_manager
+            .activate()
+            .map_err(|error| error.to_string())?;
+        party_manager
+            .assign_party(owner, "party.camp_hunting")
+            .map_err(|error| error.to_string())?;
+        let mut lua_party = PartyOnlyLuaProvider {
+            builtin: BuiltinRoutineProvider,
+            party: party_manager,
+        };
+        let mut builtin_ticks = Vec::with_capacity(PARTY_PERFORMANCE_TICKS);
+        let mut lua_ticks = Vec::with_capacity(PARTY_PERFORMANCE_TICKS);
+        let mut builtin_adapter = Vec::with_capacity(PARTY_PERFORMANCE_TICKS);
+        let mut lua_adapter = Vec::with_capacity(PARTY_PERFORMANCE_TICKS);
+        let mut query_rows = 0_usize;
+        let mut candidate_positions = 0_usize;
+
+        for tick_index in 0..PARTY_PERFORMANCE_TICKS {
+            let started = Instant::now();
+            let (builtin_los, builtin_spatial, builtin_rows, builtin_positions) =
+                party_adapter_inputs(&builtin_simulation, content);
+            builtin_adapter.push(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+            let started = Instant::now();
+            let (lua_los, lua_spatial, lua_rows, lua_positions) =
+                party_adapter_inputs(&lua_simulation, content);
+            lua_adapter.push(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+            if builtin_los != lua_los
+                || builtin_spatial != lua_spatial
+                || builtin_rows != lua_rows
+                || builtin_positions != lua_positions
+            {
+                return Err(format!(
+                    "party performance run {run} adapters diverged before a tick"
+                ));
+            }
+            query_rows = query_rows.saturating_add(builtin_rows);
+            candidate_positions = candidate_positions.saturating_add(builtin_positions);
+
+            let started = Instant::now();
+            let builtin_result = builtin_simulation
+                .advance_autonomous_combat_tick_with_provider(
+                    content,
+                    &[],
+                    &builtin_los,
+                    &builtin_spatial,
+                    &mut builtin,
+                )
+                .map_err(|error| error.to_string())?;
+            builtin_ticks.push(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+            let started = Instant::now();
+            let lua_result = lua_simulation
+                .advance_autonomous_combat_tick_with_provider(
+                    content,
+                    &[],
+                    &lua_los,
+                    &lua_spatial,
+                    &mut lua_party,
+                )
+                .map_err(|error| error.to_string())?;
+            lua_ticks.push(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
+            let tick_result_match = builtin_result.tick_result() == lua_result.tick_result();
+            let snapshot_match = builtin_simulation.snapshot() == lua_simulation.snapshot();
+            let action_match = builtin_simulation.npc_actions() == lua_simulation.npc_actions();
+            let state_match = builtin_simulation.autonomous_hunting_state()
+                == lua_simulation.autonomous_hunting_state();
+            let target_match = builtin_simulation.autonomous_hunting_target()
+                == lua_simulation.autonomous_hunting_target();
+            if !builtin_result.failures().is_empty()
+                || !lua_result.failures().is_empty()
+                || !tick_result_match
+                || !snapshot_match
+                || !action_match
+                || !state_match
+                || !target_match
+            {
+                return Err(format!(
+                    "party performance run {run} tick {tick_index} diverged: failures={}/{} tick_result={tick_result_match} snapshot={snapshot_match} actions={action_match} hunting_state={state_match} hunting_target={target_match}",
+                    builtin_result.failures().len(),
+                    lua_result.failures().len()
+                ));
+            }
+        }
+        let builtin_percentiles = percentiles(&builtin_ticks);
+        let lua_percentiles = percentiles(&lua_ticks);
+        let builtin_adapter_percentiles = percentiles(&builtin_adapter);
+        let lua_adapter_percentiles = percentiles(&lua_adapter);
+        let builtin_over_50ms = builtin_ticks.iter().filter(|tick| **tick > 50_000).count();
+        let lua_over_50ms = lua_ticks.iter().filter(|tick| **tick > 50_000).count();
+        if builtin_simulation.combat_session_summary().is_none()
+            || lua_simulation.combat_session_summary().is_none()
+            || builtin_simulation.autonomous_hunting_target() != Some(expected_target)
+            || lua_simulation.autonomous_hunting_target() != Some(expected_target)
+            || lua_party.party.metrics().party_calls == 0
+        {
+            return Err(format!(
+                "party performance run {run} did not exercise both providers"
+            ));
+        }
+        writeln!(
+            output,
+            "party_perf_run={run} ticks={} builtin_core_p50/p95/p99/max_ms={:.3}/{:.3}/{:.3}/{:.3} over_50ms={} party_calls={} party_candidate_rows={} party_candidates={} lua_core_p50/p95/p99/max_ms={:.3}/{:.3}/{:.3}/{:.3} over_50ms={} party_calls={} party_candidate_rows={} party_candidates={} cli_los_nav_adapter_builtin_p50/p95/p99/max_ms={:.3}/{:.3}/{:.3}/{:.3} lua={:.3}/{:.3}/{:.3}/{:.3} query_rows={} nav_candidate_positions={}",
+            builtin_ticks.len(),
+            builtin_percentiles.0,
+            builtin_percentiles.1,
+            builtin_percentiles.2,
+            builtin_percentiles.3,
+            builtin_over_50ms,
+            builtin.party_calls,
+            builtin.party_candidate_rows,
+            builtin.party_candidates,
+            lua_percentiles.0,
+            lua_percentiles.1,
+            lua_percentiles.2,
+            lua_percentiles.3,
+            lua_over_50ms,
+            lua_party.party.metrics().party_calls,
+            lua_party.party.metrics().party_candidate_rows,
+            lua_party.party.metrics().party_candidates,
+            builtin_adapter_percentiles.0,
+            builtin_adapter_percentiles.1,
+            builtin_adapter_percentiles.2,
+            builtin_adapter_percentiles.3,
+            lua_adapter_percentiles.0,
+            lua_adapter_percentiles.1,
+            lua_adapter_percentiles.2,
+            lua_adapter_percentiles.3,
+            query_rows,
+            candidate_positions,
+        )
+        .unwrap();
+    }
     Ok(output)
 }
 

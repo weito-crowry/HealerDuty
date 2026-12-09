@@ -48,6 +48,18 @@ fn main() {
         }
         return;
     }
+    if let [flag, root] = args.as_slice()
+        && flag == "--party-routines-scenario"
+    {
+        match routines::run_party_scenario(root) {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("8N-F party routine scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
     if let [flag, path] = args.as_slice()
         && flag == "--read-save-smoke"
     {
@@ -75,7 +87,7 @@ fn main() {
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>|--monster-routines-scenario <root>]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>|--monster-routines-scenario <root>|--party-routines-scenario <root>]"
             );
             process::exit(2);
         }

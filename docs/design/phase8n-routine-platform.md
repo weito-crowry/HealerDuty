@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 8N-0詳細設計を完了。8N-A/B/C/Dは限定review修正後にmainへ統合済み。8N-Eは実装・自動受入済みでfeature branch review待ち。8N-F〜Hは未着手。
+- 状態: 8N-0詳細設計を完了。8N-A〜Eは限定review修正を含めmainへ統合済み。8N-Fは実装・自動受入済みでfeature branchのChatGPT review待ち。8N-G/Hは未着手。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -43,7 +43,7 @@
 - `BehaviorDecision` はhost actorに束縛した通常のcombat requestを最大1件、movement intentを最大1件だけ持つ。外部providerの既知skill要求は、そのactorの`BehaviorContext.skills`に含まれるloadout/role skillに限る。未知skillは既存validatorへ渡し従来の`UnknownSkill` rejectionを保つ。許可済みskillのMP/CD/GCD/詠唱/射程/LOS/所持の最終検証も既存`CombatRequest`経路が行う。combat requestに他actorを指定する欄はない。targetはaliveかつ現在のactive session投影に含まれるものに限る。通常のcore rejectionは`TickResult`に残し、不正skill/candidate/外部エラーは`RoutineTickResult.failures()`で区別する。
 - `PartyOrder::Attack(live_target)`の間、味方NPCのhostile skill要求、hostile focus、hostile対象へのApproach/Repositionを指定targetへ束縛する。hostile skill targetとhostile focusの矛盾も拒否する。friendly/self supportと、別casterの認識済み危険予兆からのEvadeは妨げない。Enemy actorにはparty命令を強制しない。指定targetが死亡またはsession外になった場合は束縛を解除し、既存fallback対象選択を保つ。現在のNPC loadoutに蘇生skillはない。playerの蘇生は8N-Eで通常の`FriendlyKnockedOut` combat target規則を使う。
 - 組み込みNPC providerは既存 `decide_npc_action` を同じ入力参照で呼び、判定規則を複製しない。判断周期、KO skip、role/EntityId順、active danger処理、query plannerは据え置く。入力snapshotを深くcloneせず参照で渡す。provider error/不正decision時はfailure種別を残してbuiltin判断へ戻す。
-- `PartyContext` はcore FSMが検索を許可したtickだけ作り、coreがLOS/距離/adapter到達性で認めた候補と既存決定順だけを返す。候補にはIDと検索anchorからの距離だけを投影し、近傍の未投影敵数などcore内部の補助集計は渡さない。`BuiltinRoutineProvider` は先頭候補を選び、外部providerは同候補のopaque IDを選べる。明示Wait/Rest/Retreat、KO、Recover/Return/grace/leash、自然aggro、session開始/報酬はcoreの既存権威のまま。8N-Aでは候補選択のみprovider seamへ接続し、外部party FSM変更は適用しない。未接続のdecision variantは`InvalidDecision`扱いとなり、既存builtin候補にfallbackする。
+- `PartyContext` は8N-A時点ではcore FSMが検索を許可したtickの合法候補だけを返し、builtin/外部providerが候補を選ぶ契約だった。8N-Fではこの型付きseamへ運用方針を接続し、tankの認可済みexact HP/MP、Tank observerが見られるparty health、personalityのcaution/resource-management、phase/state/order/mode、合法候補のID・anchor距離・同一spawn内4m近傍の生存敵数を投影する。LuaはVictory/Search/RecoveryCheck/RecoveryのRest/ResumeSearch/Wait/StartEncounter等を提案する。候補作成、opaque IDのactor/tick/snapshot束縛と再検証、状態遷移、手動order/KO/Return/grace/leash/natural aggro/session/reward/Rest実回復はcore正本である。8N-A時点の「候補選択のみ」は歴史記録として保持し、現在の実装契約は§16を参照する。
 - `GrowthContext` は既存progression recordとplayer skill treeのread-only投影。NPC用skill treeはなく、NPCではnode一覧なし・`npc_skill_tree_available=false`。`evaluate_growth_routine` はprovider提案を既存progression recordのcloneへ `allocate_base_stat` / `learn_node` と同じ規則で仮適用して合法性を返すだけで、本体は変更しない。実際の配分/習得は既存APIを呼ぶ後続phaseまで未接続。
 - provider error textは160 UTF-8 byte以下に制限する。behavior/partyは`ProviderError`を記録してbuiltinへfallback、growthは`GrowthEvaluationError::Provider`で呼出元へ返す。失敗と合法なWait、通常combat rejectionを混同しない。
 - 8N-Aは8L `effective_hp_amount` の投影/感知契約を変更しない。coreは依然として唯一のゲーム状態正本で、routine moduleにLua、filesystem、Godot、network依存はない。save schema v1・settings・既存手動配分/UI・8M速度/経路規則は変更しない。
@@ -58,7 +58,7 @@
 - behavior Lua inputは8N-Aの公開DTOから生成し、BehaviorContextは最大64 KiB、entities 96件、skills 64件、movement candidates 96件。Behavior/Growth/Party決定は厳格decodeし、unknown field/kind、非有限数値、循環/余分キー/不連続array、未知/期限切れcandidate tokenをprovider errorにする。EntityIdは10進stringでLua number精度損失を避ける。`combat` requestは最大1件をhost actorへ束縛し、skill/MP/CD/GCD/cast/range/LOS/session/命令/KO等の最終権威は既存coreに残す。既知だがloadout外のskillは不正decision、未知skillや合法要求のMP不足等は従来core rejectionと区別する。
 - sandboxは基本関数と限定math/string/table/utf8 allowlistだけを持ち、os/io/debug/package/load/dofile/loadfile/require/ffi/coroutine/pcall/xpcall、自由random/実時刻、raw access/metatable変更、string binary関数、table sort/pack/unpackを公開しない。Lua命令hookは100命令ごとに確認し、1call 50,000 / behavior+party全体1tick 200,000命令。Growthは現在tick schedulerに接続せず1評価につき50,000命令。hook確認の粒度により、予算超過時の実行は最大100命令分まで進み得るが、超過callのdecision/stateはcommitしない。各VM 4 MiB heap、同時runtime instance 24個まででLua heapの理論上限は96 MiB。Lua側stateはJSON相当で最大16 KiB/depth8、DTO投影64 KiB、戻り値は4096 node/depth12/string16KiBまでとする。native C libraryの`math.min/max`引数、`table.concat/insert/remove`対象列、`string.rep` count/outputも個別に制限する。string method呼出しもglobal `string`と同じallowlist/wrapperを通る。stdlib proxyへの直接代入と、`table.insert`等を使った間接変更も拒否する。
 - instanceは`(EntityId, RoutineKind)`ごとに分離し、同じscript sourceを使ってもstateは共有しない。stateはLua出力のdecode/size validation後にだけcommitし、異常時は直前stateを維持する。coreの合法な拒否（例: 未知skillやMP不足）はLua実行失敗ではないため、decode済みstateはcommitされたまま通常core拒否として扱い、隔離回数にも加えない。core arbiterが不正decisionと判定した要求はAの契約どおり`InvalidDecision`として処理し、Lua provider実行例外とは区別する。provider execution/decode/budget errorが3回連続したactor-kind instanceを隔離し、builtinへfallbackする。正常結果で連続error数を戻し、成功した明示reloadでruntime/state/quarantineを作り直す。
-- GrowthはSimulationの`evaluate_growth_routine`を通すadvisory提案で、既存`allocate_base_stat`/`learn_skill_node`と同じ合法性のみ確認しSimulationを変更しない。NPC技能treeは未実装のまま。Partyは現段階ではcoreが選択可能と認めたtarget候補から`wait/start_encounter`を選ぶだけで、core FSM/明示命令/KO/recovery/報酬を変えない。builtin providerは未割当時とruntime error時の既定であり、Bでは既定Rust AIをLuaへ移植しない。
+- GrowthはSimulationの`evaluate_growth_routine`を通すadvisory提案で、既存`allocate_base_stat`/`learn_skill_node`と同じ合法性のみ確認しSimulationを変更しない。NPC技能treeは未実装のまま。Partyは8N-B時点ではcoreが選択可能と認めたtarget候補から`wait/start_encounter`を選ぶだけで、core FSM/明示命令/KO/recovery/報酬を変えない。8N-Fでpartyの運用判断をLuaへ接続した経緯と現在の契約は§16を参照する。builtin providerは未割当時とruntime error時の既定であり、Bでは既定Rust AIをLuaへ移植しない。
 - CLIは`healer-duty-cli --routines-validate <root>`で明示rootのmanifest・module・entrypointを検証する。GDExtensionは`HealerRoutineManager` classからroot設定/validate/activate/reload/status/diagnosticsを提供する。Bではこのmanagerを通常`HealerCore`のgameplay tickへ自動接続せず、既存ゲームはbuiltinのまま。実Luaのbehavior/party/growthをAのRoutineProviderへ割り当て、通常core tick/evaluate経路を通すRust統合fixtureを受入とする。個体/種族routing用のdefinition_id/CharacterId対応、player実行、party FSM移行は後続C/D/E/F。
 - 選定依存は`mlua 0.12.3`、`mlua-sys 0.14.0`、`lua-src 551.1.1`。各crate package metadataのlicenseはMIT、Lua sourceもlua-src同梱license範囲。mlua/mlua-sysの宣言Rust floorは1.88でworkspaceは1.94。実buildはWindows MSVC x64 Releaseで行い、Lua DLLを別sidecarにしない。release/exportの実dependency確認と配布noticeは8N-Hで行う。
 
@@ -99,10 +99,10 @@ HealerDuty/
       growth/slot_01.lua
       growth/slot_02.lua
     party/
-      default.lua
       camp_hunting.lua
       mobile_hunting.lua
     common/
+      party_hunting.lua
       targeting.lua
       healing.lua
 ```
@@ -253,7 +253,7 @@ return {
 | 8N-G | 育成ルーチン・player手動統合 | stat配分/point温存、上限/非戦闘/不正要求、player manual優先、NPCのstatとskill tree未定義時の保留。NPC技能treeは別小段階で定義し検証 |
 | 8N-H | reload/UI/診断・評価・総合試験・新配布 | 不正更新rollback、依存一括適用、複数actor/slot、全回帰、通常field/boss性能前後比較、Windows export/展開smoke、実試遊 |
 
-性能受入: 8Mの移動速度/経路更新仕様を維持。通常field・bossでbuiltinのみとLua有効時を同条件3run以上、call count、instruction/メモリ、callback p50/p95/p99/max、Nav候補数を計測。Lua判断処理の暫定目安はp95 1ms/20Hz tick。headless値と実描画FPSを混同しない。8N-A限定review後のmain baselineはworkspace 293 tests、Godot 19 verifier。8N-B最終はworkspace 323 tests、既存CLI12 mode、Godot19 verifier、Rust/MSVC x64 Release GDExtensionで回帰を確認し、既存8M配布を保持する。GUI/OS入力/FPS/実聴/save-loadは未実施ならNOT_RUN。8N-0では文書のみで実装・試験なし。
+性能受入: 8Mの移動速度/経路更新仕様を維持。各段階で比較可能な同一snapshot/inputの通常field・boss builtin/Luaを3run以上測り、call/instruction/候補数とcallback p50/p95/p99/max、50ms超tick数を記録する。Lua判断単体の暫定目安はp95 1ms/20Hz tick。8N-Hでは十分な長さを持つ同一snapshot/input比較を行い、core tick、LOS、Nav query、adapter準備、UI、Lua projection/runtimeの区間を分け、可能なら通常rendererの実FPS/frametimeも測る。headless callback値からGodot physics/render FPSを推定しない。8N-Eの短い24tick×3runでON p95 10.154〜48.228ms、max 51.904msのtailが観測されたが、OFF/ONでactor状態・候補数が異なりLua単体に帰属できないため最適化根拠にはしない。8N-C/DでGodot終了時ObjectDB 2/4件のwarningが出た既知事象は8N-Hで再現性を確認し、実game leakとは断定しない。8N-0では文書のみで実装・試験なし。GUI/OS入力/FPS/実聴/save-loadは未実施ならNOT_RUN。
 
 8N-Bの計測は`provider_perf.rs`で、各fixtureを独立に120 core tick×3 run行い、各tickの`advance_autonomous_combat_tick_with_provider`全体時間を測った。Lua側のprovider decision/call/instruction数と空間candidate positionsは同一入力で比較する。次表の各runは`p50/p95/p99/max`（µs）、かっこ内はprovider decision/Lua call/instruction数とcandidate positions/tick。これはRust core callbackのmanual fixtureで、Godot main scene/描画FPSではない。
 
@@ -404,4 +404,26 @@ Lua ONの2 runにtail spikeがあった。24 core tickの短いbatchからGodot 
 
 既存verifier適合では、隔離routine fixtureがmanifest参照先の`player/`をコピーしておらず、8N-C/D/camp manager起動時にmanifestが不完全となる問題を直した。8I-A verifierの旧「playerにNavigationAgentなし」期待は、Eの移動機能に合わせ既存party Nav寸法0.52/1.7とplayer速度6.0を検証するよう更新。collision/既存NPC速度は変更していない。
 
-GUI/OS keyboard/OS mouse/実描画FPS、exact Rust 1.94 toolchainは`NOT_RUN`。通常save/settings、8M packageは変更しない。8N-F/G/H、package、Phase 9/10は対象外。
+GUI/OS keyboard/OS mouse/実描画FPS、exact Rust 1.94 toolchainは`NOT_RUN`。通常save/settings、8M packageは変更していない。Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`でmainへ統合済み。Fはfeature branchでreview待ち、G/H、package、Phase 9/10は対象外。
+
+## 16. 8N-F party自律狩りroutine実装・検証
+
+8N-Fは8N-E統合main `7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`から`codex/phase8nf-party-hunting-routines`を作成した。`routines/party/camp_hunting.lua`と`mobile_hunting.lua`をmode別entryにし、`routines/common/party_hunting.lua`へ共通閾値・候補選択方針を置いた。manifest routeは`party.camp_hunting`と`party.mobile_hunting`。H自律狩りは既定OFF、モード/既存H toggle/J/K/G/B/F5/F6等の操作意味を維持し、playerの8N-E slotとは独立する。
+
+- `PartyContext`はtank ownerに束縛され、Tank自身のHP/MP exact、Tank observerのperceptionから許可された味方health、caution/resource-management、mode/order/FSM state/decision phase、同一判断snapshotの候補だけを含む。他actorのMP/exact HPやraw threat、任意座標は渡さない。候補はcoreが距離・LOS・Nav到達性・active monster・anchor範囲を確認したものだけで、IDはactor/tick/candidateに束縛される。Luaは許可されたRest/Wait/Follow/Retreat/ResumeSearchまたは候補選択を返すが、未提示/stale ID、無効phase/state/他actor操作はcoreが拒否しbuiltinへfallbackする。
+- Campのsearch anchor範囲12m、MoveWithPlayer 16m、候補dangerは同spawn内4mの他生存敵数。既存順位はdanger count→anchor距離→EntityId。閾値は既存core profileを使う: entry HP `3500 + 20*caution` bp / MP `3000 + 30*resource_management` bp、exit HP `8500 + 5*caution` bp / MP `8000 + 10*resource_management` bp。Luaは整数比率判定を行い、回復量・HP/MP変更を決めない。
+- Core FSMはH OFF、明示Wait/Rest/Retreat、KO party、active combat、Victory/Defeat/Retreat/Interrupted、Return/grace/leash、自然aggro/social join、session/report/reward、実休憩回復の権威を保持。Victoryは10tick後再索敵、候補なし/adapter未提供は既存20tick retry、decision providerは必要なVictory/Search/RecoveryCheck/Recovery cadenceだけ実行する。Recoveryの明示Restではcoreが既存rest rateとmanual overrideを処理する。カスタムLuaは認可済みcontextでRest/Wait/ResumeSearchや合法candidate選択を変えられる。
+- RoutineManagerは現在の単一party owner tankとparty mode routeへ割り当てる。VM/stateはparty routine-kind instanceとして分離され、H OFF、mode/lifecycle境界で旧instanceを解放または切替える。24 instance cap/1 tick 200,000命令予算は既存shared limit。reload不正時はactive版を維持、provider不調はbuiltin fallback。毎tick compile/file readは行わない。
+- `--party-routines-scenario routines`はBuiltinとparty-only Luaを同一初期snapshot/tickで比較する。monster/NPC/player providerは双方Builtinに固定し、他domain状態差をparty Lua差として扱わない。3runそれぞれ120 tick/provider、query rows 834、Nav candidate positions 7,880で同数。Release CLI headless callback (ms):
+
+| run | builtin core p50/p95/p99/max | Lua core p50/p95/p99/max | builtin/Lua LOS+Nav adapter p50/p95/p99/max | >50ms | party calls / candidate rows / candidates |
+| --- | --- | --- | --- | ---: | --- |
+| 1 | 0.016/0.091/0.111/0.177 | 0.010/0.104/0.150/0.348 | 0.008/0.030/0.058/0.061 / 0.005/0.033/0.042/0.043 | 0/0 | 1/1/1 both |
+| 2 | 0.010/0.091/0.140/0.162 | 0.009/0.078/0.125/0.149 | 0.006/0.023/0.048/0.075 / 0.004/0.019/0.031/0.060 | 0/0 | 1/1/1 both |
+| 3 | 0.005/0.044/0.079/0.098 | 0.004/0.041/0.046/0.132 | 0.003/0.019/0.024/0.033 / 0.002/0.017/0.025/0.026 | 0/0 | 1/1/1 both |
+
+CLI timing excludes adapter preparation in `core` and uses a lightweight CLI LOS/Nav adapter; it is not Godot physics/render FPS, and this 120-tick result is not a Lua-only cost attribution for E's short guardian batch. CLI scenario also validates mode routes, edited policy, legal target candidate, failure fallback, and shared NPC/monster/player domains.
+
+`verify-phase8nf-party-routines.ps1` uses isolated APPDATA/LOCALAPPDATA and a copied routine root, launches ordinary non-practice `main.tscn`, checks default OFF/unassigned, Camp/Mobile route assignment, edited Mobile Wait, H OFF and explicit Wait no-pull, then uses actual normal field target projections and Navigation/LOS adapter. For the deterministic post-victory segment it parks only non-target monsters at legal field positions to prevent natural wolf join from changing the test case, and temporarily edits the isolated Camp route to request Rest at Victory; the standard common Recovery/Search policy is then restored. This makes Victory→core Recover→Lua research→new session observable without changing default game balance. The recorded run selected target 6 by Lua, completed a one-target ordinary combat Victory, entered Recover, then Lua selected target 14 for the next session; party provider failure was zero and 78 party calls were observed before H OFF. Main-scene enemy positions in this verifier are test setup, not a product behavior change.
+
+F Rust tests compare builtin/default Lua on same contexts and test threshold boundaries, Victory/Search/Recovery, legal candidate ordering, explicit stop/KO/Retreat/mode and invalid/stale token fallback, alternate Rest/Wait/target policies, and provider co-existence. Final `cargo test --workspace -- --quiet` was **358 passed / 0 failed**. `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `git diff --check`, VS 2022 x64 Release GDExtension build/copy, and Release CLI build all passed. The existing 14 CLI entry paths plus `--party-routines-scenario` passed 15/15. Existing 22 Godot verifiers plus the new normal-main-scene F verifier passed 23/23. Manifest validation reported 11 routines/3 modules/34,243 source bytes. The final F main-scene run recorded Victory, core Recover, new Lua-selected target 14, 78 party calls before H OFF, and zero party provider failures. No ObjectDB warning appeared in the F verifier; the same full batch emitted a known 4 ObjectDB exit warning from the existing 8N-D verifier with exit 0. This is a verifier observation, not a claim about a game memory leak; H will check reproducibility. Exact Rust 1.94, Windows GUI/OS input and renderer FPS remain `NOT_RUN`. Ordinary save/settings and the 8M package were not changed.

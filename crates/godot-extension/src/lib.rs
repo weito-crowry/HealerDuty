@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use godot::prelude::*;
-use healer_duty_routines::RoutineManager;
+use healer_duty_routines::{RoutineKind, RoutineManager};
 mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
@@ -45,6 +45,8 @@ struct HealerCore {
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
     routine_manager: Option<RoutineManager>,
+    party_routine_assignment: Option<(EntityId, String)>,
+    party_routine_error: Option<String>,
     routine_last_error: Option<String>,
     routine_failures: Vec<RoutineFailure>,
     player_routine_slot: Option<String>,
@@ -178,6 +180,7 @@ impl HealerCore {
         self.content = Some(content);
         self.field_mode = false;
         self.practice_fixture_mode = true;
+        self.sync_party_routine_assignment();
         if !self.configure_demo_npc_roster() {
             return false;
         }
@@ -308,6 +311,7 @@ impl HealerCore {
         self.field_mode = true;
         self.practice_fixture_mode = false;
         self.content = Some(content);
+        self.sync_party_routine_assignment();
         self.last_error = None;
         true
     }
@@ -441,6 +445,8 @@ impl HealerCore {
         if let Some(manager) = self.routine_manager.as_mut() {
             manager.clear_instances();
         }
+        self.party_routine_assignment = None;
+        self.party_routine_error = None;
         self.player_routine_movement_target = None;
         self.player_routine_error = None;
         self.routine_last_error = None;
@@ -1376,15 +1382,70 @@ impl HealerCore {
         })
     }
 
-    /// Configures and activates the external monster routine root. Failure leaves ordinary
-    /// field play available through the built-in provider.
+    fn sync_party_routine_assignment(&mut self) {
+        let Some(manager) = self.routine_manager.as_mut() else {
+            self.party_routine_assignment = None;
+            return;
+        };
+        if !self.field_mode || self.practice_fixture_mode || manager.active_revision().is_none() {
+            if let Some((actor, _)) = self.party_routine_assignment.take() {
+                manager.unassign(actor, RoutineKind::Party);
+            }
+            self.party_routine_error = None;
+            return;
+        }
+
+        let enabled = self.simulation.autonomous_hunting_enabled();
+        let owner = self.simulation.party_hunting_owner();
+        let mode = self.simulation.party_hunting_mode();
+        if !enabled || owner.is_none() {
+            if let Some((actor, _)) = self.party_routine_assignment.take() {
+                manager.unassign(actor, RoutineKind::Party);
+            }
+            if !enabled {
+                self.party_routine_error = None;
+            }
+            return;
+        }
+        let owner = owner.expect("checked above");
+        let routine_id = match mode {
+            PartyHuntingMode::Camp => "party.camp_hunting",
+            PartyHuntingMode::MoveWithPlayer => "party.mobile_hunting",
+        };
+        if self
+            .party_routine_assignment
+            .as_ref()
+            .is_some_and(|(actor, assigned)| *actor == owner && assigned == routine_id)
+        {
+            return;
+        }
+        if let Some((actor, _)) = self.party_routine_assignment.take() {
+            manager.unassign(actor, RoutineKind::Party);
+        }
+        if self.party_routine_error.is_some() {
+            return;
+        }
+        match manager.assign_party(owner, routine_id) {
+            Ok(()) => {
+                self.party_routine_assignment = Some((owner, routine_id.to_owned()));
+                self.party_routine_error = None;
+            }
+            Err(error) => self.party_routine_error = Some(error.to_string()),
+        }
+    }
+
+    /// Configures and activates the external routine root. Failure leaves ordinary field play
+    /// available through the built-in provider.
     #[func]
     fn configure_monster_routines_root(&mut self, root: GString) -> bool {
         let mut candidate = RoutineManager::new(PathBuf::from(root.to_string()));
         match candidate.activate() {
             Ok(_) => {
                 self.routine_manager = Some(candidate);
+                self.party_routine_assignment = None;
+                self.party_routine_error = None;
                 self.routine_last_error = None;
+                self.sync_party_routine_assignment();
                 true
             }
             Err(error) => {
@@ -1406,6 +1467,9 @@ impl HealerCore {
         match manager.reload() {
             Ok(_) => {
                 self.routine_last_error = None;
+                self.party_routine_assignment = None;
+                self.party_routine_error = None;
+                self.sync_party_routine_assignment();
                 true
             }
             Err(error) => {
@@ -2002,6 +2066,7 @@ impl HealerCore {
                 if starts_session {
                     self.capture_report_actor_metadata(report_target);
                 }
+                self.sync_party_routine_assignment();
                 self.last_error = None;
                 true
             }
@@ -2024,6 +2089,8 @@ impl HealerCore {
         };
         match self.simulation.set_party_hunting_mode(mode) {
             Ok(()) => {
+                self.party_routine_error = None;
+                self.sync_party_routine_assignment();
                 self.last_error = None;
                 true
             }
@@ -2061,6 +2128,8 @@ impl HealerCore {
                 if let Some(manager) = self.routine_manager.as_mut() {
                     manager.clear_instances();
                 }
+                self.party_routine_assignment = None;
+                self.party_routine_error = None;
                 self.player_routine_movement_target = None;
                 self.player_routine_error = None;
                 self.routine_last_error = None;
@@ -2083,6 +2152,8 @@ impl HealerCore {
     fn set_autonomous_hunting(&mut self, enabled: bool) -> bool {
         match self.simulation.set_autonomous_hunting_enabled(enabled) {
             Ok(()) => {
+                self.party_routine_error = None;
+                self.sync_party_routine_assignment();
                 self.last_error = None;
                 true
             }
@@ -2123,6 +2194,71 @@ impl HealerCore {
             self.simulation.autonomous_hunting_reason(),
         );
         dictionary
+    }
+
+    #[func]
+    fn party_routine_status(&self) -> VarDictionary {
+        let mut status = VarDictionary::new();
+        let mode = self.simulation.party_hunting_mode();
+        let routine_id = match mode {
+            PartyHuntingMode::Camp => "party.camp_hunting",
+            PartyHuntingMode::MoveWithPlayer => "party.mobile_hunting",
+        };
+        let owner = self.simulation.party_hunting_owner();
+        status.set("enabled", self.simulation.autonomous_hunting_enabled());
+        status.set("mode", mode.as_str());
+        status.set("routine_id", routine_id);
+        status.set("owner_id", owner.map(godot_id).unwrap_or(-1));
+        status.set(
+            "assigned",
+            self.party_routine_assignment
+                .as_ref()
+                .is_some_and(|(actor, assigned)| Some(*actor) == owner && assigned == routine_id),
+        );
+        status.set(
+            "last_error",
+            self.party_routine_error.as_deref().unwrap_or(""),
+        );
+        status.set(
+            "last_tick_failures",
+            i64::try_from(
+                self.routine_failures
+                    .iter()
+                    .filter(|failure| failure.domain() == RoutineDomain::Party)
+                    .count(),
+            )
+            .unwrap_or(i64::MAX),
+        );
+        if let Some(manager) = self.routine_manager.as_ref() {
+            status.set("configured", true);
+            status.set("ready", manager.active_revision().is_some());
+            status.set("active_revision", manager.active_revision().unwrap_or(""));
+            status.set(
+                "party_calls",
+                i64::try_from(manager.metrics().party_calls).unwrap_or(i64::MAX),
+            );
+            status.set(
+                "party_candidate_rows",
+                i64::try_from(manager.metrics().party_candidate_rows).unwrap_or(i64::MAX),
+            );
+            status.set(
+                "party_candidates",
+                i64::try_from(manager.metrics().party_candidates).unwrap_or(i64::MAX),
+            );
+            status.set(
+                "runtime_assigned",
+                owner.and_then(|actor| manager.assigned_routine(actor, RoutineKind::Party))
+                    == Some(routine_id),
+            );
+        } else {
+            status.set("configured", false);
+            status.set("ready", false);
+            status.set("party_calls", 0);
+            status.set("party_candidate_rows", 0);
+            status.set("party_candidates", 0);
+            status.set("runtime_assigned", false);
+        }
+        status
     }
 
     #[func]
@@ -2494,6 +2630,7 @@ impl HealerCore {
         for ((actor, target), candidates) in grouped_spatial {
             spatial.set_candidates(actor, target, candidates);
         }
+        self.sync_party_routine_assignment();
         self.capture_missing_field_report_actor_metadata();
         let (Some(content), Some(observer)) = (self.content.as_ref(), self.player_id) else {
             self.last_error = Some("demo core is not initialized".to_owned());
@@ -4141,6 +4278,8 @@ mod phase8cd_tests {
             combat_events: Vec::new(),
             combat_rejections: Vec::new(),
             routine_manager: None,
+            party_routine_assignment: None,
+            party_routine_error: None,
             routine_last_error: None,
             routine_failures: Vec::new(),
             player_routine_slot: None,

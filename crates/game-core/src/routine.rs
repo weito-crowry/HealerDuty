@@ -14,10 +14,10 @@ use crate::ai::{
 use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
     BaseStat, BaseStats, CampaignId, CharacterId, CharacterProgression, CombatRequest,
-    CombatStatus, EntityId, LineOfSight, MonsterCombatLoadout, MonsterSecondaryCondition,
-    NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
-    ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
-    TelegraphVisual, WorldPosition,
+    CombatStatus, EntityId, HealthObservation, LineOfSight, MonsterCombatLoadout,
+    MonsterSecondaryCondition, NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings,
+    PerceptionView, ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule,
+    TelegraphId, TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -1364,31 +1364,74 @@ pub(crate) fn validate_growth_decision(
     }
 }
 
-/// Party policy can choose only among core-created legal target candidates.
+/// The non-combat or combat boundary at which a party policy is consulted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PartyDecisionPhase {
+    Victory,
+    Search,
+    RecoveryCheck,
+    Recovery,
+    Combat,
+}
+
+impl PartyDecisionPhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Victory => "victory",
+            Self::Search => "search",
+            Self::RecoveryCheck => "recovery_check",
+            Self::Recovery => "recovery",
+            Self::Combat => "combat",
+        }
+    }
+}
+
+/// Party policy can choose only among core-created legal target candidates and may inspect only
+/// the tank's own exact resources plus its already-projected party HP observations.
 pub struct PartyContext {
     actor: EntityId,
     tick: u64,
+    policy: PartyPolicySnapshot,
+    candidates: Vec<PartyTargetCandidate>,
+}
+
+pub(crate) struct PartyPolicySnapshot {
     state: AutonomousHuntingState,
     order: PartyOrder,
     mode: PartyHuntingMode,
-    candidates: Vec<PartyTargetCandidate>,
+    phase: PartyDecisionPhase,
+    recovery: PartyRecoveryContext,
+}
+
+impl PartyPolicySnapshot {
+    pub(crate) const fn new(
+        state: AutonomousHuntingState,
+        order: PartyOrder,
+        mode: PartyHuntingMode,
+        phase: PartyDecisionPhase,
+        recovery: PartyRecoveryContext,
+    ) -> Self {
+        Self {
+            state,
+            order,
+            mode,
+            phase,
+            recovery,
+        }
+    }
 }
 
 impl PartyContext {
     pub(crate) fn new(
         actor: EntityId,
         tick: u64,
-        state: AutonomousHuntingState,
-        order: PartyOrder,
-        mode: PartyHuntingMode,
+        policy: PartyPolicySnapshot,
         candidates: Vec<PartyTargetCandidate>,
     ) -> Self {
         Self {
             actor,
             tick,
-            state,
-            order,
-            mode,
+            policy,
             candidates,
         }
     }
@@ -1399,24 +1442,31 @@ impl PartyContext {
         self.tick
     }
     pub const fn state(&self) -> AutonomousHuntingState {
-        self.state
+        self.policy.state
     }
     pub const fn order(&self) -> PartyOrder {
-        self.order
+        self.policy.order
     }
     pub const fn mode(&self) -> PartyHuntingMode {
-        self.mode
+        self.policy.mode
+    }
+    pub const fn phase(&self) -> PartyDecisionPhase {
+        self.policy.phase
+    }
+    pub const fn recovery(&self) -> &PartyRecoveryContext {
+        &self.policy.recovery
     }
     pub fn candidates(&self) -> &[PartyTargetCandidate] {
         &self.candidates
     }
 }
 
-/// Perceived target options retained in the core's existing deterministic ranking order.
+/// One legal target and the core-computed, non-sensitive danger/distance hints used by policy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PartyTargetCandidate {
     id: RoutineCandidateId,
     distance_m: f64,
+    nearby_danger_count: usize,
 }
 
 impl PartyTargetCandidate {
@@ -1426,10 +1476,12 @@ impl PartyTargetCandidate {
         target: EntityId,
         index: usize,
         distance_m: f64,
+        nearby_danger_count: usize,
     ) -> Self {
         Self {
             id: RoutineCandidateId::party_target(actor, tick, target, index),
             distance_m,
+            nearby_danger_count,
         }
     }
     pub const fn id(self) -> RoutineCandidateId {
@@ -1440,6 +1492,103 @@ impl PartyTargetCandidate {
     }
     pub const fn distance_m(self) -> f64 {
         self.distance_m
+    }
+    pub const fn nearby_danger_count(self) -> usize {
+        self.nearby_danger_count
+    }
+}
+
+/// Exact values for the observing tank only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartyTankVitals {
+    hp_current: u32,
+    hp_maximum: u32,
+    mp_current: u32,
+    mp_maximum: u32,
+}
+
+impl PartyTankVitals {
+    pub(crate) const fn new(
+        hp_current: u32,
+        hp_maximum: u32,
+        mp_current: u32,
+        mp_maximum: u32,
+    ) -> Self {
+        Self {
+            hp_current,
+            hp_maximum,
+            mp_current,
+            mp_maximum,
+        }
+    }
+    pub const fn hp_current(self) -> u32 {
+        self.hp_current
+    }
+    pub const fn hp_maximum(self) -> u32 {
+        self.hp_maximum
+    }
+    pub const fn mp_current(self) -> u32 {
+        self.mp_current
+    }
+    pub const fn mp_maximum(self) -> u32 {
+        self.mp_maximum
+    }
+}
+
+/// A party member's HP as already allowed by the tank observer's perception view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartyMemberHealth {
+    actor: EntityId,
+    health: Option<HealthObservation>,
+}
+
+impl PartyMemberHealth {
+    pub(crate) const fn new(actor: EntityId, health: Option<HealthObservation>) -> Self {
+        Self { actor, health }
+    }
+    pub const fn actor(self) -> EntityId {
+        self.actor
+    }
+    pub const fn health(self) -> Option<HealthObservation> {
+        self.health
+    }
+}
+
+/// Inputs for the existing entry/exit recovery thresholds; values outside the observer's current
+/// HP projection are omitted instead of reconstructed from world state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PartyRecoveryContext {
+    tank: PartyTankVitals,
+    members: Vec<PartyMemberHealth>,
+    caution: u8,
+    resource_management: u8,
+}
+
+impl PartyRecoveryContext {
+    pub(crate) const fn new(
+        tank: PartyTankVitals,
+        members: Vec<PartyMemberHealth>,
+        caution: u8,
+        resource_management: u8,
+    ) -> Self {
+        Self {
+            tank,
+            members,
+            caution,
+            resource_management,
+        }
+    }
+    pub const fn tank(&self) -> PartyTankVitals {
+        self.tank
+    }
+    pub fn members(&self) -> &[PartyMemberHealth] {
+        &self.members
+    }
+    pub const fn caution(&self) -> u8 {
+        self.caution
+    }
+    pub const fn resource_management(&self) -> u8 {
+        self.resource_management
     }
 }
 
@@ -1680,14 +1829,187 @@ impl RoutineProvider for BuiltinRoutineProvider {
         &mut self,
         context: &PartyContext,
     ) -> Result<PartyDecision, RoutineProviderError> {
-        Ok(context
-            .candidates()
-            .first()
-            .map_or(PartyDecision::Wait, |candidate| {
-                PartyDecision::StartEncounter {
-                    candidate: candidate.id(),
-                }
-            }))
+        let enter_recovery = matches!(
+            context.phase(),
+            PartyDecisionPhase::Victory
+                | PartyDecisionPhase::Search
+                | PartyDecisionPhase::RecoveryCheck
+        );
+        if enter_recovery && party_recovery_needed(context.recovery(), true) {
+            return Ok(PartyDecision::Rest);
+        }
+        match context.phase() {
+            PartyDecisionPhase::Victory => Ok(PartyDecision::ResumeSearch),
+            PartyDecisionPhase::Search => Ok(context
+                .candidates()
+                .iter()
+                .min_by(|left, right| {
+                    left.nearby_danger_count
+                        .cmp(&right.nearby_danger_count)
+                        .then_with(|| left.distance_m.total_cmp(&right.distance_m))
+                        .then_with(|| left.target().cmp(&right.target()))
+                })
+                .map_or(PartyDecision::Wait, |candidate| {
+                    PartyDecision::StartEncounter {
+                        candidate: candidate.id(),
+                    }
+                })),
+            PartyDecisionPhase::RecoveryCheck | PartyDecisionPhase::Combat => {
+                Ok(PartyDecision::Wait)
+            }
+            PartyDecisionPhase::Recovery => {
+                Ok(if party_recovery_needed(context.recovery(), false) {
+                    PartyDecision::Wait
+                } else {
+                    PartyDecision::ResumeSearch
+                })
+            }
+        }
+    }
+}
+
+fn party_recovery_needed(context: &PartyRecoveryContext, entering: bool) -> bool {
+    let caution = u64::from(context.caution());
+    let resource = u64::from(context.resource_management());
+    let hp_threshold = if entering {
+        3500 + caution * 20
+    } else {
+        8500 + caution * 5
+    };
+    let mp_threshold = if entering {
+        3000 + resource * 30
+    } else {
+        8000 + resource * 10
+    };
+    let tank = context.tank();
+    let tank_hp_ok =
+        u64::from(tank.hp_current()) * 10_000 >= u64::from(tank.hp_maximum()) * hp_threshold;
+    let tank_mp_ok = tank.mp_maximum() == 0
+        || u64::from(tank.mp_current()) * 10_000 >= u64::from(tank.mp_maximum()) * mp_threshold;
+
+    if !tank_hp_ok || !tank_mp_ok {
+        return true;
+    }
+
+    let members_ok = context
+        .members()
+        .iter()
+        .all(|member| match member.health() {
+            Some(health) if entering => {
+                !health_below_entry(health, hp_threshold, context.caution())
+            }
+            Some(health) => health_meets_exit(health, hp_threshold),
+            None => entering,
+        });
+    !members_ok
+}
+
+#[cfg(test)]
+mod party_policy_tests {
+    use super::{
+        BuiltinRoutineProvider, PartyContext, PartyDecision, PartyDecisionPhase, PartyMemberHealth,
+        PartyPolicySnapshot, PartyRecoveryContext, PartyTankVitals, RoutineProvider,
+        party_recovery_needed,
+    };
+    use crate::{AutonomousHuntingState, EntityId, PartyHuntingMode, PartyOrder};
+
+    fn recovery_context(hp: u32, mp: u32) -> PartyRecoveryContext {
+        PartyRecoveryContext::new(
+            PartyTankVitals::new(hp, 10_000, mp, 10_000),
+            Vec::<PartyMemberHealth>::new(),
+            50,
+            50,
+        )
+    }
+
+    #[test]
+    fn builtin_party_policy_keeps_resting_until_the_exit_threshold() {
+        let recovery = recovery_context(8_749, 10_000);
+        let context = PartyContext::new(
+            EntityId::from_raw(1),
+            4,
+            PartyPolicySnapshot::new(
+                AutonomousHuntingState::Recover,
+                PartyOrder::Rest,
+                PartyHuntingMode::Camp,
+                PartyDecisionPhase::Recovery,
+                recovery,
+            ),
+            Vec::new(),
+        );
+
+        assert!(party_recovery_needed(context.recovery(), false));
+        assert_eq!(
+            BuiltinRoutineProvider.decide_party(&context).unwrap(),
+            PartyDecision::Wait
+        );
+    }
+
+    #[test]
+    fn party_recovery_thresholds_keep_the_existing_inclusive_boundaries() {
+        assert!(party_recovery_needed(
+            &recovery_context(4_499, 10_000),
+            true
+        ));
+        assert!(!party_recovery_needed(
+            &recovery_context(4_500, 10_000),
+            true
+        ));
+        assert!(party_recovery_needed(
+            &recovery_context(10_000, 4_499),
+            true
+        ));
+        assert!(!party_recovery_needed(
+            &recovery_context(10_000, 4_500),
+            true
+        ));
+        assert!(party_recovery_needed(
+            &recovery_context(8_749, 10_000),
+            false
+        ));
+        assert!(!party_recovery_needed(
+            &recovery_context(8_750, 10_000),
+            false
+        ));
+        assert!(party_recovery_needed(
+            &recovery_context(10_000, 8_499),
+            false
+        ));
+        assert!(!party_recovery_needed(
+            &recovery_context(10_000, 8_500),
+            false
+        ));
+    }
+}
+
+fn health_below_entry(health: HealthObservation, threshold: u64, caution: u8) -> bool {
+    match health {
+        HealthObservation::Exact {
+            current_hp,
+            maximum_hp,
+        } => u64::from(current_hp) * 10_000 < u64::from(maximum_hp) * threshold,
+        HealthObservation::Percentage { rounded_percent } => {
+            u64::from(rounded_percent) * 100 < threshold
+        }
+        HealthObservation::Qualitative(crate::HealthCondition::Critical) => true,
+        HealthObservation::Qualitative(crate::HealthCondition::Wounded) => caution >= 65,
+        HealthObservation::Qualitative(crate::HealthCondition::Healthy) => false,
+    }
+}
+
+fn health_meets_exit(health: HealthObservation, threshold: u64) -> bool {
+    match health {
+        HealthObservation::Exact {
+            current_hp,
+            maximum_hp,
+        } => u64::from(current_hp) * 10_000 >= u64::from(maximum_hp) * threshold,
+        HealthObservation::Percentage { rounded_percent } => {
+            u64::from(rounded_percent) * 100 >= threshold
+        }
+        HealthObservation::Qualitative(crate::HealthCondition::Healthy) => true,
+        HealthObservation::Qualitative(
+            crate::HealthCondition::Wounded | crate::HealthCondition::Critical,
+        ) => false,
     }
 }
 

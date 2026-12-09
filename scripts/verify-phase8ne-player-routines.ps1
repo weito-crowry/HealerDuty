@@ -21,7 +21,7 @@ $arguments = '--headless --path "{0}" --script res://scripts/verify_phase8ne_pla
 try {
 	New-Item -ItemType Directory -Path $isolatedDataPath, $isolatedRoutinesPath -Force | Out-Null
 	Copy-Item -LiteralPath (Join-Path $sourceRoot 'manifest.toml') -Destination $isolatedRoutinesPath
-	foreach ($directory in @('common', 'monsters', 'npc_templates', 'player')) {
+	foreach ($directory in @('common', 'monsters', 'npc_templates', 'player', 'party')) {
 		$sourcePath = Join-Path $sourceRoot $directory
 		if (Test-Path -LiteralPath $sourcePath) {
 			Copy-Item -LiteralPath $sourcePath -Destination $isolatedRoutinesPath -Recurse

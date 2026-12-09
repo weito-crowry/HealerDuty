@@ -472,7 +472,20 @@ pub(crate) fn party(context: &PartyContext) -> Result<ProjectedContext, String> 
             json!({
                 "candidate_id": token,
                 "target_id": candidate.target().as_u64().to_string(),
-                "distance_m": candidate.distance_m()
+                "distance_m": candidate.distance_m(),
+                "nearby_danger_count": candidate.nearby_danger_count()
+            })
+        })
+        .collect::<Vec<_>>();
+    let recovery = context.recovery();
+    let tank = recovery.tank();
+    let members = recovery
+        .members()
+        .iter()
+        .map(|member| {
+            json!({
+                "id": member.actor().as_u64().to_string(),
+                "health": member.health().map(project_health_observation)
             })
         })
         .collect::<Vec<_>>();
@@ -483,10 +496,47 @@ pub(crate) fn party(context: &PartyContext) -> Result<ProjectedContext, String> 
         "state": context.state().as_str(),
         "order": context.order().as_str(),
         "mode": context.mode().as_str(),
+        "phase": context.phase().as_str(),
+        "recovery": {
+            "caution": recovery.caution(),
+            "resource_management": recovery.resource_management(),
+            "tank": {
+                "hp_current": tank.hp_current(),
+                "hp_maximum": tank.hp_maximum(),
+                "mp_current": tank.mp_current(),
+                "mp_maximum": tank.mp_maximum()
+            },
+            "members": members
+        },
         "candidates": projected
     });
     ensure_context_size(&value)?;
     Ok(ProjectedContext { value, candidates })
+}
+
+fn project_health_observation(health: healer_duty_core::HealthObservation) -> Value {
+    match health {
+        healer_duty_core::HealthObservation::Qualitative(condition) => json!({
+            "kind": "qualitative",
+            "condition": match condition {
+                healer_duty_core::HealthCondition::Healthy => "healthy",
+                healer_duty_core::HealthCondition::Wounded => "wounded",
+                healer_duty_core::HealthCondition::Critical => "critical"
+            }
+        }),
+        healer_duty_core::HealthObservation::Percentage { rounded_percent } => json!({
+            "kind": "percentage",
+            "rounded_percent": rounded_percent
+        }),
+        healer_duty_core::HealthObservation::Exact {
+            current_hp,
+            maximum_hp,
+        } => json!({
+            "kind": "exact",
+            "current_hp": current_hp,
+            "maximum_hp": maximum_hp
+        }),
+    }
 }
 
 fn project_entity(entity: &PerceivedEntity) -> Value {

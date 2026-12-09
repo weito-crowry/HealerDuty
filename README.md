@@ -42,7 +42,8 @@
 | Phase 8N-B | Lua 5.4 runtime/managerとsandboxの限定review修正後mainへ統合済み |
 | Phase 8N-C | 通常field/bossの5 monster definitionをLua routineへrouteし、限定修正後main `d0e33cd`へ統合済み |
 | Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続し、限定review修正後mainへ統合済み |
-| Phase 8N-E | player行動slot/手動優先/ pause管理を実装。feature自動受入済み、ChatGPT review待ち |
+| Phase 8N-E | player行動slot/手動優先/pause管理を実装し、`7b9d2090`でmainへ統合済み |
+| Phase 8N-F | party自律狩りのCamp/Mobile方針をLuaへ接続。feature自動受入済み、ChatGPT review待ち |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -308,7 +309,7 @@ ZIP展開後の47 checksum entriesはすべて一致し、展開EXEの隔離APPD
 
 ### Phase 8N-A 型付きルーチン契約
 
-8N-AはRust coreに`RoutineProvider`とBehavior/Growth/Partyの型付きcontext・decisionを追加し、既存Rust NPC判断を`BuiltinRoutineProvider`へ接続します。既存tick APIは引き続きbuiltinを使い、provider注入APIから同じcore処理へ外部providerを差し替えられます。観測はactor視点の投影と候補に限り、combat request/移動candidateはcoreが通常規則で検証します。Growthは既存配分/習得要求の検証だけを行うadvisory APIで、実際の配分や自動化は行いません。自律狩りはcore FSMとcore順位付けが正本で、8N-Aでは合法候補の選択だけをprovider化しています。
+8N-AはRust coreに`RoutineProvider`とBehavior/Growth/Partyの型付きcontext・decisionを追加し、既存Rust NPC判断を`BuiltinRoutineProvider`へ接続します。既存tick APIは引き続きbuiltinを使い、provider注入APIから同じcore処理へ外部providerを差し替えられます。観測はactor視点の投影と候補に限り、combat request/移動candidateはcoreが通常規則で検証します。Growthは既存配分/習得要求の検証だけを行うadvisory APIで、実際の配分や自動化は行いません。8N-Aでは合法候補の選択だけをprovider化しました。8N-Fで自律狩りの休憩/再索敵/候補選択方針をLuaへ接続し、core FSM・命令・KO停止・session・報酬・実回復は引き続きcoreが正本です。
 
 8N-Aは限定review修正後にmainへ統合済みです。actor視点の公開DTO、builtin provider接続、通常core命令/skill/loadout/candidate検証、明示Attack target束縛を実装し、通常save/schema/settingsと8M移動契約を維持しました。A時点の証跡はworkspace 293 tests、CLI既存12 mode、Godot 19 verifier、VS 2022 x64 Release GDExtension、format/check/clippy PASSです。builtinの同条件比較とboss headless p50/p95/p99/maxは[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)に記録しています。headless callbackは実描画FPSではありません。
 
@@ -360,4 +361,17 @@ Lua行動は既存player skill/target規則に従います。未習得skillや�
 .\scripts\verify-phase8ne-player-routines.ps1
 ```
 
-このverifierは通常fieldで実Luaの攻撃/回復要求、pause内のslot操作、入力優先、詠唱とX cancel、Nav follow、load/new-game後のauto OFFを確認します。通常guardian戦闘のOFF/ON各3回headless比較も記録し、Godot GUI/OS keyboard・mouse/実描画FPSとは区別します。自動受入結果と性能値は[8N設計記録](docs/design/phase8n-routine-platform.md)および[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)にあります。GUI/OS入力と実FPSは`NOT_RUN`です。8N-Eはfeature branchのreview待ちで、main統合や8N-F以降はまだ行っていません。
+このverifierは通常fieldで実Luaの攻撃/回復要求、pause内のslot操作、入力優先、詠唱とX cancel、Nav follow、load/new-game後のauto OFFを確認します。通常guardian戦闘のOFF/ON各3回headless比較も記録し、Godot GUI/OS keyboard・mouse/実描画FPSとは区別します。自動受入結果と性能値は[8N設計記録](docs/design/phase8n-routine-platform.md)および[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)にあります。GUI/OS入力と実FPSは`NOT_RUN`です。8N-Eは`7b9d209044d0e36b3b934bf4f2f5ccc0f3385d57`でmainへ統合済みです。
+
+### Phase 8N-F party自律狩りルーチン
+
+H自律狩りは従来どおり初期OFFです。CampとMoveWithPlayerは外部rootの`routines/party/`にあるLua routeを使い分けます。既定方針は既存の狩り範囲、候補順位、Tank profile由来の休憩閾値を維持します。H OFF、明示Wait/Rest/Retreat、戦闘不能の味方、戦闘session/自然aggro/報酬/実際の休憩回復はcoreが管理し、Luaは許可された候補選択と休憩・再索敵方針だけを返します。player行動slotは独立しており、通常の手動操作優先も変わりません。
+
+```powershell
+cargo run --release -p healer-duty-cli -- --party-routines-scenario .\routines
+.\scripts\verify-phase8nf-party-routines.ps1
+```
+
+CLI scenarioはparty policyのみをBuiltin/Luaで比較し、他domainをBuiltinに揃えます。通常main-scene verifierは隔離APPDATAとコピーrootでCamp/Mobile route、変更したpolicyのreload、H OFF/Wait停止、通常fieldのLua pull、Victory→Recover→次のLua選択を確認します。後半の再現可能なfixtureでは非対象の敵だけを離し、隔離したCamp Luaで勝利時Restを選んでcoreの回復・再索敵を通します。通常の敵配置や既定ゲームバランスは変更しません。
+
+Release CLIの同一snapshot 120 tick×3回は、party Lua/Builtinともparty call 1、query row 1、合法候補1、LOS/Nav candidate 7,880 positionsで一致し、core/CLI adapter全区間に50ms超tickはありませんでした。workspace 358 tests、CLI 15/15 entry paths、Godot 23/23 verifiers、VS 2022 x64 Release GDExtension build/copyもPASSです。headless callback値でGodot physics/render FPSを示しません。8N-Eの短いguardian比較にはstate/候補数の差をLua費用だけへ帰属できないtailがあり、8N-Hでは長い同一入力比較でcore・LOS/Nav・adapter・Lua区間を分け、実renderer測定が可能なら別途記録します。full regressionでは既存8N-D verifier終了時にObjectDB 4件warning/exit 0、F verifierではwarningなしでした。これは実game leakの証明ではなく、Hで再現性を確認します。GUI/OS keyboard・mouse/実FPS/exact Rust 1.94は`NOT_RUN`です。詳しい測定・回帰は[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。8N-Fはfeature branchでChatGPT review待ちです。

@@ -218,7 +218,7 @@ fn repository_player_slots_compile_and_run_through_the_core_projection() {
         .join("routines");
     let mut manager = RoutineManager::new(routines_root);
     let validation = manager.activate().unwrap();
-    assert_eq!(validation.routine_count, 9);
+    assert_eq!(validation.routine_count, 11);
     assert_eq!(manager.player_slots().len(), 4);
 
     let content = ContentPack::embedded_demo().unwrap();
@@ -1242,8 +1242,8 @@ fn repository_default_manifest_compiles_five_species_routines_and_shared_module(
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
     let mut manager = RoutineManager::new(root);
     let validation = manager.validate().unwrap();
-    assert_eq!(validation.routine_count, 9);
-    assert_eq!(validation.common_module_count, 2);
+    assert_eq!(validation.routine_count, 11);
+    assert_eq!(validation.common_module_count, 3);
     manager.activate().unwrap();
 }
 
@@ -2465,14 +2465,39 @@ fn growth_state_is_actor_local_failed_results_do_not_commit_and_proposals_are_ad
 }
 
 fn hunting_fixture() -> (ContentPack, Simulation, EntityId, EntityId) {
+    let (content, simulation, tank, enemies) = hunting_fixture_with_monsters(&["slime"]);
+    (content, simulation, tank, enemies[0])
+}
+
+fn hunting_fixture_with_monsters(
+    monsters: &[&str],
+) -> (ContentPack, Simulation, EntityId, Vec<EntityId>) {
+    hunting_fixture_with_monsters_and_tank_hp(monsters, 180)
+}
+
+fn hunting_fixture_with_monsters_and_tank_hp(
+    monsters: &[&str],
+    tank_hp: u32,
+) -> (ContentPack, Simulation, EntityId, Vec<EntityId>) {
     let mut source: serde_json::Value =
         serde_json::from_str(include_str!("../../game-core/content/demo.json")).unwrap();
     let region = &mut source["spawn_regions"][0];
-    region["maximum_count"] = serde_json::json!(1);
-    region["initial_monsters"] = serde_json::json!(["slime"]);
-    region["monster_cycle"] = serde_json::json!(["slime"]);
+    region["maximum_count"] = serde_json::json!(monsters.len());
+    region["initial_monsters"] = serde_json::json!(monsters);
+    region["monster_cycle"] = serde_json::json!(monsters);
     region["respawn_ticks"] = serde_json::json!(2000);
-    region["spawn_points"] = serde_json::json!([{"x": -16.0, "y": 0.0, "z": -24.0}]);
+    let spawn_points = monsters
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            serde_json::json!({
+                "x": -18.0 + index as f32 * 6.0,
+                "y": 0.0,
+                "z": -24.0
+            })
+        })
+        .collect::<Vec<_>>();
+    region["spawn_points"] = serde_json::json!(spawn_points);
     let content =
         ContentPack::load_json("8nb-lua-party-fixture.json", &source.to_string()).unwrap();
     let mut simulation = Simulation::new();
@@ -2486,7 +2511,7 @@ fn hunting_fixture() -> (ContentPack, Simulation, EntityId, EntityId) {
         .unwrap();
     let tank = simulation
         .spawn_entity_with_state(
-            Health::new(180, 180),
+            Health::new(tank_hp, 180),
             Mana::new(100, 100),
             Faction::Ally,
             WorldPosition::try_new(-24.0, 0.0, -24.0).unwrap(),
@@ -2530,26 +2555,30 @@ fn hunting_fixture() -> (ContentPack, Simulation, EntityId, EntityId) {
         .configure_field_spawns(&content, "forest")
         .unwrap();
     simulation
-        .set_field_spawn_candidates("forest", &[0])
+        .set_field_spawn_candidates("forest", &(0..monsters.len()).collect::<Vec<_>>())
         .unwrap();
-    simulation
-        .advance_combat_tick(&content, &[], &LineOfSightResults::new())
-        .unwrap();
-    let enemy = simulation
-        .take_field_lifecycle_events()
-        .into_iter()
-        .find_map(|event| match event {
-            healer_duty_core::FieldLifecycleEvent::Spawned { actor, .. } => Some(actor),
-            healer_duty_core::FieldLifecycleEvent::Despawned { .. } => None,
-        })
-        .expect("normal field spawn fixture should spawn one slime");
+    let mut enemy_ids = Vec::new();
+    for _ in 0..monsters.len().saturating_add(1) {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+        for event in simulation.take_field_lifecycle_events() {
+            if let healer_duty_core::FieldLifecycleEvent::Spawned { actor, .. } = event {
+                enemy_ids.push(actor);
+            }
+        }
+        if enemy_ids.len() >= monsters.len() {
+            break;
+        }
+    }
+    enemy_ids.sort();
+    assert_eq!(enemy_ids.len(), monsters.len());
     simulation
         .set_party_hunting_mode(PartyHuntingMode::Camp)
         .unwrap();
     simulation.set_autonomous_hunting_enabled(true).unwrap();
-    (content, simulation, tank, enemy)
+    (content, simulation, tank, enemy_ids)
 }
-
 fn hunting_adapter_inputs(
     simulation: &Simulation,
     content: &ContentPack,
@@ -2669,4 +2698,321 @@ fn lua_party_wait_keeps_core_hunting_in_search_without_starting_encounter() {
     }
     assert_eq!(manager.metrics().calls, 1);
     assert_eq!(simulation.autonomous_hunting_target(), None);
+}
+
+#[test]
+fn invalid_lua_party_candidate_falls_back_to_the_builtin_policy() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"test.party\"\nkind=\"party\"\npath=\"party.lua\"\n",
+    );
+    root.write(
+        "party.lua",
+        r#"return { decide_party = function(_context)
+          return { decision = { kind = "start_encounter", candidate_id = "p:999:999:999:0" } }
+        end }"#,
+    );
+    let (content, mut simulation, tank, enemy) = hunting_fixture();
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_party(tank, "test.party").unwrap();
+
+    let mut last_failures = Vec::new();
+    for _ in 0..4 {
+        let (los, spatial) = hunting_adapter_inputs(&simulation, &content);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        last_failures = result.failures().to_vec();
+        if simulation.combat_session_summary().is_some() {
+            break;
+        }
+    }
+
+    assert!(simulation.combat_session_summary().is_some());
+    assert_eq!(simulation.autonomous_hunting_target(), Some(enemy));
+    assert_eq!(last_failures.len(), 1);
+    assert_eq!(
+        last_failures[0].kind(),
+        healer_duty_core::RoutineFailureKind::ProviderError
+    );
+    assert_eq!(manager.metrics().party_calls, 0);
+}
+
+#[test]
+fn lua_party_policy_can_request_core_managed_rest_before_a_pull() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"test.party\"\nkind=\"party\"\npath=\"party.lua\"\n",
+    );
+    root.write(
+        "party.lua",
+        r#"return { decide_party = function(ctx)
+          assert(ctx.phase == "search")
+          assert(ctx.recovery.tank.hp_current == 180)
+          assert(ctx.recovery.tank.hp_maximum == 180)
+          assert(ctx.recovery.tank.mp_current == 100)
+          assert(ctx.recovery.tank.mp_maximum == 100)
+          assert(#ctx.recovery.members == 4)
+          for _, member in ipairs(ctx.recovery.members) do
+            assert(member.mana == nil)
+            if member.health ~= nil then
+              assert(member.health.kind == "qualitative" or member.health.kind == "percentage" or member.health.kind == "exact")
+              if member.health.kind == "qualitative" then
+                assert(member.health.current_hp == nil and member.health.maximum_hp == nil)
+              end
+            end
+          end
+          if ctx.phase == "search" then
+            return { decision = { kind = "rest" } }
+          end
+          return { decision = { kind = "wait" } }
+        end }"#,
+    );
+    let (content, mut simulation, tank, _) = hunting_fixture();
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_party(tank, "test.party").unwrap();
+
+    for _ in 0..4 {
+        let (los, spatial) = hunting_adapter_inputs(&simulation, &content);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(
+            result.failures().is_empty(),
+            "failures={:?}",
+            result.failures()
+        );
+        if simulation.party_order() == healer_duty_core::PartyOrder::Rest {
+            break;
+        }
+    }
+
+    assert_eq!(simulation.party_order(), healer_duty_core::PartyOrder::Rest);
+    assert_eq!(simulation.autonomous_hunting_state().as_str(), "recover");
+    assert!(simulation.combat_session_summary().is_none());
+    assert_eq!(manager.metrics().calls, 1);
+}
+
+#[test]
+fn lua_party_policy_can_rank_legal_candidates_and_core_checks_the_selected_token() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"test.party\"\nkind=\"party\"\npath=\"party.lua\"\n",
+    );
+    root.write(
+        "party.lua",
+        r#"return { decide_party = function(ctx)
+          assert(ctx.phase == "search")
+          assert(#ctx.candidates == 2)
+          local selected = nil
+          for _, candidate in ipairs(ctx.candidates) do
+            assert(type(candidate.nearby_danger_count) == "number")
+            if selected == nil or candidate.distance_m > selected.distance_m then
+              selected = candidate
+            end
+          end
+          return { decision = { kind = "start_encounter", candidate_id = selected.candidate_id } }
+        end }"#,
+    );
+    let (content, mut simulation, tank, enemies) =
+        hunting_fixture_with_monsters(&["slime", "forest_wolf"]);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_party(tank, "test.party").unwrap();
+
+    for _ in 0..8 {
+        let (los, spatial) = hunting_adapter_inputs(&simulation, &content);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(
+            result.failures().is_empty(),
+            "failures={:?}",
+            result.failures()
+        );
+        if simulation.combat_session_summary().is_some() {
+            break;
+        }
+    }
+
+    assert!(simulation.combat_session_summary().is_some());
+    assert_eq!(
+        simulation.autonomous_hunting_target(),
+        enemies.last().copied()
+    );
+    assert_eq!(manager.metrics().party_calls, 1);
+}
+
+#[test]
+fn lua_party_policy_can_resume_from_core_managed_rest() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"test.party\"\nkind=\"party\"\npath=\"party.lua\"\n",
+    );
+    root.write(
+        "party.lua",
+        r#"return { decide_party = function(ctx)
+          if ctx.phase == "search" then return { decision = { kind = "rest" } } end
+          if ctx.phase == "recovery" then return { decision = { kind = "resume_search" } } end
+          return { decision = { kind = "wait" } }
+        end }"#,
+    );
+    let (content, mut simulation, tank, _) = hunting_fixture();
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_party(tank, "test.party").unwrap();
+
+    for _ in 0..12 {
+        let (los, spatial) = hunting_adapter_inputs(&simulation, &content);
+        let result = simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &los,
+                &spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(
+            result.failures().is_empty(),
+            "failures={:?}",
+            result.failures()
+        );
+        if manager.metrics().party_calls >= 2 {
+            break;
+        }
+    }
+
+    assert_eq!(manager.metrics().party_calls, 2);
+    assert_eq!(
+        simulation.party_order(),
+        healer_duty_core::PartyOrder::Follow
+    );
+    assert_eq!(simulation.autonomous_hunting_state().as_str(), "search");
+}
+
+#[test]
+fn shipped_lua_party_policy_matches_builtin_rest_recovery_and_candidate_choice() {
+    let shipped_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[modules]]\nid=\"common.party_hunting\"\npath=\"common/party_hunting.lua\"\n\n[[routines]]\nid=\"party.camp_hunting\"\nkind=\"party\"\npath=\"party/camp_hunting.lua\"\nmodules=[\"common.party_hunting\"]\n\n[[routines]]\nid=\"party.mobile_hunting\"\nkind=\"party\"\npath=\"party/mobile_hunting.lua\"\nmodules=[\"common.party_hunting\"]\n",
+    );
+    for relative in [
+        "common/party_hunting.lua",
+        "party/camp_hunting.lua",
+        "party/mobile_hunting.lua",
+    ] {
+        root.write(
+            relative,
+            &fs::read_to_string(shipped_root.join(relative)).unwrap(),
+        );
+    }
+    let (content, mut lua_simulation, tank, enemies) =
+        hunting_fixture_with_monsters_and_tank_hp(&["slime"], 70);
+    let mut builtin_simulation = lua_simulation.clone();
+    let mut builtin = BuiltinRoutineProvider;
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_party(tank, "party.camp_hunting").unwrap();
+
+    let mut reached_post_recovery_pull = false;
+    for _ in 0..900 {
+        let (builtin_los, builtin_spatial) = hunting_adapter_inputs(&builtin_simulation, &content);
+        let (lua_los, lua_spatial) = hunting_adapter_inputs(&lua_simulation, &content);
+        assert_eq!(builtin_los, lua_los);
+        assert_eq!(builtin_spatial, lua_spatial);
+
+        let builtin_result = builtin_simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &builtin_los,
+                &builtin_spatial,
+                &mut builtin,
+            )
+            .unwrap();
+        let lua_result = lua_simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &content,
+                &[],
+                &lua_los,
+                &lua_spatial,
+                &mut manager,
+            )
+            .unwrap();
+        assert!(builtin_result.failures().is_empty());
+        assert!(
+            lua_result.failures().is_empty(),
+            "{:?}",
+            lua_result.failures()
+        );
+        assert_eq!(builtin_result.tick_result(), lua_result.tick_result());
+        assert_eq!(builtin_simulation.snapshot(), lua_simulation.snapshot());
+        assert_eq!(
+            builtin_simulation.npc_actions(),
+            lua_simulation.npc_actions()
+        );
+        assert_eq!(
+            builtin_simulation.npc_movement_intents(),
+            lua_simulation.npc_movement_intents()
+        );
+        assert_eq!(
+            builtin_simulation.autonomous_hunting_state(),
+            lua_simulation.autonomous_hunting_state()
+        );
+        assert_eq!(
+            builtin_simulation.autonomous_hunting_target(),
+            lua_simulation.autonomous_hunting_target()
+        );
+        assert_eq!(
+            builtin_simulation.combat_report(),
+            lua_simulation.combat_report()
+        );
+
+        if builtin_simulation.combat_session_summary().is_some() {
+            reached_post_recovery_pull = true;
+            break;
+        }
+    }
+
+    assert_eq!(
+        builtin_simulation.party_order(),
+        lua_simulation.party_order()
+    );
+    assert_eq!(
+        builtin_simulation.autonomous_hunting_target(),
+        Some(enemies[0])
+    );
+    assert_eq!(lua_simulation.autonomous_hunting_target(), Some(enemies[0]));
+    assert!(
+        reached_post_recovery_pull,
+        "Lua and builtin should resume hunting after recovery"
+    );
+    assert!(manager.metrics().party_calls > 50);
 }

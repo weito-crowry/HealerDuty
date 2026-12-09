@@ -9,6 +9,10 @@ path = "common/monster_combat.lua"
 id = "common.npc_combat"
 path = "common/npc_combat.lua"
 
+[[modules]]
+id = "common.party_hunting"
+path = "common/party_hunting.lua"
+
 [[routines]]
 id = "monster.slime"
 kind = "behavior"
@@ -63,6 +67,18 @@ path = "player/behavior/slot_03.lua"
 id = "player.boss_support"
 kind = "behavior"
 path = "player/behavior/slot_04.lua"
+
+[[routines]]
+id = "party.camp_hunting"
+kind = "party"
+path = "party/camp_hunting.lua"
+modules = ["common.party_hunting"]
+
+[[routines]]
+id = "party.mobile_hunting"
+kind = "party"
+path = "party/mobile_hunting.lua"
+modules = ["common.party_hunting"]
 
 [[player_slots]]
 slot_id = "heal-first"

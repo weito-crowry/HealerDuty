@@ -9,8 +9,9 @@ use crate::party::{
     PartyOrderError, PartyState,
 };
 use crate::routine::{
-    BuiltinRoutineProvider, PartyContext, PartyDecision, PartyTargetCandidate, RoutineDomain,
-    RoutineFailure, RoutineFailureKind, RoutineProvider,
+    BuiltinRoutineProvider, PartyContext, PartyDecision, PartyDecisionPhase, PartyMemberHealth,
+    PartyPolicySnapshot, PartyRecoveryContext, PartyTankVitals, PartyTargetCandidate,
+    RoutineDomain, RoutineFailure, RoutineFailureKind, RoutineProvider,
 };
 use crate::{
     ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind, HealthObservation,
@@ -526,22 +527,20 @@ impl Simulation {
                                 "戦闘不能の味方がいるため待機。playerの蘇生を待機",
                                 self.tick.saturating_add(20),
                             );
-                        } else if self.hunting_needs_recovery(true) {
-                            self.party_state.set_order(PartyOrder::Rest);
-                            self.party_state.set_hunting_progress(
-                                AutonomousHuntingState::Recover,
-                                None,
-                                "HP/MP低下を確認。戦闘外の休憩回復を開始",
-                                self.tick,
+                        } else if let Some(tank) = self.living_hunting_tank()
+                            && let Some(context) =
+                                self.party_context(tank, PartyDecisionPhase::Victory, Vec::new())
+                        {
+                            let decision =
+                                self.resolve_party_decision(&context, provider, routine_failures);
+                            self.apply_party_decision(
+                                content,
+                                &context,
+                                decision,
+                                routine_failures,
                             );
                         } else {
-                            self.party_state.set_order(PartyOrder::Follow);
-                            self.party_state.set_hunting_progress(
-                                AutonomousHuntingState::Search,
-                                None,
-                                "勝利。次の到達可能な敵を検索",
-                                self.tick.saturating_add(10),
-                            );
+                            self.resume_hunting_search(10, "勝利。次の到達可能な敵を検索");
                         }
                     }
                     crate::CombatOutcome::Defeat => {
@@ -565,6 +564,7 @@ impl Simulation {
                         );
                     }
                 }
+                return;
             }
         }
 
@@ -598,14 +598,13 @@ impl Simulation {
         }
 
         if self.party_state.autonomous_hunting_state() == AutonomousHuntingState::Recover {
-            if self.hunting_recovery_complete() {
-                self.party_state.set_order(PartyOrder::Follow);
-                self.party_state.set_hunting_progress(
-                    AutonomousHuntingState::Search,
-                    None,
-                    "休憩完了。次の敵を検索",
-                    self.tick.saturating_add(10),
-                );
+            if self.tick.is_multiple_of(4)
+                && let Some(tank) = self.living_hunting_tank()
+                && let Some(context) =
+                    self.party_context(tank, PartyDecisionPhase::Recovery, Vec::new())
+            {
+                let decision = self.resolve_party_decision(&context, provider, routine_failures);
+                self.apply_party_decision(content, &context, decision, routine_failures);
             }
             return;
         }
@@ -633,41 +632,11 @@ impl Simulation {
             return;
         }
 
-        if self.hunting_needs_recovery(true) {
-            self.party_state.set_order(PartyOrder::Rest);
-            self.party_state.set_hunting_progress(
-                AutonomousHuntingState::Recover,
-                None,
-                "回復閾値に到達。戦闘外の休憩回復を開始",
-                self.tick,
-            );
+        let search_due = self.tick >= self.party_state.next_hunt_search_tick();
+        if !search_due && !self.tick.is_multiple_of(4) {
             return;
         }
-        if self.tick < self.party_state.next_hunt_search_tick() {
-            return;
-        }
-
-        let tank = self
-            .party_roster
-            .iter()
-            .find(|actor| {
-                self.npc_actors.get(actor).is_some_and(|runtime| {
-                    runtime.assignment.role() == NpcRole::Tank
-                        && self
-                            .world
-                            .entity(**actor)
-                            .is_some_and(|entity| entity.is_alive())
-                })
-            })
-            .copied()
-            .or_else(|| {
-                self.party_roster.iter().copied().find(|actor| {
-                    self.world
-                        .entity(*actor)
-                        .is_some_and(|entity| entity.is_alive())
-                })
-            });
-        let Some(tank) = tank else {
+        let Some(tank) = self.living_hunting_tank() else {
             self.party_state.set_hunting_progress(
                 AutonomousHuntingState::Idle,
                 None,
@@ -676,193 +645,90 @@ impl Simulation {
             );
             return;
         };
-        let player = self
-            .npc_actors
-            .get(&tank)
-            .and_then(|runtime| runtime.assignment.follow_target());
-        let player_position = player.and_then(|player| {
-            self.world
-                .entity(player)
-                .filter(|entity| entity.is_alive())
-                .map(|entity| entity.position())
-        });
-        let anchor = if self.party_state.hunting_mode() == PartyHuntingMode::Camp {
-            self.party_state.camp_anchor().or(player_position)
-        } else {
-            player_position
-        };
-        let Some(anchor) = anchor else {
-            self.party_state.set_hunting_progress(
-                AutonomousHuntingState::Idle,
-                None,
-                "狩りの基準位置を確認できないため待機",
-                self.tick.saturating_add(20),
-            );
-            return;
-        };
-        let search_radius = if self.party_state.hunting_mode() == PartyHuntingMode::Camp {
-            12.0
-        } else {
-            16.0
-        };
-        let mut candidates = Vec::new();
-        for spawn in self.field_spawns.values() {
-            for (&enemy, active) in &spawn.active {
-                let Some(monster) = content.monster(&active.monster_id) else {
-                    continue;
-                };
-                let Some(behavior) = monster.behavior() else {
-                    continue;
-                };
-                let Some(entity) = self.world.entity(enemy).filter(|entity| entity.is_alive())
-                else {
-                    continue;
-                };
-                let distance = entity.position().distance_to(anchor);
-                if distance > search_radius
-                    || line_of_sight.get(tank, enemy) != Some(LineOfSight::Clear)
-                    || !spatial.contains(tank, enemy)
-                    || !spatial.candidates(tank, enemy).iter().any(|candidate| {
-                        candidate.reachable() && candidate.line_of_sight() == LineOfSight::Clear
-                    })
-                {
-                    continue;
-                }
-                let nearby_danger = spawn
-                    .active
-                    .iter()
-                    .filter(|(other, other_active)| {
-                        if **other == enemy || other_active.knocked_out_at.is_some() {
-                            return false;
-                        }
-                        self.world.entity(**other).is_some_and(|other_entity| {
-                            other_entity.is_alive()
-                                && other_entity.position().distance_to(entity.position()) <= 4.0
-                        })
-                    })
-                    .count();
-                let _ = behavior;
-                candidates.push((nearby_danger, distance, enemy));
-            }
-        }
-        candidates.sort_by(|left, right| {
-            left.0
-                .cmp(&right.0)
-                .then_with(|| left.1.total_cmp(&right.1))
-                .then_with(|| left.2.cmp(&right.2))
-        });
-        if candidates.is_empty() {
-            self.party_state.set_hunting_progress(
-                AutonomousHuntingState::Search,
-                None,
-                "索敵範囲に到達可能な敵がいないため待機",
-                self.tick.saturating_add(20),
-            );
-            return;
-        }
 
-        let context = PartyContext::new(
-            tank,
-            self.tick,
-            self.party_state.autonomous_hunting_state(),
-            self.party_state.order(),
-            self.party_state.hunting_mode(),
-            candidates
-                .iter()
-                .enumerate()
-                .map(|(index, (_, distance, target))| {
-                    PartyTargetCandidate::new(tank, self.tick, *target, index, *distance)
-                })
-                .collect(),
-        );
-        let provider_decision = match provider.decide_party(&context) {
-            Ok(decision) => decision,
-            Err(_) => {
-                routine_failures.push(RoutineFailure::new(
-                    Some(tank),
-                    self.tick,
-                    RoutineDomain::Party,
-                    RoutineFailureKind::ProviderError,
-                ));
-                let mut builtin = BuiltinRoutineProvider;
-                builtin
-                    .decide_party(&context)
-                    .expect("builtin party selection is infallible")
-            }
-        };
-        let target = match provider_decision {
-            PartyDecision::StartEncounter { candidate } => context
-                .candidates()
-                .iter()
-                .find(|option| {
-                    option.id() == candidate
-                        && candidate.is_party_target()
-                        && candidate.actor() == tank
-                        && candidate.tick() == self.tick
-                        && candidate.target() == option.target()
-                })
-                .map(|candidate| candidate.target())
-                .or_else(|| {
-                    routine_failures.push(RoutineFailure::new(
-                        Some(tank),
-                        self.tick,
-                        RoutineDomain::Party,
-                        RoutineFailureKind::InvalidDecision,
-                    ));
-                    context
-                        .candidates()
-                        .first()
-                        .map(|candidate| candidate.target())
-                }),
-            PartyDecision::Wait => None,
-            PartyDecision::Rest
-            | PartyDecision::ResumeSearch
-            | PartyDecision::Retreat
-            | PartyDecision::Follow => {
-                routine_failures.push(RoutineFailure::new(
-                    Some(tank),
-                    self.tick,
-                    RoutineDomain::Party,
-                    RoutineFailureKind::InvalidDecision,
-                ));
-                context
-                    .candidates()
-                    .first()
-                    .map(|candidate| candidate.target())
-            }
-        };
-        if let Some(target) = target {
-            self.party_state.set_hunting_progress(
-                AutonomousHuntingState::Pull,
-                Some(target),
-                "tankが近距離・LOS・到達可能性から対象を選択",
-                self.tick.saturating_add(20),
-            );
-            if self.start_field_encounter(content, target) {
-                self.party_state.set_hunting_progress(
-                    AutonomousHuntingState::Fight,
-                    Some(target),
-                    "tank主導でpull。player操作と既存NPC戦闘AIを継続",
-                    self.tick,
-                );
+        let mut candidate_rows = Vec::new();
+        if search_due {
+            let player = self
+                .npc_actors
+                .get(&tank)
+                .and_then(|runtime| runtime.assignment.follow_target());
+            let player_position = player.and_then(|player| {
+                self.world
+                    .entity(player)
+                    .filter(|entity| entity.is_alive())
+                    .map(|entity| entity.position())
+            });
+            let anchor = if self.party_state.hunting_mode() == PartyHuntingMode::Camp {
+                self.party_state.camp_anchor().or(player_position)
             } else {
+                player_position
+            };
+            let Some(anchor) = anchor else {
                 self.party_state.set_hunting_progress(
-                    AutonomousHuntingState::Search,
+                    AutonomousHuntingState::Idle,
                     None,
-                    "pull開始に失敗。短い再試行待ち",
+                    "狩りの基準位置を確認できないため待機",
                     self.tick.saturating_add(20),
                 );
+                return;
+            };
+            let search_radius = if self.party_state.hunting_mode() == PartyHuntingMode::Camp {
+                12.0
+            } else {
+                16.0
+            };
+            for spawn in self.field_spawns.values() {
+                for (&enemy, active) in &spawn.active {
+                    let Some(monster) = content.monster(&active.monster_id) else {
+                        continue;
+                    };
+                    if monster.behavior().is_none() {
+                        continue;
+                    }
+                    let Some(entity) = self.world.entity(enemy).filter(|entity| entity.is_alive())
+                    else {
+                        continue;
+                    };
+                    let distance = entity.position().distance_to(anchor);
+                    if distance > search_radius
+                        || line_of_sight.get(tank, enemy) != Some(LineOfSight::Clear)
+                        || !spatial.contains(tank, enemy)
+                        || !spatial.candidates(tank, enemy).iter().any(|candidate| {
+                            candidate.reachable() && candidate.line_of_sight() == LineOfSight::Clear
+                        })
+                    {
+                        continue;
+                    }
+                    let nearby_danger = spawn
+                        .active
+                        .iter()
+                        .filter(|(other, other_active)| {
+                            if **other == enemy || other_active.knocked_out_at.is_some() {
+                                return false;
+                            }
+                            self.world.entity(**other).is_some_and(|other_entity| {
+                                other_entity.is_alive()
+                                    && other_entity.position().distance_to(entity.position()) <= 4.0
+                            })
+                        })
+                        .count();
+                    candidate_rows.push((nearby_danger, distance, enemy));
+                }
             }
-        } else {
-            self.party_state.set_hunting_progress(
-                AutonomousHuntingState::Search,
-                None,
-                "party providerが次のpullを保留",
-                self.tick.saturating_add(20),
-            );
+            candidate_rows.sort_by_key(|(_, _, target)| *target);
         }
-    }
 
+        let phase = if search_due {
+            PartyDecisionPhase::Search
+        } else {
+            PartyDecisionPhase::RecoveryCheck
+        };
+        let Some(context) = self.party_context(tank, phase, candidate_rows) else {
+            return;
+        };
+        let decision = self.resolve_party_decision(&context, provider, routine_failures);
+        self.apply_party_decision(content, &context, decision, routine_failures);
+    }
     fn party_has_knocked_out_member(&self) -> bool {
         self.party_members().iter().any(|actor| {
             self.world
@@ -885,125 +751,246 @@ impl Simulation {
         members
     }
 
-    fn tank_for_hunting(&self) -> Option<EntityId> {
+    /// Owner used by the host to bind the single current party policy instance.
+    pub fn party_hunting_owner(&self) -> Option<EntityId> {
+        self.living_hunting_tank()
+    }
+
+    fn living_hunting_tank(&self) -> Option<EntityId> {
         self.party_roster
             .iter()
             .find(|actor| {
-                self.npc_actors
-                    .get(actor)
-                    .is_some_and(|runtime| runtime.assignment.role() == NpcRole::Tank)
+                self.npc_actors.get(actor).is_some_and(|runtime| {
+                    runtime.assignment.role() == NpcRole::Tank
+                        && self
+                            .world
+                            .entity(**actor)
+                            .is_some_and(|entity| entity.is_alive())
+                })
             })
             .copied()
-            .or_else(|| self.party_roster.iter().copied().next())
-    }
-
-    fn hunting_needs_recovery(&self, enter: bool) -> bool {
-        let Some(tank) = self.tank_for_hunting() else {
-            return false;
-        };
-        let caution = self
-            .npc_actors
-            .get(&tank)
-            .map_or(50, |runtime| runtime.personality.caution());
-        let resource = self
-            .npc_actors
-            .get(&tank)
-            .map_or(50, |runtime| runtime.personality.resource_management());
-        let hp_threshold = if enter {
-            3500 + u64::from(caution) * 20
-        } else {
-            8500 + u64::from(caution) * 5
-        };
-        let mp_threshold = if enter {
-            3000 + u64::from(resource) * 30
-        } else {
-            8000 + u64::from(resource) * 10
-        };
-        let Some(tank_entity) = self.world.entity(tank) else {
-            return true;
-        };
-        let tank_hp_low = u64::from(tank_entity.current_hp()) * 10_000
-            < u64::from(tank_entity.maximum_hp()) * hp_threshold;
-        let tank_mp_low = tank_entity.mana().maximum_mp() > 0
-            && u64::from(tank_entity.mana().current_mp()) * 10_000
-                < u64::from(tank_entity.mana().maximum_mp()) * mp_threshold;
-        if tank_hp_low || tank_mp_low {
-            return true;
-        }
-        let Ok(view) = self.perception_view(tank) else {
-            return false;
-        };
-        self.party_members().iter().any(|actor| {
-            if *actor == tank {
-                return false;
-            }
-            view.entity(*actor)
-                .is_some_and(|entity| match entity.health() {
-                    HealthObservation::Exact {
-                        current_hp,
-                        maximum_hp,
-                    } => u64::from(current_hp) * 10_000 < u64::from(maximum_hp) * hp_threshold,
-                    HealthObservation::Percentage { rounded_percent } => {
-                        u64::from(rounded_percent) * 100 < hp_threshold
-                    }
-                    HealthObservation::Qualitative(crate::HealthCondition::Critical) => true,
-                    HealthObservation::Qualitative(crate::HealthCondition::Wounded) => {
-                        caution >= 65
-                    }
-                    HealthObservation::Qualitative(crate::HealthCondition::Healthy) => false,
+            .or_else(|| {
+                self.party_roster.iter().copied().find(|actor| {
+                    self.world
+                        .entity(*actor)
+                        .is_some_and(|entity| entity.is_alive())
                 })
-        })
+            })
     }
 
-    fn hunting_recovery_complete(&self) -> bool {
-        let Some(tank) = self.tank_for_hunting() else {
-            return false;
-        };
-        let Some(tank_entity) = self.world.entity(tank) else {
-            return false;
-        };
-        let caution = self
-            .npc_actors
-            .get(&tank)
-            .map_or(50, |runtime| runtime.personality.caution());
-        let resource = self
-            .npc_actors
-            .get(&tank)
-            .map_or(50, |runtime| runtime.personality.resource_management());
-        let hp_threshold = 8500 + u64::from(caution) * 5;
-        let mp_threshold = 8000 + u64::from(resource) * 10;
-        if u64::from(tank_entity.current_hp()) * 10_000
-            < u64::from(tank_entity.maximum_hp()) * hp_threshold
-            || (tank_entity.mana().maximum_mp() > 0
-                && u64::from(tank_entity.mana().current_mp()) * 10_000
-                    < u64::from(tank_entity.mana().maximum_mp()) * mp_threshold)
-        {
-            return false;
-        }
-        let Ok(view) = self.perception_view(tank) else {
-            return false;
-        };
-        self.party_members().iter().all(|actor| {
-            if *actor == tank {
-                return true;
+    fn party_context(
+        &self,
+        actor: EntityId,
+        phase: PartyDecisionPhase,
+        candidates: Vec<(usize, f64, EntityId)>,
+    ) -> Option<PartyContext> {
+        let tank_entity = self.world.entity(actor)?;
+        let (caution, resource_management) =
+            self.npc_actors.get(&actor).map_or((50, 50), |runtime| {
+                (
+                    runtime.personality.caution(),
+                    runtime.personality.resource_management(),
+                )
+            });
+        let view = self.perception_view(actor).ok();
+        let members = self
+            .party_members()
+            .into_iter()
+            .map(|member| {
+                let health = if member == actor {
+                    Some(HealthObservation::Exact {
+                        current_hp: tank_entity.current_hp(),
+                        maximum_hp: tank_entity.maximum_hp(),
+                    })
+                } else {
+                    view.as_ref()
+                        .and_then(|view| view.entity(member))
+                        .map(|entity| entity.health())
+                };
+                PartyMemberHealth::new(member, health)
+            })
+            .collect();
+        let recovery = PartyRecoveryContext::new(
+            PartyTankVitals::new(
+                tank_entity.current_hp(),
+                tank_entity.maximum_hp(),
+                tank_entity.mana().current_mp(),
+                tank_entity.mana().maximum_mp(),
+            ),
+            members,
+            caution,
+            resource_management,
+        );
+        let target_candidates = candidates
+            .into_iter()
+            .enumerate()
+            .map(|(index, (danger_count, distance, target))| {
+                PartyTargetCandidate::new(actor, self.tick, target, index, distance, danger_count)
+            })
+            .collect();
+        Some(PartyContext::new(
+            actor,
+            self.tick,
+            PartyPolicySnapshot::new(
+                self.party_state.autonomous_hunting_state(),
+                self.party_state.order(),
+                self.party_state.hunting_mode(),
+                phase,
+                recovery,
+            ),
+            target_candidates,
+        ))
+    }
+
+    fn resolve_party_decision(
+        &self,
+        context: &PartyContext,
+        provider: &mut dyn RoutineProvider,
+        routine_failures: &mut Vec<RoutineFailure>,
+    ) -> PartyDecision {
+        let proposed = match provider.decide_party(context) {
+            Ok(decision) => decision,
+            Err(_) => {
+                routine_failures.push(RoutineFailure::new(
+                    Some(context.actor()),
+                    self.tick,
+                    RoutineDomain::Party,
+                    RoutineFailureKind::ProviderError,
+                ));
+                return BuiltinRoutineProvider
+                    .decide_party(context)
+                    .expect("builtin party policy is infallible");
             }
-            view.entity(*actor)
-                .is_some_and(|entity| match entity.health() {
-                    HealthObservation::Exact {
-                        current_hp,
-                        maximum_hp,
-                    } => u64::from(current_hp) * 10_000 >= u64::from(maximum_hp) * hp_threshold,
-                    HealthObservation::Percentage { rounded_percent } => {
-                        u64::from(rounded_percent) * 100 >= hp_threshold
-                    }
-                    HealthObservation::Qualitative(crate::HealthCondition::Healthy) => true,
-                    HealthObservation::Qualitative(
-                        crate::HealthCondition::Wounded | crate::HealthCondition::Critical,
-                    ) => false,
-                })
-        })
+        };
+        if self.party_decision_is_valid(context, proposed) {
+            proposed
+        } else {
+            routine_failures.push(RoutineFailure::new(
+                Some(context.actor()),
+                self.tick,
+                RoutineDomain::Party,
+                RoutineFailureKind::InvalidDecision,
+            ));
+            BuiltinRoutineProvider
+                .decide_party(context)
+                .expect("builtin party policy is infallible")
+        }
     }
 
+    fn party_decision_is_valid(&self, context: &PartyContext, decision: PartyDecision) -> bool {
+        match decision {
+            PartyDecision::StartEncounter { candidate } => {
+                context.phase() == PartyDecisionPhase::Search
+                    && context.candidates().iter().any(|option| {
+                        option.id() == candidate
+                            && candidate.is_party_target()
+                            && candidate.actor() == context.actor()
+                            && candidate.tick() == context.tick()
+                            && candidate.target() == option.target()
+                    })
+            }
+            PartyDecision::Rest | PartyDecision::Retreat => {
+                context.phase() != PartyDecisionPhase::Combat
+            }
+            PartyDecision::ResumeSearch | PartyDecision::Follow => {
+                context.phase() != PartyDecisionPhase::Combat
+            }
+            PartyDecision::Wait => true,
+        }
+    }
+
+    fn apply_party_decision(
+        &mut self,
+        content: &ContentPack,
+        context: &PartyContext,
+        decision: PartyDecision,
+        routine_failures: &mut Vec<RoutineFailure>,
+    ) {
+        match decision {
+            PartyDecision::StartEncounter { candidate } => {
+                let Some(target) = context
+                    .candidates()
+                    .iter()
+                    .find(|option| option.id() == candidate)
+                    .map(|option| option.target())
+                else {
+                    return;
+                };
+                self.party_state.set_hunting_progress(
+                    AutonomousHuntingState::Pull,
+                    Some(target),
+                    "party方針が合法候補を選択",
+                    self.tick.saturating_add(20),
+                );
+                if self.start_field_encounter(content, target) {
+                    self.party_state.set_hunting_progress(
+                        AutonomousHuntingState::Fight,
+                        Some(target),
+                        "tank主導でpull。player操作と既存NPC戦闘AIを継続",
+                        self.tick,
+                    );
+                } else {
+                    self.party_state.set_hunting_progress(
+                        AutonomousHuntingState::Search,
+                        None,
+                        "pull開始に失敗。短い再試行待ち",
+                        self.tick.saturating_add(20),
+                    );
+                }
+            }
+            PartyDecision::Rest => {
+                self.party_state.set_order(PartyOrder::Rest);
+                self.party_state.set_hunting_progress(
+                    AutonomousHuntingState::Recover,
+                    None,
+                    "party方針が戦闘外休憩を選択",
+                    self.tick,
+                );
+                self.refresh_noncombat_party_actions();
+            }
+            PartyDecision::ResumeSearch | PartyDecision::Follow => {
+                self.resume_hunting_search(10, "party方針がFollow/再索敵を選択");
+            }
+            PartyDecision::Retreat => {
+                if self.set_party_order(content, PartyOrder::Retreat).is_err() {
+                    routine_failures.push(RoutineFailure::new(
+                        Some(context.actor()),
+                        self.tick,
+                        RoutineDomain::Party,
+                        RoutineFailureKind::InvalidDecision,
+                    ));
+                }
+            }
+            PartyDecision::Wait => match context.phase() {
+                PartyDecisionPhase::Search | PartyDecisionPhase::Victory => {
+                    self.defer_hunting_search("party方針が次のpullを保留");
+                }
+                PartyDecisionPhase::RecoveryCheck
+                | PartyDecisionPhase::Recovery
+                | PartyDecisionPhase::Combat => {}
+            },
+        }
+    }
+
+    fn resume_hunting_search(&mut self, delay_ticks: u64, reason: &str) {
+        self.party_state.set_order(PartyOrder::Follow);
+        self.party_state.set_hunting_progress(
+            AutonomousHuntingState::Search,
+            None,
+            reason,
+            self.tick.saturating_add(delay_ticks),
+        );
+        self.refresh_noncombat_party_actions();
+    }
+
+    fn defer_hunting_search(&mut self, reason: &str) {
+        self.party_state.set_hunting_progress(
+            AutonomousHuntingState::Search,
+            None,
+            reason,
+            self.tick.saturating_add(20),
+        );
+    }
     pub(super) fn process_party_rest_tick(&mut self) {
         if self.party_state.order() != PartyOrder::Rest || self.combat_session.rosters().is_some() {
             return;

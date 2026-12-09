@@ -145,6 +145,9 @@ pub struct ManagerStatus {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RoutineMetrics {
     pub calls: u64,
+    pub party_calls: u64,
+    pub party_candidate_rows: u64,
+    pub party_candidates: u64,
     pub instructions: u64,
     pub last_tick_instructions: usize,
     pub peak_call_micros: u64,
@@ -697,6 +700,12 @@ impl RoutineManager {
         self.active
             .as_ref()
             .map_or(0, |revision| revision.routines.len())
+    }
+
+    pub fn assigned_routine(&self, actor: EntityId, kind: RoutineKind) -> Option<&str> {
+        self.instances
+            .get(&RuntimeKey { actor, kind })
+            .map(|instance| instance.routine_id.as_str())
     }
 
     fn assign(
@@ -1574,6 +1583,11 @@ impl RoutineProvider for RoutineManager {
         if instance.quarantined {
             return self.builtin.decide_party(context);
         }
+        self.metrics.party_candidate_rows = self.metrics.party_candidate_rows.saturating_add(1);
+        self.metrics.party_candidates = self
+            .metrics
+            .party_candidates
+            .saturating_add(context.candidates().len() as u64);
         let tick = context.tick();
         let remaining = self.begin_tick(tick);
         if remaining == 0 {
@@ -1633,6 +1647,7 @@ impl RoutineProvider for RoutineManager {
             ));
         }
         self.commit_state(key, next_state);
+        self.metrics.party_calls = self.metrics.party_calls.saturating_add(1);
         Ok(decision)
     }
 }
@@ -1827,7 +1842,23 @@ fn decode_party(
             })?;
             Ok((PartyDecision::StartEncounter { candidate }, next_state))
         }
-        _ => Err("8N-B party routine supports only wait or start_encounter".to_owned()),
+        "rest" => {
+            exact_fields(&object, &["kind"])?;
+            Ok((PartyDecision::Rest, next_state))
+        }
+        "resume_search" => {
+            exact_fields(&object, &["kind"])?;
+            Ok((PartyDecision::ResumeSearch, next_state))
+        }
+        "retreat" => {
+            exact_fields(&object, &["kind"])?;
+            Ok((PartyDecision::Retreat, next_state))
+        }
+        "follow" => {
+            exact_fields(&object, &["kind"])?;
+            Ok((PartyDecision::Follow, next_state))
+        }
+        _ => Err("unknown party decision kind".to_owned()),
     }
 }
 
