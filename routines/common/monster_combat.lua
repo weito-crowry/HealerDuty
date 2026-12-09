@@ -135,7 +135,7 @@ local function choose_movement(context, target_id, skill, minimum, preferred, ma
 	end
 
 	local best = nil
-	local best_score = math.huge
+	local best_score = nil
 	for _, candidate in ipairs(context.movement_candidates) do
 		if candidate.target_id == target_id
 			and candidate.reachable
@@ -146,7 +146,7 @@ local function choose_movement(context, target_id, skill, minimum, preferred, ma
 			and (not skill.requires_line_of_sight or candidate.line_of_sight == "clear") then
 			local score = candidate.path_distance_m * 0.5
 				+ math.abs(candidate.target_distance_m - preferred) * 1.5
-			if score < best_score then
+			if best == nil or score < best_score then
 				best = candidate
 				best_score = score
 			end

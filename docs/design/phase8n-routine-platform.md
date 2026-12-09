@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 8N-0詳細設計を完了。8N-Aは限定review修正後にmainへ統合済み。8N-BのRust Lua runtime/managerは`codex/phase8nb-lua-runtime-manager`で実装・自動受入済み、ChatGPT review待ち。8N-C以降は未実装。
+- 状態: 8N-0詳細設計を完了。8N-A/B/Cは限定review修正を含めmainへ統合済み。8N-D以降は未実装。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -316,3 +316,23 @@ Lua sourceの判断は現行content loadout/secondary condition/range/cooldown/L
 Lua側のwhole-core callbackはこのfixtureでbuiltinより高く、最大のp95はspiderの1.176ms、最大の単発maxはspiderの3.405msだった。これはRelease CLIで同じfixtureを3回ずつ実行したheadless Rust callback値で、描画FPSやユーザー環境の遅延を表さない。BのLua provider単体microbenchmarkとは別の区間である。Godot main-scene verifierでは実scene全体のphysics callback分布を3 provider-swap run比較する測定は`NOT_RUN`。
 
 8N-Cではworkspace/CLI/GDExtension/Godotの回帰を再実施し、既存19 Godot verifierの契約を保つ。8M速度/命令cadence、既存LOS/Nav/skill authority/reaction delay、save schema v1、通常save/settings/8M配布、既存Boss/field/camp/balance/pause/HUDを変更しない。Windows GUI、OS mouse、実renderer FPS、配布/GUI操作、exact Rust1.94 buildは`NOT_RUN`。8N-D〜H、Phase 9/10は対象外。
+
+### 13.4 C限定review修正・closeout
+
+`routines/common/monster_combat.lua::choose_movement`で`math.huge`を初期スコアに使っていたが、8N-B sandboxのmath allowlistは関数のみを公開するため`math.huge`は`nil`だった。coreが当tickに到達可能な移動候補を渡した場合、Luaの比較でprovider errorが発生する。math sandboxは拡張せず、best candidateが未設定なら最初の候補を選び、その後だけスコアを比較する実装へ変更した。
+
+`provider_tick.rs`へrepo標準Lua root・通常Slime・8m離れたtarget・Nav候補1件を使う回帰を先に追加した。修正前は通常provider tickが`ProviderError`となりRED、修正後は`Approach`、正しいtarget/destination、core failureなし、manager diagnosticなしを確認した。
+
+通常Godot main-scene verifierも、practice fixtureを使わずパーティーをSlimeから7.5m離してsessionを開始する区間を追加した。Godot NavigationServer/LOS adapterからSlime用の到達可能候補を得たことと、そのcandidate destinationをLuaが`approach`/`reposition`として選んだことを確認後、パーティーを近づけ通常coreで`slime_slam`を発動する。今回の実測は`reachable_candidate=true`、destination `(-26.0, 0.2, -18.4)`、`calls_delta=6`、provider failures空、last diagnostic空、8 ordinary monsters。実描画FPSは`NOT_RUN`。
+
+修正後のRelease CLIは既存12 modeと新`--monster-routines-scenario`を13/13 PASS。5種すべてで3 deterministic repetitions、request/skill/result/candidates一致、core rejection/provider failureなしを再確認した。次表は修正後scenario invocationで得た3-run headless Rust whole-core callbackのp95/p99/max (ms)で、実Godot physics/render FPSではない。値は参考計測であり過剰最適化の条件にしない。
+
+| Fixture | Builtin p95/p99/max ms | Lua p95/p99/max ms |
+| --- | --- | --- |
+| slime | 0.132 / 0.334 / 5.234 | 1.386 / 2.702 / 4.909 |
+| forest_wolf | 0.144 / 0.262 / 1.280 | 0.978 / 1.431 / 6.659 |
+| poison_spider | 0.190 / 0.334 / 0.813 | 2.259 / 3.393 / 10.370 |
+| forest_caster | 0.068 / 0.124 / 0.327 | 1.010 / 1.451 / 4.249 |
+| forest_guardian | 0.084 / 0.138 / 3.356 | 1.454 / 2.440 / 11.428 |
+
+限定修正、fixture、verifier、設計/roadmap/READMEはC featureにcommitし、mainへfast-forward統合する。workspaceは334 tests、CLI 13/13、Godot 20 verifierの回帰を確認する。通常save/settings、save schema v1、8M配布物、combat rulesは変更しない。

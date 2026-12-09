@@ -4,6 +4,7 @@ const FIXED_DELTA := 1.0 / 60.0
 const MAX_WATCHDOG_FRAMES := 1800
 const MAX_NAV_WAIT_FRAMES := 360
 const MAX_FIELD_SETUP_TICKS := 36
+const APPROACH_TICKS_TO_OBSERVE := 24
 const COMBAT_TICKS_TO_OBSERVE := 120
 
 var _finished := false
@@ -95,7 +96,7 @@ func _run() -> void:
 		_finish(1, "projected monster definition_id did not map to its ordinary field body")
 		return
 
-	_place_party_near_target(main, body.global_position)
+	_place_party_at_offset(main, body.global_position, Vector3(0.0, 0.0, 7.5))
 	if not bool(main.call("_commit_demo_positions")):
 		_finish(1, "could not synchronize ordinary actor positions: %s" % str(core.call("last_error")))
 		return
@@ -112,35 +113,55 @@ func _run() -> void:
 	var provider_failures := {}
 	var executed_skills := {}
 	var last_diagnostic := {}
+	var reachable_candidate_seen := false
+	var approach_action_found := false
+	var approach_destination_found := false
+	var approach_destination := Vector3.ZERO
+	var spatial_queries: Array = core.call("npc_spatial_queries")
+	var combat_los: PackedInt64Array = main.call("_collect_combat_los", spatial_queries)
+	spatial_queries = core.call("npc_spatial_queries_with_los", combat_los)
+	var spatial_result: Dictionary = main.call("_collect_npc_spatial_results", spatial_queries)
+	var candidate_ids: PackedInt64Array = spatial_result.get("ids", PackedInt64Array())
+	for candidate_index in range(0, candidate_ids.size(), 4):
+		if int(candidate_ids[candidate_index]) == target_id and int(candidate_ids[candidate_index + 2]) == 1:
+			reachable_candidate_seen = true
+			break
+	for _tick in range(APPROACH_TICKS_TO_OBSERVE):
+		for _frame in range(3):
+			await _step(main)
+		status = _capture_routine_evidence(
+			core, target_id, actor_reasons, provider_failures, executed_skills, last_diagnostic
+		)
+		max_routed_instances = maxi(max_routed_instances, int(status.get("routed_monster_instances", 0)))
+		for action_value in core.call("npc_actions"):
+			if action_value is Dictionary and int(action_value.get("actor_id", -1)) == target_id:
+				var movement_kind := str(action_value.get("movement_kind", "stop"))
+				var reason := str(action_value.get("reason", ""))
+				if movement_kind in ["approach", "reposition"] and reason.find(definition_id + ":lua_combat_policy") >= 0:
+					approach_action_found = true
+					var destination_value: Variant = action_value.get("destination", null)
+					if destination_value is Vector3:
+						approach_destination = destination_value
+						approach_destination_found = true
+				if reason.find(definition_id + ":lua_combat_policy") >= 0:
+					actor_reason = reason
+		if approach_action_found and reachable_candidate_seen:
+			break
+	if not reachable_candidate_seen:
+		_fail("ordinary Godot spatial adapter did not return a reachable candidate for the distant routed monster")
+	if not approach_action_found or not approach_destination_found:
+		_fail("ordinary Lua monster routine did not select a reachable approach/reposition destination")
+	_place_party_near_target(main, body.global_position)
+	if not bool(main.call("_commit_demo_positions")):
+		_finish(1, "could not synchronize nearby party positions: %s" % str(core.call("last_error")))
+		return
 	for _tick in range(COMBAT_TICKS_TO_OBSERVE):
 		for _frame in range(3):
 			await _step(main)
-		status = core.call("monster_routine_status")
+		status = _capture_routine_evidence(
+			core, target_id, actor_reasons, provider_failures, executed_skills, last_diagnostic
+		)
 		max_routed_instances = maxi(max_routed_instances, int(status.get("routed_monster_instances", 0)))
-		if not str(status.get("last_diagnostic_error", "")).is_empty():
-			last_diagnostic = {
-				"actor": str(status.get("last_diagnostic_actor_id", "")),
-				"routine": str(status.get("last_diagnostic_routine", "")),
-				"kind": str(status.get("last_diagnostic_kind", "")),
-				"error": str(status.get("last_diagnostic_error", "")),
-				"tick": str(status.get("last_diagnostic_tick", "")),
-			}
-		for failure_value in status.get("last_tick_failures", []):
-			if failure_value is Dictionary:
-				provider_failures["%s:%s:%s" % [str(failure_value.get("actor_id", "?")), str(failure_value.get("domain", "?")), str(failure_value.get("kind", "?"))]] = true
-		for action_value in core.call("npc_actions"):
-			if action_value is Dictionary and int(action_value.get("actor_id", -1)) == target_id:
-				var reason := str(action_value.get("reason", ""))
-				actor_reasons[reason] = true
-				if reason.find(definition_id + ":lua_combat_policy") >= 0:
-					actor_reason = reason
-		for event_value in core.call("diagnostic_combat_events"):
-			if not event_value is Dictionary or int(event_value.get("actor", -1)) != target_id:
-				continue
-			if str(event_value.get("kind", "")) in ["cast_started", "cast_completed"]:
-				var skill_id := str(event_value.get("skill_id", ""))
-				if not skill_id.is_empty():
-					executed_skills[skill_id] = true
 		var current_calls := int(status.get("calls", 0))
 		if current_calls > initial_calls and not executed_skills.is_empty():
 			break
@@ -155,17 +176,27 @@ func _run() -> void:
 		_fail("projected %s actor did not expose its Lua policy action reason; seen=%s" % [definition_id, ",".join(PackedStringArray(actor_reasons.keys()))])
 	if executed_skills.is_empty():
 		_fail("normal core combat did not execute a routed monster skill")
+	for reason_value in actor_reasons.keys():
+		if str(reason_value).find(definition_id + ":lua_combat_policy") >= 0:
+			actor_reason = str(reason_value)
+			break
+	if not provider_failures.is_empty():
+		_fail("default normal-field routines reported provider failures: %s" % str(provider_failures.keys()))
+	if not last_diagnostic.is_empty():
+		_fail("default normal-field routines recorded a runtime diagnostic: %s" % str(last_diagnostic))
 	var skill_names := PackedStringArray(executed_skills.keys())
 	skill_names.sort()
 	var failure_names := PackedStringArray(provider_failures.keys())
 	failure_names.sort()
-	print("PHASE8NC_NORMAL_FIELD_OK training=false session=true target_id=%d definition_id=%s active_revision=%s calls_delta=%d routed_instances_peak=%d actor_reason=%s executed_skills=%s provider_failures=%s last_diagnostic=%s ordinary_monsters=%d renderer_fps=NOT_RUN" % [
+	print("PHASE8NC_NORMAL_FIELD_OK training=false session=true target_id=%d definition_id=%s active_revision=%s calls_delta=%d routed_instances_peak=%d actor_reason=%s reachable_candidate=%s approach_destination=%s executed_skills=%s provider_failures=%s last_diagnostic=%s ordinary_monsters=%d renderer_fps=NOT_RUN" % [
 		target_id,
 		definition_id,
 		active_revision,
 		calls - initial_calls,
 		max_routed_instances,
 		actor_reason,
+		str(reachable_candidate_seen),
+		str(approach_destination),
 		",".join(skill_names),
 		",".join(failure_names),
 		str(last_diagnostic),
@@ -208,6 +239,46 @@ func _place_party_near_target(main: Node, center: Vector3) -> void:
 	party_nodes["tank"].global_position = center + Vector3(0.0, 0.0, 1.1)
 	party_nodes["melee_dps"].global_position = center + Vector3(-1.1, 0.0, 0.0)
 	party_nodes["magic_dps"].global_position = center + Vector3(1.1, 0.0, 0.0)
+
+
+func _place_party_at_offset(main: Node, center: Vector3, offset: Vector3) -> void:
+	var party_nodes: Dictionary = main.get("party_nodes")
+	party_nodes["player"].global_position = center + offset + Vector3(0.0, 0.0, 2.3)
+	party_nodes["tank"].global_position = center + offset + Vector3(0.0, 0.0, 1.1)
+	party_nodes["melee_dps"].global_position = center + offset + Vector3(-1.1, 0.0, 0.0)
+	party_nodes["magic_dps"].global_position = center + offset + Vector3(1.1, 0.0, 0.0)
+
+
+func _capture_routine_evidence(
+	core: Object,
+	target_id: int,
+	actor_reasons: Dictionary,
+	provider_failures: Dictionary,
+	executed_skills: Dictionary,
+	last_diagnostic: Dictionary
+) -> Dictionary:
+	var status: Dictionary = core.call("monster_routine_status")
+	if not str(status.get("last_diagnostic_error", "")).is_empty():
+		last_diagnostic["actor"] = str(status.get("last_diagnostic_actor_id", ""))
+		last_diagnostic["routine"] = str(status.get("last_diagnostic_routine", ""))
+		last_diagnostic["kind"] = str(status.get("last_diagnostic_kind", ""))
+		last_diagnostic["error"] = str(status.get("last_diagnostic_error", ""))
+		last_diagnostic["tick"] = str(status.get("last_diagnostic_tick", ""))
+	for failure_value in status.get("last_tick_failures", []):
+		if failure_value is Dictionary:
+			provider_failures["%s:%s:%s" % [str(failure_value.get("actor_id", "?")), str(failure_value.get("domain", "?")), str(failure_value.get("kind", "?"))]] = true
+	for action_value in core.call("npc_actions"):
+		if action_value is Dictionary and int(action_value.get("actor_id", -1)) == target_id:
+			var reason := str(action_value.get("reason", ""))
+			actor_reasons[reason] = true
+	for event_value in core.call("diagnostic_combat_events"):
+		if not event_value is Dictionary or int(event_value.get("actor", -1)) != target_id:
+			continue
+		if str(event_value.get("kind", "")) in ["cast_started", "cast_completed"]:
+			var skill_id := str(event_value.get("skill_id", ""))
+			if not skill_id.is_empty():
+				executed_skills[skill_id] = true
+	return status
 
 
 func _ordinary_monster_count(main: Node) -> int:

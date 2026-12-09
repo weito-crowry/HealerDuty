@@ -428,6 +428,52 @@ fn repository_default_species_routines_run_for_all_four_monsters_and_guardian() 
 }
 
 #[test]
+fn repository_slime_routine_uses_reachable_candidates_to_approach_an_out_of_range_target() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
+    let mut manager = RoutineManager::new(root);
+    manager.activate().unwrap();
+    let (content, mut simulation, _player, monster, mut los) = registered_monster_fixture("slime");
+    let target = simulation.threat_target(monster).unwrap();
+    let monster_position = WorldPosition::ZERO;
+    let target_position = WorldPosition::try_new(0.0, 0.0, 8.0).unwrap();
+    let candidate_position = WorldPosition::try_new(0.0, 0.0, 7.0).unwrap();
+    simulation
+        .commit_space_positions(&[(monster, monster_position), (target, target_position)])
+        .unwrap();
+    los.clear(monster, target);
+    let mut spatial = NpcSpatialSnapshot::new();
+    spatial.set_candidates(
+        monster,
+        target,
+        vec![NpcSpatialCandidate::new(
+            candidate_position,
+            true,
+            1.0,
+            LineOfSight::Clear,
+        )],
+    );
+
+    let result = simulation
+        .advance_autonomous_combat_tick_with_provider(&content, &[], &los, &spatial, &mut manager)
+        .unwrap();
+
+    assert!(result.failures().is_empty(), "{:?}", result.failures());
+    let action = simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == monster)
+        .unwrap();
+    assert_eq!(action.reason(), "slime:lua_combat_policy");
+    assert_eq!(
+        action.movement().kind(),
+        healer_duty_core::NpcMovementKind::Approach
+    );
+    assert_eq!(action.movement().target(), Some(target));
+    assert_eq!(action.movement().destination(), Some(candidate_position));
+    assert!(manager.diagnostics().next().is_none());
+}
+
+#[test]
 fn routed_instances_are_released_across_respawn_cycles_without_exceeding_cap() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../routines");
     let mut manager = RoutineManager::new(root);
