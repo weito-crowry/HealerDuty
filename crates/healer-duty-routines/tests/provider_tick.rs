@@ -332,15 +332,20 @@ fn decoded_unknown_skill_is_a_normal_core_rejection_not_a_provider_error() {
     write_manifest(&root, "npc/tank.lua");
     root.write(
         "npc/tank.lua",
-        r#"return { decide = function(ctx)
+        r#"return { decide = function(ctx, state)
+          local count = ((state and state.count) or 0) + 1
           local target
           for _, entity in ipairs(ctx.entities) do
             if entity.faction == "enemy" then target = entity.id end
           end
-          return { decision = {
-            combat = { kind = "use_skill", skill_id = "not_a_real_skill", target_id = target },
-            movement = { kind = "stop" }
-          } }
+          return {
+            state = { count = count },
+            decision = {
+              combat = { kind = "use_skill", skill_id = "not_a_real_skill", target_id = target },
+              movement = { kind = "stop" },
+              reason = tostring(count)
+            }
+          }
         end }"#,
     );
     let mut manager = RoutineManager::new(root.path());
@@ -367,6 +372,48 @@ fn decoded_unknown_skill_is_a_normal_core_rejection_not_a_provider_error() {
                 rejection.actor() == fixture.tank
                     && rejection.reason() == healer_duty_core::CombatRejectionReason::UnknownSkill
             })
+    );
+    assert_eq!(
+        fixture
+            .simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == fixture.tank)
+            .unwrap()
+            .reason(),
+        "1"
+    );
+    assert_eq!(manager.diagnostics().count(), 0);
+
+    let mut second_fixture = tick_fixture();
+    let second_result = second_fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &second_fixture.content,
+            &[],
+            &second_fixture.los,
+            &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+            &mut manager,
+        )
+        .unwrap();
+    assert!(second_result.failures().is_empty());
+    assert!(
+        second_result
+            .tick_result()
+            .combat_rejections()
+            .iter()
+            .any(|rejection| rejection.reason()
+                == healer_duty_core::CombatRejectionReason::UnknownSkill)
+    );
+    assert_eq!(
+        second_fixture
+            .simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == second_fixture.tank)
+            .unwrap()
+            .reason(),
+        "2"
     );
     assert_eq!(manager.diagnostics().count(), 0);
 }
@@ -506,6 +553,171 @@ fn sandbox_hides_ambient_libraries_time_random_and_unprotected_globals() {
 }
 
 #[test]
+fn string_methods_use_the_same_allowlist_and_c_library_bounds_as_the_library_table() {
+    let root = TempRoot::new();
+    write_manifest(&root, "npc/tank.lua");
+    root.write(
+        "npc/tank.lua",
+        r#"return { decide = function(ctx)
+          return { decision = { reason =
+            type(("x").dump) .. ":" .. type(("x").gsub) .. ":" ..
+            type(("x").len) .. ":" .. tostring(("ab"):len() == 2) .. ":" ..
+            tostring(("ab"):sub(2) == "b") .. ":" .. tostring(("x"):rep(2) == "xx")
+          } }
+        end }"#,
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let mut fixture = tick_fixture();
+    manager.assign_behavior(fixture.tank, "test.tank").unwrap();
+    fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+            &mut manager,
+        )
+        .unwrap();
+    let action = fixture
+        .simulation
+        .npc_actions()
+        .into_iter()
+        .find(|action| action.actor() == fixture.tank)
+        .unwrap();
+    assert_eq!(action.reason(), "nil:nil:function:true:true:true");
+
+    root.write(
+        "npc/tank.lua",
+        r#"return { decide = function(ctx)
+          return { decision = { reason = ("x"):rep(1025) } }
+        end }"#,
+    );
+    manager.reload().unwrap();
+    fixture = tick_fixture();
+    let result = fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+            &mut manager,
+        )
+        .unwrap();
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(fixture.tank)
+            && failure.kind() == healer_duty_core::RoutineFailureKind::ProviderError
+    }));
+    assert!(manager.diagnostics().any(|diagnostic| {
+        diagnostic
+            .error
+            .contains("C library string.rep count exceeds 1024")
+    }));
+}
+
+#[test]
+fn deterministic_pairs_orders_mixed_scalar_keys_across_fresh_lua_states() {
+    let root = TempRoot::new();
+    write_manifest(&root, "npc/tank.lua");
+    root.write(
+        "npc/tank.lua",
+        r#"return { decide = function(ctx)
+          local values = { z = 1, m = 2, a = 3, [10] = 4, [2] = 5, [1.5] = 8, [false] = 6, [true] = 7 }
+          local keys = {}
+          for key, _ in pairs(values) do
+            keys[#keys + 1] = type(key) .. ":" .. tostring(key)
+          end
+          return { decision = { reason = table.concat(keys, ",") } }
+        end }"#,
+    );
+
+    let expected =
+        "boolean:false,boolean:true,number:1.5,number:2,number:10,string:a,string:m,string:z";
+    for _ in 0..20 {
+        let mut manager = RoutineManager::new(root.path());
+        manager.activate().unwrap();
+        let mut fixture = tick_fixture();
+        manager.assign_behavior(fixture.tank, "test.tank").unwrap();
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+                &mut manager,
+            )
+            .unwrap();
+        let action = fixture
+            .simulation
+            .npc_actions()
+            .into_iter()
+            .find(|action| action.actor() == fixture.tank)
+            .unwrap();
+        assert_eq!(action.reason(), expected);
+    }
+}
+
+#[test]
+fn deterministic_pairs_rejects_unsupported_keys_and_oversized_tables() {
+    let root = TempRoot::new();
+    write_manifest(&root, "npc/tank.lua");
+    let scripts = [
+        r#"return { decide = function(ctx)
+          local values = {}; values[{}] = "unsupported"
+          for _ in pairs(values) do end
+          return { decision = {} }
+        end }"#,
+        r#"return { decide = function(ctx)
+          local values = {}; for index = 1, 1025 do values["key" .. index] = index end
+          for _ in pairs(values) do end
+          return { decision = {} }
+        end }"#,
+    ];
+    let mut manager = RoutineManager::new(root.path());
+    for (index, script) in scripts.into_iter().enumerate() {
+        root.write("npc/tank.lua", script);
+        if index == 0 {
+            manager.activate().unwrap();
+        } else {
+            manager.reload().unwrap();
+        }
+        let mut fixture = tick_fixture();
+        manager.assign_behavior(fixture.tank, "test.tank").unwrap();
+        let result = fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+                &mut manager,
+            )
+            .unwrap();
+        assert!(result.failures().iter().any(|failure| {
+            failure.actor() == Some(fixture.tank)
+                && failure.kind() == healer_duty_core::RoutineFailureKind::ProviderError
+        }));
+    }
+    let errors = manager
+        .diagnostics()
+        .map(|diagnostic| diagnostic.error.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("pairs key type table is unsupported"))
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("pairs table exceeds 1024 entries"))
+    );
+}
+
+#[test]
 fn lua_global_writes_and_oversized_string_repeat_fail_closed() {
     let root = TempRoot::new();
     write_manifest(&root, "npc/tank.lua");
@@ -568,6 +780,78 @@ fn lua_global_writes_and_oversized_string_repeat_fail_closed() {
             .error
             .contains("C library string.rep count exceeds")
     }));
+}
+
+#[test]
+fn instruction_budget_failure_is_bounded_by_the_100_instruction_hook_quantum() {
+    let root = TempRoot::new();
+    write_manifest(&root, "npc/tank.lua");
+    root.write(
+        "npc/tank.lua",
+        "return { decide = function(ctx) while true do end end }",
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    let mut fixture = tick_fixture();
+    manager.assign_behavior(fixture.tank, "test.tank").unwrap();
+    let result = fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+            &mut manager,
+        )
+        .unwrap();
+    assert!(result.failures().iter().any(|failure| {
+        failure.actor() == Some(fixture.tank)
+            && failure.kind() == healer_duty_core::RoutineFailureKind::ProviderError
+    }));
+    let diagnostic = manager.diagnostics().next().unwrap();
+    assert!(diagnostic.error.contains("instruction budget exhausted"));
+    assert!((50_000..=50_100).contains(&diagnostic.instructions));
+}
+
+#[test]
+fn library_proxies_reject_direct_and_table_api_mutation() {
+    let root = TempRoot::new();
+    write_manifest(&root, "npc/tank.lua");
+    let scripts = [
+        "return { decide = function(ctx) math.injected = function() end; return { decision = {} } end }",
+        "return { decide = function(ctx) table.insert(math, 'random'); return { decision = {} } end }",
+    ];
+    let mut manager = RoutineManager::new(root.path());
+    for (index, script) in scripts.into_iter().enumerate() {
+        root.write("npc/tank.lua", script);
+        if index == 0 {
+            manager.activate().unwrap();
+        } else {
+            manager.reload().unwrap();
+        }
+        let mut fixture = tick_fixture();
+        manager.assign_behavior(fixture.tank, "test.tank").unwrap();
+        let result = fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &NpcSpatialSnapshot::with_generated_candidate_fallback(),
+                &mut manager,
+            )
+            .unwrap();
+        assert!(result.failures().iter().any(|failure| {
+            failure.actor() == Some(fixture.tank)
+                && failure.kind() == healer_duty_core::RoutineFailureKind::ProviderError
+        }));
+    }
+    assert_eq!(manager.diagnostics().count(), 2);
+    assert!(
+        manager
+            .diagnostics()
+            .all(|diagnostic| diagnostic.error.contains("standard library is read-only"))
+    );
 }
 
 #[test]

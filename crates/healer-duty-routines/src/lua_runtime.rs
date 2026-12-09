@@ -1,4 +1,7 @@
+use std::cell::Cell;
+use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -6,8 +9,8 @@ use std::sync::{
 use std::time::Instant;
 
 use mlua::{
-    Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, MultiValue, StdLib, Table, Value,
-    Variadic, VmState,
+    Function, HookTriggers, IntoLuaMulti, Lua, LuaOptions, LuaString, MultiValue, StdLib, Table,
+    Value, Variadic, VmState,
 };
 use serde_json::{Map as JsonMap, Number, Value as JsonValue};
 
@@ -21,6 +24,8 @@ const MAX_LUA_TABLE_NODES: usize = 4096;
 const MAX_JSON_DEPTH: usize = 8;
 const MAX_C_LIBRARY_SEQUENCE_ITEMS: usize = 1024;
 const MAX_C_LIBRARY_STRING_BYTES: usize = 64 * 1024;
+const MAX_DETERMINISTIC_PAIRS_ENTRIES: usize = 1024;
+const MAX_DETERMINISTIC_PAIRS_KEY_BYTES: usize = 64 * 1024;
 
 pub(crate) struct LuaProgram {
     lua: Lua,
@@ -335,7 +340,7 @@ fn safe_environment(lua: &Lua) -> mlua::Result<Table> {
     let environment = lua.create_table()?;
     let backing = lua.create_table()?;
     for name in [
-        "assert", "error", "ipairs", "pairs", "select", "tonumber", "tostring", "type",
+        "assert", "error", "ipairs", "select", "tonumber", "tostring", "type",
     ] {
         let value: Value = globals.get(name)?;
         if !matches!(value, Value::Function(_)) {
@@ -346,6 +351,8 @@ fn safe_environment(lua: &Lua) -> mlua::Result<Table> {
         backing.set(name, value)?;
     }
     backing.set("_VERSION", "Lua 5.4")?;
+    backing.set("pairs", deterministic_pairs(lua)?)?;
+    let mut string_proxy = None;
     for (library, members) in [
         ("math", &b"abs ceil floor max min sqrt fmod"[..]),
         ("string", &b"len lower sub upper rep"[..]),
@@ -354,8 +361,21 @@ fn safe_environment(lua: &Lua) -> mlua::Result<Table> {
     ] {
         let source: Table = globals.get(library)?;
         let proxy = readonly_library(lua, library, &source, members)?;
+        if library == "string" {
+            string_proxy = Some(proxy.clone());
+        }
         backing.set(library, proxy)?;
     }
+    let string_metatable = lua
+        .type_metatable::<LuaString>()
+        .unwrap_or(lua.create_table()?);
+    string_metatable.set(
+        "__index",
+        string_proxy.ok_or_else(|| mlua::Error::RuntimeError("string proxy missing".to_owned()))?,
+    )?;
+    string_metatable.set("__metatable", "locked")?;
+    lua.set_type_metatable::<LuaString>(Some(string_metatable));
+
     let metatable = lua.create_table()?;
     metatable.set("__index", backing)?;
     metatable.set(
@@ -410,6 +430,115 @@ fn readonly_library(
     metatable.set("__metatable", "locked")?;
     proxy.set_metatable(Some(metatable))?;
     Ok(proxy)
+}
+
+#[derive(Debug)]
+enum StablePairsKey {
+    Boolean(bool),
+    Integer(i64),
+    Number(f64),
+    String(Vec<u8>),
+}
+
+impl StablePairsKey {
+    fn from_value(value: &Value, total_string_bytes: &mut usize) -> mlua::Result<Self> {
+        match value {
+            Value::Boolean(value) => Ok(Self::Boolean(*value)),
+            Value::Integer(value) => Ok(Self::Integer(*value)),
+            Value::Number(value) if value.is_finite() => Ok(Self::Number(*value)),
+            Value::Number(_) => Err(mlua::Error::RuntimeError(
+                "pairs non-finite numeric keys are unsupported".to_owned(),
+            )),
+            Value::String(value) => {
+                *total_string_bytes = total_string_bytes.saturating_add(value.as_bytes().len());
+                if *total_string_bytes > MAX_DETERMINISTIC_PAIRS_KEY_BYTES {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "pairs string keys exceed {MAX_DETERMINISTIC_PAIRS_KEY_BYTES} bytes"
+                    )));
+                }
+                Ok(Self::String(value.as_bytes().to_vec()))
+            }
+            value => Err(mlua::Error::RuntimeError(format!(
+                "pairs key type {} is unsupported",
+                value.type_name()
+            ))),
+        }
+    }
+
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        match (self, other) {
+            (Self::Boolean(left), Self::Boolean(right)) => left.cmp(right),
+            (Self::Boolean(_), _) => CmpOrdering::Less,
+            (_, Self::Boolean(_)) => CmpOrdering::Greater,
+            (Self::Integer(left), Self::Integer(right)) => left.cmp(right),
+            (Self::Integer(left), Self::Number(right)) => compare_integer_to_float(*left, *right),
+            (Self::Number(left), Self::Integer(right)) => {
+                compare_integer_to_float(*right, *left).reverse()
+            }
+            (Self::Number(left), Self::Number(right)) => left.total_cmp(right),
+            (Self::Integer(_) | Self::Number(_), Self::String(_)) => CmpOrdering::Less,
+            (Self::String(_), Self::Integer(_) | Self::Number(_)) => CmpOrdering::Greater,
+            (Self::String(left), Self::String(right)) => left.cmp(right),
+        }
+    }
+}
+
+fn compare_integer_to_float(integer: i64, number: f64) -> CmpOrdering {
+    let lower_bound = i64::MIN as f64;
+    let upper_bound = -lower_bound;
+    if number < lower_bound {
+        return CmpOrdering::Greater;
+    }
+    if number >= upper_bound {
+        return CmpOrdering::Less;
+    }
+    let truncated = number.trunc() as i64;
+    match integer.cmp(&truncated) {
+        CmpOrdering::Equal if number > truncated as f64 => CmpOrdering::Less,
+        CmpOrdering::Equal if number < truncated as f64 => CmpOrdering::Greater,
+        ordering => ordering,
+    }
+}
+
+fn deterministic_pairs(lua: &Lua) -> mlua::Result<Function> {
+    lua.create_function(|lua, value: Value| {
+        let Value::Table(table) = value else {
+            return Err(mlua::Error::RuntimeError(
+                "pairs expects a table".to_owned(),
+            ));
+        };
+        let mut entries = Vec::new();
+        let mut total_string_bytes = 0usize;
+        for pair in table.clone().pairs::<Value, Value>() {
+            if entries.len() >= MAX_DETERMINISTIC_PAIRS_ENTRIES {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "pairs table exceeds {MAX_DETERMINISTIC_PAIRS_ENTRIES} entries"
+                )));
+            }
+            let (key, item) = pair?;
+            let order = StablePairsKey::from_value(&key, &mut total_string_bytes)?;
+            entries.push((order, key, item));
+        }
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        let entries = Rc::new(
+            entries
+                .into_iter()
+                .map(|(_, key, value)| (key, value))
+                .collect::<Vec<_>>(),
+        );
+        let cursor = Rc::new(Cell::new(0usize));
+        let iterator_entries = entries.clone();
+        let iterator_cursor = cursor.clone();
+        let iterator = lua.create_function(move |_lua, (_state, _control): (Value, Value)| {
+            let index = iterator_cursor.get();
+            let Some((key, value)) = iterator_entries.get(index) else {
+                return Ok((Value::Nil, Value::Nil));
+            };
+            iterator_cursor.set(index + 1);
+            Ok((key.clone(), value.clone()))
+        })?;
+        Ok((iterator, table, Value::Nil))
+    })
 }
 
 fn bounded_variadic_function(lua: &Lua, source: &Table, name: &str) -> mlua::Result<Function> {
