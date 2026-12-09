@@ -7,6 +7,7 @@ mod party;
 mod perception;
 mod position;
 mod progression;
+mod routine;
 mod simulation;
 mod space;
 mod world;
@@ -39,6 +40,14 @@ pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPosi
 pub use progression::{
     BaseStat, BaseStats, CharacterProgression, EquipmentInstance, InventoryError, ProgressionClass,
     ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
+};
+pub use routine::{
+    BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementCandidate,
+    BehaviorMovementRequest, BehaviorSkill, BehaviorTelegraph, BuiltinRoutineProvider,
+    GrowthContext, GrowthDecision, GrowthEvaluationError, GrowthNode, GrowthNodeBlockReason,
+    PartyContext, PartyDecision, PartyTargetCandidate, RoutineCandidateId, RoutineDomain,
+    RoutineFailure, RoutineFailureKind, RoutineMovementKind, RoutinePerceptionView,
+    RoutineProvider, RoutineProviderError, RoutineTickResult,
 };
 pub use simulation::{
     ActorCombatReport, BossEncounterError, CAST_MOVEMENT_INTERRUPT_DISTANCE_M, COMBAT_TICK_HZ,

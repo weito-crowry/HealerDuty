@@ -470,4 +470,21 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 
 ## Phase 8N — 外部Luaルーチン・NPC人格/記憶基盤（詳細設計案）
 
-2026-12-09: 8Mの移動調整はユーザー試遊で受入。次の開発範囲として[8N詳細設計](../design/phase8n-routine-platform.md)を策定。ユーザー合意済みのLua、種族別/個体別/複数slot、行動・育成分離、プレイヤー手動優先、数値/座標直接変更禁止、SOUL.md/MEMORY.md、ローカルファイル直置き、将来MCP/SIWCを反映。API名・初期上限・campaign識別方式の詳細は実装契約案。TaskHub #540、設計 #541完了、8N-A〜H #542〜549未着手。8N-0は文書のみ、実装/試験/配布なし。設計branchから段階的に実装し、8Mの既存動作/配布とsave互換を維持。Phase 9/10はまだ開始しない。
+2026-12-09: 8Mの移動調整はユーザー試遊で受入。詳細設計[#540/#541](../design/phase8n-routine-platform.md)を元に、今回#542の8N-Aをfeature branch `codex/phase8na-routine-contract`（base design tip `68d1d3d55bfa8aea4070e803a746c2ed28fe4504`）で実装し、ChatGPT review待ち。mainには未統合。8N-B〜H #543〜549は未着手。
+
+### 8N-A 実装契約と接続
+
+- `crates/game-core/src/routine.rs`に`RoutineProvider`、`BuiltinRoutineProvider`、`BehaviorContext`/`BehaviorDecision`、`GrowthContext`/`GrowthDecision`、`PartyContext`/`PartyDecision`、opaque `RoutineCandidateId`を追加。既存の公開tick APIはbuiltin providerを用い、`Simulation::advance_autonomous_combat_tick_with_provider`からproviderを差し替えて同じcore tick経路を呼べる。providerはSimulation clone/serde/save対象にしない。
+- Behavior DTOはactor別PerceptionView、self CombatStatus、合法skill metadata、active session、現在tickのspatial candidates、actorが認識済みのshape-only telegraph/反応遅延を使う。未queryとquery済み空配列を区別。candidate IDはdomain/actor/target/tick/indexに束縛し、coreは同じadapter snapshotから到達可能候補を再解決する。不正target/skill/cast/candidateは既存CombatRequest validationまたは`RoutineTickResult.failures()`へ分類し、直接状態変更しない。provider error/不正decisionは種類を記録してbuiltinへfallbackする。
+- `BuiltinRoutineProvider`は既存`decide_npc_action`を入力参照で呼び、既存AI規則・actor役割/EntityId順・判断cadence・query plannerを維持する。party providerはcore FSMがSearchを許可したtickの合法・LOS/NAV検査済候補から対象を選ぶ。近傍未投影敵数などcore内部の集計はPartyContextに出さない。明示Wait/Rest/Retreat、KO/recover/return/grace/leash、自然aggro/session開始/報酬はcore正本を維持し、外部party FSMの適用は8N-Fへ延期。
+- Growthは既存progression record/player tree、ポイント/前提/JobLv/上限を投影し、既存`allocate_base_stat`/`learn_node`条件と同じcore record cloneで提案の合法性のみを確認する。Simulation本体は変更しない。NPC skill treeなしの状態とskill point保持を維持。
+- 8Lの`effective_hp_amount`/感知契約、save schema v1、settings、8M速度/経路、通常手動/自律狩りを変更していない。Lua/mlua、filesystem/manager、player automation、NPC auto-growth、save migration、配布は対象外。
+
+### 8N-A 検証
+
+- 新規`phase8na_routine_contract.rs` 19 tests: injected legal actor-bound request、non-session target rejection、all HP/MP perception tiers、recognized telegraph reaction delay、unqueried vs queried-empty spatial candidates、stale candidate token、KO callback skip、explicit Party Wait priority、Growth advisory/no mutation/invalid point、provider errorと通常rejection分類を検証。
+- 同一入力のlegacy/injected builtin比較: 初回tick/action一致、combat終了までのaction/movement/tick/report一致、autonomous huntingのspace query/LOS/candidate/action/state/position/session Victory/報酬recipient/progression一致を検証。狩りfixtureは通常field spawn/CombatRequest/reward経路を用い、diagnostic HP変更なし。role/EntityId callback順も確認。
+- `cargo fmt --all -- --check`, `cargo test --workspace -- --quiet` 282 passed/0 failed, `cargo check --workspace`, `cargo clippy --workspace --all-targets` warning 0, VS2022 x64 Release GDExtension build/copy PASS。CLI 11 modes PASS。
+- Release DLLでGodot verifier 19/19 PASS: verify-godot/field/hud/field-roster/boss/progression/save/balance/camp-recovery/pause/phase8g/phase8h/phase8ia/phase8ib/phase8ic/phase8k/phase8l/8l-live-combat-numbers/8m-movement。field/HUD/save/roster/boss/camp/progression/balanceおよび8G/H/IA/B/C/K/L/M既存契約を維持。
+- 現コードのboss headless 574 tick 2runはcallback p50/p95/p99/maxが1.105/23.482/42.498/91.823msと1.139/23.460/43.446/120.083ms、候補118,800件・query pair 7,350・candidate LOS ray 152,368件で同数。既存main scene verifierはbuiltin APIを使う。過去ロードマップには同じscene/sampling条件での8N直前callback baselineがないためp99の単純な前後判定はしていない。Rust parity testは毎tickのquery list/candidate、action/request/result/report/rewardをlegacyと注入builtinで直接比較する。Headless callback時間は実描画FPSではない。
+- `git diff --check` PASS。Windows GUI/OS mouse/実描画FPSは`NOT_RUN`。通常save/settings、8M packageは未変更。featureをpush後、ChatGPT review待ちで停止し、main統合/8N-B/配布作成は行わない。

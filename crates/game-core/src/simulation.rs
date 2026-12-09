@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
+use crate::routine::{
+    BuiltinRoutineProvider, GrowthContext, GrowthDecision, GrowthEvaluationError, RoutineProvider,
+    RoutineTickResult, validate_growth_decision,
+};
 
 mod ai;
 mod boss;
@@ -241,6 +245,12 @@ pub enum TrainingCommand {
 struct CombatTickInputs<'a> {
     diagnostics: &'a [DiagnosticCommand],
     training_commands: &'a [TrainingCommand],
+}
+
+struct RoutineTickPolicy<'a> {
+    enabled: bool,
+    provider: &'a mut dyn RoutineProvider,
+    failures: &'a mut Vec<crate::RoutineFailure>,
 }
 
 impl DiagnosticCommand {
@@ -932,6 +942,52 @@ impl Simulation {
         self.progression
             .iter()
             .map(|(&actor, record)| (actor, record))
+    }
+
+    /// Returns the actor's own typed growth projection. Decisions are advisory in 8N-A and are
+    /// never applied automatically; callers must use the existing stat/skill core commands.
+    pub fn growth_context(&self, content: &ContentPack, actor: EntityId) -> Option<GrowthContext> {
+        let record = self.progression.get(&actor)?;
+        let can_apply_now = self.combat_session.rosters().is_none();
+        let tree = (record.role() == ProgressionRole::Player)
+            .then(|| content.skill_tree(record.class_id()))
+            .flatten();
+        Some(GrowthContext::from_progression(
+            actor,
+            record,
+            tree,
+            can_apply_now,
+            false,
+            content.progression().map(|rules| rules.maximum_base_stat()),
+        ))
+    }
+
+    /// Asks a provider for one actor-bound growth proposal without mutating the simulation.
+    pub fn evaluate_growth_routine(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+        provider: &mut dyn RoutineProvider,
+    ) -> Result<Option<GrowthDecision>, GrowthEvaluationError> {
+        let Some(context) = self.growth_context(content, actor) else {
+            return Ok(None);
+        };
+        let decision = provider
+            .decide_growth(&context)
+            .map_err(GrowthEvaluationError::Provider)?;
+        let record = self
+            .progression
+            .get(&actor)
+            .expect("growth context is built from a progression record");
+        if !validate_growth_decision(
+            content,
+            record,
+            self.combat_session.rosters().is_some(),
+            &decision,
+        ) {
+            return Err(GrowthEvaluationError::InvalidDecision);
+        }
+        Ok(Some(decision))
     }
 
     pub fn allocate_base_stat(
@@ -1800,6 +1856,8 @@ impl Simulation {
         line_of_sight: &LineOfSightResults,
     ) -> Result<TickResult, SimulationError> {
         let spatial = NpcSpatialSnapshot::new();
+        let mut provider = BuiltinRoutineProvider;
+        let mut routine_failures = Vec::new();
         self.advance_combat_tick_inner(
             content,
             requests,
@@ -1809,7 +1867,11 @@ impl Simulation {
             },
             line_of_sight,
             &spatial,
-            false,
+            RoutineTickPolicy {
+                enabled: false,
+                provider: &mut provider,
+                failures: &mut routine_failures,
+            },
         )
     }
 
@@ -1875,6 +1937,8 @@ impl Simulation {
         line_of_sight: &LineOfSightResults,
         spatial: &NpcSpatialSnapshot,
     ) -> Result<TickResult, SimulationError> {
+        let mut provider = BuiltinRoutineProvider;
+        let mut routine_failures = Vec::new();
         self.advance_combat_tick_inner(
             content,
             player_requests,
@@ -1884,8 +1948,41 @@ impl Simulation {
             },
             line_of_sight,
             spatial,
-            true,
+            RoutineTickPolicy {
+                enabled: true,
+                provider: &mut provider,
+                failures: &mut routine_failures,
+            },
         )
+    }
+
+    /// Advances the ordinary core tick while injecting a typed routine provider. Combat
+    /// requests still pass through the same validation and application path as legacy APIs.
+    pub fn advance_autonomous_combat_tick_with_provider(
+        &mut self,
+        content: &ContentPack,
+        player_requests: &[CombatRequest],
+        line_of_sight: &LineOfSightResults,
+        spatial: &NpcSpatialSnapshot,
+        provider: &mut dyn RoutineProvider,
+    ) -> Result<RoutineTickResult, SimulationError> {
+        let mut routine_failures = Vec::new();
+        let tick = self.advance_combat_tick_inner(
+            content,
+            player_requests,
+            CombatTickInputs {
+                diagnostics: &[],
+                training_commands: &[],
+            },
+            line_of_sight,
+            spatial,
+            RoutineTickPolicy {
+                enabled: true,
+                provider,
+                failures: &mut routine_failures,
+            },
+        )?;
+        Ok(RoutineTickResult::new(tick, routine_failures))
     }
 
     fn advance_combat_tick_inner(
@@ -1895,7 +1992,7 @@ impl Simulation {
         inputs: CombatTickInputs<'_>,
         line_of_sight: &LineOfSightResults,
         spatial: &NpcSpatialSnapshot,
-        run_npc_ai: bool,
+        routine: RoutineTickPolicy<'_>,
     ) -> Result<TickResult, SimulationError> {
         self.advance_tick_number()?;
         let mut events = Vec::new();
@@ -1908,7 +2005,13 @@ impl Simulation {
         }
 
         self.advance_status_effects(content, &mut events, &mut internal_effects);
-        self.advance_autonomous_hunting(content, line_of_sight, spatial);
+        self.advance_autonomous_hunting(
+            content,
+            line_of_sight,
+            spatial,
+            &mut *routine.provider,
+            &mut *routine.failures,
+        );
         self.process_field_aggro(content, line_of_sight);
         self.request_field_leash_retreat(content);
         let retreat_pending = self.combat_session.retreat_requested();
@@ -1924,8 +2027,14 @@ impl Simulation {
                 &mut combat_events,
             );
         }
-        let npc_requests = if run_npc_ai && !retreat_pending {
-            self.decide_npc_actions(content, line_of_sight, spatial)
+        let npc_requests = if routine.enabled && !retreat_pending {
+            self.decide_npc_actions(
+                content,
+                line_of_sight,
+                spatial,
+                &mut *routine.provider,
+                &mut *routine.failures,
+            )
         } else {
             Vec::new()
         };

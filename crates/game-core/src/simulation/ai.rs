@@ -3,10 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ai::{
     AutonomousSessionError, NPC_DECISION_INTERVAL_TICKS, NpcAction, NpcAiState, NpcAssignment,
     NpcDecisionInput, NpcMovementIntent, NpcMovementKind, NpcRuntime, TelegraphAwareness, action,
-    decide_npc_action, empty_action, idle_or_follow_action, personality_decision_interval_ticks,
+    empty_action, idle_or_follow_action, personality_decision_interval_ticks,
     point_inside_telegraph,
 };
 use crate::party::PartyOrder;
+use crate::routine::{
+    BehaviorContext, BuiltinRoutineProvider, RoutineDomain, RoutineFailure, RoutineFailureKind,
+    RoutineProvider, resolve_behavior_decision,
+};
 use crate::{
     CombatRequest, ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind,
     LineOfSightResults, NpcRole, NpcSpatialQuery, NpcSpatialSnapshot,
@@ -550,6 +554,8 @@ impl Simulation {
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
         spatial: &NpcSpatialSnapshot,
+        provider: &mut dyn RoutineProvider,
+        routine_failures: &mut Vec<RoutineFailure>,
     ) -> Vec<CombatRequest> {
         self.refresh_facing_to_threat_targets();
         let Some((allies, enemies)) = self.combat_session.rosters() else {
@@ -573,6 +579,9 @@ impl Simulation {
         });
         let mut requests = Vec::new();
         let telegraphs = self.telegraph_visuals();
+        let mut session_targets = allies.iter().chain(&enemies).copied().collect::<Vec<_>>();
+        session_targets.sort_unstable();
+        session_targets.dedup();
 
         for actor in actor_ids {
             let Some(mut runtime) = self.npc_actors.get(&actor).cloned() else {
@@ -770,33 +779,75 @@ impl Simulation {
                     self.loadout_for_monster(content, actor)
                         .or_else(|| monster.combat_loadout())
                 });
-            let decision = decide_npc_action(
-                NpcDecisionInput {
-                    actor,
-                    role,
-                    active_session: true,
-                    perception: &perception,
-                    combat_status: &combat_status,
-                    monster_loadout,
-                    content,
-                    positions: &positions,
-                    facings: &facings,
-                    spatial,
-                    telegraphs: &telegraphs,
-                    ready_telegraphs: &ready_telegraphs,
-                    target_candidates: candidates,
-                    follow_target: runtime.assignment.follow_target(),
-                    tank_target,
-                    enemy_threat_target: current_enemy_target,
-                    opening_taunt_pending: runtime.opening_taunt_pending,
-                    taunt_required,
-                    defense_status_active,
-                    line_of_sight,
-                    personality: &runtime.personality,
-                    party_order: self.party_state.order(),
-                },
-                profile,
+            let input = NpcDecisionInput {
+                actor,
+                role,
+                active_session: true,
+                perception: &perception,
+                combat_status: &combat_status,
+                monster_loadout,
+                content,
+                positions: &positions,
+                facings: &facings,
+                spatial,
+                telegraphs: &telegraphs,
+                ready_telegraphs: &ready_telegraphs,
+                target_candidates: candidates,
+                follow_target: runtime.assignment.follow_target(),
+                tank_target,
+                enemy_threat_target: current_enemy_target,
+                opening_taunt_pending: runtime.opening_taunt_pending,
+                taunt_required,
+                defense_status_active,
+                line_of_sight,
+                personality: &runtime.personality,
+                party_order: self.party_state.order(),
+            };
+            let behavior_context = BehaviorContext::from_npc_input(
+                self.tick,
+                &input,
+                &session_targets,
+                &runtime.telegraph_awareness,
             );
+            let provider_decision = match provider.decide_behavior(&behavior_context) {
+                Ok(decision) => decision,
+                Err(_) => {
+                    routine_failures.push(RoutineFailure::new(
+                        Some(actor),
+                        self.tick,
+                        RoutineDomain::Behavior,
+                        RoutineFailureKind::ProviderError,
+                    ));
+                    let mut builtin = BuiltinRoutineProvider;
+                    builtin
+                        .decide_behavior(&behavior_context)
+                        .expect("builtin behavior decision is infallible for a validated role")
+                }
+            };
+            let decision = match resolve_behavior_decision(
+                &input,
+                &behavior_context,
+                &provider_decision,
+                &runtime.action,
+            ) {
+                Ok(decision) => decision,
+                Err(()) => {
+                    routine_failures.push(RoutineFailure::new(
+                        Some(actor),
+                        self.tick,
+                        RoutineDomain::Behavior,
+                        RoutineFailureKind::InvalidDecision,
+                    ));
+                    let mut builtin = BuiltinRoutineProvider;
+                    let fallback = builtin
+                        .decide_behavior(&behavior_context)
+                        .expect("builtin behavior decision is infallible for a validated role");
+                    resolve_behavior_decision(&input, &behavior_context, &fallback, &runtime.action)
+                        .unwrap_or_else(|()| {
+                            empty_action(&runtime.assignment, NpcAiState::Wait, "builtin判断を待機")
+                        })
+                }
+            };
             if role == NpcRole::Tank {
                 runtime.focus_target = decision.target().filter(|target| enemies.contains(target));
             }

@@ -1,0 +1,1270 @@
+//! Typed, engine-independent routine contracts for behavior, growth, and party choices.
+//!
+//! The public contexts contain only observer projections and core-issued candidate tokens.
+//! The builtin behavior provider also receives a private crate-only input so the existing Rust
+//! policy can remain byte-for-byte behaviorally equivalent without exposing its world snapshot.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ai::{
+    NpcAction, NpcAiState, NpcAssignment, NpcDecisionInput, NpcMovementKind, TelegraphAwareness,
+    action, action_with_destination, candidate_is_in_telegraph_safety_margin, decide_npc_action,
+    point_inside_telegraph,
+};
+use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
+use crate::{
+    BaseStat, BaseStats, CharacterProgression, CombatRequest, CombatStatus, EntityId, LineOfSight,
+    NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
+    ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
+    TelegraphVisual,
+};
+
+/// Candidate token issued for one actor, target, decision tick, and adapter result row.
+///
+/// Fields intentionally stay private: providers can return tokens they received in a context,
+/// but cannot manufacture a destination or reuse a token for another actor or tick.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RoutineCandidateId {
+    domain: RoutineCandidateDomain,
+    actor: EntityId,
+    tick: u64,
+    target: EntityId,
+    index: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum RoutineCandidateDomain {
+    BehaviorSpatial,
+    PartyTarget,
+}
+
+impl RoutineCandidateId {
+    const fn new(
+        domain: RoutineCandidateDomain,
+        actor: EntityId,
+        tick: u64,
+        target: EntityId,
+        index: usize,
+    ) -> Self {
+        Self {
+            domain,
+            actor,
+            tick,
+            target,
+            index,
+        }
+    }
+
+    pub(crate) const fn actor(self) -> EntityId {
+        self.actor
+    }
+
+    pub(crate) const fn tick(self) -> u64 {
+        self.tick
+    }
+
+    pub(crate) const fn target(self) -> EntityId {
+        self.target
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self.index
+    }
+
+    const fn is_behavior_spatial(self) -> bool {
+        matches!(self.domain, RoutineCandidateDomain::BehaviorSpatial)
+    }
+
+    pub(crate) const fn is_party_target(self) -> bool {
+        matches!(self.domain, RoutineCandidateDomain::PartyTarget)
+    }
+
+    const fn party_target(actor: EntityId, tick: u64, target: EntityId, index: usize) -> Self {
+        Self::new(
+            RoutineCandidateDomain::PartyTarget,
+            actor,
+            tick,
+            target,
+            index,
+        )
+    }
+
+    const fn behavior_spatial(actor: EntityId, tick: u64, target: EntityId, index: usize) -> Self {
+        Self::new(
+            RoutineCandidateDomain::BehaviorSpatial,
+            actor,
+            tick,
+            target,
+            index,
+        )
+    }
+}
+
+/// Skill presentation and request hints derived from the existing content pack.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorSkill {
+    id: String,
+    display_name: String,
+    description: String,
+    target: TargetRule,
+    range_m: u16,
+    requires_line_of_sight: bool,
+    mana_cost: u32,
+    cast_ticks: u32,
+    cooldown_ticks: u32,
+    gcd_ticks: u32,
+    recovery_ticks: u32,
+}
+
+impl BehaviorSkill {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub const fn target(&self) -> TargetRule {
+        self.target
+    }
+    pub const fn range_m(&self) -> u16 {
+        self.range_m
+    }
+    pub const fn requires_line_of_sight(&self) -> bool {
+        self.requires_line_of_sight
+    }
+    pub const fn mana_cost(&self) -> u32 {
+        self.mana_cost
+    }
+    pub const fn cast_ticks(&self) -> u32 {
+        self.cast_ticks
+    }
+    pub const fn cooldown_ticks(&self) -> u32 {
+        self.cooldown_ticks
+    }
+    pub const fn gcd_ticks(&self) -> u32 {
+        self.gcd_ticks
+    }
+    pub const fn recovery_ticks(&self) -> u32 {
+        self.recovery_ticks
+    }
+}
+
+/// Public, non-coordinate facts about one adapter-provided candidate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BehaviorMovementCandidate {
+    id: RoutineCandidateId,
+    reachable: bool,
+    path_distance_m: f64,
+    target_distance_m: f64,
+    line_of_sight: LineOfSight,
+}
+
+/// An active area warning this actor has already recognized, with its existing reaction delay.
+/// It contains geometry and awareness timing only; skill identity and damage forecasts remain
+/// governed by the separate observer-facing telegraph projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BehaviorTelegraph {
+    visual: TelegraphVisual,
+    first_observed_tick: u64,
+    reaction_delay_ticks: u64,
+    reaction_ticks_remaining: u64,
+    reaction_ready: bool,
+    evade_requested: bool,
+    escaped: bool,
+}
+
+impl BehaviorTelegraph {
+    pub const fn visual(self) -> TelegraphVisual {
+        self.visual
+    }
+    pub const fn caster(self) -> EntityId {
+        self.visual.caster()
+    }
+    pub const fn first_observed_tick(self) -> u64 {
+        self.first_observed_tick
+    }
+    pub const fn reaction_delay_ticks(self) -> u64 {
+        self.reaction_delay_ticks
+    }
+    pub const fn reaction_ticks_remaining(self) -> u64 {
+        self.reaction_ticks_remaining
+    }
+    pub const fn reaction_ready(self) -> bool {
+        self.reaction_ready
+    }
+    pub const fn evade_requested(self) -> bool {
+        self.evade_requested
+    }
+    pub const fn escaped(self) -> bool {
+        self.escaped
+    }
+}
+
+impl BehaviorMovementCandidate {
+    pub const fn id(self) -> RoutineCandidateId {
+        self.id
+    }
+    pub const fn reachable(self) -> bool {
+        self.reachable
+    }
+    pub const fn path_distance_m(self) -> f64 {
+        self.path_distance_m
+    }
+    pub const fn target_distance_m(self) -> f64 {
+        self.target_distance_m
+    }
+    pub const fn line_of_sight(self) -> LineOfSight {
+        self.line_of_sight
+    }
+}
+
+/// Perception projection restricted to the current session and the actor itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoutinePerceptionView {
+    observer: EntityId,
+    settings: PerceptionSettings,
+    entities: Vec<PerceivedEntity>,
+    self_statuses: Vec<StatusObservation>,
+}
+
+impl RoutinePerceptionView {
+    fn from_session(
+        perception: &PerceptionView,
+        actor: EntityId,
+        session_targets: &[EntityId],
+    ) -> Self {
+        let mut authorized = session_targets.to_vec();
+        authorized.push(actor);
+        authorized.sort_unstable();
+        authorized.dedup();
+        Self {
+            observer: actor,
+            settings: perception.settings(),
+            entities: authorized
+                .into_iter()
+                .filter_map(|target| perception.entity(target).cloned())
+                .collect(),
+            self_statuses: perception.self_statuses().to_vec(),
+        }
+    }
+
+    pub const fn observer(&self) -> EntityId {
+        self.observer
+    }
+    pub const fn settings(&self) -> PerceptionSettings {
+        self.settings
+    }
+    pub const fn sense_level(&self) -> SenseLevel {
+        self.settings.sense_level()
+    }
+    pub fn entities(&self) -> &[PerceivedEntity] {
+        &self.entities
+    }
+    pub fn entity(&self, id: EntityId) -> Option<&PerceivedEntity> {
+        self.entities.iter().find(|entity| entity.id() == id)
+    }
+    pub fn self_statuses(&self) -> &[StatusObservation] {
+        &self.self_statuses
+    }
+}
+
+/// Observer-scoped view used for one behavior decision.
+pub struct BehaviorContext<'a> {
+    actor: EntityId,
+    tick: u64,
+    role: NpcRole,
+    perception: RoutinePerceptionView,
+    combat_status: &'a CombatStatus,
+    personality: &'a NpcPersonalityProfile,
+    party_order: PartyOrder,
+    session_targets: Vec<EntityId>,
+    skills: Vec<BehaviorSkill>,
+    telegraphs: Vec<BehaviorTelegraph>,
+    movement_candidates: BTreeMap<EntityId, Option<Vec<BehaviorMovementCandidate>>>,
+    builtin_input: Option<&'a NpcDecisionInput<'a>>,
+}
+
+impl<'a> BehaviorContext<'a> {
+    pub(crate) fn from_npc_input(
+        tick: u64,
+        input: &'a NpcDecisionInput<'a>,
+        session_targets: &[EntityId],
+        telegraph_awareness: &BTreeMap<TelegraphId, TelegraphAwareness>,
+    ) -> Self {
+        let mut skill_ids = BTreeSet::new();
+        if let Some(role) = input.content.npc_role(input.role) {
+            skill_ids.extend(
+                std::iter::once(role.attack_skill())
+                    .chain(role.taunt_skill())
+                    .chain(role.defense_skill())
+                    .chain(role.mana_restore_skill())
+                    .chain(role.area_skill())
+                    .chain(role.fade_skill())
+                    .map(str::to_owned),
+            );
+        }
+        if let Some(loadout) = input.monster_loadout {
+            skill_ids.insert(loadout.attack_skill_id().to_owned());
+            if let Some(secondary) = loadout.secondary_skill() {
+                skill_ids.insert(secondary.skill_id().to_owned());
+            }
+        }
+        let skills = skill_ids
+            .into_iter()
+            .filter_map(|id| {
+                let skill = input.content.skill(&id)?;
+                Some(BehaviorSkill {
+                    id,
+                    display_name: skill.display_name().to_owned(),
+                    description: skill.description().to_owned(),
+                    target: skill.target(),
+                    range_m: skill.range_m(),
+                    requires_line_of_sight: skill.requires_line_of_sight(),
+                    mana_cost: skill.mana_cost(),
+                    cast_ticks: skill.cast_ticks(),
+                    cooldown_ticks: skill.cooldown_ticks(),
+                    gcd_ticks: skill.gcd_ticks(),
+                    recovery_ticks: skill.recovery_ticks(),
+                })
+            })
+            .collect();
+        let mut movement_candidates = BTreeMap::new();
+        for &target in session_targets {
+            if !input
+                .perception
+                .entity(target)
+                .is_some_and(PerceivedEntity::is_alive)
+            {
+                continue;
+            }
+            let candidates = input.spatial.contains(input.actor, target).then(|| {
+                input
+                    .spatial
+                    .candidates(input.actor, target)
+                    .iter()
+                    .enumerate()
+                    .map(|(index, candidate)| BehaviorMovementCandidate {
+                        id: RoutineCandidateId::behavior_spatial(input.actor, tick, target, index),
+                        reachable: candidate.reachable(),
+                        path_distance_m: candidate.path_distance_m(),
+                        target_distance_m: input
+                            .positions
+                            .get(&target)
+                            .map_or(f64::INFINITY, |target_position| {
+                                candidate.position().distance_to(*target_position)
+                            }),
+                        line_of_sight: candidate.line_of_sight(),
+                    })
+                    .collect()
+            });
+            movement_candidates.insert(target, candidates);
+        }
+        let perception =
+            RoutinePerceptionView::from_session(input.perception, input.actor, session_targets);
+        let telegraphs = input
+            .telegraphs
+            .iter()
+            .filter_map(|visual| {
+                if !session_targets.contains(&visual.caster())
+                    || input.perception.entity(visual.caster()).is_none()
+                {
+                    return None;
+                }
+                let awareness = telegraph_awareness.get(&visual.id())?;
+                Some(BehaviorTelegraph {
+                    visual: *visual,
+                    first_observed_tick: awareness.first_observed_tick,
+                    reaction_delay_ticks: awareness.reaction_delay_ticks,
+                    reaction_ticks_remaining: awareness
+                        .first_observed_tick
+                        .saturating_add(awareness.reaction_delay_ticks)
+                        .saturating_sub(tick),
+                    reaction_ready: input.ready_telegraphs.contains(&visual.id()),
+                    evade_requested: awareness.evade_requested,
+                    escaped: awareness.escaped,
+                })
+            })
+            .collect();
+        Self {
+            actor: input.actor,
+            tick,
+            role: input.role,
+            perception,
+            combat_status: input.combat_status,
+            personality: input.personality,
+            party_order: input.party_order,
+            session_targets: session_targets.to_vec(),
+            skills,
+            telegraphs,
+            movement_candidates,
+            builtin_input: Some(input),
+        }
+    }
+
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub const fn tick(&self) -> u64 {
+        self.tick
+    }
+    pub const fn role(&self) -> NpcRole {
+        self.role
+    }
+    pub fn perception(&self) -> &RoutinePerceptionView {
+        &self.perception
+    }
+    pub fn self_entity(&self) -> Option<&PerceivedEntity> {
+        self.perception.entity(self.actor)
+    }
+    pub fn combat_status(&self) -> &CombatStatus {
+        self.combat_status
+    }
+    pub fn personality(&self) -> &NpcPersonalityProfile {
+        self.personality
+    }
+    pub const fn party_order(&self) -> PartyOrder {
+        self.party_order
+    }
+    pub fn session_targets(&self) -> &[EntityId] {
+        &self.session_targets
+    }
+    pub fn skills(&self) -> &[BehaviorSkill] {
+        &self.skills
+    }
+    pub fn telegraphs(&self) -> &[BehaviorTelegraph] {
+        &self.telegraphs
+    }
+
+    /// `None` means the adapter did not query this actor-target pair; `Some(&[])` means it did
+    /// query it and returned no candidates.
+    pub fn movement_candidates(&self, target: EntityId) -> Option<&[BehaviorMovementCandidate]> {
+        self.movement_candidates
+            .get(&target)
+            .and_then(Option::as_deref)
+    }
+
+    pub(crate) fn session_contains(&self, target: EntityId) -> bool {
+        self.session_targets.contains(&target) || target == self.actor
+    }
+
+    pub(crate) fn builtin_input(&self) -> Option<&NpcDecisionInput<'a>> {
+        self.builtin_input
+    }
+}
+
+/// Host-bound ordinary combat request; actor identity is always supplied by the core.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BehaviorCombatRequest {
+    UseSkill { skill_id: String, target: EntityId },
+    CancelCast,
+    UseItem { item_id: String },
+}
+
+/// Movement modes accepted by an external behavior provider.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutineMovementKind {
+    Approach,
+    Reposition,
+    Evade,
+}
+
+/// Movement request uses a permitted target or opaque measured candidate, never coordinates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BehaviorMovementRequest {
+    Stop,
+    Follow {
+        target: EntityId,
+    },
+    SelectCandidate {
+        candidate: RoutineCandidateId,
+        kind: RoutineMovementKind,
+    },
+}
+
+/// At most one combat request and one movement request for the host-bound actor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorDecision {
+    target: Option<EntityId>,
+    combat: Option<BehaviorCombatRequest>,
+    movement: Option<BehaviorMovementRequest>,
+    reason: String,
+    builtin_action: Option<NpcAction>,
+}
+
+impl Default for BehaviorDecision {
+    fn default() -> Self {
+        Self {
+            target: None,
+            combat: None,
+            movement: None,
+            reason: "新規要求なし".to_owned(),
+            builtin_action: None,
+        }
+    }
+}
+
+impl BehaviorDecision {
+    pub fn with_target(mut self, target: EntityId) -> Self {
+        self.target = Some(target);
+        self
+    }
+    pub fn with_combat(mut self, combat: BehaviorCombatRequest) -> Self {
+        self.combat = Some(combat);
+        self
+    }
+    pub fn with_movement(mut self, movement: BehaviorMovementRequest) -> Self {
+        self.movement = Some(movement);
+        self
+    }
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = bounded_reason(reason.into());
+        self
+    }
+    pub fn target(&self) -> Option<EntityId> {
+        self.target
+    }
+    pub fn combat(&self) -> Option<&BehaviorCombatRequest> {
+        self.combat.as_ref()
+    }
+    pub const fn movement(&self) -> Option<BehaviorMovementRequest> {
+        self.movement
+    }
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+    pub(crate) fn builtin_action(&self) -> Option<&NpcAction> {
+        self.builtin_action.as_ref()
+    }
+    pub(crate) fn from_builtin(action: NpcAction) -> Self {
+        Self {
+            target: action.target(),
+            reason: action.reason().to_owned(),
+            builtin_action: Some(action),
+            ..Self::default()
+        }
+    }
+}
+
+/// Growth context is a snapshot only; this phase never applies a growth decision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrowthContext {
+    actor: EntityId,
+    class_id: String,
+    role: ProgressionRole,
+    base_level: u8,
+    job_level: u8,
+    unspent_stat_points: u32,
+    unspent_skill_points: u32,
+    base_stats: BaseStats,
+    maximum_base_stat: Option<u16>,
+    learned_nodes: BTreeSet<String>,
+    learned_skills: BTreeSet<String>,
+    nodes: Vec<GrowthNode>,
+    can_apply_now: bool,
+    npc_skill_tree_available: bool,
+}
+
+impl GrowthContext {
+    pub(crate) fn from_progression(
+        actor: EntityId,
+        record: &CharacterProgression,
+        tree: Option<&crate::SkillTreeDefinition>,
+        can_apply_now: bool,
+        npc_skill_tree_available: bool,
+        maximum_base_stat: Option<u16>,
+    ) -> Self {
+        let learned_nodes = record.learned_nodes().clone();
+        let learned_skills = record.learned_skills().clone();
+        let nodes = tree
+            .into_iter()
+            .flat_map(crate::SkillTreeDefinition::nodes)
+            .map(|node| {
+                let learned = learned_nodes.contains(node.id());
+                let prerequisites_met = node
+                    .prerequisites()
+                    .iter()
+                    .all(|prerequisite| learned_nodes.contains(prerequisite));
+                let blocking_reason = if learned {
+                    Some(GrowthNodeBlockReason::AlreadyLearned)
+                } else if !can_apply_now {
+                    Some(GrowthNodeBlockReason::CombatActive)
+                } else if record.role() != ProgressionRole::Player {
+                    Some(GrowthNodeBlockReason::NotPlayerCharacter)
+                } else if node.required_job_level() > record.job_level() {
+                    Some(GrowthNodeBlockReason::JobLevelTooLow)
+                } else if !prerequisites_met {
+                    Some(GrowthNodeBlockReason::PrerequisiteNotLearned)
+                } else if u32::from(node.point_cost()) > record.unspent_skill_points() {
+                    Some(GrowthNodeBlockReason::InsufficientSkillPoints)
+                } else {
+                    None
+                };
+                GrowthNode {
+                    id: node.id().to_owned(),
+                    branch_id: node.branch_id().to_owned(),
+                    display_name: node.display_name().to_owned(),
+                    description: node.description().to_owned(),
+                    grant: node.grant().clone(),
+                    point_cost: node.point_cost(),
+                    required_job_level: node.required_job_level(),
+                    prerequisites: node.prerequisites().to_vec(),
+                    learned,
+                    eligible: blocking_reason.is_none(),
+                    blocking_reason,
+                }
+            })
+            .collect();
+        Self {
+            actor,
+            class_id: record.class_id().to_owned(),
+            role: record.role(),
+            base_level: record.base_level(),
+            job_level: record.job_level(),
+            unspent_stat_points: record.unspent_stat_points(),
+            unspent_skill_points: record.unspent_skill_points(),
+            base_stats: record.base_stats(),
+            maximum_base_stat,
+            learned_nodes,
+            learned_skills,
+            nodes,
+            can_apply_now,
+            npc_skill_tree_available,
+        }
+    }
+
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub fn class_id(&self) -> &str {
+        &self.class_id
+    }
+    pub const fn role(&self) -> ProgressionRole {
+        self.role
+    }
+    pub const fn base_level(&self) -> u8 {
+        self.base_level
+    }
+    pub const fn job_level(&self) -> u8 {
+        self.job_level
+    }
+    pub const fn unspent_stat_points(&self) -> u32 {
+        self.unspent_stat_points
+    }
+    pub const fn unspent_skill_points(&self) -> u32 {
+        self.unspent_skill_points
+    }
+    pub const fn base_stats(&self) -> BaseStats {
+        self.base_stats
+    }
+    pub const fn maximum_base_stat(&self) -> Option<u16> {
+        self.maximum_base_stat
+    }
+    pub fn learned_nodes(&self) -> &BTreeSet<String> {
+        &self.learned_nodes
+    }
+    pub fn learned_skills(&self) -> &BTreeSet<String> {
+        &self.learned_skills
+    }
+    pub fn nodes(&self) -> &[GrowthNode] {
+        &self.nodes
+    }
+    pub const fn can_apply_now(&self) -> bool {
+        self.can_apply_now
+    }
+    pub const fn npc_skill_tree_available(&self) -> bool {
+        self.npc_skill_tree_available
+    }
+    pub const fn unconnected_combat_stats(&self) -> [BaseStat; 3] {
+        [BaseStat::Agility, BaseStat::Dexterity, BaseStat::Luck]
+    }
+}
+
+/// Existing content node data plus a read-only eligibility hint.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrowthNode {
+    id: String,
+    branch_id: String,
+    display_name: String,
+    description: String,
+    grant: SkillTreeGrant,
+    point_cost: u16,
+    required_job_level: u8,
+    prerequisites: Vec<String>,
+    learned: bool,
+    eligible: bool,
+    blocking_reason: Option<GrowthNodeBlockReason>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GrowthNodeBlockReason {
+    AlreadyLearned,
+    CombatActive,
+    NotPlayerCharacter,
+    JobLevelTooLow,
+    PrerequisiteNotLearned,
+    InsufficientSkillPoints,
+}
+
+impl GrowthNode {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn branch_id(&self) -> &str {
+        &self.branch_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub fn grant(&self) -> &SkillTreeGrant {
+        &self.grant
+    }
+    pub const fn point_cost(&self) -> u16 {
+        self.point_cost
+    }
+    pub const fn required_job_level(&self) -> u8 {
+        self.required_job_level
+    }
+    pub fn prerequisites(&self) -> &[String] {
+        &self.prerequisites
+    }
+    pub const fn learned(&self) -> bool {
+        self.learned
+    }
+    pub const fn eligible(&self) -> bool {
+        self.eligible
+    }
+    pub const fn blocking_reason(&self) -> Option<GrowthNodeBlockReason> {
+        self.blocking_reason
+    }
+}
+
+/// A single legal-contract proposal. The caller still applies it through existing core APIs.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum GrowthDecision {
+    #[default]
+    Wait,
+    AllocateStat {
+        stat: BaseStat,
+        count: u16,
+    },
+    LearnSkillNode {
+        node_id: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GrowthEvaluationError {
+    Provider(RoutineProviderError),
+    InvalidDecision,
+}
+
+impl std::fmt::Display for GrowthEvaluationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Provider(error) => {
+                write!(formatter, "growth provider failed: {}", error.message())
+            }
+            Self::InvalidDecision => formatter.write_str("growth decision is not currently legal"),
+        }
+    }
+}
+
+impl std::error::Error for GrowthEvaluationError {}
+
+pub(crate) fn validate_growth_decision(
+    content: &crate::ContentPack,
+    record: &CharacterProgression,
+    combat_active: bool,
+    decision: &GrowthDecision,
+) -> bool {
+    match decision {
+        GrowthDecision::Wait => true,
+        GrowthDecision::AllocateStat { stat, count } => {
+            if combat_active {
+                return false;
+            }
+            content.progression().is_some_and(|rules| {
+                let mut candidate = record.clone();
+                candidate.allocate_base_stat(rules, *stat, *count).is_ok()
+            })
+        }
+        GrowthDecision::LearnSkillNode { node_id } => {
+            if combat_active || record.role() != ProgressionRole::Player {
+                return false;
+            }
+            let Some(tree) = content.skill_tree(record.class_id()) else {
+                return false;
+            };
+            let Some(node) = tree.node(node_id) else {
+                return false;
+            };
+            let mut candidate = record.clone();
+            candidate.learn_node(node).is_ok()
+        }
+    }
+}
+
+/// Party policy can choose only among core-created legal target candidates.
+pub struct PartyContext {
+    actor: EntityId,
+    tick: u64,
+    state: AutonomousHuntingState,
+    order: PartyOrder,
+    mode: PartyHuntingMode,
+    candidates: Vec<PartyTargetCandidate>,
+}
+
+impl PartyContext {
+    pub(crate) fn new(
+        actor: EntityId,
+        tick: u64,
+        state: AutonomousHuntingState,
+        order: PartyOrder,
+        mode: PartyHuntingMode,
+        candidates: Vec<PartyTargetCandidate>,
+    ) -> Self {
+        Self {
+            actor,
+            tick,
+            state,
+            order,
+            mode,
+            candidates,
+        }
+    }
+    pub const fn actor(&self) -> EntityId {
+        self.actor
+    }
+    pub const fn tick(&self) -> u64 {
+        self.tick
+    }
+    pub const fn state(&self) -> AutonomousHuntingState {
+        self.state
+    }
+    pub const fn order(&self) -> PartyOrder {
+        self.order
+    }
+    pub const fn mode(&self) -> PartyHuntingMode {
+        self.mode
+    }
+    pub fn candidates(&self) -> &[PartyTargetCandidate] {
+        &self.candidates
+    }
+}
+
+/// Perceived target options retained in the core's existing deterministic ranking order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartyTargetCandidate {
+    id: RoutineCandidateId,
+    distance_m: f64,
+}
+
+impl PartyTargetCandidate {
+    pub(crate) const fn new(
+        actor: EntityId,
+        tick: u64,
+        target: EntityId,
+        index: usize,
+        distance_m: f64,
+    ) -> Self {
+        Self {
+            id: RoutineCandidateId::party_target(actor, tick, target, index),
+            distance_m,
+        }
+    }
+    pub const fn id(self) -> RoutineCandidateId {
+        self.id
+    }
+    pub const fn target(self) -> EntityId {
+        self.id.target()
+    }
+    pub const fn distance_m(self) -> f64 {
+        self.distance_m
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PartyDecision {
+    StartEncounter {
+        candidate: RoutineCandidateId,
+    },
+    Rest,
+    ResumeSearch,
+    Retreat,
+    Follow,
+    #[default]
+    Wait,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutineDomain {
+    Behavior,
+    Growth,
+    Party,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutineFailureKind {
+    ProviderError,
+    InvalidDecision,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RoutineFailure {
+    actor: Option<EntityId>,
+    tick: u64,
+    domain: RoutineDomain,
+    kind: RoutineFailureKind,
+}
+
+impl RoutineFailure {
+    pub(crate) const fn new(
+        actor: Option<EntityId>,
+        tick: u64,
+        domain: RoutineDomain,
+        kind: RoutineFailureKind,
+    ) -> Self {
+        Self {
+            actor,
+            tick,
+            domain,
+            kind,
+        }
+    }
+    pub const fn actor(self) -> Option<EntityId> {
+        self.actor
+    }
+    pub const fn tick(self) -> u64 {
+        self.tick
+    }
+    pub const fn domain(self) -> RoutineDomain {
+        self.domain
+    }
+    pub const fn kind(self) -> RoutineFailureKind {
+        self.kind
+    }
+}
+
+/// Provider-supplied failure text is bounded and is not a game-world event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoutineProviderError {
+    message: String,
+}
+
+impl RoutineProviderError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: bounded_reason(message.into()),
+        }
+    }
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+/// Provider abstraction. Defaults make intentionally unused domains no-ops.
+pub trait RoutineProvider {
+    fn decide_behavior(
+        &mut self,
+        _context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        Ok(BehaviorDecision::default())
+    }
+
+    fn decide_growth(
+        &mut self,
+        _context: &GrowthContext,
+    ) -> Result<GrowthDecision, RoutineProviderError> {
+        Ok(GrowthDecision::Wait)
+    }
+
+    fn decide_party(
+        &mut self,
+        _context: &PartyContext,
+    ) -> Result<PartyDecision, RoutineProviderError> {
+        Ok(PartyDecision::Wait)
+    }
+}
+
+/// Existing Rust NPC decisions and party target ranking, used by all legacy tick APIs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuiltinRoutineProvider;
+
+impl RoutineProvider for BuiltinRoutineProvider {
+    fn decide_behavior(
+        &mut self,
+        context: &BehaviorContext<'_>,
+    ) -> Result<BehaviorDecision, RoutineProviderError> {
+        let input = context
+            .builtin_input()
+            .ok_or_else(|| RoutineProviderError::new("builtin decision input unavailable"))?;
+        let profile = input
+            .content
+            .npc_role(input.role)
+            .ok_or_else(|| RoutineProviderError::new("validated NPC role disappeared"))?;
+        Ok(BehaviorDecision::from_builtin(decide_npc_action(
+            input, profile,
+        )))
+    }
+
+    fn decide_party(
+        &mut self,
+        context: &PartyContext,
+    ) -> Result<PartyDecision, RoutineProviderError> {
+        Ok(context
+            .candidates()
+            .first()
+            .map_or(PartyDecision::Wait, |candidate| {
+                PartyDecision::StartEncounter {
+                    candidate: candidate.id(),
+                }
+            }))
+    }
+}
+
+/// One tick result plus bounded routine-provider failures and rejected decision markers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RoutineTickResult {
+    tick: crate::TickResult,
+    failures: Vec<RoutineFailure>,
+}
+
+impl RoutineTickResult {
+    pub(crate) fn new(tick: crate::TickResult, failures: Vec<RoutineFailure>) -> Self {
+        Self { tick, failures }
+    }
+    pub fn tick_result(&self) -> &crate::TickResult {
+        &self.tick
+    }
+    pub fn into_tick_result(self) -> crate::TickResult {
+        self.tick
+    }
+    pub fn failures(&self) -> &[RoutineFailure] {
+        &self.failures
+    }
+}
+
+/// Resolves an external behavior decision into the existing core-owned action representation.
+/// Invalid targets/candidates are rejected before an ordinary combat request is created.
+pub(crate) fn resolve_behavior_decision(
+    input: &NpcDecisionInput<'_>,
+    context: &BehaviorContext<'_>,
+    decision: &BehaviorDecision,
+    previous: &NpcAction,
+) -> Result<NpcAction, ()> {
+    if let Some(builtin) = decision.builtin_action() {
+        return Ok(builtin.clone());
+    }
+
+    let actor = context.actor();
+    let assignment = NpcAssignment::new(actor, context.role(), input.follow_target);
+    let request = match decision.combat() {
+        Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
+            if !live_session_target(input, context, *target) {
+                return Err(());
+            }
+            Some(CombatRequest::use_skill(actor, *target, skill_id.clone()))
+        }
+        Some(BehaviorCombatRequest::CancelCast) => Some(CombatRequest::cancel_cast(actor)),
+        Some(BehaviorCombatRequest::UseItem { item_id }) => {
+            Some(CombatRequest::use_item(actor, item_id.clone()))
+        }
+        None => None,
+    };
+    let request_target = match decision.combat() {
+        Some(BehaviorCombatRequest::UseSkill { target, .. }) => Some(*target),
+        _ => None,
+    };
+
+    let requested_target = decision.target().or(request_target);
+    if requested_target.is_some_and(|target| !live_session_target(input, context, target)) {
+        return Err(());
+    }
+
+    let movement = decision.movement();
+    let movement_target = match movement {
+        Some(BehaviorMovementRequest::Follow { target }) => {
+            if input.follow_target != Some(target) || !live_session_target(input, context, target) {
+                return Err(());
+            }
+            Some(target)
+        }
+        Some(BehaviorMovementRequest::SelectCandidate { candidate, .. }) => {
+            Some(candidate.target())
+        }
+        Some(BehaviorMovementRequest::Stop) | None => None,
+    };
+    if let (Some(combat_target), Some(move_target)) = (request_target, movement_target)
+        && combat_target != actor
+        && combat_target != move_target
+    {
+        return Err(());
+    }
+    let target = requested_target.or(movement_target).or(previous.target());
+
+    match movement {
+        None => Ok(previous.with_routine_update(target, request, decision.reason())),
+        Some(BehaviorMovementRequest::Stop) => Ok(action(
+            &assignment,
+            if request.is_some() {
+                NpcAiState::Act
+            } else {
+                NpcAiState::Wait
+            },
+            target,
+            request,
+            NpcMovementKind::Stop,
+            None,
+            0,
+            decision.reason(),
+        )),
+        Some(BehaviorMovementRequest::Follow {
+            target: follow_target,
+        }) => Ok(action(
+            &assignment,
+            NpcAiState::Follow,
+            target.or(Some(follow_target)),
+            request,
+            NpcMovementKind::Follow,
+            Some(follow_target),
+            0,
+            decision.reason(),
+        )),
+        Some(BehaviorMovementRequest::SelectCandidate { candidate, kind }) => {
+            if !candidate.is_behavior_spatial()
+                || candidate.actor() != actor
+                || candidate.tick() != context.tick()
+            {
+                return Err(());
+            }
+            let movement_target = candidate.target();
+            if !live_session_target(input, context, movement_target)
+                || !input.spatial.contains(actor, movement_target)
+            {
+                return Err(());
+            }
+            let Some(measured) = input
+                .spatial
+                .candidates(actor, movement_target)
+                .get(candidate.index())
+                .copied()
+            else {
+                return Err(());
+            };
+            if !measured.reachable()
+                || !measured.path_distance_m().is_finite()
+                || measured.path_distance_m() < 0.0
+            {
+                return Err(());
+            }
+            let Some(actor_position) = input.positions.get(&actor).copied() else {
+                return Err(());
+            };
+            let self_faction = input
+                .perception
+                .entity(actor)
+                .map(PerceivedEntity::faction)
+                .ok_or(())?;
+            if candidate_is_in_telegraph_safety_margin(input, self_faction, measured.position()) {
+                return Err(());
+            }
+            if kind == RoutineMovementKind::Evade {
+                let endangered = input.telegraphs.iter().copied().any(|telegraph| {
+                    input.ready_telegraphs.contains(&telegraph.id())
+                        && input
+                            .perception
+                            .entity(telegraph.caster())
+                            .is_some_and(|caster| {
+                                self_faction.is_hostile_to(caster.faction())
+                                    && point_inside_telegraph(actor_position, telegraph)
+                            })
+                        && telegraph.caster() == movement_target
+                });
+                if !endangered {
+                    return Err(());
+                }
+            }
+            let (state, movement_kind) = match kind {
+                RoutineMovementKind::Approach => (NpcAiState::Approach, NpcMovementKind::Approach),
+                RoutineMovementKind::Reposition => {
+                    (NpcAiState::Reposition, NpcMovementKind::Reposition)
+                }
+                RoutineMovementKind::Evade => (NpcAiState::Evade, NpcMovementKind::Evade),
+            };
+            let (minimum_range, preferred_range, maximum_range) = behavior_movement_ranges(input);
+            let mut resolved = action_with_destination(
+                &assignment,
+                state,
+                target,
+                movement_kind,
+                Some(movement_target),
+                measured.position(),
+                minimum_range,
+                preferred_range,
+                maximum_range,
+                decision.reason(),
+            )
+            .with_routine_update(target, request, decision.reason());
+            if kind == RoutineMovementKind::Evade {
+                resolved = resolved.with_avoidance(crate::NpcAvoidanceKind::Telegraph);
+            }
+            Ok(resolved)
+        }
+    }
+}
+
+fn live_session_target(
+    input: &NpcDecisionInput<'_>,
+    context: &BehaviorContext<'_>,
+    target: EntityId,
+) -> bool {
+    context.session_contains(target)
+        && input
+            .perception
+            .entity(target)
+            .is_some_and(PerceivedEntity::is_alive)
+}
+
+fn behavior_movement_ranges(input: &NpcDecisionInput<'_>) -> (u16, u16, u16) {
+    let Some(role) = input.content.npc_role(input.role) else {
+        return (0, 0, 0);
+    };
+    if let Some(loadout) = input.monster_loadout {
+        let maximum = loadout.maximum_range_m().min(
+            input
+                .content
+                .skill(loadout.attack_skill_id())
+                .map_or(loadout.maximum_range_m(), |skill| skill.range_m()),
+        );
+        return (
+            loadout.minimum_range_m(),
+            loadout.preferred_range_m(),
+            maximum,
+        );
+    }
+    let maximum = role.maximum_range_m().min(
+        input
+            .content
+            .skill(role.attack_skill())
+            .map_or(role.maximum_range_m(), |skill| skill.range_m()),
+    );
+    (role.minimum_range_m(), role.preferred_range_m(), maximum)
+}
+
+fn bounded_reason(mut value: String) -> String {
+    const MAX_REASON_BYTES: usize = 160;
+    if value.len() > MAX_REASON_BYTES {
+        let mut boundary = MAX_REASON_BYTES;
+        while !value.is_char_boundary(boundary) {
+            boundary -= 1;
+        }
+        value.truncate(boundary);
+    }
+    value
+}

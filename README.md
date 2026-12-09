@@ -37,6 +37,8 @@
 | Phase 8J | winding/culling verifierと環境meshを修正し、改善版Windows試遊候補を作成。通常GUI/OS mouse/render FPS/実聴はNOT_RUN |
 | Phase 8K | 試遊指摘に基づく育成modal/中央skill tree、頭上表示、上部skill/右party領域の改善を実装。GUI/OS mouse/render FPSはNOT_RUN |
 | Phase 8L | 頭上HP/MP固定、pause最上段のゲームに戻るbutton、公開実量の独立float数値を実装。GUI/OS mouse/render FPSはNOT_RUN |
+| Phase 8M | player/partyの移動応答性を改善しWindows試遊候補を作成。GUI/OS keyboard/mouse/render FPSはNOT_RUN |
+| Phase 8N-A | 型付きRust routine provider/DTOとbuiltin接続をfeature branchで実装。レビュー待ち、Lua実行基盤は未実装 |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -75,6 +77,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [Phase 8I-B 森林フィールド・環境・ライティング契約](docs/design/phase8ib-forest-environment.md)
 - [Phase 8I-C モーション・戦闘エフェクト・効果音契約](docs/design/phase8ic-combat-motion-effects.md)
 - [Phase 8M 移動応答性改善契約](docs/design/phase8m-movement-responsiveness.md)
+- [Phase 8N 外部ルーチン基盤設計・8N-A実装契約](docs/design/phase8n-routine-platform.md)
 
 文書では、合意済み方針、設計案、将来検討を区別します。数式の係数、状態重複、性能目標などの未確定事項は、後続の設計・実装で根拠を見ながら決めます。
 
@@ -298,3 +301,9 @@ Phase 4の暫定値はTank 180 HP/100 MP、Melee 110 HP、Mage 120 HP/100 MP、�
 プレイヤー速度6.0m/s、非戦闘中の仲間7.0m/s、戦闘中の仲間5.5m/sです。通常追従の経路目標は約83msごとに更新し、新しい明示指示や移動先は次のphysics更新で反映します。同じ指示の連続送信で毎frame再計算しません。camera追従速度の新規設定値は10ですが、既存保存値5は保持します。必要に応じてpause menuの設定から10へ変更できます。8L combat-number hotfixも含み、初期状態から実際に適用された回復量は緑、damageは赤で約1秒表示します。
 
 ZIP展開後の47 checksum entriesはすべて一致し、展開EXEの隔離APPDATA headless smokeはexit 0でした。隔離領域にsave/settingsはありません。旧8J/K/Lおよび8L-hotfix package ZIPは変更せず、指定SHAと一致しています。Windows GUI/OS mouse・keyboard/実描画FPS・frametime/実聴/配布版GUI save-load-restartはNOT_RUNです。candidateは正式releaseではなく、GitHub release/tagは作成していません。
+
+### Phase 8N-A 型付きルーチン契約
+
+8N-AはRust coreに`RoutineProvider`とBehavior/Growth/Partyの型付きcontext・decisionを追加し、既存Rust NPC判断を`BuiltinRoutineProvider`へ接続します。既存tick APIは引き続きbuiltinを使い、provider注入APIから同じcore処理へ外部providerを差し替えられます。観測はactor視点の投影と候補に限り、combat request/移動candidateはcoreが通常規則で検証します。Growthは既存配分/習得要求の検証だけを行うadvisory APIで、実際の配分や自動化は行いません。自律狩りはcore FSMとcore順位付けが正本で、8N-Aでは合法候補の選択だけをprovider化しています。
+
+8N-Aは`codex/phase8na-routine-contract`でレビュー待ちです。Rust workspace 282 tests、CLI 11 mode、Godot 19 verifier、VS 2022 x64 Release GDExtension、`cargo check`、warningなしの`cargo clippy --workspace --all-targets`がPASSしました。builtin注入との同条件戦闘/狩り比較はaction/query/tick/report/reward一致を検査します。現コードのboss verifier 574 tick headless計測2回はphysics callback p50/p95/p99/maxが1.105/23.482/42.498/91.823ms、1.139/23.460/43.446/120.083msで、query candidateは両方118,800件でした。事前の同条件baseline値がないため回帰比較の結論には使いません。headless値は実描画FPSではありません。8N-AではLua/mlua・filesystem・manager、player自動化、NPC自動育成、save/schema・settings・配布変更を行いません。Windows GUI/実描画FPSは`NOT_RUN`です。

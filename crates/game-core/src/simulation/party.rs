@@ -8,6 +8,10 @@ use crate::party::{
     AutonomousHuntingState, CampRecoveryError, CampRecoverySummary, PartyHuntingMode, PartyOrder,
     PartyOrderError, PartyState,
 };
+use crate::routine::{
+    BuiltinRoutineProvider, PartyContext, PartyDecision, PartyTargetCandidate, RoutineDomain,
+    RoutineFailure, RoutineFailureKind, RoutineProvider,
+};
 use crate::{
     ContentPack, EntityId, Faction, FieldActorIdentity, FieldActorKind, HealthObservation,
     LineOfSight, LineOfSightResults, NpcRole, NpcSpatialSnapshot, WorldPosition,
@@ -484,6 +488,8 @@ impl Simulation {
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
         spatial: &NpcSpatialSnapshot,
+        provider: &mut dyn RoutineProvider,
+        routine_failures: &mut Vec<RoutineFailure>,
     ) {
         if self.combat_session.rosters().is_some() {
             if self.party_state.autonomous_hunting_enabled() {
@@ -745,7 +751,87 @@ impl Simulation {
                 .then_with(|| left.1.total_cmp(&right.1))
                 .then_with(|| left.2.cmp(&right.2))
         });
-        if let Some((_, _, target)) = candidates.first().copied() {
+        if candidates.is_empty() {
+            self.party_state.set_hunting_progress(
+                AutonomousHuntingState::Search,
+                None,
+                "索敵範囲に到達可能な敵がいないため待機",
+                self.tick.saturating_add(20),
+            );
+            return;
+        }
+
+        let context = PartyContext::new(
+            tank,
+            self.tick,
+            self.party_state.autonomous_hunting_state(),
+            self.party_state.order(),
+            self.party_state.hunting_mode(),
+            candidates
+                .iter()
+                .enumerate()
+                .map(|(index, (_, distance, target))| {
+                    PartyTargetCandidate::new(tank, self.tick, *target, index, *distance)
+                })
+                .collect(),
+        );
+        let provider_decision = match provider.decide_party(&context) {
+            Ok(decision) => decision,
+            Err(_) => {
+                routine_failures.push(RoutineFailure::new(
+                    Some(tank),
+                    self.tick,
+                    RoutineDomain::Party,
+                    RoutineFailureKind::ProviderError,
+                ));
+                let mut builtin = BuiltinRoutineProvider;
+                builtin
+                    .decide_party(&context)
+                    .expect("builtin party selection is infallible")
+            }
+        };
+        let target = match provider_decision {
+            PartyDecision::StartEncounter { candidate } => context
+                .candidates()
+                .iter()
+                .find(|option| {
+                    option.id() == candidate
+                        && candidate.is_party_target()
+                        && candidate.actor() == tank
+                        && candidate.tick() == self.tick
+                        && candidate.target() == option.target()
+                })
+                .map(|candidate| candidate.target())
+                .or_else(|| {
+                    routine_failures.push(RoutineFailure::new(
+                        Some(tank),
+                        self.tick,
+                        RoutineDomain::Party,
+                        RoutineFailureKind::InvalidDecision,
+                    ));
+                    context
+                        .candidates()
+                        .first()
+                        .map(|candidate| candidate.target())
+                }),
+            PartyDecision::Wait => None,
+            PartyDecision::Rest
+            | PartyDecision::ResumeSearch
+            | PartyDecision::Retreat
+            | PartyDecision::Follow => {
+                routine_failures.push(RoutineFailure::new(
+                    Some(tank),
+                    self.tick,
+                    RoutineDomain::Party,
+                    RoutineFailureKind::InvalidDecision,
+                ));
+                context
+                    .candidates()
+                    .first()
+                    .map(|candidate| candidate.target())
+            }
+        };
+        if let Some(target) = target {
             self.party_state.set_hunting_progress(
                 AutonomousHuntingState::Pull,
                 Some(target),
@@ -771,7 +857,7 @@ impl Simulation {
             self.party_state.set_hunting_progress(
                 AutonomousHuntingState::Search,
                 None,
-                "索敵範囲に到達可能な敵がいないため待機",
+                "party providerが次のpullを保留",
                 self.tick.saturating_add(20),
             );
         }

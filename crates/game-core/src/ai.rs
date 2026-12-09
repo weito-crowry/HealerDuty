@@ -262,6 +262,26 @@ impl NpcAction {
     pub fn reason(&self) -> &str {
         &self.reason
     }
+
+    pub(crate) fn with_routine_update(
+        &self,
+        target: Option<EntityId>,
+        request: Option<CombatRequest>,
+        reason: &str,
+    ) -> Self {
+        let mut updated = self.clone();
+        if let Some(target) = target {
+            updated.target = Some(target);
+        }
+        updated.request = request;
+        updated.reason = reason.to_owned();
+        updated
+    }
+
+    pub(crate) fn with_avoidance(mut self, avoidance: NpcAvoidanceKind) -> Self {
+        self.movement.avoidance = avoidance;
+        self
+    }
 }
 
 pub(crate) struct NpcDecisionInput<'a> {
@@ -321,7 +341,7 @@ fn default_loaded_npc_action() -> NpcAction {
 }
 
 pub(crate) fn decide_npc_action(
-    input: NpcDecisionInput<'_>,
+    input: &NpcDecisionInput<'_>,
     profile: &NpcRoleDefinition,
 ) -> NpcAction {
     let assignment = NpcAssignment::new(input.actor, input.role, input.follow_target);
@@ -338,12 +358,12 @@ pub(crate) fn decide_npc_action(
     let target = match input.role {
         NpcRole::Tank => input
             .tank_target
-            .filter(|target| valid_hostile_target(&input, self_view.faction(), *target))
-            .or_else(|| nearest_hostile_target(&input, self_view.faction())),
-        NpcRole::Melee | NpcRole::Mage => coordinated_hostile_target(&input, self_view.faction()),
+            .filter(|target| valid_hostile_target(input, self_view.faction(), *target))
+            .or_else(|| nearest_hostile_target(input, self_view.faction())),
+        NpcRole::Melee | NpcRole::Mage => coordinated_hostile_target(input, self_view.faction()),
         NpcRole::Enemy => input
             .enemy_threat_target
-            .filter(|target| valid_hostile_target(&input, self_view.faction(), *target)),
+            .filter(|target| valid_hostile_target(input, self_view.faction(), *target)),
     };
     let Some(target) = target else {
         return follow_or_idle(input, &assignment, "tankの攻撃対象を待機");
@@ -370,11 +390,11 @@ pub(crate) fn decide_npc_action(
         .copied()
         .filter(|telegraph| {
             input.ready_telegraphs.contains(&telegraph.id())
-                && telegraph_can_hit_actor(&input, self_view.faction(), *telegraph)
+                && telegraph_can_hit_actor(input, self_view.faction(), *telegraph)
         })
         .find(|telegraph| point_inside_telegraph(*actor_position, *telegraph));
     if let Some(telegraph) = active_danger {
-        let mut evasion = match select_evasion_destination(&input, *actor_position, telegraph) {
+        let mut evasion = match select_evasion_destination(input, *actor_position, telegraph) {
             SpatialDestination::Selected(destination) => action_with_destination(
                 &assignment,
                 NpcAiState::Evade,
@@ -516,7 +536,7 @@ pub(crate) fn decide_npc_action(
         && input.personality.threat_management() >= 70
         && can_use_skill
         && let Some(skill_id) = profile.fade_skill()
-        && skill_ready(&input, skill_id)
+        && skill_ready(input, skill_id)
     {
         candidates.push(ScoredAction {
             utility: 65 + i32::from(input.personality.threat_management()) / 2,
@@ -542,7 +562,7 @@ pub(crate) fn decide_npc_action(
         })
         && !input.defense_status_active
         && let Some(skill_id) = profile.defense_skill()
-        && skill_ready(&input, skill_id)
+        && skill_ready(input, skill_id)
     {
         candidates.push(ScoredAction {
             utility: 100 - (i32::from(input.personality.aggression()) - 50) / 2,
@@ -565,7 +585,7 @@ pub(crate) fn decide_npc_action(
         && input.combat_status.current_mp()
             < mana_conservation_threshold(input.personality, attack.mana_cost())
         && let Some(skill_id) = profile.mana_restore_skill()
-        && skill_ready(&input, skill_id)
+        && skill_ready(input, skill_id)
     {
         candidates.push(ScoredAction {
             utility: 85 + (i32::from(input.personality.resource_management()) - 50) / 5,
@@ -587,13 +607,13 @@ pub(crate) fn decide_npc_action(
         && input.monster_loadout.is_none()
         && can_use_skill
         && let Some(skill_id) = profile.area_skill()
-        && skill_ready(&input, skill_id)
+        && skill_ready(input, skill_id)
         && input
             .content
             .skill(skill_id)
             .is_some_and(|skill| distance <= f64::from(skill.range_m()))
         && input.line_of_sight.get(input.actor, target) == Some(LineOfSight::Clear)
-        && area_skill_expected_hits(&input, skill_id, target) >= 2
+        && area_skill_expected_hits(input, skill_id, target) >= 2
     {
         candidates.push(ScoredAction {
             utility: 76 + (i32::from(input.personality.aggression()) - 50) / 5,
@@ -617,13 +637,13 @@ pub(crate) fn decide_npc_action(
         && can_use_skill
         && let Some(secondary) = secondary
         && secondary_condition_met(
-            &input,
+            input,
             secondary.condition(),
             target,
             primary_attack.mana_cost(),
         )
         && let Some(skill) = input.content.skill(secondary.skill_id())
-        && skill_ready(&input, secondary.skill_id())
+        && skill_ready(input, secondary.skill_id())
         && distance <= f64::from(skill.range_m())
         && (!skill.requires_line_of_sight() || target_los == Some(LineOfSight::Clear))
     {
@@ -650,7 +670,7 @@ pub(crate) fn decide_npc_action(
         if input.role == NpcRole::Tank
             && (input.opening_taunt_pending || input.taunt_required)
             && let Some(skill_id) = profile.taunt_skill()
-            && skill_ready(&input, skill_id)
+            && skill_ready(input, skill_id)
         {
             candidates.push(ScoredAction {
                 utility: taunt_utility(input.personality),
@@ -671,7 +691,7 @@ pub(crate) fn decide_npc_action(
                 ),
             });
         }
-        if skill_ready(&input, attack_skill_id) {
+        if skill_ready(input, attack_skill_id) {
             candidates.push(ScoredAction {
                 utility: attack_utility(input.personality),
                 tie_break: 3,
@@ -699,7 +719,7 @@ pub(crate) fn decide_npc_action(
 
     if needs_reposition {
         let destination = select_spatial_destination(
-            &input,
+            input,
             input.role,
             *actor_position,
             *target_position,
@@ -747,7 +767,7 @@ pub(crate) fn decide_npc_action(
             let reason = match destination {
                 SpatialDestination::NoUsableCandidate
                     if input.telegraphs.iter().any(|telegraph| {
-                        telegraph_is_hostile(&input, self_view.faction(), *telegraph)
+                        telegraph_is_hostile(input, self_view.faction(), *telegraph)
                     }) =>
                 {
                     "安全な到達可能位置候補がないため待機"
@@ -983,7 +1003,7 @@ fn telegraph_can_hit_actor(
         && input.line_of_sight.get(telegraph.caster(), input.actor) == Some(LineOfSight::Clear)
 }
 
-fn candidate_is_in_telegraph_safety_margin(
+pub(crate) fn candidate_is_in_telegraph_safety_margin(
     input: &NpcDecisionInput<'_>,
     actor_faction: Faction,
     candidate: WorldPosition,
@@ -1227,7 +1247,7 @@ const fn taunt_utility(profile: &NpcPersonalityProfile) -> i32 {
 }
 
 fn follow_or_idle(
-    input: NpcDecisionInput<'_>,
+    input: &NpcDecisionInput<'_>,
     assignment: &NpcAssignment,
     reason: &str,
 ) -> NpcAction {
@@ -1453,7 +1473,7 @@ mod tests {
             party_order: PartyOrder::Follow,
         };
 
-        let action = decide_npc_action(input, content.npc_role(NpcRole::Tank).unwrap());
+        let action = decide_npc_action(&input, content.npc_role(NpcRole::Tank).unwrap());
 
         assert!(matches!(
             action.request(),
@@ -1512,33 +1532,31 @@ mod tests {
         let role = content.npc_role(NpcRole::Melee).unwrap();
 
         let choose_position = |personality: &NpcPersonalityProfile| {
-            decide_npc_action(
-                NpcDecisionInput {
-                    actor,
-                    role: NpcRole::Melee,
-                    active_session: true,
-                    perception: &perception,
-                    combat_status: &status,
-                    monster_loadout: None,
-                    content: &content,
-                    positions: &positions,
-                    facings: &facings,
-                    spatial: &spatial,
-                    telegraphs: &telegraphs,
-                    ready_telegraphs: &ready_telegraphs,
-                    target_candidates: &candidates,
-                    follow_target: None,
-                    tank_target: None,
-                    enemy_threat_target: None,
-                    opening_taunt_pending: false,
-                    taunt_required: false,
-                    defense_status_active: false,
-                    line_of_sight: &los,
-                    personality,
-                    party_order: PartyOrder::Follow,
-                },
-                role,
-            )
+            let input = NpcDecisionInput {
+                actor,
+                role: NpcRole::Melee,
+                active_session: true,
+                perception: &perception,
+                combat_status: &status,
+                monster_loadout: None,
+                content: &content,
+                positions: &positions,
+                facings: &facings,
+                spatial: &spatial,
+                telegraphs: &telegraphs,
+                ready_telegraphs: &ready_telegraphs,
+                target_candidates: &candidates,
+                follow_target: None,
+                tank_target: None,
+                enemy_threat_target: None,
+                opening_taunt_pending: false,
+                taunt_required: false,
+                defense_status_active: false,
+                line_of_sight: &los,
+                personality,
+                party_order: PartyOrder::Follow,
+            };
+            decide_npc_action(&input, role)
         };
         let novice = content.npc_personality_profile("careful_novice").unwrap();
         let veteran = content.npc_personality_profile("focused_veteran").unwrap();

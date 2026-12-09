@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 詳細設計案（ユーザー合意事項は確定、API名・予算・初期値は実装契約案。実装/測定未実施）
+- 状態: 8N-0詳細設計を完了。8N-AのRust provider/DTO契約は`codex/phase8na-routine-contract`で実装中・レビュー待ち。8N-B以降は未実装。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -19,7 +19,7 @@
 | `game-core/src/ai.rs` の `NpcDecisionInput`, `NpcAction`, `NpcMovementIntent`, `decide_npc_action` | 認可済み観測DTO→decision provider→既存Action/Intentへ変換。Rust built-in providerを残す |
 | `simulation/ai.rs::decide_npc_actions` | 既存role順/EntityId順、KO、判断周期、予兆認識、空間候補取得、要求の適用順を維持 |
 | `simulation/party.rs::advance_autonomous_hunting` | 状態機械と既定判断の分離。party providerは合法な運用要求を返す |
-| `Simulation::advance_autonomous_combat_tick_with_training_and_spatial` | 20Hz world tick、既存combat/event順。CLI/GDExtensionで同じprovider契約 |
+| `Simulation::advance_autonomous_combat_tick_with_training_and_spatial` / `advance_autonomous_combat_tick_with_provider` | 20Hz world tick、既存combat/event順。後者は型付きprovider注入経路 |
 | `CombatRequest::use_skill/cancel_cast/use_item` | 既存射程/LOS、所属、習得、MP、GCD/CD、詠唱、所持の検証を最終権威とする |
 | `Simulation::allocate_base_stat`, `learn_skill_node` | 非戦闘の型付き育成要求。既存ポイント・上限・前提検証を利用 |
 | `simulation/save.rs::character_id/persistent_characters` | 現行saveに既にある永続CharacterIdをNPC個体の識別に再利用 |
@@ -29,11 +29,23 @@
 
 ## 3. コンポーネントと依存方向
 
-- core内に型付き `BehaviorContext` / `GrowthContext` / `PartyContext`、`BehaviorDecision` / `GrowthDecision` / `PartyDecision`、`RoutineProvider` 契約を追加する（名称仮）。観測snapshotは所有値か読み取り専用の短寿命参照。生のSimulation/WorldState/診断snapshotを渡さない。
+- core内の `crates/game-core/src/routine.rs` に型付き `BehaviorContext` / `GrowthContext` / `PartyContext`、各Decision、`RoutineProvider` を置く。8N-AでRust境界とprovider名を具体化した。観測値は投影済み所有値またはcall内の読み取り専用参照とし、生のSimulation/WorldState/診断snapshotを渡さない。
 - BuiltinProviderは現行Rust判断。LuaProviderは別Rust workspace crate（仮 `healer-duty-routines`、coreに依存）に置く。coreはmlua、Godot、FS、ネットワークに依存しない。CLI/GDExtensionがmanagerを所有し、coreへproviderを渡す。既存公開tick APIはbuiltinで互換動作し、追加APIからproviderを注入。Lua state/managerをSimulationのclone/serde対象にしない。
 - Managerはソース/割当/active revision、実行環境、診断を所有。状態変更はcoreの通常command境界のみ。Lua callbackからcoreを再入させない。判断結果を収集して既存順で適用する。
 - Luaは行動選択に専念。session開始/終了、攻撃効果、状態遷移、spawn/despawn、報酬、座標確定、セーブ検証はcoreの責務。party providerは意図を返し、休憩時の回復量そのものを変更しない。
 - 既存Nav/LOS query計画を壊さない。providerが要求できる移動候補はcoreが用意しadapterが計測した範囲。未計測候補は次の通常queryで取得するか拒否。Luaから任意raycast/pathfinding/teleportを実行しない。
+
+## 3.1 8N-Aで具体化したRust契約
+
+- `RoutineProvider` は `decide_behavior`, `decide_party`, `decide_growth` を持つ。既存の公開tick APIは `BuiltinRoutineProvider` を通り、注入用 `Simulation::advance_autonomous_combat_tick_with_provider` は同じtick処理へ型付きproviderだけを差し替える。providerはSimulationに保存せず、clone/serde/saveにも含めない。
+- `BehaviorContext` はactor/判断tick/role、actor視点 `PerceptionView` のactive session内投影、自分の `CombatStatus`、既存roleまたはmonster loadout由来skill metadata、personality、party order、active session対象、現tickにadapterが返した空間候補を渡す。候補が未queryなら`None`、query済みで空なら`Some(&[])`。認識済み予兆はshape-only geometryと既存の認識tick/反応遅延を渡し、skill名・damage予測・内部cast状態は渡さない。候補はPerceptionViewにある生存session対象に限定する。
+- `RoutineCandidateId` はfield非公開で、domain/actor/target/tick/indexに束縛する。外部providerはIDをcontextから選ぶだけで座標を返せない。hostは現在の同一snapshotから再解決し、actor/target/tick/index/到達可能性・有限距離・予兆安全領域を検証する。stale/別domain/未query/範囲外のtokenは`InvalidDecision`として拒否し、当該提案から状態変更しない。
+- `BehaviorDecision` はhost actorに束縛した通常のcombat requestを最大1件、movement intentを最大1件だけ持つ。skill/cast cancel/itemは既存 `CombatRequest` 経路へ送り、習得・陣営・session・MP/CD/GCD/詠唱/射程/LOS/所持の最終検証は既存coreが行う。combat requestに他actorを指定する欄はない。targetはaliveかつ現在のactive session投影に含まれるものに限る。通常のcore rejectionは `TickResult` に残し、illegal candidate/外部エラーは `RoutineTickResult.failures()` で区別する。
+- 組み込みNPC providerは既存 `decide_npc_action` を同じ入力参照で呼び、判定規則を複製しない。判断周期、KO skip、role/EntityId順、active danger処理、query plannerは据え置く。入力snapshotを深くcloneせず参照で渡す。provider error/不正decision時はfailure種別を残してbuiltin判断へ戻す。
+- `PartyContext` はcore FSMが検索を許可したtickだけ作り、coreがLOS/距離/adapter到達性で認めた候補と既存決定順だけを返す。候補にはIDと検索anchorからの距離だけを投影し、近傍の未投影敵数などcore内部の補助集計は渡さない。`BuiltinRoutineProvider` は先頭候補を選び、外部providerは同候補のopaque IDを選べる。明示Wait/Rest/Retreat、KO、Recover/Return/grace/leash、自然aggro、session開始/報酬はcoreの既存権威のまま。8N-Aでは候補選択のみprovider seamへ接続し、外部party FSM変更は適用しない。未接続のdecision variantは`InvalidDecision`扱いとなり、既存builtin候補にfallbackする。
+- `GrowthContext` は既存progression recordとplayer skill treeのread-only投影。NPC用skill treeはなく、NPCではnode一覧なし・`npc_skill_tree_available=false`。`evaluate_growth_routine` はprovider提案を既存progression recordのcloneへ `allocate_base_stat` / `learn_node` と同じ規則で仮適用して合法性を返すだけで、本体は変更しない。実際の配分/習得は既存APIを呼ぶ後続phaseまで未接続。
+- provider error textは160 UTF-8 byte以下に制限する。behavior/partyは`ProviderError`を記録してbuiltinへfallback、growthは`GrowthEvaluationError::Provider`で呼出元へ返す。失敗と合法なWait、通常combat rejectionを混同しない。
+- 8N-Aは8L `effective_hp_amount` の投影/感知契約を変更しない。coreは依然として唯一のゲーム状態正本で、routine moduleにLua、filesystem、Godot、network依存はない。save schema v1・settings・既存手動配分/UI・8M速度/経路規則は変更しない。
 
 ## 4. ファイル・ID・配置
 
