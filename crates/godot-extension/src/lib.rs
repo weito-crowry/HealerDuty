@@ -1555,6 +1555,30 @@ impl HealerCore {
         }
     }
 
+    /// Generic name for the shared behavior/growth/party routine manager configuration.
+    #[func]
+    fn configure_routines_root(&mut self, root: GString) -> bool {
+        self.configure_monster_routines_root(root)
+    }
+
+    #[func]
+    fn validate_routines(&mut self) -> bool {
+        let Some(manager) = self.routine_manager.as_ref() else {
+            self.routine_last_error = Some("routine root is not configured".to_owned());
+            return false;
+        };
+        match manager.validate() {
+            Ok(_) => {
+                self.routine_last_error = None;
+                true
+            }
+            Err(error) => {
+                self.routine_last_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
     #[func]
     fn reload_monster_routines(&mut self) -> bool {
         let Some(manager) = self.routine_manager.as_mut() else {
@@ -1577,6 +1601,12 @@ impl HealerCore {
                 false
             }
         }
+    }
+
+    /// Reloads all configured routine domains without resetting Simulation state.
+    #[func]
+    fn reload_routines(&mut self) -> bool {
+        self.reload_monster_routines()
     }
 
     #[func]
@@ -1976,13 +2006,151 @@ impl HealerCore {
                 "last_diagnostic_tick",
                 diagnostic.tick.as_deref().unwrap_or(""),
             );
+            status.set(
+                "last_diagnostic_instructions",
+                diagnostic.instructions as i64,
+            );
+            status.set(
+                "last_diagnostic_elapsed_micros",
+                diagnostic.elapsed_micros as i64,
+            );
         }
-        if let Ok(source) = manager.status() {
-            status.set("root", source.root.to_string_lossy().as_ref());
-            status.set("source_revision", source.source_revision.as_str());
-            status.set("source_routine_count", source.routine_count as i64);
+        let metrics = manager.metrics();
+        let behavior_instances = manager.runtime_instance_count(RoutineKind::Behavior);
+        let growth_instances = manager.runtime_instance_count(RoutineKind::Growth);
+        let party_instances = manager.runtime_instance_count(RoutineKind::Party);
+        status.set("behavior_instances", behavior_instances as i64);
+        status.set("growth_instances", growth_instances as i64);
+        status.set("party_instances", party_instances as i64);
+        status.set(
+            "runtime_instances",
+            (behavior_instances + growth_instances + party_instances) as i64,
+        );
+        status.set(
+            "quarantined_instances",
+            manager.quarantined_instance_count() as i64,
+        );
+        status.set("behavior_calls", metrics.behavior_calls as i64);
+        status.set("growth_calls", metrics.growth_calls as i64);
+        status.set("party_calls", metrics.party_calls as i64);
+        status.set("instructions_total", metrics.instructions as i64);
+        status.set("lua_elapsed_micros", metrics.elapsed_micros as i64);
+        status.set("projection_micros", metrics.projection_micros as i64);
+        status.set(
+            "behavior_elapsed_micros",
+            metrics.behavior_elapsed_micros as i64,
+        );
+        status.set(
+            "growth_elapsed_micros",
+            metrics.growth_elapsed_micros as i64,
+        );
+        status.set("party_elapsed_micros", metrics.party_elapsed_micros as i64);
+        status.set("peak_call_micros", metrics.peak_call_micros as i64);
+        status.set("memory_bytes", manager.used_memory_bytes() as i64);
+        status.set("memory_peak_bytes", metrics.peak_memory_bytes as i64);
+        match manager.status() {
+            Ok(source) => {
+                status.set("source_valid", true);
+                status.set("root", source.root.to_string_lossy().as_ref());
+                status.set("source_revision", source.source_revision.as_str());
+                status.set("source_routine_count", source.routine_count as i64);
+                status.set(
+                    "instance_memory_limit_bytes",
+                    source.peak_memory_limit_bytes_per_instance as i64,
+                );
+                status.set(
+                    "tick_instruction_limit",
+                    source.tick_instruction_limit as i64,
+                );
+            }
+            Err(error) => {
+                status.set("source_valid", false);
+                status.set("source_error", error.to_string());
+                status.set("root", manager.root().to_string_lossy().as_ref());
+            }
         }
         status
+    }
+
+    #[func]
+    fn routine_manager_status(&self) -> VarDictionary {
+        let mut status = self.monster_routine_status();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            match manager.validate() {
+                Ok(_) => {
+                    status.set("source_valid", true);
+                    status.set("source_error", "");
+                }
+                Err(error) => {
+                    status.set("source_valid", false);
+                    status.set("source_error", error.to_string());
+                }
+            }
+        }
+        status
+    }
+
+    #[func]
+    fn routine_manager_list(&self) -> VarArray {
+        let mut result = VarArray::new();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            for routine in manager.list() {
+                let mut entry = VarDictionary::new();
+                entry.set("id", routine.id);
+                entry.set("kind", routine.kind.as_str());
+                entry.set("source_bytes", routine.source_bytes as i64);
+                result.push(&entry);
+            }
+        }
+        result
+    }
+
+    #[func]
+    fn routine_diagnostics(&self) -> VarArray {
+        let mut result = VarArray::new();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            for diagnostic in manager.diagnostics() {
+                let mut entry = VarDictionary::new();
+                entry.set("routine_id", diagnostic.routine_id.as_str());
+                entry.set("actor_id", diagnostic.actor_id.as_deref().unwrap_or(""));
+                entry.set("revision", diagnostic.revision.as_str());
+                entry.set("tick", diagnostic.tick.as_deref().unwrap_or(""));
+                entry.set("kind", diagnostic.kind.as_str());
+                entry.set("error", diagnostic.error.as_str());
+                entry.set("instructions", diagnostic.instructions as i64);
+                entry.set("elapsed_micros", diagnostic.elapsed_micros as i64);
+                result.push(&entry);
+            }
+        }
+        result
+    }
+
+    /// Returns only the cached metrics from the most recent core tick; does not read files.
+    #[func]
+    fn routine_tick_metrics(&self) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if let Some(manager) = self.routine_manager.as_ref() {
+            let metrics = manager.metrics();
+            result.set("calls", metrics.last_tick_calls as i64);
+            result.set(
+                "lua_elapsed_micros",
+                metrics.last_tick_elapsed_micros as i64,
+            );
+            result.set(
+                "projection_micros",
+                metrics.last_tick_projection_micros as i64,
+            );
+            result.set("instructions", metrics.last_tick_instructions as i64);
+            result.set(
+                "party_candidate_rows",
+                metrics.last_tick_party_candidate_rows as i64,
+            );
+            result.set(
+                "party_candidates",
+                metrics.last_tick_party_candidates as i64,
+            );
+        }
+        result
     }
 
     #[func]

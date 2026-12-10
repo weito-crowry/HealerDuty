@@ -3,13 +3,14 @@ use std::{
     fmt, fs,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 use healer_duty_core::{
     BaseStat, BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
-    BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcRole, PartyContext,
-    PartyDecision, PlayerBehaviorContext, ProgressionRole, RoutineCandidateId, RoutineMovementKind,
-    RoutineProvider, RoutineProviderError,
+    BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcPersonalityOverrides,
+    NpcRole, PartyContext, PartyDecision, PlayerBehaviorContext, ProgressionRole,
+    RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -147,17 +148,31 @@ pub struct ManagerStatus {
     pub calls: u64,
     pub instructions_last_tick: usize,
     pub peak_memory_limit_bytes_per_instance: usize,
+    pub tick_instruction_limit: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RoutineMetrics {
     pub calls: u64,
+    pub last_tick_calls: u64,
+    pub behavior_calls: u64,
+    pub growth_calls: u64,
     pub party_calls: u64,
     pub party_candidate_rows: u64,
+    pub last_tick_party_candidate_rows: u64,
     pub party_candidates: u64,
+    pub last_tick_party_candidates: u64,
     pub instructions: u64,
     pub last_tick_instructions: usize,
+    pub elapsed_micros: u64,
+    pub last_tick_elapsed_micros: u64,
+    pub projection_micros: u64,
+    pub last_tick_projection_micros: u64,
+    pub behavior_elapsed_micros: u64,
+    pub growth_elapsed_micros: u64,
+    pub party_elapsed_micros: u64,
     pub peak_call_micros: u64,
+    pub peak_memory_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -217,12 +232,59 @@ struct PersonalProfile {
     growth_path: String,
     #[serde(default)]
     behavior_modules: Vec<String>,
+    #[serde(default)]
+    personality_override: Option<PersonalPersonalityOverride>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PersonalPersonalityOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mastery: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reaction_speed: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aggression: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caution: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordination: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_management: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    threat_management: Option<u8>,
+}
+
+impl PersonalPersonalityOverride {
+    fn to_core(&self) -> Result<Option<NpcPersonalityOverrides>, ManagerError> {
+        let override_values = NpcPersonalityOverrides::try_new(
+            self.mastery,
+            self.reaction_speed,
+            self.aggression,
+            self.caution,
+            self.coordination,
+            self.resource_management,
+            self.threat_management,
+        )
+        .ok_or_else(|| {
+            ManagerError::Manifest("personal personality axes must be between 0 and 100".to_owned())
+        })?;
+        Ok((self.mastery.is_some()
+            || self.reaction_speed.is_some()
+            || self.aggression.is_some()
+            || self.caution.is_some()
+            || self.coordination.is_some()
+            || self.resource_management.is_some()
+            || self.threat_management.is_some())
+        .then_some(override_values))
+    }
 }
 
 struct PreparedIndividual {
     instance: RuntimeInstance,
     growth_instance: Option<RuntimeInstance>,
     growth_error: Option<String>,
+    personality_override: Option<NpcPersonalityOverrides>,
 }
 
 struct IndividualPrepareError {
@@ -258,6 +320,8 @@ struct StoredPersonalProfile<'a> {
     behavior_path: &'a str,
     growth_path: &'a str,
     behavior_modules: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personality_override: Option<&'a PersonalPersonalityOverride>,
 }
 
 /// Host-side owner for external routine files and actor-local Lua instances.
@@ -270,6 +334,7 @@ pub struct RoutineManager {
     player_growth_slot_assignments: BTreeMap<EntityId, String>,
     individual_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
     individual_growth_fallbacks: BTreeMap<RuntimeKey, IndividualNpcIdentity>,
+    individual_personality_overrides: BTreeMap<EntityId, NpcPersonalityOverrides>,
     builtin: BuiltinRoutineProvider,
     diagnostics: VecDeque<RoutineDiagnostic>,
     tick_budget_tick: Option<u64>,
@@ -295,6 +360,7 @@ impl RoutineManager {
             player_growth_slot_assignments: BTreeMap::new(),
             individual_fallbacks: BTreeMap::new(),
             individual_growth_fallbacks: BTreeMap::new(),
+            individual_personality_overrides: BTreeMap::new(),
             builtin: BuiltinRoutineProvider,
             diagnostics: VecDeque::new(),
             tick_budget_tick: None,
@@ -328,6 +394,7 @@ impl RoutineManager {
         let mut instances = BTreeMap::new();
         let mut individual_fallbacks = BTreeMap::new();
         let mut individual_growth_fallbacks = BTreeMap::new();
+        let mut individual_personality_overrides = BTreeMap::new();
         let mut individual_diagnostics = Vec::new();
         let mut individual_routes = BTreeMap::new();
         for (key, instance) in &self.instances {
@@ -411,6 +478,9 @@ impl RoutineManager {
             match prepare_individual(&self.root, &candidate, identity.clone()) {
                 Ok(prepared) => {
                     let source_revision = prepared.instance.source_revision.clone();
+                    if let Some(personality_override) = prepared.personality_override {
+                        individual_personality_overrides.insert(key.actor, personality_override);
+                    }
                     instances.insert(key, prepared.instance);
                     if let Some(growth_instance) = prepared.growth_instance {
                         instances.insert(growth_key, growth_instance);
@@ -452,6 +522,12 @@ impl RoutineManager {
                     });
                     if let Some(previous) = previous {
                         let active_revision = previous.source_revision.clone();
+                        if let Some(personality_override) =
+                            self.individual_personality_overrides.get(&key.actor)
+                        {
+                            individual_personality_overrides
+                                .insert(key.actor, *personality_override);
+                        }
                         instances.insert(key, previous);
                         individual_diagnostics.push((
                             key,
@@ -542,6 +618,7 @@ impl RoutineManager {
         self.instances = instances;
         self.individual_fallbacks = individual_fallbacks;
         self.individual_growth_fallbacks = individual_growth_fallbacks;
+        self.individual_personality_overrides = individual_personality_overrides;
         self.reset_tick_budget();
         self.metrics = RoutineMetrics::default();
         for (key, source_revision, error) in individual_diagnostics {
@@ -587,7 +664,30 @@ impl RoutineManager {
             calls: self.metrics.calls,
             instructions_last_tick: self.metrics.last_tick_instructions,
             peak_memory_limit_bytes_per_instance: MAX_MEMORY_BYTES,
+            tick_instruction_limit: MAX_TICK_INSTRUCTIONS,
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn runtime_instance_count(&self, kind: RoutineKind) -> usize {
+        self.instances.keys().filter(|key| key.kind == kind).count()
+    }
+
+    pub fn quarantined_instance_count(&self) -> usize {
+        self.instances
+            .values()
+            .filter(|instance| instance.quarantined)
+            .count()
+    }
+
+    pub fn used_memory_bytes(&self) -> usize {
+        self.instances
+            .values()
+            .map(|instance| instance.program.used_memory_bytes())
+            .sum()
     }
 
     pub fn list(&self) -> Vec<RoutineInfo> {
@@ -828,6 +928,7 @@ impl RoutineManager {
         self.player_growth_slot_assignments.clear();
         self.individual_fallbacks.clear();
         self.individual_growth_fallbacks.clear();
+        self.individual_personality_overrides.clear();
         self.diagnostics.clear();
         self.metrics = RoutineMetrics::default();
         self.reset_tick_budget();
@@ -857,6 +958,7 @@ impl RoutineManager {
         }
         self.player_slot_assignments.remove(&actor);
         self.player_growth_slot_assignments.remove(&actor);
+        self.individual_personality_overrides.remove(&actor);
         removed
     }
 
@@ -878,6 +980,13 @@ impl RoutineManager {
 
     pub fn diagnostics(&self) -> impl ExactSizeIterator<Item = &RoutineDiagnostic> {
         self.diagnostics.iter()
+    }
+
+    pub fn individual_personality_override(
+        &self,
+        actor: EntityId,
+    ) -> Option<NpcPersonalityOverrides> {
+        self.individual_personality_overrides.get(&actor).copied()
     }
 
     pub const fn metrics(&self) -> RoutineMetrics {
@@ -965,13 +1074,62 @@ impl RoutineManager {
             self.tick_budget_tick = Some(tick);
             self.tick_instructions = 0;
             self.metrics.last_tick_instructions = 0;
+            self.metrics.last_tick_calls = 0;
+            self.metrics.last_tick_elapsed_micros = 0;
+            self.metrics.last_tick_projection_micros = 0;
+            self.metrics.last_tick_party_candidate_rows = 0;
+            self.metrics.last_tick_party_candidates = 0;
         }
         MAX_TICK_INSTRUCTIONS.saturating_sub(self.tick_instructions)
     }
 
-    fn add_metrics(&mut self, instructions: usize, elapsed_micros: u64) {
+    fn add_projection_metrics(&mut self, elapsed_micros: u64) {
+        self.metrics.projection_micros = self
+            .metrics
+            .projection_micros
+            .saturating_add(elapsed_micros);
+        self.metrics.last_tick_projection_micros = self
+            .metrics
+            .last_tick_projection_micros
+            .saturating_add(elapsed_micros);
+    }
+
+    fn add_metrics(&mut self, key: RuntimeKey, instructions: usize, elapsed_micros: u64) {
         self.tick_instructions = self.tick_instructions.saturating_add(instructions);
         self.metrics.calls = self.metrics.calls.saturating_add(1);
+        self.metrics.last_tick_calls = self.metrics.last_tick_calls.saturating_add(1);
+        self.metrics.elapsed_micros = self.metrics.elapsed_micros.saturating_add(elapsed_micros);
+        self.metrics.last_tick_elapsed_micros = self
+            .metrics
+            .last_tick_elapsed_micros
+            .saturating_add(elapsed_micros);
+        let memory_bytes = self
+            .instances
+            .get(&key)
+            .map_or(0, |instance| instance.program.used_memory_bytes());
+        self.metrics.peak_memory_bytes = self.metrics.peak_memory_bytes.max(memory_bytes);
+        match key.kind {
+            RoutineKind::Behavior => {
+                self.metrics.behavior_calls = self.metrics.behavior_calls.saturating_add(1);
+                self.metrics.behavior_elapsed_micros = self
+                    .metrics
+                    .behavior_elapsed_micros
+                    .saturating_add(elapsed_micros);
+            }
+            RoutineKind::Growth => {
+                self.metrics.growth_calls = self.metrics.growth_calls.saturating_add(1);
+                self.metrics.growth_elapsed_micros = self
+                    .metrics
+                    .growth_elapsed_micros
+                    .saturating_add(elapsed_micros);
+            }
+            RoutineKind::Party => {
+                self.metrics.party_elapsed_micros = self
+                    .metrics
+                    .party_elapsed_micros
+                    .saturating_add(elapsed_micros);
+            }
+        }
         self.metrics.instructions = self
             .metrics
             .instructions
@@ -1074,11 +1232,11 @@ impl RoutineManager {
                     .instances
                     .get(&key)
                     .map_or(JsonValue::Null, |instance| instance.state.clone());
-                self.add_metrics(invocation.instructions, invocation.elapsed_micros);
+                self.add_metrics(key, invocation.instructions, invocation.elapsed_micros);
                 Ok((invocation, state))
             }
             Err(failure) => {
-                self.add_metrics(failure.instructions, failure.elapsed_micros);
+                self.add_metrics(key, failure.instructions, failure.elapsed_micros);
                 let kind = if failure.message.contains("instruction budget") {
                     RoutineDiagnosticKind::InstructionBudget
                 } else {
@@ -1170,6 +1328,8 @@ impl RoutineManager {
                 self.instances.remove(&key);
             }
             self.individual_fallbacks.remove(&key);
+            self.individual_personality_overrides
+                .remove(&context.actor());
             let growth_key = RuntimeKey {
                 actor: context.actor(),
                 kind: RoutineKind::Growth,
@@ -1208,6 +1368,8 @@ impl RoutineManager {
         }
         if !behavior_ready && self.instances.contains_key(&key) {
             self.instances.remove(&key);
+            self.individual_personality_overrides
+                .remove(&context.actor());
         }
         if self
             .instances
@@ -1238,11 +1400,19 @@ impl RoutineManager {
                     instance,
                     growth_instance,
                     growth_error,
+                    personality_override,
                 } = prepared;
                 let source_revision = instance.source_revision.clone();
                 if !behavior_ready {
                     self.instances.insert(key, instance);
                     self.individual_fallbacks.remove(&key);
+                    if let Some(personality_override) = personality_override {
+                        self.individual_personality_overrides
+                            .insert(context.actor(), personality_override);
+                    } else {
+                        self.individual_personality_overrides
+                            .remove(&context.actor());
+                    }
                 }
                 if let Some(growth_instance) = growth_instance {
                     self.instances.insert(growth_key, growth_instance);
@@ -1271,6 +1441,10 @@ impl RoutineManager {
             }
             Err(error) => {
                 self.individual_fallbacks.insert(key, route_identity);
+                if !behavior_ready {
+                    self.individual_personality_overrides
+                        .remove(&context.actor());
+                }
                 if !self.instances.contains_key(&growth_key) {
                     self.individual_growth_fallbacks
                         .insert(growth_key, self.individual_fallbacks[&key].clone());
@@ -1413,6 +1587,12 @@ fn prepare_individual(
         )
         .into());
     }
+    let personality_override = profile
+        .personality_override
+        .as_ref()
+        .map(PersonalPersonalityOverride::to_core)
+        .transpose()?
+        .flatten();
     validate_path_text(&profile.behavior_path)?;
     let mut seen_modules = BTreeSet::new();
     let mut modules = Vec::with_capacity(profile.behavior_modules.len());
@@ -1484,6 +1664,7 @@ fn prepare_individual(
         },
         growth_instance,
         growth_error,
+        personality_override,
     })
 }
 
@@ -1584,6 +1765,11 @@ fn ensure_individual_files(
             "NPC template does not match the core class/personality".to_owned(),
         ));
     }
+    template_profile
+        .personality_override
+        .as_ref()
+        .map(PersonalPersonalityOverride::to_core)
+        .transpose()?;
     validate_path_text(&template_profile.behavior_path)?;
     validate_path_text(&template_profile.growth_path)?;
     let mut seen_modules = BTreeSet::new();
@@ -1621,6 +1807,7 @@ fn ensure_individual_files(
         behavior_path: &template_profile.behavior_path,
         growth_path: &template_profile.growth_path,
         behavior_modules: &template_profile.behavior_modules,
+        personality_override: template_profile.personality_override.as_ref(),
     };
     let profile_text = toml::to_string(&stored_profile)
         .map_err(|error| ManagerError::Manifest(format!("personal profile: {error}")))?;
@@ -1744,6 +1931,10 @@ fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
 }
 
 impl RoutineProvider for RoutineManager {
+    fn npc_personality_overrides(&self, actor: EntityId) -> Option<NpcPersonalityOverrides> {
+        self.individual_personality_override(actor)
+    }
+
     fn decide_behavior(
         &mut self,
         context: &BehaviorContext<'_>,
@@ -1773,7 +1964,10 @@ impl RoutineProvider for RoutineManager {
             );
             return Err(error);
         }
-        let projected = projection::behavior(context).map_err(|message| {
+        let projection_started = Instant::now();
+        let projected_result = projection::behavior(context);
+        self.add_projection_metrics(projection_started.elapsed().as_micros() as u64);
+        let projected = projected_result.map_err(|message| {
             self.record_failure(
                 key,
                 Some(tick),
@@ -1852,7 +2046,10 @@ impl RoutineProvider for RoutineManager {
                 0,
             ));
         }
-        let projected = projection::player_behavior(context).map_err(|message| {
+        let projection_started = Instant::now();
+        let projected_result = projection::player_behavior(context);
+        self.add_projection_metrics(projection_started.elapsed().as_micros() as u64);
+        let projected = projected_result.map_err(|message| {
             self.record_failure(
                 key,
                 Some(tick),
@@ -1924,7 +2121,10 @@ impl RoutineProvider for RoutineManager {
                 0,
             ));
         }
-        let projected = projection::growth(context).map_err(|message| {
+        let projection_started = Instant::now();
+        let projected_result = projection::growth(context);
+        self.add_projection_metrics(projection_started.elapsed().as_micros() as u64);
+        let projected = projected_result.map_err(|message| {
             self.record_failure(
                 key,
                 Some(tick),
@@ -1990,9 +2190,17 @@ impl RoutineProvider for RoutineManager {
             return self.builtin.decide_party(context);
         }
         self.metrics.party_candidate_rows = self.metrics.party_candidate_rows.saturating_add(1);
+        self.metrics.last_tick_party_candidate_rows = self
+            .metrics
+            .last_tick_party_candidate_rows
+            .saturating_add(1);
         self.metrics.party_candidates = self
             .metrics
             .party_candidates
+            .saturating_add(context.candidates().len() as u64);
+        self.metrics.last_tick_party_candidates = self
+            .metrics
+            .last_tick_party_candidates
             .saturating_add(context.candidates().len() as u64);
         let tick = context.tick();
         let remaining = self.begin_tick(tick);
@@ -2007,7 +2215,10 @@ impl RoutineProvider for RoutineManager {
             );
             return Err(error);
         }
-        let projected = projection::party(context).map_err(|message| {
+        let projection_started = Instant::now();
+        let projected_result = projection::party(context);
+        self.add_projection_metrics(projection_started.elapsed().as_micros() as u64);
+        let projected = projected_result.map_err(|message| {
             self.record_failure(
                 key,
                 Some(tick),

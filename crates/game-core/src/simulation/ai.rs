@@ -587,6 +587,10 @@ impl Simulation {
             let Some(mut runtime) = self.npc_actors.get(&actor).cloned() else {
                 continue;
             };
+            let personality = provider.npc_personality_overrides(actor).map_or_else(
+                || runtime.personality.clone(),
+                |overrides| overrides.apply(&runtime.personality),
+            );
             let Some(entity) = self.world.entity(actor) else {
                 self.npc_actors.remove(&actor);
                 continue;
@@ -683,7 +687,7 @@ impl Simulation {
                 .retain(|telegraph_id, _| active_ids.contains(telegraph_id));
             for telegraph in &hostile_telegraphs {
                 let reaction_delay_ticks =
-                    telegraph_reaction_delay_ticks(runtime.personality.reaction_speed());
+                    telegraph_reaction_delay_ticks(personality.reaction_speed());
                 let awareness = runtime.telegraph_awareness.entry(telegraph.id()).or_insert(
                     TelegraphAwareness {
                         first_observed_tick: self.tick,
@@ -808,7 +812,7 @@ impl Simulation {
                 taunt_required,
                 defense_status_active,
                 line_of_sight,
-                personality: &runtime.personality,
+                personality: &personality,
                 party_order: self.party_state.order(),
             };
             let character_identity = self
@@ -894,7 +898,7 @@ impl Simulation {
                 .and_then(|target| line_of_sight.get(actor, target));
             runtime.next_decision_tick = self
                 .tick
-                .saturating_add(personality_decision_interval_ticks(&runtime.personality));
+                .saturating_add(personality_decision_interval_ticks(&personality));
             self.npc_actors.insert(actor, runtime);
         }
         requests

@@ -136,6 +136,10 @@ impl LuaProgram {
         Ok(())
     }
 
+    pub fn used_memory_bytes(&self) -> usize {
+        self.lua.used_memory()
+    }
+
     pub fn invoke(
         &mut self,
         context: &JsonValue,

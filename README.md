@@ -44,7 +44,7 @@
 | Phase 8N-D | NPC個体ID/campaignと個体Lua routine・SOUL/MEMORYを通常fieldへ接続し、限定review修正後mainへ統合済み |
 | Phase 8N-E | player行動slot/手動優先/pause管理を実装し、`7b9d2090`でmainへ統合済み |
 | Phase 8N-F | party自律狩りのCamp/Mobile方針をLuaへ接続し、`176bf2b0`でmainへ統合済み |
-| Phase 8N-G | NPC個体の自動ステ配分とplayer育成slotを通常fieldへ接続。feature自動受入済み、ChatGPT review待ち |
+| Phase 8N-G | NPC個体の自動ステ配分とplayer育成slotを通常fieldへ接続し`c28bf76d`でmainへ統合済み |
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -392,4 +392,14 @@ playerは行動slotと独立した育成slotを選び、stat autoとskill auto�
 
 このmain-scene verifierは通常fieldの勝利報酬、NPC/playerの自動配分、手動優先、slot独立、3 viewportのpause UI、save/load/new game後のauto OFFを隔離APPDATAで確認します。GUI/OS input/実FPSは自動受入と区別し、未実施なら`NOT_RUN`です。8N-Gの設計/API・Rust/Godot検証結果は[8N設計](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。
 
-8N-G自動受入ではworkspace 364 Rust tests、CLI 15経路、Godot 24 verifier、Release CLI/GDExtension buildを確認しました。growth schedulerは同じ入力/revisionでの再試行抑制と1 tick最大8要求を検査しています。既存8N-C verifierはmanifestに加わった4 growth routineを含む15件を数えるよう更新しています。Windows GUI/OS keyboard・mouse/実描画FPSとRust 1.94 exact toolchainは`NOT_RUN`です。featureはmainへ統合せず、review待ちです。
+8N-GはChatGPT review承認後、`c28bf76d72830b2193a10adc6bdb522a5d5f41fb`でmainへ統合済みです。workspace 364 Rust tests、CLI 15経路、Godot 24 verifier、Release CLI/GDExtension buildをPASSしました。growth schedulerは同じ入力/revisionでの再試行抑制と1 tick最大8要求を検査しています。既存8N-C verifierは4 growth routineを含む15 routeを確認します。Windows GUI/OS keyboard・mouse/実描画FPSとRust 1.94 exact toolchainは`NOT_RUN`です。
+
+### Phase 8N-H 統合管理・受入・Windows試遊候補
+
+Esc内の「ルーチン」pageから外部root/source/active revision、behavior/growth/party route、instance/call/quarantine/instruction/memory/runtime診断を確認し、明示reloadできます。正常reloadはpause中に適用し、session/cast/report/save進行をresetしません。invalid candidateでは前の正常版を維持します。選択slotの削除時だけ該当autoを停止し、slotが戻っても自動再開しません。player行動/自動移動/成長は起動時OFFのまま、手動優先です。
+
+NPC個体`profile.toml`で既存7人格軸を0〜100の範囲でoverrideできます。省略軸は既存content値を保ち、NPC ID/role/HP/XP/statを変えません。`SOUL.md`/`MEMORY.md`は静的資料でruntime解釈しません。現在の標準growth slotは既存skill-tree node `starter_meditation`を使います。
+
+8N-Hの隔離自動受入はworkspace **366 Rust tests**、CLI **15/15**、Godot **25/25** verifier、`fmt/check/clippy -D warnings`、VS2022 x64 Release CLI/GDExtension build/copyでPASS。通常field/Wolfとguardianを同一snapshotからbuiltin/Lua player OFF/ONで各3run、200 core tickずつ比較しました。headless tick p95中央値はfield 22.04〜24.23ms、guardian 17.02〜20.63ms。50ms超の少数tickは残り、単一原因が特定できないため広域最適化はしていません。区間、cast/移動差、ObjectDB警告の扱いは[8N設計記録](docs/design/phase8n-routine-platform.md)と[Phase 8 roadmap](docs/roadmap/phase8-mvp.md)を参照してください。これらのheadless値は描画FPSではありません。
+
+Windows候補は`D:\HealerDuty-MVP-8N-2026-12-10`と同名ZIPです。exe隣の`routines/`に標準Lua/common module/NPC templatesを同梱し、実ユーザー`npcs/`、save/settings/log/cacheを含めません。package source commit/hash、隔離起動とtemplate確認、ZIP checksum、旧package hash、実renderer/GUIの未確認はcloseoutへ記録します。正式release/tagは作成しません。

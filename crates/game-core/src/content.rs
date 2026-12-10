@@ -692,6 +692,67 @@ impl NpcPersonalityProfile {
     }
 }
 
+/// Optional per-character replacements for the existing seven personality axes.
+/// Overrides do not alter the content profile identity or any progression value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NpcPersonalityOverrides {
+    mastery: Option<u8>,
+    reaction_speed: Option<u8>,
+    aggression: Option<u8>,
+    caution: Option<u8>,
+    coordination: Option<u8>,
+    resource_management: Option<u8>,
+    threat_management: Option<u8>,
+}
+
+impl NpcPersonalityOverrides {
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_new(
+        mastery: Option<u8>,
+        reaction_speed: Option<u8>,
+        aggression: Option<u8>,
+        caution: Option<u8>,
+        coordination: Option<u8>,
+        resource_management: Option<u8>,
+        threat_management: Option<u8>,
+    ) -> Option<Self> {
+        [
+            mastery,
+            reaction_speed,
+            aggression,
+            caution,
+            coordination,
+            resource_management,
+            threat_management,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|value| value <= 100)
+        .then_some(Self {
+            mastery,
+            reaction_speed,
+            aggression,
+            caution,
+            coordination,
+            resource_management,
+            threat_management,
+        })
+    }
+
+    pub fn apply(self, base: &NpcPersonalityProfile) -> NpcPersonalityProfile {
+        NpcPersonalityProfile {
+            id: base.id.clone(),
+            mastery: self.mastery.unwrap_or(base.mastery),
+            reaction_speed: self.reaction_speed.unwrap_or(base.reaction_speed),
+            aggression: self.aggression.unwrap_or(base.aggression),
+            caution: self.caution.unwrap_or(base.caution),
+            coordination: self.coordination.unwrap_or(base.coordination),
+            resource_management: self.resource_management.unwrap_or(base.resource_management),
+            threat_management: self.threat_management.unwrap_or(base.threat_management),
+        }
+    }
+}
+
 impl NpcRoleDefinition {
     pub const fn role(&self) -> NpcRole {
         self.role
@@ -4122,12 +4183,37 @@ fn nonzero_location(value: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_id;
+    use super::{ContentPack, NpcPersonalityOverrides, validate_id};
 
     #[test]
     fn identifiers_only_need_a_non_whitespace_value() {
         assert!(validate_id("pack", "$.id", "heal-2").is_ok());
         assert!(validate_id("pack", "$.id", "").is_err());
         assert!(validate_id("pack", "$.id", "   ").is_err());
+    }
+
+    #[test]
+    fn individual_personality_overrides_keep_unset_axes_and_reject_values_above_100() {
+        let content = ContentPack::embedded_demo().unwrap();
+        let base = content
+            .npc_personality_profile("steadfast_veteran")
+            .unwrap();
+        let overrides =
+            NpcPersonalityOverrides::try_new(Some(78), None, Some(66), None, None, Some(42), None)
+                .unwrap();
+        let effective = overrides.apply(base);
+
+        assert_eq!(effective.id(), base.id());
+        assert_eq!(effective.mastery(), 78);
+        assert_eq!(effective.reaction_speed(), base.reaction_speed());
+        assert_eq!(effective.aggression(), 66);
+        assert_eq!(effective.caution(), base.caution());
+        assert_eq!(effective.coordination(), base.coordination());
+        assert_eq!(effective.resource_management(), 42);
+        assert_eq!(effective.threat_management(), base.threat_management());
+        assert!(
+            NpcPersonalityOverrides::try_new(Some(101), None, None, None, None, None, None,)
+                .is_none()
+        );
     }
 }

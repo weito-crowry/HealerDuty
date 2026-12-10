@@ -611,6 +611,101 @@ fn individual_npc_files_route_by_character_id_keep_state_separate_and_survive_re
 }
 
 #[test]
+fn individual_personality_profile_override_is_validated_and_applied_only_to_that_character() {
+    let mut fixture = individual_npc_fixture();
+    let root = TempRoot::new();
+    write_individual_npc_templates(&root);
+    let custom_behavior = "return { decide = function(context, state) return { decision = { reason = 'mastery-' .. context.personality.mastery }, state = state } end }\n";
+    root.write("npc_templates/tank/behavior.lua", custom_behavior);
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_provider(
+            &fixture.content,
+            &[],
+            &fixture.los,
+            &fixture.spatial,
+            &mut manager,
+        )
+        .unwrap();
+
+    let personal_profile = root
+        .path()
+        .join("npcs")
+        .join(fixture.simulation.campaign_id().as_str())
+        .join("2")
+        .join("profile.toml");
+    let mut profile = fs::read_to_string(&personal_profile).unwrap();
+    profile.push_str("\n[personality_override]\nmastery = 21\n");
+    fs::write(personal_profile, profile).unwrap();
+    manager.reload().unwrap();
+
+    for _ in 0..5 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let actions = fixture.simulation.npc_actions();
+    let reason_for = |actor| {
+        actions
+            .iter()
+            .find(|action| action.actor() == actor)
+            .unwrap()
+            .reason()
+    };
+    assert_eq!(reason_for(fixture.tank_one), "mastery-21");
+    assert_eq!(reason_for(fixture.tank_two), "mastery-90");
+
+    let profile_path = root
+        .path()
+        .join("npcs")
+        .join(fixture.simulation.campaign_id().as_str())
+        .join("2")
+        .join("profile.toml");
+    let invalid_profile = fs::read_to_string(&profile_path)
+        .unwrap()
+        .replace("mastery = 21", "mastery = 101");
+    fs::write(profile_path, invalid_profile).unwrap();
+    manager.reload().unwrap();
+    for _ in 0..5 {
+        fixture
+            .simulation
+            .advance_autonomous_combat_tick_with_provider(
+                &fixture.content,
+                &[],
+                &fixture.los,
+                &fixture.spatial,
+                &mut manager,
+            )
+            .unwrap();
+    }
+    let actions = fixture.simulation.npc_actions();
+    let reason_for = |actor| {
+        actions
+            .iter()
+            .find(|action| action.actor() == actor)
+            .unwrap()
+            .reason()
+    };
+    assert_eq!(reason_for(fixture.tank_one), "mastery-21");
+    assert_eq!(reason_for(fixture.tank_two), "mastery-90");
+    assert!(manager.diagnostics().any(|diagnostic| {
+        diagnostic.actor_id.as_deref() == Some("2")
+            && diagnostic.error.contains("between 0 and 100")
+            && diagnostic.error.contains("preserving active revision")
+    }));
+}
+
+#[test]
 fn npc_growth_source_reloads_independently_and_keeps_previous_growth_on_invalid_candidate() {
     let mut fixture = individual_npc_fixture();
     let root = TempRoot::new();

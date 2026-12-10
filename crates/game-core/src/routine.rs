@@ -15,9 +15,9 @@ use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
     BaseStat, BaseStats, CampaignId, CharacterId, CharacterProgression, CombatRequest,
     CombatStatus, EntityId, HealthObservation, LineOfSight, MonsterCombatLoadout,
-    MonsterSecondaryCondition, NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings,
-    PerceptionView, ProgressionRole, SenseLevel, SkillTreeGrant, StatusObservation, TargetRule,
-    TelegraphId, TelegraphVisual, WorldPosition,
+    MonsterSecondaryCondition, NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole,
+    PerceivedEntity, PerceptionSettings, PerceptionView, ProgressionRole, SenseLevel,
+    SkillTreeGrant, StatusObservation, TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -1733,6 +1733,12 @@ impl RoutineProviderError {
 
 /// Provider abstraction. Defaults make intentionally unused domains no-ops.
 pub trait RoutineProvider {
+    /// Optional validated per-character preferences from the host routine profile.
+    /// Core still owns the referenced content profile and applies only these seven axes.
+    fn npc_personality_overrides(&self, _actor: EntityId) -> Option<NpcPersonalityOverrides> {
+        None
+    }
+
     fn decide_behavior(
         &mut self,
         _context: &BehaviorContext<'_>,

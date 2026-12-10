@@ -34,6 +34,8 @@ signal pause_action_requested(action: String)
 signal settings_changed(settings: Dictionary)
 signal routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool)
 signal growth_control_requested(slot_id: String, stats_enabled: bool, skills_enabled: bool)
+signal routine_management_refresh_requested
+signal routine_reload_requested
 
 const PARTY_ROW_SCENE := preload("res://scenes/ui/party_member_row.tscn")
 const SKILL_SLOT_SCENE := preload("res://scenes/ui/skill_slot.tscn")
@@ -273,6 +275,7 @@ func _connect_controls() -> void:
 	_pause_menu.settings_changed.connect(func(settings: Dictionary): settings_changed.emit(settings))
 	_pause_menu.routine_control_requested.connect(func(slot_id: String, behavior_enabled: bool, movement_enabled: bool): routine_control_requested.emit(slot_id, behavior_enabled, movement_enabled))
 	_pause_menu.growth_control_requested.connect(func(slot_id: String, stats_enabled: bool, skills_enabled: bool): growth_control_requested.emit(slot_id, stats_enabled, skills_enabled))
+	_pause_menu.routine_reload_requested.connect(func(): routine_reload_requested.emit())
 
 
 func _update_command_panel_layout() -> void:
@@ -774,6 +777,10 @@ func set_player_growth_routine_state(slots: Array, selected_slot: String, stats_
 	_pause_menu.call("set_growth_routine_state", slots, selected_slot, stats_enabled, skills_enabled, status_text)
 
 
+func set_routine_manager_status(status_text: String) -> void:
+	_pause_menu.call("set_routine_manager_status", status_text)
+
+
 func set_player_routine_indicator(enabled: bool, label_text: String) -> void:
 	var indicator := $Layout/PlayerRoutineIndicator as Label
 	indicator.text = label_text
@@ -795,7 +802,9 @@ func _on_pause_menu_action(action: String) -> void:
 			_pause_menu.call("open_external_view")
 			_set_open_dock("help")
 		"progression": open_external_management("progression")
-		"routines": _pause_menu.call("show_routines")
+		"routines":
+			_pause_menu.call("show_routines")
+			routine_management_refresh_requested.emit()
 		"inventory": open_external_management("inventory")
 		"shop": open_external_management("shop")
 		"quit_confirmed": pause_action_requested.emit("quit_confirmed")

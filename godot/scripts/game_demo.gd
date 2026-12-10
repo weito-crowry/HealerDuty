@@ -60,6 +60,7 @@ var field_mode := false
 var training_fixture_mode := false
 var performance_diagnostics_enabled := false
 var last_performance_metrics: Dictionary = {}
+var performance_physics_samples: Array[int] = []
 var _save_slot_path := ""
 var _load_sync_pending := false
 var _load_sync_error := ""
@@ -162,6 +163,8 @@ func _connect_hud() -> void:
 	hud.settings_changed.connect(_save_and_apply_settings)
 	hud.routine_control_requested.connect(_on_player_routine_control_requested)
 	hud.growth_control_requested.connect(_on_player_growth_control_requested)
+	hud.routine_management_refresh_requested.connect(_refresh_routine_manager_status)
+	hud.routine_reload_requested.connect(_reload_routines_from_pause)
 
 
 func _update_save_controls() -> void:
@@ -582,28 +585,35 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var physics_callback_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	if camera != null and is_instance_valid(camera) and get_world_3d() != null and is_instance_valid(hud) and not _load_sync_pending:
 		var overlay_occlusion_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 		hud.refresh_world_overlay_occlusion(camera, actor_nodes_by_id, get_world_3d().direct_space_state)
 		var overlay_layer := hud.get_node("Layout/WorldOverlayLayer")
 		_record_performance_since("world_overlay_occlusion", overlay_occlusion_started_usec, int(overlay_layer.call("occlusion_query_count")))
 	if core == null or player == null:
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	if _load_sync_pending:
 		if not _load_sync_error.is_empty():
+			_record_physics_callback(physics_callback_started_usec)
 			return
 		var navigation_map: RID = navigation_region.get_navigation_map()
 		if NavigationServer3D.map_get_iteration_id(navigation_map) == 0:
+			_record_physics_callback(physics_callback_started_usec)
 			return
 		if _load_failure_injection == "sync_position":
 			_load_failure_injection = ""
 			_load_sync_failed("検証用position同期故障注入")
+			_record_physics_callback(physics_callback_started_usec)
 			return
 		if not _commit_demo_positions():
 			_load_sync_failed("position同期: " + str(core.call("last_error")))
+			_record_physics_callback(physics_callback_started_usec)
 			return
 		if not _refresh_field_spawn_candidates(true):
 			_load_sync_failed("Nav/LOS/spawn同期に失敗しました。")
+			_record_physics_callback(physics_callback_started_usec)
 			return
 		for body in _pending_loaded_bodies:
 			_enable_staged_actor_collisions(body)
@@ -616,20 +626,25 @@ func _physics_process(delta: float) -> void:
 		_load_sync_error = ""
 		combat_frame_accumulator = 0
 		_update_save_controls()
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	if get_tree().paused:
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	_move_player(delta)
 	_move_followers(delta)
 	if not _commit_demo_positions():
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	combat_frame_accumulator += 1
 	if combat_frame_accumulator < COMBAT_FRAMES_PER_TICK:
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	combat_frame_accumulator -= COMBAT_FRAMES_PER_TICK
 	var tick_result: int = _advance_core_combat_tick()
 	if tick_result < 0:
 		hud.set_feedback("core combat tickに失敗しました: %s" % core.call("last_error"))
+		_record_physics_callback(physics_callback_started_usec)
 		return
 	var hud_projection_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	_refresh_hud()
@@ -637,6 +652,18 @@ func _physics_process(delta: float) -> void:
 	var telegraph_update_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	_refresh_telegraphs()
 	_record_performance_since("telegraph_update", telegraph_update_started_usec, 1)
+	_record_physics_callback(physics_callback_started_usec)
+
+
+func _record_physics_callback(started_usec: int) -> void:
+	if not performance_diagnostics_enabled:
+		return
+	var callback_usec := Time.get_ticks_usec() - started_usec
+	last_performance_metrics["physics_callback_last_usec"] = callback_usec
+	last_performance_metrics["physics_callback_count"] = int(last_performance_metrics.get("physics_callback_count", 0)) + 1
+	performance_physics_samples.append(callback_usec)
+	if performance_physics_samples.size() > 4096:
+		performance_physics_samples.pop_front()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1743,8 +1770,17 @@ func _advance_core_combat_tick() -> int:
 		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
 		_update_player_routine_ui()
 		if not get_tree().paused and not _load_sync_pending:
-			_process_growth_routines()
+			var growth_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
+			var growth_applied := _process_growth_routines()
+			_record_performance_since("growth_scheduler", growth_started_usec, growth_applied)
 		_update_player_growth_routine_ui()
+		if performance_diagnostics_enabled and core.has_method("routine_tick_metrics"):
+			var lua_metrics: Dictionary = core.call("routine_tick_metrics")
+			_record_performance("lua_runtime", int(lua_metrics.get("lua_elapsed_micros", 0)), int(lua_metrics.get("calls", 0)))
+			_record_performance("lua_projection", int(lua_metrics.get("projection_micros", 0)), int(lua_metrics.get("calls", 0)))
+			last_performance_metrics["lua_instructions"] = int(lua_metrics.get("instructions", 0))
+			last_performance_metrics["party_candidate_rows"] = int(lua_metrics.get("party_candidate_rows", 0))
+			last_performance_metrics["party_candidates"] = int(lua_metrics.get("party_candidates", 0))
 	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
 
@@ -1826,7 +1862,8 @@ func _configure_monster_routines(target_core: Object) -> void:
 	var selected_root := explicit_root if not explicit_root.is_empty() else development_root
 	if explicit_root.is_empty() and not FileAccess.file_exists(development_root.path_join("manifest.toml")):
 		selected_root = OS.get_executable_path().get_base_dir().path_join("routines")
-	if not bool(target_core.call("configure_monster_routines_root", selected_root)):
+	var configure_method := "configure_routines_root" if target_core.has_method("configure_routines_root") else "configure_monster_routines_root"
+	if not bool(target_core.call(configure_method, selected_root)):
 		push_warning("種族別ルーチンを有効化できませんでした。組込AIで通常fieldを続行します。")
 
 
@@ -1910,10 +1947,12 @@ func _stop_player_growth_runtime() -> void:
 	_update_player_growth_routine_ui()
 
 
-func _process_growth_routines() -> void:
+func _process_growth_routines() -> int:
 	if core == null or not is_instance_valid(core) or not core.has_method("process_growth_routines"):
-		return
+		return 0
 	var applied: Array = core.call("process_growth_routines")
+	var applied_any := false
+	var applied_count := 0
 	for item in applied:
 		if not item is Dictionary:
 			continue
@@ -1929,9 +1968,100 @@ func _process_growth_routines() -> void:
 				description = "%sを習得" % str(_node_display_name(node_id))
 		if description.is_empty():
 			continue
+		applied_any = true
+		applied_count += 1
 		var subject := "自分" if actor_id == int(entity_ids_by_role.get("player", -1)) else _actor_display_name(actor_id)
 		hud.append_message("system", "育成", "%sの自動育成: %s (%s)" % [subject, description, "能力" if domain == "stats" else "スキル"])
-	_player_growth_ui_signature.clear()
+	if applied_any:
+		_player_growth_ui_signature.clear()
+	return applied_count
+
+
+func _reload_routines_from_pause() -> void:
+	if core == null or not is_instance_valid(core) or not core.has_method("reload_routines"):
+		hud.set_routine_manager_status("ルーチン管理APIを利用できません。手動操作は引き続き利用できます。")
+		return
+	var reloaded := bool(core.call("reload_routines"))
+	if reloaded:
+		var behavior_slots: Array = core.call("player_behavior_slots")
+		var growth_slots: Array = core.call("player_growth_slots")
+		var behavior_present := _routine_slot_exists(behavior_slots, str(_active_settings.get("player_behavior_slot_id", "")))
+		var growth_present := _routine_slot_exists(growth_slots, str(_active_settings.get("player_growth_slot_id", "")))
+		if not behavior_present:
+			_player_routine_auto_enabled = false
+			_player_routine_movement_enabled = false
+			_clear_player_routine_movement()
+		if not growth_present and core.has_method("stop_player_growth_automation"):
+			core.call("stop_player_growth_automation")
+		_player_routine_ui_signature.clear()
+		_player_growth_ui_signature.clear()
+		_update_player_routine_ui()
+		_update_player_growth_routine_ui()
+	_refresh_routine_manager_status()
+	if reloaded:
+		hud.set_feedback("ルーチンを再読込しました。ゲーム進行・進行中の戦闘状態は維持されています。")
+	else:
+		hud.set_feedback("再読込に失敗しました。前の正常版を維持し、手動操作を続けられます。")
+
+
+func _routine_slot_exists(slots: Array, slot_id: String) -> bool:
+	if slot_id.is_empty():
+		return true
+	for slot in slots:
+		if slot is Dictionary and str(slot.get("slot_id", "")) == slot_id:
+			return true
+	return false
+
+
+func _refresh_routine_manager_status() -> void:
+	if core == null or not is_instance_valid(core) or not core.has_method("routine_manager_status"):
+		hud.set_routine_manager_status("組込AIで通常プレイできます。外部routine rootは未設定です。")
+		return
+	var status: Dictionary = core.call("routine_manager_status")
+	var root := str(status.get("root", "未設定"))
+	var active := str(status.get("active_revision", ""))
+	var source := str(status.get("source_revision", ""))
+	var source_error := str(status.get("source_error", ""))
+	var last_error := str(status.get("last_error", ""))
+	var state_text := "有効" if bool(status.get("ready", false)) else "builtin fallback"
+	if not source_error.is_empty():
+		state_text = "source不正（active版を維持）: %s" % source_error
+	elif not last_error.is_empty():
+		state_text += " / %s" % last_error
+	var routes_by_kind: Dictionary = {"behavior": PackedStringArray(), "growth": PackedStringArray(), "party": PackedStringArray()}
+	for route_value in core.call("routine_manager_list"):
+		var kind := str(route_value.get("kind", ""))
+		if routes_by_kind.has(kind):
+			# PackedStringArray is copied when read from Dictionary; store the append back.
+			var route_ids: PackedStringArray = routes_by_kind[kind]
+			route_ids.append(str(route_value.get("id", "")))
+			routes_by_kind[kind] = route_ids
+	var route_summary := " / ".join([
+		"behavior [%s]" % ", ".join(routes_by_kind["behavior"]),
+		"growth [%s]" % ", ".join(routes_by_kind["growth"]),
+		"party [%s]" % ", ".join(routes_by_kind["party"]),
+	])
+	var summary := "%s\nroot: %s\nsource: %s / active: %s\ninstance %s (behavior %s, growth %s, party %s) / calls %s / quarantine %s\nLua time %sµs / projection %sµs / last instructions %s / memory %s bytes" % [
+		state_text,
+		root,
+		"未検証" if source.is_empty() else source.left(12),
+		"未稼働" if active.is_empty() else active.left(12),
+		str(status.get("runtime_instances", 0)),
+		str(status.get("behavior_instances", 0)),
+		str(status.get("growth_instances", 0)),
+		str(status.get("party_instances", 0)),
+		str(status.get("calls", 0)),
+		str(status.get("quarantined_instances", 0)),
+		str(status.get("lua_elapsed_micros", 0)),
+		str(status.get("projection_micros", 0)),
+		str(status.get("instructions_last_tick", 0)),
+		str(status.get("memory_bytes", 0)),
+	]
+	summary += "\nroutes: " + (route_summary if bool(status.get("source_valid", false)) else "source route unavailable")
+	var diagnostic := str(status.get("last_diagnostic_error", ""))
+	if not diagnostic.is_empty():
+		summary += "\nlatest: %s / actor %s / tick %s / %s" % [str(status.get("last_diagnostic_routine", "")), str(status.get("last_diagnostic_actor_id", "")), str(status.get("last_diagnostic_tick", "")), diagnostic]
+	hud.set_routine_manager_status(summary)
 
 
 func _growth_stat_name(stat: String) -> String:

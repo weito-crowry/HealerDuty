@@ -4,14 +4,17 @@ signal action_requested(action: String)
 signal settings_changed(settings: Dictionary)
 signal routine_control_requested(slot_id: String, behavior_enabled: bool, movement_enabled: bool)
 signal growth_control_requested(slot_id: String, stats_enabled: bool, skills_enabled: bool)
+signal routine_reload_requested
 
 var _main_page: VBoxContainer
 var _settings_page: VBoxContainer
-var _routine_page: VBoxContainer
+var _routine_page: ScrollContainer
+var _routine_content: VBoxContainer
 var _routine_slot_option: OptionButton
 var _routine_auto_toggle: CheckButton
 var _routine_movement_toggle: CheckButton
 var _routine_status: Label
+var _routine_manager_status: Label
 var _growth_slot_option: OptionButton
 var _growth_stats_toggle: CheckButton
 var _growth_skills_toggle: CheckButton
@@ -248,22 +251,34 @@ func _build_ui() -> void:
 	settings_buttons.add_child(back_button)
 	_settings_page.add_child(settings_buttons)
 
-	_routine_page = VBoxContainer.new()
+	_routine_page = ScrollContainer.new()
 	_routine_page.name = "Routines"
 	_routine_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_routine_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_routine_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_routine_page.add_theme_constant_override("separation", 10)
 	_routine_page.hide()
 	pages.add_child(_routine_page)
+	_routine_content = VBoxContainer.new()
+	_routine_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_routine_content.add_theme_constant_override("separation", 8)
+	_routine_page.add_child(_routine_content)
 	var routine_title := Label.new()
 	routine_title.text = "プレイヤー行動ルーチン"
 	routine_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	routine_title.add_theme_font_size_override("font_size", 20)
-	_routine_page.add_child(routine_title)
+	_routine_content.add_child(routine_title)
 	var routine_description := Label.new()
-	routine_description.text = "習得済みskillと公開情報を使います。手動skillと移動入力が優先されます。"
+	routine_description.text = "習得済みskillと公開情報を使います。手動skillと移動入力が優先されます。外部routineは実行ファイル横の routines/ で編集できます。"
 	routine_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	routine_description.add_theme_font_size_override("font_size", 12)
-	_routine_page.add_child(routine_description)
+	_routine_content.add_child(routine_description)
+	_routine_manager_status = Label.new()
+	_routine_manager_status.name = "RoutineManagerStatus"
+	_routine_manager_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_routine_manager_status.custom_minimum_size.y = 56
+	_routine_manager_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_routine_content.add_child(_routine_manager_status)
 	var slot_row := HBoxContainer.new()
 	slot_row.add_child(_setting_label("行動slot", 130))
 	_routine_slot_option = OptionButton.new()
@@ -272,29 +287,29 @@ func _build_ui() -> void:
 	_routine_slot_option.focus_mode = Control.FOCUS_NONE
 	_routine_slot_option.item_selected.connect(_on_routine_slot_selected)
 	slot_row.add_child(_routine_slot_option)
-	_routine_page.add_child(slot_row)
+	_routine_content.add_child(slot_row)
 	_routine_auto_toggle = CheckButton.new()
 	_routine_auto_toggle.name = "PlayerBehaviorEnabled"
 	_routine_auto_toggle.text = "行動ルーチンを有効化"
 	_routine_auto_toggle.focus_mode = Control.FOCUS_NONE
 	_routine_auto_toggle.toggled.connect(_on_routine_auto_toggled)
-	_routine_page.add_child(_routine_auto_toggle)
+	_routine_content.add_child(_routine_auto_toggle)
 	_routine_movement_toggle = CheckButton.new()
 	_routine_movement_toggle.name = "PlayerAutoMovementEnabled"
 	_routine_movement_toggle.text = "選択中の交戦対象へ自動移動"
 	_routine_movement_toggle.focus_mode = Control.FOCUS_NONE
 	_routine_movement_toggle.toggled.connect(_on_routine_movement_toggled)
-	_routine_page.add_child(_routine_movement_toggle)
+	_routine_content.add_child(_routine_movement_toggle)
 	_routine_status = Label.new()
 	_routine_status.name = "PlayerRoutineStatus"
 	_routine_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_routine_status.custom_minimum_size.y = 42
 	_routine_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_routine_page.add_child(_routine_status)
+	_routine_content.add_child(_routine_status)
 	var growth_title := Label.new()
 	growth_title.text = "育成ルーチン"
 	growth_title.add_theme_font_size_override("font_size", 15)
-	_routine_page.add_child(growth_title)
+	_routine_content.add_child(growth_title)
 	var growth_slot_row := HBoxContainer.new()
 	growth_slot_row.add_child(_setting_label("育成slot", 130))
 	_growth_slot_option = OptionButton.new()
@@ -303,7 +318,7 @@ func _build_ui() -> void:
 	_growth_slot_option.focus_mode = Control.FOCUS_NONE
 	_growth_slot_option.item_selected.connect(_on_growth_slot_selected)
 	growth_slot_row.add_child(_growth_slot_option)
-	_routine_page.add_child(growth_slot_row)
+	_routine_content.add_child(growth_slot_row)
 	var growth_toggle_row := HBoxContainer.new()
 	_growth_stats_toggle = CheckButton.new()
 	_growth_stats_toggle.name = "PlayerGrowthStatsEnabled"
@@ -317,14 +332,17 @@ func _build_ui() -> void:
 	_growth_skills_toggle.focus_mode = Control.FOCUS_NONE
 	_growth_skills_toggle.toggled.connect(_on_growth_skills_toggled)
 	growth_toggle_row.add_child(_growth_skills_toggle)
-	_routine_page.add_child(growth_toggle_row)
+	_routine_content.add_child(growth_toggle_row)
 	_growth_status = Label.new()
 	_growth_status.name = "PlayerGrowthStatus"
 	_growth_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_growth_status.custom_minimum_size.y = 34
 	_growth_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_routine_page.add_child(_growth_status)
+	_routine_content.add_child(_growth_status)
 	var routine_buttons := HBoxContainer.new()
+	var routine_reload := _plain_button("RoutineReloadButton", "ルーチン再読込")
+	routine_reload.pressed.connect(func(): routine_reload_requested.emit())
+	routine_buttons.add_child(routine_reload)
 	var routine_stop := _plain_button("RoutineStopButton", "停止")
 	routine_stop.pressed.connect(_stop_player_routine)
 	routine_buttons.add_child(routine_stop)
@@ -334,7 +352,7 @@ func _build_ui() -> void:
 	var routine_back := _plain_button("RoutineBackButton", "戻る")
 	routine_back.pressed.connect(show_main)
 	routine_buttons.add_child(routine_back)
-	_routine_page.add_child(routine_buttons)
+	_routine_content.add_child(routine_buttons)
 
 	_exit_confirmation = ConfirmationDialog.new()
 	_exit_confirmation.name = "ExitConfirmation"
@@ -516,8 +534,12 @@ func set_routine_state(slots: Array, selected_slot: String, behavior_enabled: bo
 	_routine_slot_option.select(selected_index)
 	_routine_auto_toggle.set_pressed_no_signal(behavior_enabled)
 	_routine_movement_toggle.set_pressed_no_signal(movement_enabled)
-	_routine_auto_toggle.disabled = selected_slot.is_empty()
-	_routine_movement_toggle.disabled = selected_slot.is_empty() or not behavior_enabled
+	_routine_auto_toggle.disabled = selected_index == 0
+	_routine_movement_toggle.disabled = selected_index == 0 or not behavior_enabled
+
+
+func set_routine_manager_status(status_text: String) -> void:
+	_routine_manager_status.text = status_text
 
 
 func set_growth_routine_state(slots: Array, selected_slot: String, stats_enabled: bool, skills_enabled: bool, status_text: String) -> void:
@@ -542,8 +564,8 @@ func set_growth_routine_state(slots: Array, selected_slot: String, stats_enabled
 	_growth_slot_option.select(selected_index)
 	_growth_stats_toggle.set_pressed_no_signal(stats_enabled)
 	_growth_skills_toggle.set_pressed_no_signal(skills_enabled)
-	_growth_stats_toggle.disabled = selected_slot.is_empty()
-	_growth_skills_toggle.disabled = selected_slot.is_empty()
+	_growth_stats_toggle.disabled = selected_index == 0
+	_growth_skills_toggle.disabled = selected_index == 0
 	_growth_status.text = status_text
 
 

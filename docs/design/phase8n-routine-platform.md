@@ -1,7 +1,7 @@
 # Phase 8N-0 — 外部ルーチン・NPC人格管理 詳細設計
 
 - 基準: Phase 8M main `0ef3460193aee1ddd3a7d096200a9b8ecb44d40c`（8L hotfix含む）
-- 状態: 8N-0詳細設計を完了。8N-A〜Fは限定review修正を含めmainへ統合済み。8N-Gは実装・自動受入済みでfeature branchのChatGPT review待ち。8N-Hは未着手。
+- 状態: 8N-0詳細設計を完了。8N-A〜Gはreview済みでmainへ統合済み（G tip `c28bf76d72830b2193a10adc6bdb522a5d5f41fb`）。8N-Hは現在実装・総合検証中のfeature branchで、main統合はreview後。
 - 対象: 通常森林field、既存4人party・敵・boss、Windows native/CLI/Godot
 - 関連: [4C/D](phase4cd-positioning-party-orders.md)、[4E/F](phase4ef-npc-personality-integration.md)、[6C/D](phase6cd-monster-ai-autonomous-hunting.md)、[7A/B](phase7ab-progression-rewards.md)、[7C/D](phase7cd-skill-tree-inventory-equipment.md)、[7E/F](phase7ef-save-load-progression-integration.md)、[8M](phase8m-movement-responsiveness.md)
 
@@ -429,7 +429,7 @@ CLI timing excludes adapter preparation in `core` and uses a lightweight CLI LOS
 F Rust tests compare builtin/default Lua on same contexts and test threshold boundaries, Victory/Search/Recovery, legal candidate ordering, explicit stop/KO/Retreat/mode and invalid/stale token fallback, alternate Rest/Wait/target policies, and provider co-existence. Final `cargo test --workspace -- --quiet` was **358 passed / 0 failed**. `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `git diff --check`, VS 2022 x64 Release GDExtension build/copy, and Release CLI build all passed. The existing 14 CLI entry paths plus `--party-routines-scenario` passed 15/15. Existing 22 Godot verifiers plus the new normal-main-scene F verifier passed 23/23. Manifest validation reported 11 routines/3 modules/34,243 source bytes. The final F main-scene run recorded Victory, core Recover, new Lua-selected target 14, 78 party calls before H OFF, and zero party provider failures. No ObjectDB warning appeared in the F verifier; the same full batch emitted a known 4 ObjectDB exit warning from the existing 8N-D verifier with exit 0. This is a verifier observation, not a claim about a game memory leak; H will check reproducibility. Exact Rust 1.94, Windows GUI/OS input and renderer FPS remain `NOT_RUN`. Ordinary save/settings and the 8M package were not changed.
 ## 17. 8N-G 育成routine実装・検証
 
-8N-GはF統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成した。GはNPC個体別stat配分とplayerの独立育成slotを通常fieldへ接続する。以下の設計/実装記録はfeature branchの受入内容であり、main統合はreview後に行う。
+8N-GはF統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成し、review承認後`c28bf76d72830b2193a10adc6bdb522a5d5f41fb`でmainへ統合済み。GはNPC個体別stat配分とplayerの独立育成slotを通常fieldへ接続した。以下はGのcloseout記録。
 
 ### Typed Growth contract
 
@@ -459,4 +459,48 @@ Rust testsはGrowthDomainごとのcore適用、cross-domain/KO/combat拒否、NP
 - Godot verifierは24/24 PASS（既存23 + G）。Windows PowerShell 5.1で一部既存wrapperのprocess exit codeが取得できなかったため該当16 verifierをPowerShell 7で再実行し、すべてexit 0を確認した。8N-C verifierは追加growth route分のactive routine countを15へ更新し、通常sceneの到達可能candidate/Lua接敵/実core skill回帰を維持して再検証した。
 - 8N-Cと8N-D verifier終了時にObjectDB 2件/4件のwarningを観測したが、いずれもprocess exit 0。実game memory leakの証拠とは扱わず、8N-Hで再現性を確認する既知観測として記録する。
 - Growth schedulerの最大8要求/tickと同条件のattempt fingerprint抑制はコード・回帰で確認。G固有の複数run timing benchmarkは実施していないため、growthの定量性能比較は`NOT_RUN`で8N-Hの区間測定へ引き継ぐ。Rust 1.94 exact toolchain、Windows GUI/OS input/実描画FPSも`NOT_RUN`。
-- 通常user save/settings、8M package、save schemaは変更していない。G featureはcommit/push後にChatGPT review待ちとし、main統合・H・packageは未実施。
+- 通常user save/settings、8M package、save schemaは変更していない。Gはmainへ統合済み。Hはそのmainを基点とする`codex/phase8nh-routine-acceptance-package`で実装/総合受入中。H main統合とpackageは後述closeoutに記録する。
+
+## 18. 8N-H 統合管理・性能・Windows候補
+
+8N-HはG統合main `c28bf76d72830b2193a10adc6bdb522a5d5f41fb`を基点とする`codex/phase8nh-routine-acceptance-package`上で実装する。mainへはChatGPT review後に統合する。
+
+### 統合管理・明示reload
+
+- Escの「ルーチン」pageは既存行動/成長slot選択と独立auto toggleを維持し、共通managerからroot、source/active revision、routine一覧をbehavior/growth/party domain別に表示する。行動slot、growth slot、party hunting modeは現在の割当を表示し、manager statusにはinstance数、呼出し、quarantine、命令数、memory、runtime/projection時間、最新diagnosticのroute/actor/tick/reasonを含める。内部診断は管理pageに限り、通常message/logへ流さない。
+- `HealerCore.configure_routines_root`、`validate_routines`、`reload_routines`、`routine_manager_status/list/diagnostics/tick_metrics`は全domain共通の入口。legacy monster-named methodは互換経路として保持する。statusはroutine sourceをcompileして妥当性確認するため、pause pageを開く時と明示reload後にのみ取得し、毎frame pollしない。last-tick metric APIはcacheのみを返す。
+- manager pageの「ルーチン再読込」はGameDemoの既存paused/main-thread event経路からcandidate validate/activateを行う。通常world tick停止中に有効版を切り替え、scene/Simulation/combat session/cast/report/progressionはresetしない。invalid global candidateは旧正常active revision/VM/stateを保持してsource errorを併記し、修正してreloadすると回復する。
+- 成功candidateで選択済みplayer behavior/growth slot IDがmanifestから消えたら該当autoだけ停止し、選択IDはsettingsに残す。missing slot controlをdisabled表示し、同じslotを後で戻してもユーザーが再度有効化するまでautoを再開しない。missing/invalid routines rootはbuiltin fallback/manual operationで通常fieldを起動可能にする。external `routines/`は実行ファイル横で編集する。
+- Manager list/status/diagnostic ringはstatus/active revisionとsource revisionを分ける。NPC個体のbehavior/growth invalid reloadは同identityの旧正常VMとstateを維持し、それぞれ独立したsource/active revisionとdomainを記録する。共通candidate/module更新はmanifestとして原子的にvalidateし、失敗時activeを保持する。
+
+### NPC個体profile override
+
+- `profile.toml`へ任意の`[personality_override]` tableを追加できる。許可fieldは`mastery`, `reaction_speed`, `aggression`, `caution`, `coordination`, `resource_management`, `threat_management`で各0〜100 integer。省略fieldは既存content profileから引き継ぐ。
+- `NpcPersonalityOverrides`はRust core typed valueで上限を検証し、既存content `NpcPersonalityProfile`のID・未指定値を保持して、そのNPCのdecision cadence・reaction・AI評価用effective profileだけを作る。Simulation/saveへoverrideを書き込まず、HP/XP/stat/role/identity/loadoutを変更しない。individual profile invalidは該当identityだけをfallbackし、他actor/monsterは維持する。SOUL/MEMORY markdownはruntime解釈しない。
+- Lua behavior/growthを持たない個体でも有効overrideだけを使用できる。reloadで新値を適用し、invalid profile reloadではactive個体の旧値/routeを維持する。旧profileにはtableがないため、v1/v2 save互換や既存個体資料の上書きは不要。NPC skill pointは職業別tree未定義のため保持する。
+
+### 性能計測と比較
+
+- 通常`game_demo`のprofilingはverifier内のmemory-only switchで有効にする。core tick全体、spatial query plan、LOS再計画/照会、候補・spawn query、growth scheduler、HUD投影、telegraph更新、Lua runtime/projection、実`_physics_process` callbackを記録する。managerのcacheからtickごとのcall/instruction/party候補を、実行後のstatusからinstance数とmemory高水位を取得する。計測用の永続設定やlogは追加しない。
+- `_process_growth_routines`は適用件数を返し、有効なprogression変更または明示設定変更時だけplayer成長UI signatureを無効化する。empty/wait passではcacheを維持する。攻撃魔法の標準例は実在する`starter_meditation` node IDを使う。
+- 比較には通常non-practice save snapshot（SHA記録）を1つ使い、actor/位置/tick/report signature、選択対象、通常core combat開始を揃え、各mode/scenarioを200 core tick×3回実行する。比較modeはbuiltin/fallback、NPC/monster/partyのLua有効・player behavior OFF、同じLua構成でplayer `attack-support` ON。自動移動は独立した初期OFF設定なので比較中もOFFにする。player slotのcallと実castを別に数え、0 castは固定条件で攻撃が成立する局面がなかったことを示すのであって、Lua APIの失敗を意味しない。通常Lua由来の攻撃/回復requestは8N-E main-scene回帰で別途確認する。
+- 通常forest/wolfと、同じ保存field snapshotから開始するguardian戦を測る。各runはphase別p50/p95/p99/max/>50ms件数、600 physics callbackの同じ分布、LOS/Nav spatial pair、candidate/spawn query数、growth attempt、Lua call/instruction/party candidate、memory/instance、行動差を記録する。headless Godot callbackは実renderer FPS/frametimeではない。実FPSは別の手動受入で測り、未測定は`NOT_RUN`とする。
+- Eの24 tick tailとFのparty単独CLI測定は履歴値として区別する。H比較は測定で支配的な区間を特定するために使い、安定した帰属のない単発maxから全体最適化へ広げない。E/G growthは戦闘中に実行せず、同一fingerprint/waitの再評価を抑える。
+
+### Windows trial candidate
+
+- Build source commit is fixed before `scripts/export-windows.ps1`; use Godot 4.7.2 Standard Windows x86_64 Release template and the VS2022 x64 Release GDExtension. Candidate folder is `D:\HealerDuty-MVP-8N-2026-12-10` (if already occupied, use a fresh suffix without overwrite) and corresponding ZIP. Include EXE/PCK/GDExtension/VCRUNTIME, exe-adjacent `routines/manifest.toml`, standard monster/NPC-template/player/party Lua and common modules, and package/license notices including vendored Lua licensing. Never copy `routines/npcs/` campaign data, save/settings/log/cache or test fixture.
+- Isolated exported-package smoke must run the exported EXE outside the repository with isolated APPDATA/LOCALAPPDATA and writable local install path. It must verify EXE/PCK/extension startup, adjacent routine root consumption, initial NPC-template creation without overwrite, and ordinary field initialization; a plain `--quit-after` startup is reported separately from the source main-scene verifier that observes actual Lua calls/route decisions. Do not add a product debug permission/API solely for package probing.
+- ZIP extraction checksum verifies every manifest entry. BUILD_INFO records export source SHA; package files first shipped and runtime-generated campaign templates are distinguished. Candidate is for review/playtest only, no GitHub release/tag. GUI/OS input/actual renderer FPS/interactive package save-load-restart remain `NOT_RUN` unless exercised directly.
+
+### 8N-H 実装・検証・配布closeout
+
+H verifierは通常non-practice main sceneでroot/source/active revisionとdomain route一覧、明示reload、invalid source時の旧active版保持、修正後reload、slot消失時のauto停止と復帰時のauto OFF、空growth passでUI cacheが保持されることを確認した。3 viewportでpause管理UIとgrowth操作の可視/到達性を検査した。通常fieldのLua route call、Wolf戦の実core session、同一field snapshotでのfield/guardian性能比較を通り、計18条件（2scenario×3mode×3run）、各200 core tick/600 physics callbackを取得した。8N-Eの別検査では通常player Lua attack/heal requestの実core適用を確認済み。
+
+H性能のsnapshot SHAは`d5bae607a7c153d05173a57664f2214e1448d27052a5730d93b3e4135014cdca`。各runのcore/physics区間p50/p95/p99/max/>50ms、spatial/LOS/Nav/candidate件数、growth scheduler、Lua calls/instructions/memory/instances、cast-start、actor移動量は[Phase 8 roadmap](../roadmap/phase8-mvp.md)に記録する。合計tickのheadless p95中央値は通常fieldで22.04〜24.23ms、guardianで17.02〜20.63ms。50ms超と単発maxは残るが、候補query/HUD projectionが主要な測定区間であり安定した単一原因は特定できなかった。実renderer FPSは`NOT_RUN`。
+
+H時点の統合受入はworkspace 366 Rust tests、CLI 15/15 entry path、Godot 25/25 verifier。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS2022 x64 Release CLI/GDExtension build/copyはPASS。Rust 1.94 exact toolchainは未導入のため`NOT_RUN`。
+
+ObjectDB終了観測は8N-C再実行で再現しなかった。8N-Dのverifierをverboseで再実行するとexit 0のまま`AudioStreamWAV` 2件、`AudioStreamPlaybackWAV` 2件と`StringName Master` 1件が終了時に残り、通常main scene 60 frame起動ではwarningなしだった。verifierの音声teardownに結び付く観測として記録し、実ゲームのleakとは断定しない。長時間lifecycleのinstance数とmemoryはHの隔離検査で上限内に収まった。
+
+Windows candidateのsource SHA、絶対path、全file数/bytes/hash、ZIP展開checksum、隔離起動・routine root/template検査、旧package hash、GUI等の`NOT_RUN`項目はpackage作成後にこの節へ追記する。feature review待ちSHAとmain統合状態は分けて記録し、このH作業ではmainを更新しない。

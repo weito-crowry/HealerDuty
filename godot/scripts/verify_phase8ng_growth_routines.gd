@@ -98,8 +98,12 @@ func _run() -> void:
 	var skills_toggle := pause_menu.find_child("PlayerGrowthSkillsEnabled", true, false) as CheckButton
 	var growth_status_label := pause_menu.find_child("PlayerGrowthStatus", true, false) as Label
 	var growth_stop_button := pause_menu.find_child("GrowthRoutineStopButton", true, false) as Button
+	var routine_scroll := routine_page as ScrollContainer
 	if routine_page == null or growth_slot_option == null or stats_toggle == null or skills_toggle == null or growth_status_label == null or growth_stop_button == null or hud_routine_indicator == null:
 		_finish(1, "pause routine page is missing a growth slot, independent toggles, status or stop control")
+		return
+	if routine_scroll == null:
+		_finish(1, "routine page must keep its existing vertical scroll container")
 		return
 	_main.call("_pause_game")
 	_hud.call("_on_pause_menu_action", "routines")
@@ -112,9 +116,14 @@ func _run() -> void:
 		await physics_frame
 		if not _control_rect_is_inside(routine_page, viewport_size):
 			_fail("routine page exceeds viewport %s: %s" % [str(viewport_size), str(routine_page.get_global_rect())])
+		routine_scroll.scroll_vertical = int(routine_scroll.get_v_scroll_bar().max_value)
+		await process_frame
+		await process_frame
 		if not _control_rect_is_inside(growth_slot_option, viewport_size) or not _control_rect_is_inside(stats_toggle, viewport_size) or not _control_rect_is_inside(skills_toggle, viewport_size) or not _control_rect_is_inside(growth_status_label, viewport_size) or not _control_rect_is_inside(growth_stop_button, viewport_size):
-			_fail("growth controls exceed viewport %s" % str(viewport_size))
+			_fail("growth controls are not reachable inside the scrollable viewport %s" % str(viewport_size))
 		print("PHASE8NG_LAYOUT viewport=%dx%d routine=%s growth_slot=%s status=%s" % [viewport_size.x, viewport_size.y, str(routine_page.get_global_rect()), str(growth_slot_option.get_global_rect()), str(growth_status_label.get_global_rect())])
+		routine_scroll.scroll_vertical = 0
+		await process_frame
 	if int(_core.call("current_tick")) != pause_tick:
 		_fail("opening the growth controls advanced the paused world")
 	(root as Window).size = Vector2i(1280, 720)

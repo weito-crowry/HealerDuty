@@ -578,13 +578,42 @@ Windows GUI、OS keyboard/mouse、人間の指示反応、通常renderer FPS/fra
 - F通常main-scene verifierはtarget 6をLuaで選び、non-practice通常fieldで一体の敵との通常戦闘をVictoryまで進めた。隔離した検証用Camp LuaからRestを一度要求し、core-owned Recover後に標準Recovery/Search方針へ戻してLua target 14の次sessionを開始した。party calls=78、party provider failure=0。敵移動とtest route編集は隔離main-scene verifierの再現用setupで、通常game content/balance/配置には適用しない。8N-D verifierだけでexit 0時に既知の4 ObjectDB exit warningが再現した。8N-F verifierではwarningなし。いずれも実game leakとは断定せず、8N-Hで再現性を確認する。
 - 通常save/settings、8M配布物、save schema、8M移動速度・戦闘バランスは変更していない。Windows GUI/OS keyboard/mouse/renderer FPS/exact Rust 1.94 buildは`NOT_RUN`。F feature branchでChatGPT review待ちであり、main統合/package/G/H/Phase 9/10は未実施。
 - 8N-Eの24tick×3run Lua ONではp95 10.154〜48.228ms/max51.904msが観測されたがOFF/ONでactor action・候補数が異なり、Luaのみの費用とは言えない。8N-C/D verifier終了時のObjectDB 2/4 instance warningは過去の既知観測で、実game leakと断定しない。8N-H性能受入では同一snapshot/inputの十分な長さの比較、core/LOS/Nav/adapter/UI/Lua projection/runtime各区間、p50/p95/p99/max/50ms超tick数を記録し、可能なら実renderer FPS/frametimeを測る。headless callbackで代用しない。
-- Windows GUI/OS keyboard/mouse/renderer FPS、正確なRust 1.94 buildは`NOT_RUN`。Fはfeature branch上で自動受入済み・ChatGPT review待ち。main統合/package/G/H/Phase 9/10は行っていない。
+- Windows GUI/OS keyboard/mouse/renderer FPS、正確なRust 1.94 buildは`NOT_RUN`。Fは`176bf2b039b6419b0bae5056f2b2e05d8cf03aec`でmainへ統合済み。Gはその後`c28bf76d72830b2193a10adc6bdb522a5d5f41fb`でmainへ統合済み。
 
-### 8N-G 育成ルーチン feature受入
+### 8N-G 育成ルーチン closeout
 
-- F統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成した。Gはplayer行動slotと独立するgrowth slot、NPC個体別stat配分、pause内設定、通常field非戦闘境界を実装。mainへの統合はChatGPT review後。
+- F統合main `176bf2b039b6419b0bae5056f2b2e05d8cf03aec`から`codex/phase8ng-growth-routines`を作成した。Gはplayer行動slotと独立するgrowth slot、NPC個体別stat配分、pause内設定、通常field非戦闘境界を実装し、review承認後`c28bf76d72830b2193a10adc6bdb522a5d5f41fb`でmainへ統合済み。
 - GrowthDomain別の型付き提案をcoreの既存配分/習得APIで再検証する。player stat/skill autoは独立し初期OFF、slot IDのみをsettingsへ保存する。手動配分/習得は同passのautoを抑止する。load/new game/rescue後にauto OFF。NPCはTank VIT/MND、Melee STR/VIT、Mage INT/MND/VITを既定例とし、NPC用skill tree未定義のためskill pointは保持する。wait/error/同条件はattempt fingerprint、1 tickあたり8要求上限により無制限な再試行を防ぐ。
 - `routines/manifest.toml`には15 routine/3 moduleがあり、4 player growth slotを追加した。追加後のroutine総数に合わせ、8N-C main-scene verifierのactive routine countを従来の11から「5 monster + 4 behavior + 4 growth + 2 party = 15」へ更新した。8N-Cの通常field到達可能candidate/Lua接敵/実core skill検査は保持し、修正後に再PASSした。
 - `cargo test --workspace -- --quiet`は**364 passed / 0 failed**。同じactor/domain/input fingerprintでGrowth providerを繰返し呼ばず、point/source revision等が変わった場合と別domainでは再試行できるunit testを含む。`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、VS 2022 x64 Release GDExtension build/copy、Release CLI buildはPASS。CLI 15/15 entry pathsもPASS。
 - `verify-phase8ng-growth-routines.ps1`は通常main sceneのVictory報酬からのNPC stat配分、手動優先、player stat/skill auto、save/load/new game OFF、3 viewportのpause UIを確認。既存23 verifierと合わせGodot **24/24** PASS。先行wrapper確認でWindows PowerShell 5.1の`WaitForExit()`後ExitCode空値と一部`Start-Process` option非対応が見えたため、該当16 verifierをPowerShell 7で再実行した。8N-C verifierの件数不一致を修正後、8N-C/Dでは終了コード0とともにObjectDB 2/4件warningを観測した。これはverifier終了時の出力で、実ゲームのmemory leakとは断定せず、8N-Hで再現性を確認する。
-- Growth schedulerの8要求上限と同条件での再試行抑制はコード/回帰で確認した。G専用の3run timing benchmarkは未実施で、定量的なgrowth負荷比較は`NOT_RUN`として8N-Hの全体区間測定へ引き継ぐ。Rust exact 1.94、Windows GUI/OS input/実描画FPSも`NOT_RUN`。通常save/settings、8M配布物は変更せず、G packageは作成しない。8N-G feature branchをpushしてChatGPT review待ちとし、main統合・8N-H・Phase 9/10は未実施。
+- Growth schedulerの8要求上限と同条件での再試行抑制はコード/回帰で確認した。G専用の3run timing benchmarkは未実施で、定量的なgrowth負荷比較は`NOT_RUN`として8N-Hの全体区間測定へ引き継いだ。Rust exact 1.94、Windows GUI/OS input/実描画FPSも`NOT_RUN`。通常save/settings、8M配布物は変更していない。
+
+### 8N-H 統合管理・総合受入・Windows試遊候補
+
+8N-HはG統合main `c28bf76d72830b2193a10adc6bdb522a5d5f41fb`から`codex/phase8nh-routine-acceptance-package`を作成した。
+
+- 現在の実装: pause「ルーチン」pageでexe隣routine root/source/active revision、登録route/domain、instance/calls/quarantine/instruction/memory/runtime diagnosticsを表示し、明示reloadを行う。新しいmanifestからselected slotが消えた場合は該当player autoを停止し、元slotが後で戻っても自動再開しない。不正candidateはactive revisionを維持し、Simulation/session/cast/reportをresetしない。profile.tomlの7軸overrideは各0〜100をcore型で検証し、既定profile ID/未指定軸を保持する。SOUL/MEMORYは編集用静的資料のまま。
+- `_process_growth_routines`はapplied actionがない場合player UI signatureをclearしない。offensive-magic例は実在node `starter_meditation`を使用する。UI update cache保持とmanifest ID照合をverifierに追加した。
+- `verify-phase8nh-routine-acceptance.ps1`は通常non-practice main sceneで3 viewport、編集→reload反映、不正sourceのactive維持、slot削除時auto stop/復元時不再開、growth無操作cacheを検証し、同一hashの通常field save snapshotからfield/guardian×builtin/Lua player OFF/ON各3run、200 core tickで比較する。各run 600 physics callback、phase p50/p95/p99/max/>50ms、LOS/Nav/candidate count、Lua call/instruction/memory/instance、growth checksを記録する。H verifierの最終出力と再現ability/object warning結果はここへ追加する。
+- 性能比較は同じsnapshot SHA `d5bae607a7c153d05173a57664f2214e1448d27052a5730d93b3e4135014cdca`（tick 6、actor 13、practice=false）から開始し、各条件200 core tick×3runを実行した。表のp50/p95/p99は3runのrun-level値の中央値、maxは各run最大値の最大、`>50`は3run総数。
+
+| 通常field / target wolf | core tick ms p50/p95/p99/max, >50 (600) | physics callback ms p50/p95/p99/max, >50 (1,800) |
+|---|---|---|
+| builtin | 10.35 / 22.52 / 64.91 / 86.91, 17 | 1.11 / 23.44 / 43.69 / 96.08, 19 |
+| Lua; player behavior OFF | 9.78 / 24.23 / 69.60 / 86.80, 20 | 1.00 / 23.95 / 61.37 / 95.36, 23 |
+| Lua; player attack-support ON | 9.48 / 22.04 / 57.11 / 74.66, 17 | 0.96 / 23.08 / 38.78 / 83.14, 18 |
+
+| Guardian encounter | core tick ms p50/p95/p99/max, >50 (600) | physics callback ms p50/p95/p99/max, >50 (1,800) |
+|---|---|---|
+| builtin | 8.38 / 17.02 / 58.24 / 113.78, 11 | 1.11 / 20.85 / 26.74 / 120.01, 11 |
+| Lua; player behavior OFF | 8.49 / 19.80 / 56.30 / 79.65, 11 | 0.92 / 19.56 / 33.92 / 105.12, 15 |
+| Lua; player attack-support ON | 8.68 / 20.63 / 54.40 / 96.85, 11 | 0.91 / 20.98 / 30.42 / 102.49, 13 |
+
+- 区間別p95の中央値はcore advanceがbuiltin約0.33〜0.36ms/Lua約3.0〜4.0ms、候補query約11.3〜17.3ms、HUD投影約7.1〜9.4ms、Lua runtime約1.6〜2.5ms、Lua DTO投影約1.1〜1.9msだった。growth schedulerの毎tick時間は約11〜14µs p95、run内maxは46µs、戦闘中のgrowth適用は0。したがって主な測定負荷は候補query/HUDで、50ms超tickは少数残るが一貫した単一原因は特定できず、追加の広域最適化は行わない。
+- 200 tickごとのLua call/instruction/instance/memoryはfield player OFF 422/239,400/9/579,146B、field player ON 457/226,300/9/614,474B、guardian player OFF 449/251,000/9/485,145B、guardian player ON 440/217,400/9/510,629B。Lua instance memory peakはfield 167,683B、guardian 166,793B。spatial pair/LOS/Nav candidateはfield builtin 5,014/3,306/38,432（他runは5,588/3,594/42,800）、field Lua 4,978/3,286/38,672、guardian builtin 2,800/2,200/32,560、guardian Lua 2,800/2,200/30,512。`spawn_candidates`はguardian各run 400。
+- 実際の行動差としてwolf戦のparty/enemy cast-start数はbuiltinが15/13、13/16、13/16、Luaは17/9を3run、guardian戦はbuiltin 11/3を3run、Lua 15/4を3run記録した。player slot ONのこの固定snapshotではplayer castは0で、8N-E verifierが通常main sceneのplayer Lua攻撃/回復requestを別途確認している。200 tick間の実actor移動量はfield builtin 54.50/70.21/70.21m、field Lua 57.19m×6run、guardian builtin 63.33m×3run、guardian Lua 61.30m×6run。測定対象による行動差があり、Lua単体負荷と戦闘結果の差を同じものとして扱わない。
+- Godot verifierは既存24本+Hの**25/25 PASS**。H targeted verifier最終再実行はexit 0。workspaceは**366 tests PASS**、15/15 CLI entry path、`cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`とVS2022 x64 Release CLI/GDExtension build/copyがPASS。`rustup toolchain list`に1.94がなくexact Rust 1.94は`NOT_RUN`。
+- ObjectDB確認: 8N-Cの以前のwarningは再実行で再現せず。8N-Dはverbose再実行でもexit 0ながら`AudioStreamWAV` 2件、`AudioStreamPlaybackWAV` 2件と`StringName Master` 1件をverifier終了時に記録した。通常main scene 60 frame起動はwarningなし。verifier音声teardown起因の可能性に留め、実game leakとは断定しない。
+- これらはheadless timing/callbackで、Windows GUI/OS keyboard/mouse/実renderer FPS/実聴を示さない。長時間respawn/load/rescue/new/reloadでinstance cap維持を追加確認し、結果を含めて候補package closeoutに記録する。
+- Windows candidate: `D:\HealerDuty-MVP-8N-2026-12-10`と同名ZIP、export source commit/主要file hash/size/全file manifest・checksum、旧package ZIP hash照合はpackage作成後に記録する。旧8Mやsave/settingsは変更しない。正式release/tagは作成しない。

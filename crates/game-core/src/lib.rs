@@ -21,10 +21,10 @@ pub use content::{
     BossSummonDefinition, ContentError, ContentPack, EquipmentSlot, ItemDefinition, ItemEffect,
     ItemKind, LootEntry, LootTable, MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout,
     MonsterDefinition, MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill,
-    NpcPersonalityProfile, NpcRole, NpcRoleDefinition, ShopDefinition, ShopListing,
-    SkillDefinition, SkillEffect, SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant,
-    SkillTreeNode, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition, StatusModifier,
-    StatusStacking, TargetRule, ThreatMode,
+    NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole, NpcRoleDefinition, ShopDefinition,
+    ShopListing, SkillDefinition, SkillEffect, SkillTreeBranch, SkillTreeDefinition,
+    SkillTreeGrant, SkillTreeNode, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
+    StatusModifier, StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{
