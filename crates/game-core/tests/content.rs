@@ -1,5 +1,7 @@
 use healer_duty_core::{AreaTargetShape, ContentPack, DiagnosticCommand, EntityId, TargetRule};
 
+const DEMO_CONTENT: &str = include_str!("../content/demo.json");
+
 const AREA_CONTENT: &str = r#"
 {
   "effects": [{"id":"area_damage", "kind":"damage", "amount":24}],
@@ -472,6 +474,25 @@ fn required_values_and_unknown_fields_are_reported() {
             .to_string()
             .contains("unknown")
     );
+}
+
+#[test]
+fn current_progression_content_rejects_legacy_mnd_fields() {
+    let legacy_class_stat =
+        DEMO_CONTENT.replace("\"int\":10,\"dex\":10", "\"int\":10,\"mnd\":14,\"dex\":10");
+    assert!(ContentPack::load_json("legacy-class-mnd.json", &legacy_class_stat).is_err());
+
+    let legacy_equipment_stat = DEMO_CONTENT.replace(
+        "\"stat_bonuses\":{\"int\":2}",
+        "\"stat_bonuses\":{\"mnd\":2}",
+    );
+    assert!(ContentPack::load_json("legacy-equipment-mnd.json", &legacy_equipment_stat).is_err());
+
+    let legacy_mp_coefficient = DEMO_CONTENT.replace(
+        "\"mp_per_intelligence\": 8,",
+        "\"mp_per_intelligence\": 8, \"mp_per_mind\": 8,",
+    );
+    assert!(ContentPack::load_json("legacy-mnd-mp.json", &legacy_mp_coefficient).is_err());
 }
 
 #[test]

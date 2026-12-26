@@ -100,6 +100,16 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	var first_growth: Dictionary = core.call("player_progression")
+	var projected_stats: Dictionary = first_growth.get("stats", {})
+	if projected_stats.size() != 6 or projected_stats.has("mnd"):
+		_fail("Godot progression projection did not expose exactly the six current stats")
+		_finish(1)
+		return
+	for stat in ["str", "agi", "vit", "int", "dex", "luk"]:
+		if not projected_stats.has(stat):
+			_fail("Godot progression projection is missing stat %s" % stat)
+			_finish(1)
+			return
 	if int(first_growth.get("base_xp", 0)) < 25 or int(first_growth.get("job_xp", 0)) < 15:
 		_fail("first slime victory did not grant core-owned Base/Job XP")
 		_finish(1)
@@ -393,8 +403,8 @@ func _verify_progression() -> void:
 	staff_equip.emit_signal("pressed")
 	var after_staff: Dictionary = _entity_by_id(core, player_id)
 	var after_staff_growth: Dictionary = core.call("player_progression")
-	if int(after_staff.get("maximum_mp", 0)) != before_staff_max_mp + 16 or int(after_staff.get("current_mp", -1)) != before_staff_mp or int(after_staff_growth.get("stats", {}).get("mnd", 0)) < int(purchased.get("stats", {}).get("mnd", 0)) + 2:
-		_fail("healing staff did not add MND/max MP while preserving current MP")
+	if int(after_staff.get("maximum_mp", 0)) != before_staff_max_mp + 16 or int(after_staff.get("current_mp", -1)) != before_staff_mp or int(after_staff_growth.get("stats", {}).get("int", 0)) < int(purchased.get("stats", {}).get("int", 0)) + 2:
+		_fail("healing staff did not add INT/max MP while preserving current MP")
 		_finish(1)
 		return
 	var potion_target := _find_live_monster(core)

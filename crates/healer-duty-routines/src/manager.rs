@@ -2412,7 +2412,6 @@ fn decode_growth(output: JsonValue) -> Result<(GrowthDecision, Option<JsonValue>
                 "vit" => BaseStat::Vitality,
                 "agi" => BaseStat::Agility,
                 "int" => BaseStat::Intelligence,
-                "mnd" => BaseStat::Mind,
                 "dex" => BaseStat::Dexterity,
                 "luk" => BaseStat::Luck,
                 _ => return Err("unknown base stat".to_owned()),

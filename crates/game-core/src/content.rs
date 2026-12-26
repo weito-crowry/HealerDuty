@@ -1092,7 +1092,6 @@ struct RawProgressionRules {
 struct RawProgressionCoefficients {
     hp_per_vitality: NonZeroU32,
     mp_per_intelligence: NonZeroU32,
-    mp_per_mind: NonZeroU32,
     power_basis_points_per_point: NonZeroU32,
 }
 
@@ -1116,7 +1115,6 @@ struct RawBaseStats {
     vit: u16,
     agi: u16,
     int: u16,
-    mnd: u16,
     dex: u16,
     luk: u16,
 }
@@ -1173,8 +1171,6 @@ struct RawStatBonuses {
     agi: u16,
     #[serde(default)]
     int: u16,
-    #[serde(default)]
-    mnd: u16,
     #[serde(default)]
     dex: u16,
     #[serde(default)]
@@ -1592,7 +1588,7 @@ fn parse_progression_rules(
             return Err(ContentError::semantic(
                 file,
                 format!("{path}.damage_stat"),
-                "damage_stat and healing_stat must be strength, intelligence, or mind".to_owned(),
+                "damage_stat and healing_stat must be strength or intelligence".to_owned(),
             ));
         }
         let initial_stats = BaseStats::new(
@@ -1600,7 +1596,6 @@ fn parse_progression_rules(
             raw_class.initial_stats.vit,
             raw_class.initial_stats.agi,
             raw_class.initial_stats.int,
-            raw_class.initial_stats.mnd,
             raw_class.initial_stats.dex,
             raw_class.initial_stats.luk,
         );
@@ -1609,7 +1604,6 @@ fn parse_progression_rules(
             BaseStat::Vitality,
             BaseStat::Agility,
             BaseStat::Intelligence,
-            BaseStat::Mind,
             BaseStat::Dexterity,
             BaseStat::Luck,
         ] {
@@ -1667,7 +1661,6 @@ fn parse_progression_rules(
         raw.maximum_base_stat.get(),
         raw.stat_coefficients.hp_per_vitality.get(),
         raw.stat_coefficients.mp_per_intelligence.get(),
-        raw.stat_coefficients.mp_per_mind.get(),
         raw.stat_coefficients.power_basis_points_per_point.get(),
         raw.wallet_cap.get(),
         raw.inventory_stack_cap.get(),
@@ -1780,9 +1773,9 @@ fn parse_items(
                     ));
                 };
                 let raw_stats = equipment.stat_bonuses;
-                let stat_bonuses = raw_stats.map_or(BaseStats::new(0, 0, 0, 0, 0, 0, 0), |stats| {
+                let stat_bonuses = raw_stats.map_or(BaseStats::new(0, 0, 0, 0, 0, 0), |stats| {
                     BaseStats::new(
-                        stats.str, stats.vit, stats.agi, stats.int, stats.mnd, stats.dex, stats.luk,
+                        stats.str, stats.vit, stats.agi, stats.int, stats.dex, stats.luk,
                     )
                 });
                 let mut perception_bonuses = BTreeMap::new();
@@ -1808,7 +1801,6 @@ fn parse_items(
                     stat_bonuses.vitality(),
                     stat_bonuses.agility(),
                     stat_bonuses.intelligence(),
-                    stat_bonuses.mind(),
                     stat_bonuses.dexterity(),
                     stat_bonuses.luck(),
                 ]

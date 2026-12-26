@@ -2679,6 +2679,53 @@ fn growth_state_is_actor_local_failed_results_do_not_commit_and_proposals_are_ad
     );
 }
 
+#[test]
+fn external_legacy_mnd_growth_lua_has_no_projection_key_and_its_proposal_is_rejected() {
+    let root = TempRoot::new();
+    write_growth_manifest(&root, "growth.lua");
+    root.write(
+        "growth.lua",
+        r#"return { decide_growth = function(context, state)
+          if context.base_stats.mnd == nil then
+            return { decision = { kind = "allocate_stat", stat = "mnd", count = 1 }, state = state }
+          end
+          return { decision = { kind = "wait" }, state = state }
+        end }"#,
+    );
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let actor = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            actor,
+            FieldActorIdentity::new(
+                FieldActorKind::Player,
+                "legacy-routine-player",
+                "試験player",
+            ),
+            None,
+        )
+        .unwrap();
+    let before = simulation.progression_character(actor).unwrap().clone();
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_growth(actor, "test.growth").unwrap();
+
+    assert!(matches!(
+        simulation.evaluate_growth_routine(&content, actor, GrowthDomain::Stats, &mut manager),
+        Err(GrowthEvaluationError::Provider(_))
+    ));
+    assert_eq!(simulation.progression_character(actor).unwrap(), &before);
+}
+
 fn hunting_fixture() -> (ContentPack, Simulation, EntityId, EntityId) {
     let (content, simulation, tank, enemies) = hunting_fixture_with_monsters(&["slime"]);
     (content, simulation, tank, enemies[0])

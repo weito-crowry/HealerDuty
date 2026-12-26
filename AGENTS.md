@@ -95,7 +95,7 @@
 ## Phase 7A/B実装範囲
 
 - Phase 7A/Bは`docs/design/phase7ab-progression-rewards.md`と`docs/roadmap/phase7-progression.md`の確定契約に従う。core純Rustがactor別成長、stat派生、session勝利報酬、wallet/item stacksとimmutable reportを所有する。Godotはprojection/typed command/空間adapterを行い、戦闘規則や報酬計算を複製しない。
-- progressionはplayer/味方NPCに限る。初期Base/Job Level1、上限20/10、Base levelごとstat point+3、Job levelごとskill point+1。初期役割別HP/MPを維持し、VITは最大HP+12、INT/MNDは最大MP+8、役割に応じたSTR/INT攻撃とMND回復powerは1 statごと+200 basis points。damage/healを四捨五入でscaleし、その後既存status/reduction/shield/resource/threat/report経路を通す。HoT/DoTは各pulseでsource progressionを参照する。current resourceは最大値変更時に保持し、KOを自動蘇生しない。
+- progressionはplayer/味方NPCに限る。初期Base/Job Level1、上限20/10、Base levelごとstat point+3、Job levelごとskill point+1。現在の能力はSTR/AGI/VIT/INT/DEX/LUKの6種類。初期役割別HP/MPを維持し、VITは最大HP+12、INTは最大MP+8、役割に応じたSTR/INT攻撃とINT回復powerは1 statごと+200 basis points。damage/healを四捨五入でscaleし、その後既存status/reduction/shield/resource/threat/report経路を通す。HoT/DoTは各pulseでsource progressionを参照する。current resourceは最大値変更時に保持し、KOを自動蘇生しない。旧save schema v1/v2のMND値はread-only migrationでのみ読み取る。詳細は`docs/design/phase1b-six-attributes-mnd-migration.md`。
 - 能力配分は非戦闘時のみcore要求で検証し、point不足・stat上限・不正値で状態を部分更新しない。NPC成長はactorごとに保持し、今回自律配分しない。Job skill pointは7Cまで貯める。training reset、休憩、KO/蘇生、field移動、再戦で成長をresetしない。
 - Victoryのみで、実戦session内の通常damage/heal/shield/revive/cleanse/有益status等の有効寄与を確認したら、参加party rosterへ個別XP/currency/dropをgrantする。敵definition/reward可否をsession開始/join時にfreezeし、normal retirement後も保持する。report読込で再grantしない。敗北/撤退/中断/training/diagnosticだけ/boss summonは無報酬。最小wallet/item stack超過はrecipient単位でatomic拒否する。
 - GUI育成dockは自己Base/Job XP/point/stat、partyの公開level、所持金/受領itemを表示し、配分拒否理由を投影する。reportは既存の戦闘統計と今回報酬を別区画に置く。14技能hotbar、感知tier、field/HUD入力を維持する。この7A/B当時のscope記録ではitem使用/装備/shop/save/loadを後続としていた。7C/Dと7E/Fで実装済み。
@@ -128,7 +128,7 @@
 - 確定契約は`docs/design/phase8cd-mvp-balance-release.md`、履歴と受入表は`docs/roadmap/phase8-mvp.md`に記録する。8Cは通常fresh fieldからの戦闘/報酬/成長/装備/回復/guardian到達を検証し、8DはMVP候補の自動受入とWindows local配布をまとめる。
 - balance scenarioは`practice_access=false`、初期5技能、Base/Job 1、感知/装備なし、通常walletから開始する。通常field enemy 4種とguardianのHP/数を試験用に変更せず、HP/XP直書き、無限MP、強制skill/tier、production auto healerを使わない。試験用request policyはCLI内に閉じ、PerceptionView/公開telegraph/自己状態を使う。
 - 通常敗北で進行不能にならないよう、KO memberがいる戦闘外・cast/request解決後に限りHUDの「救援帰還」を使える。現在のreport/成長/所持品を維持し、敗北報酬は与えない。KOは1 HP/0 MP、健在者のHP/MPは維持し、partyをsafe campへ移動してRest、auto huntは停止する。戦闘中/練習中の救援は拒否する。
-- save schema v1を維持する。通常load/backup restore/new gameは現在Simulationがsave可能な境界でのみ受け付け、active combat/cast/pending request/practiceからの直接API呼び出しも拒否する。backup restoreはstage検証済みsnapshotと同じbytesを反映する。postcommit空間同期失敗の停止/復旧動線は維持する。
+- Phase 8C/D当時はsave schema v1を維持した。現行schema v3と旧schema v1/v2のMND移行は`docs/design/phase1b-six-attributes-mnd-migration.md`を参照する。通常load/backup restore/new gameは現在Simulationがsave可能な境界でのみ受け付け、active combat/cast/pending request/practiceからの直接API呼び出しも拒否する。backup restoreはstage検証済みsnapshotと同じbytesを反映する。postcommit空間同期失敗の停止/復旧動線は維持する。
 - release候補はrepo外の`D:\HealerDuty-MVP-8CD-2026-12-05`とZIPへ作成する。実測した依存ファイル、必要license/notice、README/build SHA/checksumを含め、ソース、開発ツール、ユーザーsave、ログ、secret、巨大binaryをGitへ含めない。GitHub release/tagや公開は対象外。
 - `docs/roadmap/phase8-mvp.md`の受入表にCLI/core/Godot headless/syntheticと人手GUI/OS mouse/render FPSを分けて記録する。未実施は`NOT_RUN`とし、headless成功から人手受入を推定しない。過去P0/8A性能記録を維持し、追加最適化を行わない。
 - Phase 9/10、本格Camp釣り戻し、クリック移動は後続段階とする。

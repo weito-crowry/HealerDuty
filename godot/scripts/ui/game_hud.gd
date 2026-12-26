@@ -849,7 +849,7 @@ func set_save_availability(allowed: bool, recovery_available: bool = false) -> v
 func _configure_progression_controls() -> void:
 	var stats := [
 		["str", "力 STR"], ["vit", "体力 VIT"], ["agi", "敏捷 AGI"],
-		["int", "知力 INT"], ["mnd", "精神 MND"], ["dex", "器用 DEX"], ["luk", "運 LUK"],
+		["int", "知力 INT"], ["dex", "器用 DEX"], ["luk", "運 LUK"],
 	]
 	for definition in stats:
 		var index := progression_stat_select.item_count
@@ -1173,9 +1173,9 @@ func apply_progression_view(state: Dictionary) -> void:
 	var skill_points := int(state.get("unspent_skill_points", 0))
 	progression_points_label.text = "未使用ポイント　能力 %d　スキル %d" % [stat_points, skill_points]
 	var stats: Dictionary = state.get("stats", {})
-	progression_stats_label.text = "STR %d　VIT %d　AGI %d　INT %d\nMND %d　DEX %d　LUK %d" % [
+	progression_stats_label.text = "STR %d　VIT %d　AGI %d\nINT %d　DEX %d　LUK %d" % [
 		int(stats.get("str", 0)), int(stats.get("vit", 0)), int(stats.get("agi", 0)), int(stats.get("int", 0)),
-		int(stats.get("mnd", 0)), int(stats.get("dex", 0)), int(stats.get("luk", 0)),
+		int(stats.get("dex", 0)), int(stats.get("luk", 0)),
 	]
 	progression_count.max_value = maxf(1.0, float(stat_points))
 	progression_count.value = minf(progression_count.value, progression_count.max_value)
@@ -1465,7 +1465,7 @@ func _item_detail(item: Dictionary) -> String:
 		"equipment":
 			var parts := PackedStringArray()
 			var bonuses: Dictionary = item.get("stat_bonuses", {})
-			for stat in ["str", "vit", "agi", "int", "mnd", "dex", "luk"]:
+			for stat in ["str", "vit", "agi", "int", "dex", "luk"]:
 				if int(bonuses.get(stat, 0)) > 0:
 					parts.append("%s +%d" % [stat.to_upper(), int(bonuses.get(stat, 0))])
 			var senses: Dictionary = item.get("perception_bonuses", {})

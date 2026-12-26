@@ -257,7 +257,7 @@ impl Simulation {
         let Some(character) = self.progression.get(&actor) else {
             return;
         };
-        let mut values = [0_u32; 7];
+        let mut values = [0_u32; 6];
         for (_, instance_id) in character.equipped_items() {
             let Some(instance) = character.equipment_instance(instance_id) else {
                 continue;
@@ -271,7 +271,6 @@ impl Simulation {
                     crate::BaseStat::Vitality,
                     crate::BaseStat::Agility,
                     crate::BaseStat::Intelligence,
-                    crate::BaseStat::Mind,
                     crate::BaseStat::Dexterity,
                     crate::BaseStat::Luck,
                 ]
@@ -289,7 +288,6 @@ impl Simulation {
             values[3].min(u32::from(u16::MAX)) as u16,
             values[4].min(u32::from(u16::MAX)) as u16,
             values[5].min(u32::from(u16::MAX)) as u16,
-            values[6].min(u32::from(u16::MAX)) as u16,
         );
         let Some(character) = self.progression.get_mut(&actor) else {
             return;

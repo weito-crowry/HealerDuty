@@ -1,4 +1,4 @@
-local stat_priority = { "vit", "mnd", "int", "str" }
+local stat_priority = { "vit", "int", "str" }
 local skill_priority = {
 	"greater_heal", "barrier", "regen", "blessing", "protection",
 	"hp_basic", "mana_basic", "statuses_basic", "resurrection"
@@ -14,8 +14,7 @@ return {
 		if context.domain == "stats" and context.unspent_stat_points > 0 then
 			for _, key in ipairs(stat_priority) do
 				if context.base_stats[key] < context.maximum_base_stat then
-					local stat = ({ str = "str", vit = "vit", int = "int", mnd = "mnd" })[key]
-					return { decision = { kind = "allocate_stat", stat = stat, count = 1 }, state = state }
+					return { decision = { kind = "allocate_stat", stat = key, count = 1 }, state = state }
 				end
 			end
 		elseif context.domain == "skills" and context.unspent_skill_points > 0 then

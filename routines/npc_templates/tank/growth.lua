@@ -1,4 +1,4 @@
-local priority = { "vit", "mnd" }
+local priority = { "vit", "int" }
 
 return {
 	decide_growth = function(context, state)

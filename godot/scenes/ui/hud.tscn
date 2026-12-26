@@ -948,7 +948,7 @@ mouse_filter = 2
 [node name="StatsLabel" type="Label" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
-text = "STR --　VIT --　AGI --　INT --\nMND --　DEX --　LUK --"
+text = "STR --　VIT --　AGI --\nINT --　DEX --　LUK --"
 mouse_filter = 2
 
 [node name="AllocationRow" type="HBoxContainer" parent="Layout/ProgressionPanel/Content/ProgressionScroll/Items"]

@@ -121,14 +121,14 @@ func _run() -> void:
 	var invalid_path := ProjectSettings.globalize_path("user://HealerDuty/phase8nd-invalid.json")
 	DirAccess.make_dir_recursive_absolute(save_path.get_base_dir())
 	if not bool(core.call("save_to_path", save_path, "forest")):
-		_finish(1, "ordinary field could not write its isolated v2 snapshot: %s" % str(core.call("last_error")))
+		_finish(1, "ordinary field could not write its isolated v3 snapshot: %s" % str(core.call("last_error")))
 		return
-	var saved_v2 := FileAccess.get_file_as_string(save_path)
-	var v2_root: Variant = JSON.parse_string(saved_v2)
-	if not v2_root is Dictionary or int(v2_root.get("schema_version", 0)) != 2:
-		_fail("explicit save did not write schema v2")
-	if str(v2_root.get("simulation", {}).get("campaign_id", "")) != initial_campaign_id:
-		_fail("v2 save did not preserve the active campaign identity")
+	var saved_v3 := FileAccess.get_file_as_string(save_path)
+	var v3_root: Variant = JSON.parse_string(saved_v3)
+	if not v3_root is Dictionary or int(v3_root.get("schema_version", 0)) != 3:
+		_fail("explicit save did not write schema v3")
+	if str(v3_root.get("simulation", {}).get("campaign_id", "")) != initial_campaign_id:
+		_fail("v3 save did not preserve the active campaign identity")
 
 	var invalid_json := "{\"schema_version\":999,\"content_version\":\"invalid\"}"
 	var invalid_file := FileAccess.open(invalid_path, FileAccess.WRITE)
@@ -147,12 +147,31 @@ func _run() -> void:
 	if FileAccess.get_file_as_string(invalid_path) != invalid_json:
 		_fail("failed load modified the invalid source file")
 
-	var legacy_json := saved_v2.replace("\"schema_version\":2", "\"schema_version\":1")
-	var campaign_field := ",\"campaign_id\":\"%s\"" % initial_campaign_id
-	if not legacy_json.contains(campaign_field):
-		_finish(1, "v2 snapshot did not contain the serialized campaign identity field")
+	var legacy_root: Dictionary = _normalize_legacy_json_numbers(v3_root.duplicate(true))
+	legacy_root["schema_version"] = 1
+	legacy_root["content_version"] = "demo-v1"
+	var legacy_simulation: Dictionary = legacy_root["simulation"]
+	legacy_simulation.erase("campaign_id")
+	var legacy_progression: Dictionary = legacy_simulation["progression"]
+	for actor_key in legacy_progression:
+		var record: Dictionary = legacy_progression[actor_key]
+		var baseline_mnd := 14 if str(record.get("class_id", "")) == "healer" else (12 if str(record.get("class_id", "")) == "mage" else 10)
+		var legacy_base_stats: Dictionary = record["base_stats"]
+		var legacy_baseline_stats: Dictionary = record["baseline_stats"]
+		var legacy_equipment_bonuses: Dictionary = record["equipment_stat_bonuses"]
+		legacy_base_stats["mind"] = baseline_mnd
+		legacy_baseline_stats["mind"] = baseline_mnd
+		legacy_equipment_bonuses["mind"] = 0
+	var legacy_json := JSON.stringify(legacy_root)
+	var legacy_records: Array = legacy_progression.values()
+	if legacy_records.is_empty():
+		_finish(1, "legacy v1 migration fixture has no progression record")
 		return
-	legacy_json = legacy_json.replace(campaign_field, "")
+	var first_legacy_record: Dictionary = legacy_records[0]
+	if not (first_legacy_record.get("base_stats", {}) as Dictionary).has("mind") or not (first_legacy_record.get("baseline_stats", {}) as Dictionary).has("mind"):
+		_finish(1, "legacy v1 migration fixture did not preserve old MND and baseline fields")
+		return
+	print("PHASE8ND_LEGACY_FIXTURE schema=%d content=%s records=%d mnd_fields=true" % [int(legacy_root.get("schema_version", 0)), str(legacy_root.get("content_version", "")), legacy_records.size()])
 	var legacy_path := ProjectSettings.globalize_path("user://HealerDuty/phase8nd-legacy.json")
 	var legacy_file := FileAccess.open(legacy_path, FileAccess.WRITE)
 	if legacy_file == null:
@@ -176,10 +195,10 @@ func _run() -> void:
 		_fail("repeated v1 load modified the original save before explicit save")
 	if not bool(core.call("save_to_path", legacy_path, "forest")):
 		_fail("explicit save after migration failed: %s" % str(core.call("last_error")))
-	var migrated_v2: Variant = JSON.parse_string(FileAccess.get_file_as_string(legacy_path))
-	if not migrated_v2 is Dictionary or int(migrated_v2.get("schema_version", 0)) != 2:
-		_fail("explicit post-migration save did not upgrade the snapshot to schema v2")
-	if str(migrated_v2.get("simulation", {}).get("campaign_id", "")) != migrated_campaign_id:
+	var migrated_v3: Variant = JSON.parse_string(FileAccess.get_file_as_string(legacy_path))
+	if not migrated_v3 is Dictionary or int(migrated_v3.get("schema_version", 0)) != 3:
+		_fail("explicit post-migration save did not upgrade the snapshot to schema v3")
+	if str(migrated_v3.get("simulation", {}).get("campaign_id", "")) != migrated_campaign_id:
 		_fail("explicit v1 migration save changed the stable campaign identity")
 
 	# A committed load with a failed Nav synchronization must discard the old manager state
@@ -356,6 +375,24 @@ func _normal_monster_count(core: Object, main: Node) -> int:
 
 func _is_campaign_id(value: String) -> bool:
 	return value.length() == 32 and value.is_valid_hex_number(false) and value == value.to_lower()
+
+
+func _normalize_legacy_json_numbers(value: Variant) -> Variant:
+	if value is Dictionary:
+		var normalized: Dictionary = {}
+		for key in value:
+			normalized[key] = _normalize_legacy_json_numbers(value[key])
+		return normalized
+	if value is Array:
+		var normalized: Array = []
+		for item in value:
+			normalized.append(_normalize_legacy_json_numbers(item))
+		return normalized
+	if typeof(value) == TYPE_FLOAT:
+		var rounded: float = round(float(value))
+		if absf(value - rounded) < 0.000001 and absf(rounded) < 9007199254740992.0:
+			return int(rounded)
+	return value
 
 
 func _fail(message: String) -> void:

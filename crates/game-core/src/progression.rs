@@ -13,7 +13,7 @@ pub enum ProgressionRole {
     Mage,
 }
 
-/// The seven allocatable base attributes in Phase 7A.
+/// The six allocatable base attributes used by current progression.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BaseStat {
@@ -21,7 +21,6 @@ pub enum BaseStat {
     Vitality,
     Agility,
     Intelligence,
-    Mind,
     Dexterity,
     Luck,
 }
@@ -33,25 +32,24 @@ impl BaseStat {
             Self::Vitality => "vit",
             Self::Agility => "agi",
             Self::Intelligence => "int",
-            Self::Mind => "mnd",
             Self::Dexterity => "dex",
             Self::Luck => "luk",
         }
     }
 
     pub const fn is_power_stat(self) -> bool {
-        matches!(self, Self::Strength | Self::Intelligence | Self::Mind)
+        matches!(self, Self::Strength | Self::Intelligence)
     }
 }
 
 /// Typed initial attributes shared by content parsing, runtime and views.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BaseStats {
     strength: u16,
     vitality: u16,
     agility: u16,
     intelligence: u16,
-    mind: u16,
     dexterity: u16,
     luck: u16,
 }
@@ -62,7 +60,6 @@ impl BaseStats {
         vitality: u16,
         agility: u16,
         intelligence: u16,
-        mind: u16,
         dexterity: u16,
         luck: u16,
     ) -> Self {
@@ -71,7 +68,6 @@ impl BaseStats {
             vitality,
             agility,
             intelligence,
-            mind,
             dexterity,
             luck,
         }
@@ -83,7 +79,6 @@ impl BaseStats {
             BaseStat::Vitality => self.vitality,
             BaseStat::Agility => self.agility,
             BaseStat::Intelligence => self.intelligence,
-            BaseStat::Mind => self.mind,
             BaseStat::Dexterity => self.dexterity,
             BaseStat::Luck => self.luck,
         }
@@ -105,10 +100,6 @@ impl BaseStats {
         self.intelligence
     }
 
-    pub const fn mind(self) -> u16 {
-        self.mind
-    }
-
     pub const fn dexterity(self) -> u16 {
         self.dexterity
     }
@@ -123,7 +114,6 @@ impl BaseStats {
             BaseStat::Vitality => self.vitality = value,
             BaseStat::Agility => self.agility = value,
             BaseStat::Intelligence => self.intelligence = value,
-            BaseStat::Mind => self.mind = value,
             BaseStat::Dexterity => self.dexterity = value,
             BaseStat::Luck => self.luck = value,
         }
@@ -210,7 +200,6 @@ pub struct ProgressionRules {
     maximum_base_stat: u16,
     hp_per_vitality: u32,
     mp_per_intelligence: u32,
-    mp_per_mind: u32,
     power_basis_points_per_point: u32,
     wallet_cap: u64,
     inventory_stack_cap: u32,
@@ -395,7 +384,7 @@ impl CharacterProgression {
             unspent_skill_points: 0,
             base_stats: class.initial_stats(),
             baseline_stats: class.initial_stats(),
-            equipment_stat_bonuses: BaseStats::new(0, 0, 0, 0, 0, 0, 0),
+            equipment_stat_bonuses: BaseStats::new(0, 0, 0, 0, 0, 0),
             baseline_max_hp,
             baseline_max_mp,
             wallet: 0,
@@ -626,7 +615,6 @@ impl CharacterProgression {
             BaseStat::Vitality,
             BaseStat::Agility,
             BaseStat::Intelligence,
-            BaseStat::Mind,
             BaseStat::Dexterity,
             BaseStat::Luck,
         ] {
@@ -763,7 +751,7 @@ impl CharacterProgression {
     }
 
     pub(crate) fn computed_equipment_bonuses(&self, content: &ContentPack) -> Option<BaseStats> {
-        let mut values = [0_u32; 7];
+        let mut values = [0_u32; 6];
         for &instance_id in self.equipped_items.values() {
             let instance = self.equipment_items.get(&instance_id)?;
             let item = content.item(instance.item_id())?;
@@ -775,7 +763,6 @@ impl CharacterProgression {
                 BaseStat::Vitality,
                 BaseStat::Agility,
                 BaseStat::Intelligence,
-                BaseStat::Mind,
                 BaseStat::Dexterity,
                 BaseStat::Luck,
             ]
@@ -792,7 +779,6 @@ impl CharacterProgression {
             values[3].min(u32::from(u16::MAX)) as u16,
             values[4].min(u32::from(u16::MAX)) as u16,
             values[5].min(u32::from(u16::MAX)) as u16,
-            values[6].min(u32::from(u16::MAX)) as u16,
         ))
     }
 
@@ -876,15 +862,7 @@ impl CharacterProgression {
                 .saturating_sub(self.baseline_stats.intelligence())
                 .saturating_add(self.equipment_stat_bonuses.intelligence()),
         );
-        let mind_gain = u64::from(
-            self.base_stats
-                .mind()
-                .saturating_sub(self.baseline_stats.mind())
-                .saturating_add(self.equipment_stat_bonuses.mind()),
-        );
-        let bonus = intelligence_gain
-            .saturating_mul(u64::from(rules.mp_per_intelligence))
-            .saturating_add(mind_gain.saturating_mul(u64::from(rules.mp_per_mind)));
+        let bonus = intelligence_gain.saturating_mul(u64::from(rules.mp_per_intelligence));
         (u64::from(self.baseline_max_mp).saturating_add(bonus)).min(u64::from(u32::MAX)) as u32
     }
 
@@ -1023,7 +1001,6 @@ impl ProgressionRules {
         maximum_base_stat: u16,
         hp_per_vitality: u32,
         mp_per_intelligence: u32,
-        mp_per_mind: u32,
         power_basis_points_per_point: u32,
         wallet_cap: u64,
         inventory_stack_cap: u32,
@@ -1040,7 +1017,6 @@ impl ProgressionRules {
             maximum_base_stat,
             hp_per_vitality,
             mp_per_intelligence,
-            mp_per_mind,
             power_basis_points_per_point,
             wallet_cap,
             inventory_stack_cap,
@@ -1083,10 +1059,6 @@ impl ProgressionRules {
 
     pub const fn mp_per_intelligence(&self) -> u32 {
         self.mp_per_intelligence
-    }
-
-    pub const fn mp_per_mind(&self) -> u32 {
-        self.mp_per_mind
     }
 
     pub const fn power_basis_points_per_point(&self) -> u32 {

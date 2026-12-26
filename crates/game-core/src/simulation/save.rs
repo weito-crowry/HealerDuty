@@ -9,8 +9,10 @@ use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, Progres
 
 use super::Simulation;
 
-const SAVE_SCHEMA_VERSION: u32 = 2;
+const SAVE_SCHEMA_VERSION: u32 = 3;
 const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
+const PREVIOUS_SAVE_SCHEMA_VERSION: u32 = 2;
+const LEGACY_CONTENT_VERSION: &str = "demo-v1";
 pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +54,7 @@ pub enum SaveError {
     DuplicateJsonKey,
     SnapshotTooLarge,
     UnsupportedSchemaVersion(u32),
+    LegacyProgressionBaselineUnavailable,
     UnversionedContent,
     ContentVersionMismatch,
     MapMismatch,
@@ -73,6 +76,9 @@ impl fmt::Display for SaveError {
             }
             Self::UnsupportedSchemaVersion(version) => {
                 write!(formatter, "未対応のセーブ形式です (version {version})")
+            }
+            Self::LegacyProgressionBaselineUnavailable => {
+                formatter.write_str("旧セーブの基準能力値を復元できず、MND配分分を返還できません")
             }
             Self::UnversionedContent => {
                 formatter.write_str("現在のcontentに互換versionがありません")
@@ -238,6 +244,10 @@ impl Simulation {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(SaveError::InvalidJson)?;
+        let is_legacy_schema = matches!(
+            version,
+            LEGACY_SAVE_SCHEMA_VERSION | PREVIOUS_SAVE_SCHEMA_VERSION
+        );
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -247,8 +257,16 @@ impl Simulation {
                 "campaign_id".to_owned(),
                 serde_json::Value::String(legacy_campaign_id(json)),
             );
-        } else if version != SAVE_SCHEMA_VERSION {
+        } else if !is_legacy_schema && version != SAVE_SCHEMA_VERSION {
             return Err(SaveError::UnsupportedSchemaVersion(version));
+        }
+        if is_legacy_schema {
+            migrate_legacy_progression(&mut value)?;
+            migrate_legacy_content_version(&mut value, content.content_version())?;
+            value.as_object_mut().ok_or(SaveError::InvalidJson)?.insert(
+                "schema_version".to_owned(),
+                serde_json::Value::from(SAVE_SCHEMA_VERSION),
+            );
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
         if simulation_value
@@ -305,8 +323,13 @@ impl Simulation {
                 ));
             }
         }
+        if is_legacy_schema {
+            simulation.rebuild_derived_state(content);
+        }
         simulation.validate_save_state(content)?;
-        simulation.rebuild_derived_state(content);
+        if !is_legacy_schema {
+            simulation.rebuild_derived_state(content);
+        }
         Ok(simulation)
     }
 
@@ -677,6 +700,86 @@ impl Simulation {
         self.pending_combat_events.clear();
         self.field_lifecycle_events.clear();
     }
+}
+
+fn migrate_legacy_progression(value: &mut serde_json::Value) -> Result<(), SaveError> {
+    let records = value
+        .get_mut("simulation")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|simulation| simulation.get_mut("progression"))
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or(SaveError::InvalidJson)?;
+
+    for record in records.values_mut() {
+        let current_mind = record
+            .get("base_stats")
+            .and_then(|stats| stats.get("mind"))
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u16::try_from(value).ok())
+            .ok_or(SaveError::InvalidJson)?;
+        let baseline_mind = record
+            .get("baseline_stats")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|stats| stats.get("mind"))
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u16::try_from(value).ok())
+            .ok_or(SaveError::LegacyProgressionBaselineUnavailable)?;
+        let legacy_mind_allocation =
+            current_mind
+                .checked_sub(baseline_mind)
+                .ok_or(SaveError::InvalidSnapshot(
+                    SaveValidationError::InvalidProgression,
+                ))?;
+        let unspent = record
+            .get("unspent_stat_points")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(SaveError::InvalidJson)?;
+        // In schema v1/v2, each allocated stat point cost exactly one point.
+        let refunded = unspent
+            .checked_add(u32::from(legacy_mind_allocation))
+            .ok_or(SaveError::InvalidSnapshot(
+                SaveValidationError::InvalidProgression,
+            ))?;
+        record
+            .as_object_mut()
+            .ok_or(SaveError::InvalidJson)?
+            .insert(
+                "unspent_stat_points".to_owned(),
+                serde_json::Value::from(refunded),
+            );
+
+        for field in ["base_stats", "baseline_stats", "equipment_stat_bonuses"] {
+            record
+                .get_mut(field)
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or(SaveError::InvalidJson)?
+                .remove("mind");
+        }
+    }
+    Ok(())
+}
+
+fn migrate_legacy_content_version(
+    value: &mut serde_json::Value,
+    current_content_version: &str,
+) -> Result<(), SaveError> {
+    let envelope = value.as_object_mut().ok_or(SaveError::InvalidJson)?;
+    let saved_content_version = envelope
+        .get("content_version")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(SaveError::InvalidJson)?;
+    if saved_content_version == current_content_version {
+        return Ok(());
+    }
+    if saved_content_version == LEGACY_CONTENT_VERSION && current_content_version == "demo-v2" {
+        envelope.insert(
+            "content_version".to_owned(),
+            serde_json::Value::String(current_content_version.to_owned()),
+        );
+        return Ok(());
+    }
+    Err(SaveError::ContentVersionMismatch)
 }
 
 fn legacy_campaign_id(json: &str) -> String {

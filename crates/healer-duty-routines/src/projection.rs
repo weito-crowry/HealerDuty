@@ -447,7 +447,6 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
             "vit": context.base_stats().vitality(),
             "agi": context.base_stats().agility(),
             "int": context.base_stats().intelligence(),
-            "mnd": context.base_stats().mind(),
             "dex": context.base_stats().dexterity(),
             "luk": context.base_stats().luck()
         },

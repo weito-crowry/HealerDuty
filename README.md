@@ -8,6 +8,7 @@
 | --- | --- |
 | Phase 0 技術スパイク | 受入済み。Rust core、CLI、Godot GDExtensionの接続を確認 |
 | Phase 1A〜F | closeout済み。content、PerceptionView、CLIを含む実装と受入証跡を記録 |
+| Phase 1-B 6能力移行 | 実装・自動受入済み。旧save schema v1/v2から現行v3への移行を行う。GUI目視/OS mouse/render FPSはNOT_RUN |
 | Phase 2 | closeout済み。仮森林、物理移動、追従、空間queryを実装し、workspace/Godot/exportを自動受入 |
 | Phase 3A/B | closeout済み。HP/MP、陣営、skill cast、固定tick戦闘、Godot/CLI接続を自動受入 |
 | Phase 3C/D | 状態効果、脅威表、投影境界、CLI/Godot訓練経路を実装・自動受入 |
@@ -62,6 +63,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [戦闘・データ・感知設計](docs/design/combat-and-perception.md)
 - [技術アーキテクチャ](docs/design/technical-architecture.md)
 - [ロードマップとPhase 1B〜Fの実装契約](docs/roadmap/phase1a-design-foundation.md)
+- [Phase 1-B 6能力体系・旧save移行契約](docs/design/phase1b-six-attributes-mnd-migration.md)
 - [Phase 2 フィールド移動と空間境界](docs/roadmap/phase2-field-movement.md)
 - [Phase 3 戦闘・スキル実行](docs/roadmap/phase3-combat.md)
 - [Phase 4 NPC自律戦闘](docs/roadmap/phase4-npc-ai.md)
@@ -176,7 +178,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 3. 戦闘後は`B`またはHUDのRestでcamp休憩します。勝利報酬でlevel/pointが得られたら「育成」dockから回復・防護・浄化・感知などのnodeを習得します。初期skillでも序盤を開始でき、報酬後の技能は通常CombatRequestで使用できます。
 4. safe campの中央商店付近で薬・杖・護符等を購入し、必要なら素材を売却します。「所持品」から薬を使い、weapon/armor/accessoryを装備します。装備でcurrent HP/MPは回復しません。
 5. partyを整えて狼/毒蜘蛛/術師へ挑戦し、公開telegraphから移動して範囲攻撃を避け、毒は`0`（浄化）などで解除します。感知の習得で味方の許可情報が増えます。guardianは北の守護者エリアで選択して`F5`、3phaseと召喚に対応しながら勝利を目指します。
-6. 戦闘外のtick完了時に「保存」を使います。次回起動時に「読込」または明示的な「backup復元」で再開できます。save schemaはv1で、停止中の時間/HP/MP/報酬は進みません。
+6. 戦闘外のtick完了時に「保存」を使います。次回起動時に「読込」または明示的な「backup復元」で再開できます。現行save schemaはv3で、旧v1/v2は読込時に移行し、停止中の時間/HP/MP/報酬は進みません。
 7. 下部「操作」tabからKOした味方の救援帰還を行えます。救援buttonは常に表示され、戦闘中・未解決cast・request処理中・KOなし等の利用不可理由も表示します。戦闘中にKOした場合は撤退完了後に使えます。帰還後はKO memberが1 HP/0 MPで復帰し、健在memberのHP/MPと敗北/撤退report、成長、装備、所持金、所持品は維持され、partyはRestになります。`H`で自律狩りを明示的に再開できます。Save/load後も進行を続け、終了はwindowを閉じます。
 
 ### Phase 8E カメラ・救援帰還
@@ -189,7 +191,7 @@ HUDを左上の自己情報、上中央の14slot skill、右側の仲間、中�
 
 `Escape`でpause menuを開きます。再開、保存、読込、backup復元、新規開始、設定、操作説明、育成・skill、所持品・装備、shop、終了を選べます。保存先はpause menu内にのみ表示されます。load/backup/new game/終了は確認dialogを表示します。dialog・dock・settingsが開いているときのEscapeは上位画面へ戻り、pause menu最上位で再開します。従来の詠唱中断は`X`へ移しました。pause中はworld tick、物理移動、詠唱/CD/status/回復/respawnが停止し、load後の空間同期もtickを止めて完了します。失敗したときはpause menuからloadまたは新規開始で復旧できます。
 
-設定はsave v1とは独立した`user://HealerDuty/settings.cfg`へ保存します。windowed/fullscreen、FPS上限30/60/120/unlimited、camera追従速度、zoom感度、HP警告閾値5〜30%（初期10%）を変更できます。閾値は投影済み割合が設定値を下回るときに頭上HPを赤くし、ちょうど一致した値は緑で表示します。音量やkey remap、解像度選択は含みません。
+設定はsave schema v3とは独立した`user://HealerDuty/settings.cfg`へ保存します。windowed/fullscreen、FPS上限30/60/120/unlimited、camera追従速度、zoom感度、HP警告閾値5〜30%（初期10%）を変更できます。閾値は投影済み割合が設定値を下回るときに頭上HPを赤くし、ちょうど一致した値は緑で表示します。音量やkey remap、解像度選択は含みません。
 
 自動受入は`& .\scripts\verify-pause.ps1`、`& .\scripts\verify-hud.ps1`、`& .\scripts\verify-save.ps1`と既存field/recovery/roster/boss/progression/GDExtension/balance verifier、および`cargo test --workspace`で実行できます。今回のworkspace testは260 passed / 0 failedでした。Windows GUI目視、OS mouse event、実描画FPS、実機window mode切替は`NOT_RUN`です。確定範囲と結果は[8F設計契約](docs/design/phase8f-hud-pause-menu.md)と[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)を参照してください。
 
@@ -342,7 +344,7 @@ cargo run -p healer-duty-cli -- --monster-routines-scenario .\routines
 
 coreの永続`CharacterId`と`campaign_id`で`routines/npcs/<campaign_id>/<character_id>/`へTank/Melee/Mageの`SOUL.md`、`MEMORY.md`、`profile.toml`、`behavior.lua`、`growth.lua`を初回のみ作成します。Markdownは人が編集する人格/記録資料で、実行時に解釈しません。既存ファイルは上書きせず、初回に有効な個体routineがない場合だけ不正なbehaviorをbuiltin AIへ戻します。同一identityのactive behaviorをreloadできない場合は、旧Lua/revision/stateを維持して診断にsource/active revisionを記録します。growth資料のcompile失敗はbehavior fallbackにしません。`growth.lua`は8N-Gまで実行しません。`profile.toml`の既存7軸overrideは未実装で、core profile ID照合のみです。ルーチンrootはrepo隣の`routines`（または`HEALER_DUTY_ROUTINES_DIR`で指定）です。実行時の個体フォルダは`.gitignore`対象です。
 
-save schemaはv2でCampaignIdを保持し、v1も読み込めます。旧v1は元bytesから決定的IDを割り当てます。同じ旧saveの再読込ではIDが変わらず、read時にファイルを書き換えません。次回の明示saveでv2になります。新規gameは別CampaignIdです。通常fieldのLua NPCは既存Rust core tickに接続し、CombatRequest/skill/候補の正当性はcoreが維持します。player操作、party運用FSM、自動育成は変更しません。
+このPhase 8N-D closeout当時のsave schemaはv2でCampaignIdを保持し、v1も読み込めました。現行schema v3と旧v1/v2の移行は[Phase 1-B契約](docs/design/phase1b-six-attributes-mnd-migration.md)を参照してください。通常fieldのLua NPCは既存Rust core tickに接続し、CombatRequest/skill/候補の正当性はcoreが維持します。player操作、party運用FSM、自動育成は変更しません。
 
 ```powershell
 .\scripts\verify-phase8nd-routines.ps1
@@ -380,7 +382,7 @@ Release CLIの同一snapshot 120 tick×3回は、party Lua/Builtinともparty ca
 
 ### Phase 8N-G 育成ルーチン
 
-NPCは通常fieldで報酬から得た未使用stat pointを、TankはVIT/MND、MeleeはSTR/VIT、MageはINT/MND/VITの暫定優先順位で1 pointずつ自動配分します。NPC用skill treeは未定義のためskill pointは温存します。AGI/DEX/LUKは配分できますが、現状は戦闘式への効果がありません。
+NPCは通常fieldで報酬から得た未使用stat pointを、TankはVIT/INT、MeleeはSTR/VIT、MageはINT/VITの優先順位で1 pointずつ自動配分します。NPC用skill treeは未定義のためskill pointは温存します。AGI/DEX/LUKは配分できますが、現状は戦闘式への効果がありません。
 
 playerは行動slotと独立した育成slotを選び、stat autoとskill autoを別々に開始できます。初期は両方OFFです。pause menuの「ルーチン」でslot/autoを操作し、Escで再開した後の通常fieldの非戦闘時に適用します。既存の育成画面で手動配分/習得したpassはその回の自動適用を抑止します。load/new game/救援後はauto OFFです。
 

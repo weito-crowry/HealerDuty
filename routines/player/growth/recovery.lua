@@ -1,5 +1,5 @@
 local skill_priority = { "greater_heal", "regen", "barrier", "blessing", "protection", "resurrection", "hp_basic", "hp_precise" }
-local stat_priority = { "mnd", "vit", "int", "str" }
+local stat_priority = { "int", "vit", "str" }
 
 local function wait(state)
 	return { decision = { kind = "wait" }, state = state }

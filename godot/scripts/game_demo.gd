@@ -2067,7 +2067,7 @@ func _refresh_routine_manager_status() -> void:
 func _growth_stat_name(stat: String) -> String:
 	return {
 		"str": "力", "vit": "体力", "agi": "敏捷", "int": "知力",
-		"mnd": "精神", "dex": "器用", "luk": "運"
+		"dex": "器用", "luk": "運"
 	}.get(stat, stat)
 
 

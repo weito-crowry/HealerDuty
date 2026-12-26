@@ -384,11 +384,11 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     // Invalid allocations leave both points and stats untouched.
     let before = player_growth.clone();
     assert_eq!(
-        simulation.allocate_base_stat(&content, player, BaseStat::Mind, 0),
+        simulation.allocate_base_stat(&content, player, BaseStat::Intelligence, 0),
         Err(ProgressionError::ZeroAllocation)
     );
     assert_eq!(
-        simulation.allocate_base_stat(&content, player, BaseStat::Mind, 16),
+        simulation.allocate_base_stat(&content, player, BaseStat::Intelligence, 16),
         Err(ProgressionError::InsufficientStatPoints)
     );
     assert_eq!(simulation.progression_character(player).unwrap(), &before);
@@ -397,9 +397,9 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
         .learn_skill_node(&content, player, "regen")
         .unwrap();
 
-    // One MND and one VIT are applied atomically. Current resources do not refill.
+    // One INT and one VIT are applied atomically. Current resources do not refill.
     simulation
-        .allocate_base_stat(&content, player, BaseStat::Mind, 1)
+        .allocate_base_stat(&content, player, BaseStat::Intelligence, 1)
         .unwrap();
     simulation
         .allocate_base_stat(&content, player, BaseStat::Vitality, 1)
@@ -444,7 +444,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
         )
         .unwrap();
     simulation
-        .allocate_base_stat(&content, player, BaseStat::Mind, 10)
+        .allocate_base_stat(&content, player, BaseStat::Intelligence, 10)
         .unwrap();
     for _ in 0..20 {
         simulation.advance_combat_tick(&content, &[], &los).unwrap();
@@ -452,7 +452,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     assert_eq!(
         simulation.world().entity(patient).unwrap().current_hp(),
         82,
-        "the live HoT pulse should use the newly allocated MND power"
+        "the live HoT pulse should use the newly allocated INT power"
     );
 
     // Report reads do not apply the same immutable reward summary twice.
@@ -516,7 +516,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
             .unwrap()
             .healing_effective(),
         18,
-        "the common skill pipeline should record MND-scaled healing in the frozen report"
+        "the common skill pipeline should record INT-scaled healing in the frozen report"
     );
     assert_eq!(
         scaled_report.reward_summary().unwrap().recipients()[0].base_xp(),

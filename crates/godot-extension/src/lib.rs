@@ -104,7 +104,7 @@ fn growth_attempt_fingerprint(
         .entity(actor)
         .is_none_or(|entity| !entity.is_alive());
     Some(format!(
-        "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
         simulation.campaign_id().as_str(),
         character_id.as_u64(),
         actor.as_u64(),
@@ -119,7 +119,6 @@ fn growth_attempt_fingerprint(
         stats.vitality(),
         stats.agility(),
         stats.intelligence(),
-        stats.mind(),
         stats.dexterity(),
         stats.luck(),
         learned_nodes,
@@ -763,7 +762,6 @@ impl HealerCore {
             BaseStat::Vitality,
             BaseStat::Agility,
             BaseStat::Intelligence,
-            BaseStat::Mind,
             BaseStat::Dexterity,
             BaseStat::Luck,
         ] {
@@ -860,7 +858,6 @@ impl HealerCore {
                         BaseStat::Vitality,
                         BaseStat::Agility,
                         BaseStat::Intelligence,
-                        BaseStat::Mind,
                         BaseStat::Dexterity,
                         BaseStat::Luck,
                     ] {
@@ -906,7 +903,6 @@ impl HealerCore {
             "vit" | "体力" => BaseStat::Vitality,
             "agi" | "敏捷" => BaseStat::Agility,
             "int" | "知力" => BaseStat::Intelligence,
-            "mnd" | "精神" => BaseStat::Mind,
             "dex" | "器用" => BaseStat::Dexterity,
             "luk" | "運" => BaseStat::Luck,
             _ => {
@@ -4595,7 +4591,6 @@ fn item_definition_view(content: &ContentPack, item_id: &str) -> VarDictionary {
                     BaseStat::Vitality,
                     BaseStat::Agility,
                     BaseStat::Intelligence,
-                    BaseStat::Mind,
                     BaseStat::Dexterity,
                     BaseStat::Luck,
                 ] {
