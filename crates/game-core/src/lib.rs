@@ -2,6 +2,7 @@
 
 mod ai;
 mod content;
+pub mod formulas;
 mod health;
 mod party;
 mod perception;
