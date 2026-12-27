@@ -10,7 +10,7 @@ return {
 		if not context.can_apply_now or context.knocked_out then return wait(state) end
 		if context.domain == "stats" and context.unspent_stat_points > 0 then
 			for _, key in ipairs(stat_priority) do
-				if context.base_stats[key] < context.maximum_base_stat then
+				if context.stat_allocations[key].affordable_count > 0 then
 					return { decision = { kind = "allocate_stat", stat = key, count = 1 }, state = state }
 				end
 			end

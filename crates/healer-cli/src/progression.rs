@@ -96,7 +96,7 @@ pub fn run_scenario() -> Result<String, String> {
     }
     if first.player_base_level != 5
         || first.player_job_level != 5
-        || first.player_stat_points != 9
+        || first.player_stat_points != 54
         || first.player_skill_points != 1
         || first.player_base_xp != 290
         || first.player_job_xp != 190
@@ -245,7 +245,7 @@ pub fn run_save_scenario() -> Result<String, String> {
     )
     .unwrap();
     writeln!(output, "field cycle: 8 initial monsters, XP/reward→stat allocation→Barrier/HP sensing→shop/equipment/potion/material sale→continued fight").unwrap();
-    writeln!(output, "snapshot: tick={} schema v3/content demo-v2/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
+    writeln!(output, "snapshot: tick={} schema v4/content demo-v2/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
     writeln!(output, "reward idempotence: previous report session {} unchanged on load; next victory granted as session {}", save.previous_reward_session_id, save.continued_reward_session_id).unwrap();
     writeln!(output, "new-process JSON read smoke: PASS").unwrap();
     Ok(output)
@@ -372,7 +372,7 @@ pub fn run_balance_scenario() -> Result<String, String> {
     }
     writeln!(
         output,
-        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v3 roundtrip=PASS",
+        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v4 roundtrip=PASS",
         boss.outcome,
         boss.ticks,
         boss.phases,
@@ -1569,7 +1569,7 @@ fn run_field_cycle_with_balance_path(
     let growth = simulation
         .progression_character(player)
         .ok_or_else(|| "healer progression record is missing".to_owned())?;
-    if growth.base_level() != 2 || growth.job_level() != 2 || growth.unspent_stat_points() != 3 {
+    if growth.base_level() != 2 || growth.job_level() != 2 || growth.unspent_stat_points() != 51 {
         return Err(
             "two slime victories did not produce the expected first level and points".to_owned(),
         );

@@ -102,6 +102,19 @@ fn legacy_mnd_snapshot(
     let records = value["simulation"]["progression"].as_object_mut().unwrap();
     let mut player_actor_key = None;
     for (actor_key, record) in records {
+        let (str, vit, int) = match record["class_id"].as_str().unwrap() {
+            "guardian" => (12, 16, 10),
+            "striker" => (14, 12, 10),
+            "mage" => (10, 10, 14),
+            _ => (10, 10, 10),
+        };
+        let old_stats = serde_json::json!({
+            "strength": str, "vitality": vit, "intelligence": int,
+            "agility": 10, "dexterity": 10, "luck": 10,
+        });
+        record["baseline_stats"] = old_stats.clone();
+        record["base_stats"] = old_stats;
+        record["unspent_stat_points"] = serde_json::json!(0);
         let baseline = match record["class_id"].as_str().unwrap() {
             "healer" => 14_u16,
             "guardian" | "striker" => 10,
@@ -286,6 +299,89 @@ fn ordinary_field_snapshot_restores_persistent_party_ids_and_spawn_queue() {
 }
 
 #[test]
+fn legacy_v3_rebases_affordable_allocations_and_returns_the_full_budget_if_required() {
+    let (content, simulation, actors) = ordinary_field();
+    let fresh = simulation.progression_character(actors[0]).unwrap();
+    let quote = fresh.stat_allocation_quote(
+        content.progression().unwrap(),
+        healer_duty_core::BaseStat::Intelligence,
+    );
+    assert_eq!(quote.next_cost, Some(2));
+    assert_eq!(quote.affordable_costs.len(), 19);
+    assert_eq!(quote.affordable_costs[9], 20);
+    assert_eq!(quote.affordable_costs[10], 23);
+    let mut legacy: serde_json::Value =
+        serde_json::from_str(&legacy_mnd_snapshot(&content, &simulation, 2, 0, false)).unwrap();
+    legacy["schema_version"] = serde_json::json!(3);
+    legacy["content_version"] = serde_json::json!("demo-v2");
+    for record in legacy["simulation"]["progression"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        for key in ["base_stats", "baseline_stats", "equipment_stat_bonuses"] {
+            record[key].as_object_mut().unwrap().remove("mind");
+        }
+    }
+    let player = &mut legacy["simulation"]["progression"]["1"];
+    player["base_level"] = serde_json::json!(5);
+    player["base_xp"] = serde_json::json!(280);
+    player["base_stats"]["intelligence"] = serde_json::json!(21);
+    player["unspent_stat_points"] = serde_json::json!(1);
+
+    let migrated = Simulation::from_save_json(&content, "forest", &legacy.to_string()).unwrap();
+    let record = migrated.progression_character(actors[0]).unwrap();
+    assert_eq!(record.base_stats().intelligence(), 12);
+    assert_eq!(record.unspent_stat_points(), 37); // 60 total - 23 spent.
+    assert_eq!(
+        migrated
+            .world()
+            .entity(actors[0])
+            .unwrap()
+            .mana()
+            .maximum_mp(),
+        188
+    );
+    assert_eq!(
+        migrated
+            .world()
+            .entity(actors[0])
+            .unwrap()
+            .mana()
+            .current_mp(),
+        80
+    );
+    assert_eq!(migrated.campaign_id(), simulation.campaign_id());
+
+    let player = &mut legacy["simulation"]["progression"]["1"];
+    player["base_level"] = serde_json::json!(20);
+    player["base_xp"] = serde_json::json!(4180);
+    player["base_stats"]["intelligence"] = serde_json::json!(67);
+    player["unspent_stat_points"] = serde_json::json!(0);
+
+    let migrated = Simulation::from_save_json(&content, "forest", &legacy.to_string()).unwrap();
+    let record = migrated.progression_character(actors[0]).unwrap();
+    assert_eq!(record.base_level(), 20);
+    assert_eq!(record.base_stats(), fresh.base_stats());
+    assert_eq!(record.unspent_stat_points(), 135);
+    let saved = migrated.save_json(&content, "forest").unwrap();
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &saved)
+            .unwrap()
+            .progression_character(actors[0]),
+        Some(record)
+    );
+
+    legacy["simulation"]["progression"]["1"]["unspent_stat_points"] = serde_json::json!(1);
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &legacy.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    );
+}
+
+#[test]
 fn legacy_v1_load_migrates_to_stable_campaign_identity_on_explicit_save() {
     let (content, simulation, _) = ordinary_field();
     let legacy = legacy_mnd_snapshot(&content, &simulation, 1, 0, false);
@@ -299,7 +395,7 @@ fn legacy_v1_load_migrates_to_stable_campaign_identity_on_explicit_save() {
     let second_saved: serde_json::Value =
         serde_json::from_str(&second_load.save_json(&content, "forest").unwrap()).unwrap();
 
-    assert_eq!(first_saved["schema_version"], 3);
+    assert_eq!(first_saved["schema_version"], 4);
     assert_eq!(
         first_saved["simulation"]["campaign_id"],
         second_saved["simulation"]["campaign_id"]
@@ -328,8 +424,8 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
     let growth = migrated.progression_character(player).unwrap();
     let entity = migrated.world().entity(player).unwrap();
 
-    assert_eq!(growth.unspent_stat_points(), 3);
-    assert_eq!(growth.base_stats().intelligence(), 10);
+    assert_eq!(growth.unspent_stat_points(), 51);
+    assert_eq!(growth.base_stats().intelligence(), 1);
     assert_eq!(growth.equipment_stat_bonuses().intelligence(), 2);
     assert_eq!(entity.maximum_hp(), 100);
     assert_eq!(entity.current_hp(), 80);
@@ -340,13 +436,13 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
             .progression_character(actors[1])
             .unwrap()
             .unspent_stat_points(),
-        0,
+        48,
         "the tank's class baseline MND and equipment field do not grant allocation points"
     );
 
     let saved = migrated.save_json(&content, "forest").unwrap();
     let saved_value: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved_value["schema_version"], 3);
+    assert_eq!(saved_value["schema_version"], 4);
     assert_eq!(saved_value["content_version"], "demo-v2");
     assert!(
         saved_value["simulation"]["progression"]["1"]["base_stats"]
@@ -359,8 +455,8 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
             .progression_character(player)
             .unwrap()
             .unspent_stat_points(),
-        3,
-        "schema v3 read must not refund the same legacy allocation again"
+        51,
+        "schema v4 read must not refund the same legacy allocation again"
     );
     assert_eq!(
         loaded_again
@@ -613,10 +709,10 @@ fn snapshot_rejects_unknown_schema_content_and_map_without_replacing_current_sta
     let valid = source.save_json(&content, "forest").unwrap();
 
     let mut future: serde_json::Value = serde_json::from_str(&valid).unwrap();
-    future["schema_version"] = serde_json::json!(4);
+    future["schema_version"] = serde_json::json!(5);
     assert!(matches!(
         Simulation::from_save_json(&content, "forest", &future.to_string()),
-        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(4))
+        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(5))
     ));
     assert_eq!(
         Simulation::from_save_json(&content, "other_map", &valid),
@@ -680,8 +776,8 @@ fn duplicate_json_keys_and_unknown_progression_content_are_rejected() {
     let (content, simulation, _) = ordinary_field();
     let valid = simulation.save_json(&content, "forest").unwrap();
     let duplicate_key = valid.replacen(
-        "\"schema_version\":3",
-        "\"schema_version\":3,\"schema_version\":3",
+        "\"schema_version\":4",
+        "\"schema_version\":4,\"schema_version\":4",
         1,
     );
     assert_eq!(

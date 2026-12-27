@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::{ContentPack, EquipmentSlot, ItemKind, SkillTreeGrant};
+use crate::formulas::pre_renewal::{
+    CLASSIC_INITIAL_STAT_POINTS, base_level_stat_points_to_gain, stat_point_cost_to_raise,
+    total_base_stat_points_at_level,
+};
 use serde::{Deserialize, Serialize};
 
 /// The initial player/NPC classes whose progression is stored by the core.
@@ -26,6 +30,15 @@ pub enum BaseStat {
 }
 
 impl BaseStat {
+    pub const ALL: [Self; 6] = [
+        Self::Strength,
+        Self::Vitality,
+        Self::Agility,
+        Self::Intelligence,
+        Self::Dexterity,
+        Self::Luck,
+    ];
+
     pub const fn key(self) -> &'static str {
         match self {
             Self::Strength => "str",
@@ -195,7 +208,6 @@ pub struct ProgressionRules {
     job_level_cap: u8,
     base_xp_thresholds: Vec<u64>,
     job_xp_thresholds: Vec<u64>,
-    base_stat_points_per_level: u16,
     job_skill_points_per_level: u16,
     maximum_base_stat: u16,
     hp_per_vitality: u32,
@@ -380,7 +392,7 @@ impl CharacterProgression {
             job_level: 1,
             base_xp: 0,
             job_xp: 0,
-            unspent_stat_points: 0,
+            unspent_stat_points: u32::from(CLASSIC_INITIAL_STAT_POINTS),
             unspent_skill_points: 0,
             base_stats: class.initial_stats(),
             baseline_stats: class.initial_stats(),
@@ -585,6 +597,37 @@ impl CharacterProgression {
         self.learned_skills.contains(skill_id)
     }
 
+    // The v1/v2 MND refund has already been folded into the old unspent balance.
+    pub(crate) fn migrate_classic_stat_budget(&mut self, rules: &ProgressionRules) -> Option<()> {
+        let class = rules.class_for_role(self.role)?;
+        let baseline = class.initial_stats();
+        let mut rebased = baseline;
+        let mut old_spent = 0;
+        for stat in BaseStat::ALL {
+            let old_initial = self.baseline_stats.get(stat);
+            let old_value = self.base_stats.get(stat);
+            stat_raise_cost(old_initial, old_value)?;
+            let allocated = old_value - old_initial;
+            old_spent += u32::from(allocated);
+            rebased.set(stat, baseline.get(stat) + allocated);
+        }
+        let old_earned = 3 * u32::from(self.base_level.checked_sub(1)?);
+        if old_earned.checked_sub(old_spent) != Some(self.unspent_stat_points) {
+            return None;
+        }
+
+        let budget = u32::from(total_base_stat_points_at_level(self.base_level)?);
+        let remaining = stat_allocation_cost(baseline, rebased, rules.maximum_base_stat())
+            .and_then(|spent| budget.checked_sub(spent))
+            .filter(|remaining| *remaining >= self.unspent_stat_points);
+        (self.base_stats, self.unspent_stat_points) = match remaining {
+            Some(remaining) => (rebased, remaining),
+            None => (baseline, budget),
+        };
+        self.baseline_stats = baseline;
+        Some(())
+    }
+
     pub(crate) fn save_state_is_valid(&self, content: &ContentPack) -> bool {
         let Some(rules) = content.progression() else {
             return false;
@@ -609,25 +652,15 @@ impl CharacterProgression {
             return false;
         }
 
-        let mut spent_stats = 0_u32;
-        for stat in [
-            BaseStat::Strength,
-            BaseStat::Vitality,
-            BaseStat::Agility,
-            BaseStat::Intelligence,
-            BaseStat::Dexterity,
-            BaseStat::Luck,
-        ] {
-            let value = self.base_stats.get(stat);
-            let baseline = self.baseline_stats.get(stat);
-            if value < baseline || value > rules.maximum_base_stat() {
-                return false;
-            }
-            spent_stats = spent_stats.saturating_add(u32::from(value - baseline));
-        }
-        let Some(earned_stats) = u32::from(self.base_level - 1)
-            .checked_mul(u32::from(rules.base_stat_points_per_level()))
+        let Some(earned_stats) = total_base_stat_points_at_level(self.base_level).map(u32::from)
         else {
+            return false;
+        };
+        let Some(spent_stats) = stat_allocation_cost(
+            self.baseline_stats,
+            self.base_stats,
+            rules.maximum_base_stat(),
+        ) else {
             return false;
         };
         if earned_stats.checked_sub(spent_stats) != Some(self.unspent_stat_points) {
@@ -887,6 +920,28 @@ impl CharacterProgression {
         )
     }
 
+    pub fn stat_allocation_quote(
+        &self,
+        rules: &ProgressionRules,
+        stat: BaseStat,
+    ) -> StatAllocationQuote {
+        let current = self.base_stats.get(stat);
+        let mut costs = (current..rules.maximum_base_stat())
+            .map(|value| stat_raise_cost(value, value + 1).expect("validated base stat range"))
+            .peekable();
+        let next_cost = costs.peek().copied();
+        let affordable_costs = costs
+            .scan(0, |total, cost| {
+                *total += cost;
+                (u32::from(*total) <= self.unspent_stat_points).then_some(*total)
+            })
+            .collect();
+        StatAllocationQuote {
+            next_cost,
+            affordable_costs,
+        }
+    }
+
     pub(crate) fn allocate_base_stat(
         &mut self,
         rules: &ProgressionRules,
@@ -896,19 +951,18 @@ impl CharacterProgression {
         if count == 0 {
             return Err(ProgressionError::ZeroAllocation);
         }
-        if u32::from(count) > self.unspent_stat_points {
+        let current = self.base_stats.get(stat);
+        let next = current
+            .checked_add(count)
+            .filter(|next| *next <= rules.maximum_base_stat())
+            .ok_or(ProgressionError::StatCapExceeded)?;
+        let cost =
+            u32::from(stat_raise_cost(current, next).ok_or(ProgressionError::StatCapExceeded)?);
+        if cost > self.unspent_stat_points {
             return Err(ProgressionError::InsufficientStatPoints);
         }
-        let next = self
-            .base_stats
-            .get(stat)
-            .checked_add(count)
-            .ok_or(ProgressionError::StatCapExceeded)?;
-        if next > rules.maximum_base_stat {
-            return Err(ProgressionError::StatCapExceeded);
-        }
         self.base_stats.set(stat, next);
-        self.unspent_stat_points -= u32::from(count);
+        self.unspent_stat_points -= cost;
         Ok(())
     }
 
@@ -934,12 +988,15 @@ impl CharacterProgression {
         let new_job_level = level_for_xp(&rules.job_xp_thresholds, self.job_xp);
         let base_levels_gained = new_base_level.saturating_sub(self.base_level);
         let job_levels_gained = new_job_level.saturating_sub(self.job_level);
+        self.unspent_stat_points += (self.base_level..new_base_level)
+            .map(|level| {
+                u32::from(
+                    base_level_stat_points_to_gain(level).expect("validated Base level range"),
+                )
+            })
+            .sum::<u32>();
         self.base_level = new_base_level;
         self.job_level = new_job_level;
-        self.unspent_stat_points = self.unspent_stat_points.saturating_add(
-            u32::from(base_levels_gained)
-                .saturating_mul(u32::from(rules.base_stat_points_per_level)),
-        );
         self.unspent_skill_points = self.unspent_skill_points.saturating_add(
             u32::from(job_levels_gained)
                 .saturating_mul(u32::from(rules.job_skill_points_per_level)),
@@ -983,7 +1040,32 @@ impl CharacterProgression {
     }
 }
 
-fn level_for_xp(thresholds: &[u64], xp: u64) -> u8 {
+/// Cumulative prices for each affordable count, starting with one increase.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatAllocationQuote {
+    pub next_cost: Option<u16>,
+    pub affordable_costs: Vec<u16>,
+}
+
+fn stat_raise_cost(current: u16, target: u16) -> Option<u16> {
+    stat_point_cost_to_raise(u8::try_from(current).ok()?, u8::try_from(target).ok()?)
+}
+
+pub(crate) fn stat_allocation_cost(
+    baseline: BaseStats,
+    target: BaseStats,
+    cap: u16,
+) -> Option<u32> {
+    BaseStat::ALL.into_iter().try_fold(0, |total, stat| {
+        let value = target.get(stat);
+        if value > cap {
+            return None;
+        }
+        Some(total + u32::from(stat_raise_cost(baseline.get(stat), value)?))
+    })
+}
+
+pub(crate) fn level_for_xp(thresholds: &[u64], xp: u64) -> u8 {
     thresholds
         .partition_point(|threshold| *threshold <= xp)
         .clamp(1, thresholds.len()) as u8
@@ -996,7 +1078,6 @@ impl ProgressionRules {
         job_level_cap: u8,
         base_xp_thresholds: Vec<u64>,
         job_xp_thresholds: Vec<u64>,
-        base_stat_points_per_level: u16,
         job_skill_points_per_level: u16,
         maximum_base_stat: u16,
         hp_per_vitality: u32,
@@ -1012,7 +1093,6 @@ impl ProgressionRules {
             job_level_cap,
             base_xp_thresholds,
             job_xp_thresholds,
-            base_stat_points_per_level,
             job_skill_points_per_level,
             maximum_base_stat,
             hp_per_vitality,
@@ -1039,10 +1119,6 @@ impl ProgressionRules {
 
     pub fn job_xp_thresholds(&self) -> &[u64] {
         &self.job_xp_thresholds
-    }
-
-    pub const fn base_stat_points_per_level(&self) -> u16 {
-        self.base_stat_points_per_level
     }
 
     pub const fn job_skill_points_per_level(&self) -> u16 {

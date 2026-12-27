@@ -227,7 +227,7 @@ func _run() -> void:
 		return
 	_main.call("_allocate_progression_stat", "vit", 1)
 	var after_manual_stat: Dictionary = _core.call("player_progression")
-	if int((after_manual_stat.get("base_stats", {}) as Dictionary).get("vit", 0)) != manual_vitality_before + 1 or int(after_manual_stat.get("unspent_stat_points", 0)) != stat_points_before_manual - 1:
+	if int((after_manual_stat.get("base_stats", {}) as Dictionary).get("vit", 0)) != manual_vitality_before + 1 or int(after_manual_stat.get("unspent_stat_points", 0)) != stat_points_before_manual - 2:
 		_fail("manual stat allocation did not use the normal core progression request")
 	var tree_before_manual: Dictionary = _core.call("player_skill_tree")
 	var skill_points_before_manual := int(tree_before_manual.get("skill_points", 0))

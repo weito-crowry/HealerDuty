@@ -429,6 +429,20 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
             })
         })
         .collect::<Vec<_>>();
+    let stat_allocations = context
+        .stat_allocations()
+        .iter()
+        .map(|(stat, quote)| {
+            (
+                stat.key(),
+                json!({
+                    "next_cost": quote.next_cost,
+                    "affordable_count": quote.affordable_costs.len(),
+                    "affordable_costs": quote.affordable_costs,
+                }),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let value = json!({
         "api_version": 1,
         "actor_id": context.actor().as_u64().to_string(),
@@ -451,6 +465,7 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
             "luk": context.base_stats().luck()
         },
         "maximum_base_stat": context.maximum_base_stat(),
+        "stat_allocations": stat_allocations,
         "unconnected_combat_stats": context.unconnected_combat_stats().iter().map(|stat| stat.key()).collect::<Vec<_>>(),
         "learned_nodes": context.learned_nodes(),
         "learned_skills": context.learned_skills(),

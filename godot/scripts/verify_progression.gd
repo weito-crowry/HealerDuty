@@ -86,6 +86,13 @@ func _verify_progression() -> void:
 		_fail("normal field must reject direct free perception changes outside a practice fixture")
 		_finish(1)
 		return
+	var initial_growth: Dictionary = core.call("player_progression")
+	var initial_stats: Dictionary = initial_growth.get("base_stats", {})
+	var initial_actor := _entity_by_id(core, player_id)
+	if initial_stats.size() != 6 or initial_stats.values().count(1) != 6 or int(initial_growth.get("unspent_stat_points", 0)) != 48 or int(initial_actor.get("maximum_hp", 0)) != 100 or int(initial_actor.get("maximum_mp", 0)) != 100:
+		_fail("initial growth must leave 48 points unspent and maintain normal player resources")
+		_finish(1)
+		return
 	var first_target := _alive_monsters(core, "slime")[0]
 	var first_report := await _fight_target(main, first_target, 1, true)
 	if not failures.is_empty():
@@ -232,7 +239,18 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	stat_select.select(int_option)
+	stat_select.emit_signal("item_selected", int_option)
+	var allocation_status := hud.find_child("AllocationStatus", true, false) as Label
+	count.value = 11
+	if int(count.max_value) != 20 or not allocation_status.text.contains("必要 23 点") or not allocation_status.text.contains("配分可能 +20"):
+		_fail("growth panel did not show cumulative INT price across a cost boundary and the affordable count")
+		_finish(1)
+		return
 	count.value = 3
+	if not allocation_status.text.contains("必要 6 点"):
+		_fail("growth panel did not refresh the cumulative price when the count changed")
+		_finish(1)
+		return
 	var before_allocation := _entity_by_id(core, player_id)
 	var before_max_mp := int(before_allocation.get("maximum_mp", 0))
 	var before_current_mp := int(before_allocation.get("current_mp", -1))
@@ -241,8 +259,8 @@ func _verify_progression() -> void:
 	main.call("_refresh_hud")
 	var after_allocation := _entity_by_id(core, player_id)
 	var allocated_growth: Dictionary = core.call("player_progression")
-	if int(after_allocation.get("maximum_mp", 0)) != before_max_mp + 24 or int(after_allocation.get("current_mp", -1)) != before_current_mp or int(allocated_growth.get("unspent_stat_points", -1)) != before_stat_points - 3:
-		_fail("INT allocation did not update maximum MP by +24, preserve current MP, and consume exactly three points")
+	if int(after_allocation.get("maximum_mp", 0)) != before_max_mp + 24 or int(after_allocation.get("current_mp", -1)) != before_current_mp or int(allocated_growth.get("unspent_stat_points", -1)) != before_stat_points - 6:
+		_fail("INT allocation did not update maximum MP by +24, preserve current MP, and consume exactly six points")
 		_finish(1)
 		return
 	if not await _rest_party(main, 2):

@@ -6,7 +6,7 @@ return {
 			return { decision = { kind = "wait" }, state = state }
 		end
 		for _, stat in ipairs(priority) do
-			if context.base_stats[stat] < context.maximum_base_stat then
+			if context.stat_allocations[stat].affordable_count > 0 then
 				return { decision = { kind = "allocate_stat", stat = stat, count = 1 }, state = state }
 			end
 		end

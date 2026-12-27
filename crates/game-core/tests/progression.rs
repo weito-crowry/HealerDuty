@@ -10,9 +10,16 @@ const DEMO: &str = include_str!("../content/demo.json");
 fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content() {
     let content = ContentPack::load_json("demo.json", DEMO).unwrap();
     let progression = content.progression().expect("progression is configured");
-    assert_eq!(progression.base_level_cap(), 20);
+    assert_eq!(progression.base_level_cap(), 99);
+    assert_eq!(progression.maximum_base_stat(), 99);
+    assert_eq!(
+        &progression.base_xp_thresholds()[..20],
+        &[
+            0, 40, 100, 180, 280, 400, 540, 700, 880, 1080, 1300, 1540, 1800, 2080, 2380, 2700,
+            3040, 3400, 3780, 4180
+        ]
+    );
     assert_eq!(progression.job_level_cap(), 20);
-    assert_eq!(progression.base_stat_points_per_level(), 3);
     assert_eq!(progression.job_skill_points_per_level(), 1);
     assert_eq!(
         progression
@@ -35,10 +42,7 @@ fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content()
 
 #[test]
 fn progression_xp_curve_must_be_strictly_increasing_and_match_its_cap() {
-    let invalid = DEMO.replace(
-        "\"base_xp_thresholds\": [0, 40, 100",
-        "\"base_xp_thresholds\": [0, 40, 40",
-    );
+    let invalid = DEMO.replace("0, 40, 100, 180", "0, 40, 40, 180");
     let error = ContentPack::load_json("bad-progression.json", &invalid).unwrap_err();
     assert_eq!(error.path(), "$.progression.base_xp_thresholds[2]");
 }
@@ -377,7 +381,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     let player_growth = simulation.progression_character(player).unwrap();
     assert_eq!(player_growth.base_level(), 6);
     assert_eq!(player_growth.job_level(), 7);
-    assert_eq!(player_growth.unspent_stat_points(), 15);
+    assert_eq!(player_growth.unspent_stat_points(), 64);
     assert_eq!(player_growth.unspent_skill_points(), 6);
     assert_eq!(player_growth.wallet(), 4);
 
@@ -388,7 +392,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
         Err(ProgressionError::ZeroAllocation)
     );
     assert_eq!(
-        simulation.allocate_base_stat(&content, player, BaseStat::Intelligence, 16),
+        simulation.allocate_base_stat(&content, player, BaseStat::Intelligence, 26),
         Err(ProgressionError::InsufficientStatPoints)
     );
     assert_eq!(simulation.progression_character(player).unwrap(), &before);
@@ -537,7 +541,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
 #[test]
 fn stat_cap_rejection_is_atomic_after_other_allocations_succeed() {
     let source = DEMO
-        .replace("\"maximum_base_stat\": 99", "\"maximum_base_stat\": 16")
+        .replace("\"maximum_base_stat\": 99", "\"maximum_base_stat\": 7")
         .replace(
             "\"base_xp\":25,\"job_xp\":15,\"currency\":4",
             "\"base_xp\":500,\"job_xp\":400,\"currency\":4",
@@ -903,7 +907,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
     );
     assert_eq!(
         first.0.progression_character(first.1).unwrap().base_level(),
-        20
+        99
     );
     assert_eq!(
         first.0.progression_character(first.1).unwrap().job_level(),
@@ -915,7 +919,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .progression_character(first.1)
             .unwrap()
             .unspent_stat_points(),
-        57
+        1273
     );
     assert_eq!(
         first
@@ -925,8 +929,34 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .unspent_skill_points(),
         19
     );
-    assert_eq!(first_summary.recipients()[0].base_xp(), 4180);
+    assert_eq!(first_summary.recipients()[0].base_xp(), 98_980);
     assert_eq!(first_summary.recipients()[0].job_xp(), 3265);
+
+    let record = first.0.progression_character(first.1).unwrap();
+    assert_eq!(
+        record.base_xp_to_next_level(content.progression().unwrap()),
+        None
+    );
+    let quote = record.stat_allocation_quote(content.progression().unwrap(), BaseStat::Strength);
+    assert_eq!(quote.affordable_costs.len(), 98);
+    assert_eq!(quote.affordable_costs.last(), Some(&628));
+    let mut at_cap = first.0.clone();
+    at_cap
+        .allocate_base_stat(&content, first.1, BaseStat::Strength, 98)
+        .unwrap();
+    let record = at_cap.progression_character(first.1).unwrap();
+    assert_eq!(record.base_stats().strength(), 99);
+    assert_eq!(record.unspent_stat_points(), 645);
+    assert_eq!(
+        record
+            .stat_allocation_quote(content.progression().unwrap(), BaseStat::Strength)
+            .next_cost,
+        None
+    );
+    assert_eq!(
+        at_cap.allocate_base_stat(&content, first.1, BaseStat::Strength, 1),
+        Err(ProgressionError::StatCapExceeded)
+    );
 
     let next_slime = first
         .0
@@ -960,7 +990,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .progression_character(first.1)
             .unwrap()
             .unspent_stat_points(),
-        57
+        1273
     );
 }
 

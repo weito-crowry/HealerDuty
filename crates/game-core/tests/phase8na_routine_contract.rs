@@ -1801,7 +1801,7 @@ fn growth_proposal_is_checked_with_existing_progression_rules_without_mutation()
         .simulation
         .growth_context(&fixture.content, fixture.tank, GrowthDomain::Stats)
         .unwrap();
-    assert_eq!(context.unspent_stat_points(), 0);
+    assert_eq!(context.unspent_stat_points(), 48);
     assert!(context.maximum_base_stat().is_some());
 
     let result = fixture.simulation.evaluate_growth_routine(

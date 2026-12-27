@@ -2680,6 +2680,91 @@ fn growth_state_is_actor_local_failed_results_do_not_commit_and_proposals_are_ad
 }
 
 #[test]
+fn lua_growth_quotes_cumulative_cost_and_waits_when_npc_cannot_afford_a_raise() {
+    use healer_duty_core::BaseStat;
+
+    let root = TempRoot::new();
+    write_growth_manifest(&root, "growth.lua");
+    root.write("growth.lua", r#"return { decide_growth = function(context, state)
+        local quote = context.stat_allocations.vit
+        if quote.next_cost ~= 2 or quote.affordable_count ~= 19 or quote.affordable_costs[19] ~= 47 then
+            error("incorrect projected cumulative cost")
+        end
+        local count = quote.affordable_count + (state and 1 or 0)
+        return { decision = { kind = "allocate_stat", stat = "vit", count = count }, state = { tested = true } }
+    end }"#);
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let actor = simulation
+        .spawn_entity_with_state(
+            Health::new(180, 180),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            actor,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "試験NPC"),
+            Some(NpcAssignment::new(actor, NpcRole::Tank, None)),
+        )
+        .unwrap();
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+    manager.assign_growth(actor, "test.growth").unwrap();
+    let before = simulation.progression_character(actor).unwrap().clone();
+    assert_eq!(
+        simulation
+            .evaluate_growth_routine(&content, actor, GrowthDomain::Stats, &mut manager)
+            .unwrap(),
+        Some(GrowthDecision::AllocateStat {
+            stat: BaseStat::Vitality,
+            count: 19
+        })
+    );
+    assert_eq!(
+        simulation.apply_growth_routine(&content, actor, GrowthDomain::Stats, &mut manager),
+        Err(GrowthEvaluationError::InvalidDecision)
+    );
+    assert_eq!(simulation.progression_character(actor), Some(&before));
+    let mut fallback = simulation.clone();
+    fallback
+        .allocate_base_stat(&content, actor, BaseStat::Vitality, 10)
+        .unwrap();
+    fallback
+        .allocate_base_stat(&content, actor, BaseStat::Agility, 12)
+        .unwrap();
+    simulation
+        .allocate_base_stat(&content, actor, BaseStat::Vitality, 19)
+        .unwrap();
+    let depleted = simulation.progression_character(actor).unwrap().clone();
+    assert_eq!(depleted.unspent_stat_points(), 1);
+    root.write(
+        "growth.lua",
+        include_str!("../../../routines/npc_templates/tank/growth.lua"),
+    );
+    manager.reload().unwrap();
+    assert_eq!(
+        fallback
+            .apply_growth_routine(&content, actor, GrowthDomain::Stats, &mut manager)
+            .unwrap(),
+        Some(GrowthDecision::AllocateStat {
+            stat: BaseStat::Intelligence,
+            count: 1,
+        })
+    );
+    assert_eq!(
+        simulation
+            .apply_growth_routine(&content, actor, GrowthDomain::Stats, &mut manager)
+            .unwrap(),
+        Some(GrowthDecision::Wait)
+    );
+    assert_eq!(simulation.progression_character(actor), Some(&depleted));
+}
+
+#[test]
 fn external_legacy_mnd_growth_lua_has_no_projection_key_and_its_proposal_is_rejected() {
     let root = TempRoot::new();
     write_growth_manifest(&root, "growth.lua");

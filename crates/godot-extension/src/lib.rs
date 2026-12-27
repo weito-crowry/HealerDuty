@@ -757,20 +757,25 @@ impl HealerCore {
         let mut stat_values = VarDictionary::new();
         let mut base_stat_values = VarDictionary::new();
         let mut equipment_stat_values = VarDictionary::new();
-        for stat in [
-            BaseStat::Strength,
-            BaseStat::Vitality,
-            BaseStat::Agility,
-            BaseStat::Intelligence,
-            BaseStat::Dexterity,
-            BaseStat::Luck,
-        ] {
+        let mut stat_allocations = VarDictionary::new();
+        for stat in BaseStat::ALL {
             let base = i64::from(base_stats.get(stat));
             let bonus = i64::from(equipment.get(stat));
             stat_values.set(stat.key(), base.saturating_add(bonus));
             base_stat_values.set(stat.key(), base);
             equipment_stat_values.set(stat.key(), bonus);
+
+            let quote = character.stat_allocation_quote(rules, stat);
+            let mut entry = VarDictionary::new();
+            entry.set("next_cost", quote.next_cost.map(i64::from).unwrap_or(-1));
+            let mut costs = PackedInt32Array::new();
+            for cost in quote.affordable_costs {
+                costs.push(i32::from(cost));
+            }
+            entry.set("affordable_costs", &costs);
+            stat_allocations.set(stat.key(), &entry);
         }
+        dictionary.set("stat_allocations", &stat_allocations);
         dictionary.set("stats", &stat_values);
         dictionary.set("base_stats", &base_stat_values);
         dictionary.set("equipment_bonuses", &equipment_stat_values);
@@ -1813,12 +1818,13 @@ impl HealerCore {
         let characters = self.simulation.persistent_characters();
         let mut actions = 0;
         for (_, actor) in characters {
-            let Some((role, stat_points, skill_points)) = self
+            let Some((role, base_level, stat_points, skill_points)) = self
                 .simulation
                 .progression_character(actor)
                 .map(|character| {
                     (
                         character.role(),
+                        character.base_level(),
                         character.unspent_stat_points(),
                         character.unspent_skill_points(),
                     )
@@ -1840,6 +1846,8 @@ impl HealerCore {
                 } else {
                     domain == GrowthDomain::Stats
                         && role != healer_duty_core::ProgressionRole::Player
+                        // Keep the initial NPC build unallocated until its first Base level-up.
+                        && base_level > 1
                 };
                 if !enabled || (is_player && self.player_growth_slot.is_none()) {
                     continue;

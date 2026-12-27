@@ -1117,7 +1117,7 @@ impl Simulation {
             can_apply_now,
             knocked_out,
             skill_tree_available: tree.is_some(),
-            maximum_base_stat: content.progression().map(|rules| rules.maximum_base_stat()),
+            rules: content.progression(),
         }))
     }
 
@@ -3085,8 +3085,8 @@ mod growth_routine_tests {
             })
         );
         let record = simulation.progression_character(player).unwrap();
-        assert_eq!(record.unspent_stat_points(), 2);
-        assert_eq!(record.base_stats().vitality(), 11);
+        assert_eq!(record.unspent_stat_points(), 49);
+        assert_eq!(record.base_stats().vitality(), 2);
         assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 60);
         assert_eq!(simulation.world().entity(player).unwrap().maximum_hp(), 112);
 

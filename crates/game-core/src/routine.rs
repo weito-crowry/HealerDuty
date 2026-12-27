@@ -1128,7 +1128,7 @@ pub(crate) struct GrowthContextInput<'a> {
     pub can_apply_now: bool,
     pub knocked_out: bool,
     pub skill_tree_available: bool,
-    pub maximum_base_stat: Option<u16>,
+    pub rules: Option<&'a crate::ProgressionRules>,
 }
 
 /// Growth context is a read-only snapshot for one explicitly selected growth pass.
@@ -1147,6 +1147,7 @@ pub struct GrowthContext {
     unspent_skill_points: u32,
     base_stats: BaseStats,
     maximum_base_stat: Option<u16>,
+    stat_allocations: BTreeMap<BaseStat, crate::StatAllocationQuote>,
     learned_nodes: BTreeSet<String>,
     learned_skills: BTreeSet<String>,
     nodes: Vec<GrowthNode>,
@@ -1166,7 +1167,7 @@ impl GrowthContext {
             can_apply_now,
             knocked_out,
             skill_tree_available,
-            maximum_base_stat,
+            rules,
         } = input;
         let learned_nodes = record.learned_nodes().clone();
         let learned_skills = record.learned_skills().clone();
@@ -1222,7 +1223,14 @@ impl GrowthContext {
             unspent_stat_points: record.unspent_stat_points(),
             unspent_skill_points: record.unspent_skill_points(),
             base_stats: record.base_stats(),
-            maximum_base_stat,
+            maximum_base_stat: rules.map(crate::ProgressionRules::maximum_base_stat),
+            stat_allocations: rules
+                .filter(|_| domain == GrowthDomain::Stats)
+                .into_iter()
+                .flat_map(|rules| {
+                    BaseStat::ALL.map(|stat| (stat, record.stat_allocation_quote(rules, stat)))
+                })
+                .collect(),
             learned_nodes,
             learned_skills,
             nodes,
@@ -1269,6 +1277,9 @@ impl GrowthContext {
     }
     pub const fn maximum_base_stat(&self) -> Option<u16> {
         self.maximum_base_stat
+    }
+    pub fn stat_allocations(&self) -> &BTreeMap<BaseStat, crate::StatAllocationQuote> {
+        &self.stat_allocations
     }
     pub fn learned_nodes(&self) -> &BTreeSet<String> {
         &self.learned_nodes

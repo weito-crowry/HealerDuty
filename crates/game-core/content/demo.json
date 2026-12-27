@@ -1,11 +1,21 @@
 {
   "content_version": "demo-v2",
   "progression": {
-    "base_level_cap": 20,
+    "base_level_cap": 99,
     "job_level_cap": 20,
-    "base_xp_thresholds": [0, 40, 100, 180, 280, 400, 540, 700, 880, 1080, 1300, 1540, 1800, 2080, 2380, 2700, 3040, 3400, 3780, 4180],
+    "base_xp_thresholds": [
+      0, 40, 100, 180, 280, 400, 540, 700, 880, 1080,
+      1300, 1540, 1800, 2080, 2380, 2700, 3040, 3400, 3780, 4180,
+      4600, 5040, 5500, 5980, 6480, 7000, 7540, 8100, 8680, 9280,
+      9900, 10540, 11200, 11880, 12580, 13300, 14040, 14800, 15580, 16380,
+      17200, 18040, 18900, 19780, 20680, 21600, 22540, 23500, 24480, 25480,
+      26500, 27540, 28600, 29680, 30780, 31900, 33040, 34200, 35380, 36580,
+      37800, 39040, 40300, 41580, 42880, 44200, 45540, 46900, 48280, 49680,
+      51100, 52540, 54000, 55480, 56980, 58500, 60040, 61600, 63180, 64780,
+      66400, 68040, 69700, 71380, 73080, 74800, 76540, 78300, 80080, 81880,
+      83700, 85540, 87400, 89280, 91180, 93100, 95040, 97000, 98980
+    ],
     "job_xp_thresholds": [0, 25, 65, 120, 190, 275, 375, 490, 620, 765, 925, 1105, 1305, 1525, 1765, 2025, 2305, 2605, 2925, 3265],
-    "base_stat_points_per_level": 3,
     "job_skill_points_per_level": 1,
     "maximum_base_stat": 99,
     "stat_coefficients": {
@@ -17,10 +27,10 @@
     "inventory_stack_cap": 999,
     "reward_seed": 70401,
     "classes": [
-      {"id":"healer", "display_name":"治癒師", "role":"player", "damage_stat":"intelligence", "healing_stat":"intelligence", "initial_max_hp":100, "initial_max_mp":100, "initial_stats":{"str":10,"vit":10,"agi":10,"int":10,"dex":10,"luk":10}},
-      {"id":"guardian", "display_name":"守護騎士", "role":"tank", "damage_stat":"strength", "healing_stat":"intelligence", "initial_max_hp":180, "initial_max_mp":100, "initial_stats":{"str":12,"vit":16,"agi":10,"int":10,"dex":10,"luk":10}},
-      {"id":"striker", "display_name":"前衛", "role":"melee", "damage_stat":"strength", "healing_stat":"intelligence", "initial_max_hp":110, "initial_max_mp":0, "initial_stats":{"str":14,"vit":12,"agi":10,"int":10,"dex":10,"luk":10}},
-      {"id":"mage", "display_name":"魔術師", "role":"mage", "damage_stat":"intelligence", "healing_stat":"intelligence", "initial_max_hp":120, "initial_max_mp":100, "initial_stats":{"str":10,"vit":10,"agi":10,"int":14,"dex":10,"luk":10}}
+      {"id":"healer", "display_name":"治癒師", "role":"player", "damage_stat":"intelligence", "healing_stat":"intelligence", "initial_max_hp":100, "initial_max_mp":100, "initial_stats":{"str":1,"vit":1,"agi":1,"int":1,"dex":1,"luk":1}},
+      {"id":"guardian", "display_name":"守護騎士", "role":"tank", "damage_stat":"strength", "healing_stat":"intelligence", "initial_max_hp":180, "initial_max_mp":100, "initial_stats":{"str":1,"vit":1,"agi":1,"int":1,"dex":1,"luk":1}},
+      {"id":"striker", "display_name":"前衛", "role":"melee", "damage_stat":"strength", "healing_stat":"intelligence", "initial_max_hp":110, "initial_max_mp":0, "initial_stats":{"str":1,"vit":1,"agi":1,"int":1,"dex":1,"luk":1}},
+      {"id":"mage", "display_name":"魔術師", "role":"mage", "damage_stat":"intelligence", "healing_stat":"intelligence", "initial_max_hp":120, "initial_max_mp":100, "initial_stats":{"str":1,"vit":1,"agi":1,"int":1,"dex":1,"luk":1}}
     ]
   },
   "items": [

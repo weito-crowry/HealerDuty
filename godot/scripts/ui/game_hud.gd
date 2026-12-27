@@ -269,6 +269,8 @@ func _connect_controls() -> void:
 	progression_toggle.pressed.connect(_toggle_progression)
 	$Layout/ProgressionPanel/Content/Header/CloseButton.pressed.connect(close_open_dock)
 	progression_allocate_button.pressed.connect(_emit_progression_allocation)
+	progression_stat_select.item_selected.connect(func(_index: int) -> void: _refresh_stat_allocation())
+	progression_count.value_changed.connect(func(_value: float) -> void: _refresh_stat_allocation())
 	combat_log_scroll.get_v_scroll_bar().value_changed.connect(_on_log_scroll_value_changed)
 	message_scroll.get_v_scroll_bar().value_changed.connect(_on_message_scroll_value_changed)
 	_pause_menu.action_requested.connect(_on_pause_menu_action)
@@ -1125,7 +1127,7 @@ func _add_section_title(parent: VBoxContainer, text_value: String) -> void:
 
 
 func _emit_progression_allocation() -> void:
-	if progression_stat_select.selected < 0:
+	if progression_stat_select.selected < 0 or progression_allocate_button.disabled:
 		return
 	var stat := str(progression_stat_select.get_item_metadata(progression_stat_select.selected))
 	progression_allocate_requested.emit(stat, int(progression_count.value))
@@ -1143,7 +1145,7 @@ func apply_progression_view(state: Dictionary) -> void:
 		progression_stats_label.text = ""
 		progression_wallet_label.text = "所持金 --"
 		progression_items_label.text = "所持品なし"
-		progression_allocate_button.disabled = true
+		_refresh_stat_allocation()
 		return
 	progression_class_label.text = "%s　Base Lv.%d / Job Lv.%d" % [
 		str(state.get("class_name", state.get("class_id", ""))),
@@ -1177,11 +1179,7 @@ func apply_progression_view(state: Dictionary) -> void:
 		int(stats.get("str", 0)), int(stats.get("vit", 0)), int(stats.get("agi", 0)), int(stats.get("int", 0)),
 		int(stats.get("dex", 0)), int(stats.get("luk", 0)),
 	]
-	progression_count.max_value = maxf(1.0, float(stat_points))
-	progression_count.value = minf(progression_count.value, progression_count.max_value)
-	var allocation_available := bool(state.get("allocation_available", false))
-	progression_allocate_button.disabled = not allocation_available or stat_points <= 0
-	progression_allocation_status.text = "戦闘中は配分できません" if not allocation_available else ("未使用能力ポイントなし" if stat_points <= 0 else "能力値は戦闘終了後に配分できます")
+	_refresh_stat_allocation()
 	progression_wallet_label.text = "所持金 %d" % int(state.get("wallet", 0))
 	var item_lines := PackedStringArray()
 	for item in state.get("items", []):
@@ -1189,6 +1187,37 @@ func apply_progression_view(state: Dictionary) -> void:
 			item_lines.append("%s ×%d" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0))])
 	progression_items_label.text = "所持品: " + (" / ".join(item_lines) if not item_lines.is_empty() else "なし")
 	_refresh_inventory_controls()
+
+
+func _refresh_stat_allocation() -> void:
+	var selected := progression_stat_select.selected
+	var quotes: Dictionary = _progression_state.get("stat_allocations", {})
+	var stat := str(progression_stat_select.get_item_metadata(selected)) if selected >= 0 else ""
+	var quote: Dictionary = quotes.get(stat, {})
+	var costs: PackedInt32Array = quote.get("affordable_costs", PackedInt32Array())
+	var maximum := costs.size()
+	var previous_count := int(progression_count.value)
+	var minimum := 1 if maximum > 0 else 0
+	progression_count.set_block_signals(true)
+	progression_count.min_value = minimum
+	progression_count.max_value = maximum
+	var count := clampi(previous_count, minimum, maximum)
+	progression_count.set_value_no_signal(count)
+	progression_count.set_block_signals(false)
+	var available := bool(_progression_state.get("allocation_available", false))
+	progression_count.editable = available and maximum > 0
+	progression_allocate_button.disabled = not progression_count.editable
+	var next_cost := int(quote.get("next_cost", -1))
+	if _progression_state.is_empty():
+		progression_allocation_status.text = ""
+	elif not available:
+		progression_allocation_status.text = "戦闘中は配分できません"
+	elif next_cost < 0:
+		progression_allocation_status.text = "能力値は上限です（配分可能 0）"
+	elif maximum == 0:
+		progression_allocation_status.text = "ポイント不足（必要 %d／配分可能 0）" % next_cost
+	else:
+		progression_allocation_status.text = "必要 %d 点（配分可能 +%d）" % [costs[count - 1], maximum]
 
 
 func apply_skill_tree_view(tree: Dictionary, tiers: Dictionary) -> void:

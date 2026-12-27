@@ -9,9 +9,10 @@ use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, Progres
 
 use super::Simulation;
 
-const SAVE_SCHEMA_VERSION: u32 = 3;
+const SAVE_SCHEMA_VERSION: u32 = 4;
 const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
-const PREVIOUS_SAVE_SCHEMA_VERSION: u32 = 2;
+const MND_SAVE_SCHEMA_VERSION: u32 = 2;
+const SIX_STAT_SAVE_SCHEMA_VERSION: u32 = 3;
 const LEGACY_CONTENT_VERSION: &str = "demo-v1";
 pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -244,10 +245,11 @@ impl Simulation {
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(SaveError::InvalidJson)?;
-        let is_legacy_schema = matches!(
+        let needs_mnd_migration = matches!(
             version,
-            LEGACY_SAVE_SCHEMA_VERSION | PREVIOUS_SAVE_SCHEMA_VERSION
+            LEGACY_SAVE_SCHEMA_VERSION | MND_SAVE_SCHEMA_VERSION
         );
+        let needs_stat_migration = needs_mnd_migration || version == SIX_STAT_SAVE_SCHEMA_VERSION;
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -257,16 +259,12 @@ impl Simulation {
                 "campaign_id".to_owned(),
                 serde_json::Value::String(legacy_campaign_id(json)),
             );
-        } else if !is_legacy_schema && version != SAVE_SCHEMA_VERSION {
+        } else if !needs_stat_migration && version != SAVE_SCHEMA_VERSION {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
-        if is_legacy_schema {
+        if needs_mnd_migration {
             migrate_legacy_progression(&mut value)?;
             migrate_legacy_content_version(&mut value, content.content_version())?;
-            value.as_object_mut().ok_or(SaveError::InvalidJson)?.insert(
-                "schema_version".to_owned(),
-                serde_json::Value::from(SAVE_SCHEMA_VERSION),
-            );
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
         if simulation_value
@@ -323,11 +321,19 @@ impl Simulation {
                 ));
             }
         }
-        if is_legacy_schema {
+        if needs_stat_migration {
+            for record in simulation.progression.values_mut() {
+                content
+                    .progression()
+                    .and_then(|rules| record.migrate_classic_stat_budget(rules))
+                    .ok_or(SaveError::InvalidSnapshot(
+                        SaveValidationError::InvalidProgression,
+                    ))?;
+            }
             simulation.rebuild_derived_state(content);
         }
         simulation.validate_save_state(content)?;
-        if !is_legacy_schema {
+        if !needs_stat_migration {
             simulation.rebuild_derived_state(content);
         }
         Ok(simulation)

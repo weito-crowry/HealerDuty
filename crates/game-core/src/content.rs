@@ -1077,7 +1077,6 @@ struct RawProgressionRules {
     job_level_cap: NonZeroU8,
     base_xp_thresholds: Vec<u64>,
     job_xp_thresholds: Vec<u64>,
-    base_stat_points_per_level: NonZeroU16,
     job_skill_points_per_level: NonZeroU16,
     maximum_base_stat: NonZeroU16,
     stat_coefficients: RawProgressionCoefficients,
@@ -1552,6 +1551,27 @@ fn parse_progression_rules(
 ) -> Result<ProgressionRules, ContentError> {
     let base_cap = raw.base_level_cap.get();
     let job_cap = raw.job_level_cap.get();
+    use crate::formulas::pre_renewal::{CLASSIC_BASE_LEVEL_MAX, CLASSIC_STAT_MAX};
+    for (path, value, maximum) in [
+        (
+            "$.progression.base_level_cap",
+            u16::from(base_cap),
+            u16::from(CLASSIC_BASE_LEVEL_MAX),
+        ),
+        (
+            "$.progression.maximum_base_stat",
+            raw.maximum_base_stat.get(),
+            u16::from(CLASSIC_STAT_MAX),
+        ),
+    ] {
+        if value > maximum {
+            return Err(ContentError::semantic(
+                file,
+                path.to_owned(),
+                format!("cap must be at most {maximum}"),
+            ));
+        }
+    }
     validate_xp_curve(
         file,
         "$.progression.base_xp_thresholds",
@@ -1656,7 +1676,6 @@ fn parse_progression_rules(
         job_cap,
         raw.base_xp_thresholds,
         raw.job_xp_thresholds,
-        raw.base_stat_points_per_level.get(),
         raw.job_skill_points_per_level.get(),
         raw.maximum_base_stat.get(),
         raw.stat_coefficients.hp_per_vitality.get(),
