@@ -161,7 +161,7 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	var second_growth: Dictionary = core.call("player_progression")
-	if int(second_growth.get("base_xp", 0)) <= xp_before_second or int(second_growth.get("base_level", 1)) < 2 or int(second_growth.get("job_level", 1)) < 2 or int(second_growth.get("unspent_stat_points", 0)) < 3 or int(second_growth.get("unspent_skill_points", 0)) < 1:
+	if int(second_growth.get("base_xp", 0)) <= xp_before_second or int(second_growth.get("base_level", 1)) < 2 or int(second_growth.get("job_level", 1)) < 2 or int(second_growth.get("unspent_stat_points", 0)) < 51 or int(second_growth.get("unspent_skill_points", 0)) < 1:
 		_fail("two field victories did not reach the first Base/Job level and their separate point pools")
 		_finish(1)
 		return
@@ -241,9 +241,13 @@ func _verify_progression() -> void:
 	stat_select.select(int_option)
 	stat_select.emit_signal("item_selected", int_option)
 	var allocation_status := hud.find_child("AllocationStatus", true, false) as Label
+	var int_quote: Dictionary = second_growth.get("stat_allocations", {}).get("int", {})
+	var int_costs: PackedInt32Array = int_quote.get("affordable_costs", PackedInt32Array())
 	count.value = 11
-	if int(count.max_value) != 20 or not allocation_status.text.contains("必要 23 点") or not allocation_status.text.contains("配分可能 +20"):
-		_fail("growth panel did not show cumulative INT price across a cost boundary and the affordable count")
+	if int(count.max_value) != int_costs.size() or not allocation_status.text.contains("必要 23 点") or not allocation_status.text.contains("配分可能 +%d" % int_costs.size()):
+		_fail("unexpected cumulative INT price: count=%d maximum=%d label=%s quote=%s" % [
+			int(count.value), int(count.max_value), allocation_status.text, str(int_quote),
+		])
 		_finish(1)
 		return
 	count.value = 3

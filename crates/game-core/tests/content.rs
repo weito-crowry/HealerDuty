@@ -479,7 +479,7 @@ fn required_values_and_unknown_fields_are_reported() {
 #[test]
 fn current_progression_content_rejects_legacy_mnd_fields() {
     let legacy_class_stat =
-        DEMO_CONTENT.replace("\"int\":10,\"dex\":10", "\"int\":10,\"mnd\":14,\"dex\":10");
+        DEMO_CONTENT.replacen("\"initial_stats\":{", "\"initial_stats\":{\"mnd\":14,", 1);
     assert!(ContentPack::load_json("legacy-class-mnd.json", &legacy_class_stat).is_err());
 
     let legacy_equipment_stat = DEMO_CONTENT.replace(
