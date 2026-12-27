@@ -148,8 +148,8 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
         .unwrap();
     let progression = simulation.progression_character(player).unwrap();
     assert_eq!(progression.wallet(), 1000);
-    assert_eq!(progression.job_level(), 7);
-    assert_eq!(progression.unspent_skill_points(), 6);
+    assert_eq!(progression.job_level(), 6);
+    assert_eq!(progression.unspent_skill_points(), 5);
 
     let before_full_stack = progression.clone();
     assert_eq!(

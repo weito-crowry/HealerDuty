@@ -1186,7 +1186,7 @@ impl GrowthContext {
                     Some(GrowthNodeBlockReason::CombatActive)
                 } else if record.role() != ProgressionRole::Player {
                     Some(GrowthNodeBlockReason::NotPlayerCharacter)
-                } else if node.required_job_level() > record.job_level() {
+                } else if node.required_job_level() > record.skill_tree_job_level() {
                     Some(GrowthNodeBlockReason::JobLevelTooLow)
                 } else if !prerequisites_met {
                     Some(GrowthNodeBlockReason::PrerequisiteNotLearned)

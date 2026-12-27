@@ -8,12 +8,12 @@ use sha2::{Digest, Sha256};
 use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, ProgressionRole};
 
 use super::Simulation;
+mod legacy_progression;
 
-const SAVE_SCHEMA_VERSION: u32 = 4;
+const SAVE_SCHEMA_VERSION: u32 = 5;
 const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
 const MND_SAVE_SCHEMA_VERSION: u32 = 2;
 const SIX_STAT_SAVE_SCHEMA_VERSION: u32 = 3;
-const LEGACY_CONTENT_VERSION: &str = "demo-v1";
 pub const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -250,6 +250,7 @@ impl Simulation {
             LEGACY_SAVE_SCHEMA_VERSION | MND_SAVE_SCHEMA_VERSION
         );
         let needs_stat_migration = needs_mnd_migration || version == SIX_STAT_SAVE_SCHEMA_VERSION;
+        let needs_progression_migration = needs_stat_migration || version == 4;
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -259,12 +260,15 @@ impl Simulation {
                 "campaign_id".to_owned(),
                 serde_json::Value::String(legacy_campaign_id(json)),
             );
-        } else if !needs_stat_migration && version != SAVE_SCHEMA_VERSION {
+        } else if !needs_progression_migration && version != SAVE_SCHEMA_VERSION {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
         if needs_mnd_migration {
             migrate_legacy_progression(&mut value)?;
+        }
+        if needs_progression_migration {
             migrate_legacy_content_version(&mut value, content.content_version())?;
+            legacy_progression::migrate(&mut value, content)?;
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
         if simulation_value
@@ -778,7 +782,9 @@ fn migrate_legacy_content_version(
     if saved_content_version == current_content_version {
         return Ok(());
     }
-    if saved_content_version == LEGACY_CONTENT_VERSION && current_content_version == "demo-v2" {
+    if matches!(saved_content_version, "demo-v1" | "demo-v2")
+        && current_content_version == "demo-v3"
+    {
         envelope.insert(
             "content_version".to_owned(),
             serde_json::Value::String(current_content_version.to_owned()),

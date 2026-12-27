@@ -121,14 +121,14 @@ func _run() -> void:
 	var invalid_path := ProjectSettings.globalize_path("user://HealerDuty/phase8nd-invalid.json")
 	DirAccess.make_dir_recursive_absolute(save_path.get_base_dir())
 	if not bool(core.call("save_to_path", save_path, "forest")):
-		_finish(1, "ordinary field could not write its isolated v4 snapshot: %s" % str(core.call("last_error")))
+		_finish(1, "ordinary field could not write its isolated v5 snapshot: %s" % str(core.call("last_error")))
 		return
-	var saved_v4 := FileAccess.get_file_as_string(save_path)
-	var v4_root: Variant = JSON.parse_string(saved_v4)
-	if not v4_root is Dictionary or int(v4_root.get("schema_version", 0)) != 4:
-		_fail("explicit save did not write schema v4")
-	if str(v4_root.get("simulation", {}).get("campaign_id", "")) != initial_campaign_id:
-		_fail("v4 save did not preserve the active campaign identity")
+	var saved_v5 := FileAccess.get_file_as_string(save_path)
+	var v5_root: Variant = JSON.parse_string(saved_v5)
+	if not v5_root is Dictionary or int(v5_root.get("schema_version", 0)) != 5:
+		_fail("explicit save did not write schema v5")
+	if str(v5_root.get("simulation", {}).get("campaign_id", "")) != initial_campaign_id:
+		_fail("v5 save did not preserve the active campaign identity")
 
 	var invalid_json := "{\"schema_version\":999,\"content_version\":\"invalid\"}"
 	var invalid_file := FileAccess.open(invalid_path, FileAccess.WRITE)
@@ -147,7 +147,7 @@ func _run() -> void:
 	if FileAccess.get_file_as_string(invalid_path) != invalid_json:
 		_fail("failed load modified the invalid source file")
 
-	var legacy_root: Dictionary = _normalize_legacy_json_numbers(v4_root.duplicate(true))
+	var legacy_root: Dictionary = _normalize_legacy_json_numbers(v5_root.duplicate(true))
 	legacy_root["schema_version"] = 1
 	legacy_root["content_version"] = "demo-v1"
 	var legacy_simulation: Dictionary = legacy_root["simulation"]
@@ -199,10 +199,10 @@ func _run() -> void:
 		_fail("repeated v1 load modified the original save before explicit save")
 	if not bool(core.call("save_to_path", legacy_path, "forest")):
 		_fail("explicit save after migration failed: %s" % str(core.call("last_error")))
-	var migrated_v4: Variant = JSON.parse_string(FileAccess.get_file_as_string(legacy_path))
-	if not migrated_v4 is Dictionary or int(migrated_v4.get("schema_version", 0)) != 4:
-		_fail("explicit post-migration save did not upgrade the snapshot to schema v4")
-	if str(migrated_v4.get("simulation", {}).get("campaign_id", "")) != migrated_campaign_id:
+	var migrated_v5: Variant = JSON.parse_string(FileAccess.get_file_as_string(legacy_path))
+	if not migrated_v5 is Dictionary or int(migrated_v5.get("schema_version", 0)) != 5:
+		_fail("explicit post-migration save did not upgrade the snapshot to schema v5")
+	if str(migrated_v5.get("simulation", {}).get("campaign_id", "")) != migrated_campaign_id:
 		_fail("explicit v1 migration save changed the stable campaign identity")
 
 	# A committed load with a failed Nav synchronization must discard the old manager state

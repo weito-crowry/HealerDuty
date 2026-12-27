@@ -17,6 +17,38 @@ pub enum ProgressionRole {
     Mage,
 }
 
+/// Job identity is independent of the combat role and the character's content class.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CharacterJob {
+    Acolyte,
+    Priest,
+    Swordman,
+    Thief,
+    Mage,
+}
+
+impl CharacterJob {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Acolyte => "アコライト",
+            Self::Priest => "プリースト",
+            Self::Swordman => "ソードマン",
+            Self::Thief => "シーフ",
+            Self::Mage => "マジシャン",
+        }
+    }
+
+    pub const fn initial_for_role(role: ProgressionRole) -> Self {
+        match role {
+            ProgressionRole::Player => Self::Acolyte,
+            ProgressionRole::Tank => Self::Swordman,
+            ProgressionRole::Melee => Self::Thief,
+            ProgressionRole::Mage => Self::Mage,
+        }
+    }
+}
+
 /// The six allocatable base attributes used by current progression.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,6 +240,7 @@ pub struct ProgressionRules {
     job_level_cap: u8,
     base_xp_thresholds: Vec<u64>,
     job_xp_thresholds: Vec<u64>,
+    second_job_xp_thresholds: Vec<u64>,
     job_skill_points_per_level: u16,
     maximum_base_stat: u16,
     hp_per_vitality: u32,
@@ -224,6 +257,9 @@ pub struct ProgressionRules {
 pub struct CharacterProgression {
     class_id: String,
     role: ProgressionRole,
+    job: CharacterJob,
+    previous_job_level: Option<u8>,
+    previous_job_nodes: BTreeSet<String>,
     base_level: u8,
     job_level: u8,
     base_xp: u64,
@@ -353,6 +389,9 @@ pub enum ProgressionError {
     JobLevelTooLow,
     PrerequisiteNotLearned,
     NotPlayerCharacter,
+    InvalidJobChange,
+    UnspentJobPoints,
+    CharacterUnavailable,
 }
 
 impl std::fmt::Display for ProgressionError {
@@ -373,6 +412,9 @@ impl std::fmt::Display for ProgressionError {
             Self::NotPlayerCharacter => {
                 "skill tree learning is only available to player characters"
             }
+            Self::InvalidJobChange => "job transition is not available",
+            Self::UnspentJobPoints => "all first job skill points must be spent",
+            Self::CharacterUnavailable => "character is unavailable for job change",
         })
     }
 }
@@ -388,6 +430,9 @@ impl CharacterProgression {
         Self {
             class_id: class.id().to_owned(),
             role: class.role(),
+            job: CharacterJob::initial_for_role(class.role()),
+            previous_job_level: None,
+            previous_job_nodes: BTreeSet::new(),
             base_level: 1,
             job_level: 1,
             base_xp: 0,
@@ -419,6 +464,16 @@ impl CharacterProgression {
     }
     pub const fn job_level(&self) -> u8 {
         self.job_level
+    }
+    pub const fn job(&self) -> CharacterJob {
+        self.job
+    }
+    pub const fn previous_job_level(&self) -> Option<u8> {
+        self.previous_job_level
+    }
+    /// The current tree contains first-job skills, including after a job change.
+    pub fn skill_tree_job_level(&self) -> u8 {
+        self.previous_job_level.unwrap_or(self.job_level)
     }
     pub const fn base_xp(&self) -> u64 {
         self.base_xp
@@ -642,11 +697,19 @@ impl CharacterProgression {
             || self.base_level == 0
             || self.base_level > rules.base_level_cap()
             || self.job_level == 0
-            || self.job_level > rules.job_level_cap()
+            || self.job_level > rules.job_level_cap_for(self.job)
+            || !(self.job == CharacterJob::initial_for_role(self.role)
+                && self.previous_job_level.is_none()
+                && self.previous_job_nodes.is_empty()
+                || self.role == ProgressionRole::Player
+                    && self.job == CharacterJob::Priest
+                    && self
+                        .previous_job_level
+                        .is_some_and(|level| (40..=rules.job_level_cap()).contains(&level)))
             || self.base_xp > *rules.base_xp_thresholds().last().unwrap_or(&0)
-            || self.job_xp > *rules.job_xp_thresholds().last().unwrap_or(&0)
+            || self.job_xp > *rules.job_xp_thresholds_for(self.job).last().unwrap_or(&0)
             || level_for_xp(rules.base_xp_thresholds(), self.base_xp) != self.base_level
-            || level_for_xp(rules.job_xp_thresholds(), self.job_xp) != self.job_level
+            || level_for_xp(rules.job_xp_thresholds_for(self.job), self.job_xp) != self.job_level
             || self.wallet > rules.wallet_cap()
         {
             return false;
@@ -684,7 +747,7 @@ impl CharacterProgression {
                     let Some(node) = tree.node(node_id) else {
                         return false;
                     };
-                    if node.required_job_level() > self.job_level
+                    if node.required_job_level() > self.skill_tree_job_level()
                         || node
                             .prerequisites()
                             .iter()
@@ -740,12 +803,35 @@ impl CharacterProgression {
         {
             return false;
         }
+        if !self.previous_job_nodes.is_subset(&self.learned_nodes) {
+            return false;
+        }
+        if let Some(level) = self.previous_job_level {
+            let Some(tree) = content.skill_tree(&self.class_id) else {
+                return false;
+            };
+            let previous_spent = self.previous_job_nodes.iter().try_fold(0_u32, |sum, id| {
+                sum.checked_add(u32::from(tree.node(id)?.point_cost()))
+            });
+            if previous_spent
+                != u32::from(level - 1).checked_mul(u32::from(rules.job_skill_points_per_level()))
+            {
+                return false;
+            }
+        }
         let Some(earned_skill_points) = u32::from(self.job_level - 1)
             .checked_mul(u32::from(rules.job_skill_points_per_level()))
         else {
             return false;
         };
-        if earned_skill_points.checked_sub(spent_skill_points) != Some(self.unspent_skill_points) {
+        let previous_earned = self.previous_job_level.map_or(0, |level| {
+            u32::from(level - 1) * u32::from(rules.job_skill_points_per_level())
+        });
+        if earned_skill_points
+            .checked_add(previous_earned)
+            .and_then(|total| total.checked_sub(spent_skill_points))
+            != Some(self.unspent_skill_points)
+        {
             return false;
         }
 
@@ -840,7 +926,7 @@ impl CharacterProgression {
         if self.learned_nodes.contains(node.id()) {
             return Err(ProgressionError::SkillNodeAlreadyLearned);
         }
-        if self.job_level < node.required_job_level() {
+        if self.skill_tree_job_level() < node.required_job_level() {
             return Err(ProgressionError::JobLevelTooLow);
         }
         if node
@@ -862,6 +948,28 @@ impl CharacterProgression {
         Ok(())
     }
 
+    /// Internal transition contract. The player-facing interaction belongs to a later phase.
+    pub(crate) fn change_job(&mut self, target: CharacterJob) -> Result<(), ProgressionError> {
+        if self.role != ProgressionRole::Player {
+            return Err(ProgressionError::NotPlayerCharacter);
+        }
+        if self.job != CharacterJob::Acolyte || target != CharacterJob::Priest {
+            return Err(ProgressionError::InvalidJobChange);
+        }
+        if self.job_level < 40 {
+            return Err(ProgressionError::JobLevelTooLow);
+        }
+        if self.unspent_skill_points != 0 {
+            return Err(ProgressionError::UnspentJobPoints);
+        }
+        self.previous_job_level = Some(self.job_level);
+        self.previous_job_nodes = self.learned_nodes.clone();
+        self.job = target;
+        self.job_level = 1;
+        self.job_xp = 0;
+        Ok(())
+    }
+
     pub fn base_xp_to_next_level(&self, rules: &ProgressionRules) -> Option<u64> {
         rules
             .base_xp_thresholds
@@ -871,7 +979,7 @@ impl CharacterProgression {
 
     pub fn job_xp_to_next_level(&self, rules: &ProgressionRules) -> Option<u64> {
         rules
-            .job_xp_thresholds
+            .job_xp_thresholds_for(self.job)
             .get(usize::from(self.job_level))
             .map(|threshold| threshold.saturating_sub(self.job_xp))
     }
@@ -978,14 +1086,12 @@ impl CharacterProgression {
             .base_xp_thresholds
             .last()
             .expect("validated non-empty base curve");
-        let job_cap_xp = *rules
-            .job_xp_thresholds
-            .last()
-            .expect("validated non-empty job curve");
+        let job_curve = rules.job_xp_thresholds_for(self.job);
+        let job_cap_xp = *job_curve.last().expect("validated non-empty job curve");
         self.base_xp = self.base_xp.saturating_add(base_amount).min(base_cap_xp);
         self.job_xp = self.job_xp.saturating_add(job_amount).min(job_cap_xp);
         let new_base_level = level_for_xp(&rules.base_xp_thresholds, self.base_xp);
-        let new_job_level = level_for_xp(&rules.job_xp_thresholds, self.job_xp);
+        let new_job_level = level_for_xp(job_curve, self.job_xp);
         let base_levels_gained = new_base_level.saturating_sub(self.base_level);
         let job_levels_gained = new_job_level.saturating_sub(self.job_level);
         self.unspent_stat_points += (self.base_level..new_base_level)
@@ -1078,6 +1184,7 @@ impl ProgressionRules {
         job_level_cap: u8,
         base_xp_thresholds: Vec<u64>,
         job_xp_thresholds: Vec<u64>,
+        second_job_xp_thresholds: Vec<u64>,
         job_skill_points_per_level: u16,
         maximum_base_stat: u16,
         hp_per_vitality: u32,
@@ -1093,6 +1200,7 @@ impl ProgressionRules {
             job_level_cap,
             base_xp_thresholds,
             job_xp_thresholds,
+            second_job_xp_thresholds,
             job_skill_points_per_level,
             maximum_base_stat,
             hp_per_vitality,
@@ -1119,6 +1227,17 @@ impl ProgressionRules {
 
     pub fn job_xp_thresholds(&self) -> &[u64] {
         &self.job_xp_thresholds
+    }
+
+    pub fn job_xp_thresholds_for(&self, job: CharacterJob) -> &[u64] {
+        match job {
+            CharacterJob::Priest => &self.second_job_xp_thresholds,
+            _ => &self.job_xp_thresholds,
+        }
+    }
+
+    pub fn job_level_cap_for(&self, job: CharacterJob) -> u8 {
+        self.job_xp_thresholds_for(job).len() as u8
     }
 
     pub const fn job_skill_points_per_level(&self) -> u16 {

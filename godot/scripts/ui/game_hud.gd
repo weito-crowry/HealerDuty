@@ -1148,7 +1148,7 @@ func apply_progression_view(state: Dictionary) -> void:
 		_refresh_stat_allocation()
 		return
 	progression_class_label.text = "%s　Base Lv.%d / Job Lv.%d" % [
-		str(state.get("class_name", state.get("class_id", ""))),
+		str(state.get("job_name", state.get("class_name", state.get("class_id", "")))),
 		int(state.get("base_level", 1)),
 		int(state.get("job_level", 1)),
 	]

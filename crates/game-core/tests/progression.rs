@@ -12,14 +12,8 @@ fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content()
     let progression = content.progression().expect("progression is configured");
     assert_eq!(progression.base_level_cap(), 99);
     assert_eq!(progression.maximum_base_stat(), 99);
-    assert_eq!(
-        &progression.base_xp_thresholds()[..20],
-        &[
-            0, 40, 100, 180, 280, 400, 540, 700, 880, 1080, 1300, 1540, 1800, 2080, 2380, 2700,
-            3040, 3400, 3780, 4180
-        ]
-    );
-    assert_eq!(progression.job_level_cap(), 20);
+    assert_eq!(&progression.base_xp_thresholds()[..4], &[0, 9, 25, 50]);
+    assert_eq!(progression.job_level_cap(), 50);
     assert_eq!(progression.job_skill_points_per_level(), 1);
     assert_eq!(
         progression
@@ -42,7 +36,7 @@ fn progression_classes_curves_items_and_monster_rewards_are_typed_from_content()
 
 #[test]
 fn progression_xp_curve_must_be_strictly_increasing_and_match_its_cap() {
-    let invalid = DEMO.replace("0, 40, 100, 180", "0, 40, 40, 180");
+    let invalid = DEMO.replace("0, 9, 25, 50", "0, 9, 9, 50");
     let error = ContentPack::load_json("bad-progression.json", &invalid).unwrap_err();
     assert_eq!(error.path(), "$.progression.base_xp_thresholds[2]");
 }
@@ -87,7 +81,7 @@ fn content_with_slime_reward(base_xp: u64, job_xp: u64) -> ContentPack {
 
 #[test]
 fn ordinary_victory_skill_points_unlock_a_skill_for_the_next_combat_request() {
-    let content = content_with_slime_reward(500, 400);
+    let content = content_with_slime_reward(500, 503);
     let (mut simulation, player, tank, slime, mut los) =
         setup_slime_battle(&content, Health::new(100, 100), 1);
 
@@ -340,6 +334,195 @@ fn setup_slime_battle(
 }
 
 #[test]
+fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
+    use healer_duty_core::CharacterJob;
+    let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    let threshold = data["progression"]["job_xp_thresholds"][39]
+        .as_u64()
+        .unwrap();
+    let slime = data["monsters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["id"] == "slime")
+        .unwrap();
+    slime["reward"]["job_xp"] = serde_json::json!(threshold);
+    let node = data["skill_trees"][0]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == "barrier")
+        .unwrap();
+    // A fixture representing the future complete first-job tree's 39 spent points.
+    node["point_cost"] = serde_json::json!(39);
+    let content = ContentPack::load_json("job-change-fixture.json", &data.to_string()).unwrap();
+    let (mut sim, player, tank, enemy, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    assert_eq!(
+        sim.change_character_job(&content, player, CharacterJob::Priest),
+        Err(ProgressionError::CombatActive)
+    );
+    sim.advance_combat_tick(
+        &content,
+        &[CombatRequest::use_skill(tank, enemy, "tank_strike")],
+        &los,
+    )
+    .unwrap();
+    assert_eq!(sim.progression_character(player).unwrap().job_level(), 40);
+    let before = sim.progression_character(player).unwrap().clone();
+    assert_eq!(
+        sim.change_character_job(&content, player, CharacterJob::Priest),
+        Err(ProgressionError::UnspentJobPoints)
+    );
+    assert_eq!(sim.progression_character(player).unwrap(), &before);
+    sim.learn_skill_node(&content, player, "barrier").unwrap();
+    sim.change_character_job(&content, player, CharacterJob::Priest)
+        .unwrap();
+    let changed = sim.progression_character(player).unwrap();
+    assert_eq!(
+        (changed.job(), changed.job_level(), changed.job_xp()),
+        (CharacterJob::Priest, 1, 0)
+    );
+    assert_eq!(changed.previous_job_level(), Some(40));
+    assert!(changed.knows_skill("barrier"));
+    assert_eq!(
+        changed.job_xp_to_next_level(content.progression().unwrap()),
+        Some(144)
+    );
+    assert_eq!(
+        sim.change_character_job(&content, player, CharacterJob::Priest),
+        Err(ProgressionError::InvalidJobChange)
+    );
+    sim.allocate_character_id(player).unwrap();
+    sim.allocate_character_id(tank).unwrap();
+    let mut assignments = vec![NpcAssignment::new(tank, NpcRole::Tank, Some(player))];
+    for (role, definition) in [(NpcRole::Melee, "melee_dps"), (NpcRole::Mage, "magic_dps")] {
+        let (hp, mp) = if role == NpcRole::Melee {
+            (110, 0)
+        } else {
+            (120, 100)
+        };
+        let actor = sim
+            .spawn_entity_with_state(
+                Health::new(hp, hp),
+                Mana::new(mp, mp),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        let assignment = NpcAssignment::new(actor, role, Some(player));
+        sim.register_field_actor(
+            &content,
+            actor,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, definition, definition),
+            Some(assignment.clone()),
+        )
+        .unwrap();
+        sim.allocate_character_id(actor).unwrap();
+        assignments.push(assignment);
+    }
+    sim.configure_npc_roster(&content, &assignments).unwrap();
+    let saved = sim.save_json(&content, "forest").unwrap();
+    let mut restored = Simulation::from_save_json(&content, "forest", &saved).unwrap();
+    assert_eq!(
+        restored.progression_character(player),
+        sim.progression_character(player)
+    );
+    let next_enemy = restored
+        .spawn_entity_with_state(
+            Health::new(4, 4),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    restored
+        .register_field_actor(
+            &content,
+            next_enemy,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(next_enemy, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    restored
+        .start_combat_session_with_content(&content, &[player, tank], &[next_enemy])
+        .unwrap();
+    let mut next_los = LineOfSightResults::new();
+    next_los.set(tank, next_enemy, LineOfSight::Clear);
+    for _ in 0..100 {
+        restored
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(tank, next_enemy, "tank_strike")],
+                &next_los,
+            )
+            .unwrap();
+        if !restored.combat_active() {
+            break;
+        }
+    }
+    let priest = restored.progression_character(player).unwrap();
+    assert_eq!(priest.job_level(), 29);
+    assert_eq!(priest.unspent_skill_points(), 28);
+    assert!(priest.knows_skill("barrier"));
+    restored
+        .learn_skill_node(&content, player, "greater_heal")
+        .unwrap();
+}
+
+#[test]
+fn job_change_respects_level_39_and_50_boundaries() {
+    use healer_duty_core::CharacterJob;
+    for level in [39_u8, 50] {
+        let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+        let threshold = data["progression"]["job_xp_thresholds"][usize::from(level - 1)].clone();
+        let slime = data["monsters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["id"] == "slime")
+            .unwrap();
+        slime["reward"]["job_xp"] = threshold;
+        let node = data["skill_trees"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["id"] == "barrier")
+            .unwrap();
+        node["point_cost"] = serde_json::json!(level - 1);
+        let content =
+            ContentPack::load_json("job-boundary-fixture.json", &data.to_string()).unwrap();
+        let (mut sim, player, tank, enemy, los) =
+            setup_slime_battle(&content, Health::new(100, 100), 4);
+        sim.advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, enemy, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+        assert_eq!(
+            sim.progression_character(player).unwrap().job_level(),
+            level
+        );
+        sim.learn_skill_node(&content, player, "barrier").unwrap();
+        let before = sim.progression_character(player).unwrap().clone();
+        let result = sim.change_character_job(&content, player, CharacterJob::Priest);
+        if level == 39 {
+            assert_eq!(result, Err(ProgressionError::JobLevelTooLow));
+            assert_eq!(sim.progression_character(player).unwrap(), &before);
+        } else {
+            result.unwrap();
+            assert_eq!(
+                sim.progression_character(player)
+                    .unwrap()
+                    .previous_job_level(),
+                Some(50)
+            );
+        }
+    }
+}
+
+#[test]
 fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_skill_effects() {
     let content = content_with_slime_reward(500, 400);
     let (mut simulation, player, tank, slime, mut los) =
@@ -372,17 +555,17 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
         assert_eq!(recipient.currency(), 4);
         assert_eq!(recipient.items().get("minor_healing_potion"), Some(&1));
         assert_eq!(recipient.items().get("forest_fiber"), Some(&1));
-        assert_eq!(recipient.base_levels_gained(), 5);
-        assert_eq!(recipient.job_levels_gained(), 6);
+        assert_eq!(recipient.base_levels_gained(), 7);
+        assert_eq!(recipient.job_levels_gained(), 5);
     }
     assert_eq!(rewards.recipients()[0].actor(), player);
     assert_eq!(rewards.recipients()[1].actor(), tank);
 
     let player_growth = simulation.progression_character(player).unwrap();
-    assert_eq!(player_growth.base_level(), 6);
-    assert_eq!(player_growth.job_level(), 7);
-    assert_eq!(player_growth.unspent_stat_points(), 64);
-    assert_eq!(player_growth.unspent_skill_points(), 6);
+    assert_eq!(player_growth.base_level(), 8);
+    assert_eq!(player_growth.job_level(), 6);
+    assert_eq!(player_growth.unspent_stat_points(), 72);
+    assert_eq!(player_growth.unspent_skill_points(), 5);
     assert_eq!(player_growth.wallet(), 4);
 
     // Invalid allocations leave both points and stats untouched.
@@ -911,7 +1094,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
     );
     assert_eq!(
         first.0.progression_character(first.1).unwrap().job_level(),
-        20
+        50
     );
     assert_eq!(
         first
@@ -927,10 +1110,10 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .progression_character(first.1)
             .unwrap()
             .unspent_skill_points(),
-        19
+        49
     );
-    assert_eq!(first_summary.recipients()[0].base_xp(), 98_980);
-    assert_eq!(first_summary.recipients()[0].job_xp(), 3265);
+    assert_eq!(first_summary.recipients()[0].base_xp(), 405_234_427);
+    assert_eq!(first_summary.recipients()[0].job_xp(), 3_753_621);
 
     let record = first.0.progression_character(first.1).unwrap();
     assert_eq!(

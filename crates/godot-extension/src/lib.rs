@@ -692,6 +692,11 @@ impl HealerCore {
         );
         dictionary.set("class_id", character.class_id());
         dictionary.set("class_name", class_name);
+        dictionary.set("job_name", character.job().name());
+        dictionary.set(
+            "job_level_cap",
+            i64::from(rules.job_level_cap_for(character.job())),
+        );
         dictionary.set("base_level", i64::from(character.base_level()));
         dictionary.set("job_level", i64::from(character.job_level()));
         dictionary.set(
@@ -722,7 +727,7 @@ impl HealerCore {
         let (job_progress, job_total) = progression_xp_progress(
             character.job_xp(),
             character.job_level(),
-            rules.job_xp_thresholds(),
+            rules.job_xp_thresholds_for(character.job()),
         );
         dictionary.set(
             "base_xp_progress",
@@ -967,7 +972,7 @@ impl HealerCore {
                     .prerequisites()
                     .iter()
                     .all(|required| character.learned_nodes().contains(required));
-                let level_met = character.job_level() >= node.required_job_level();
+                let level_met = character.skill_tree_job_level() >= node.required_job_level();
                 let points_met = character.unspent_skill_points() >= u32::from(node.point_cost());
                 let mut node_view = VarDictionary::new();
                 node_view.set("id", node.id());
@@ -4531,6 +4536,9 @@ fn progression_error_japanese(error: ProgressionError) -> &'static str {
         ProgressionError::JobLevelTooLow => "必要Job Lv.に達していません。",
         ProgressionError::PrerequisiteNotLearned => "必要な前提nodeを先に習得してください。",
         ProgressionError::NotPlayerCharacter => "プレイヤーだけがスキルを習得できます。",
+        ProgressionError::InvalidJobChange => "この転職は利用できません。",
+        ProgressionError::UnspentJobPoints => "未使用のスキル点を配分してください。",
+        ProgressionError::CharacterUnavailable => "現在は転職できません。",
     }
 }
 

@@ -39,8 +39,9 @@ pub use perception::{
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use progression::{
-    BaseStat, BaseStats, CharacterProgression, EquipmentInstance, InventoryError, ProgressionClass,
-    ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules, StatAllocationQuote,
+    BaseStat, BaseStats, CharacterJob, CharacterProgression, EquipmentInstance, InventoryError,
+    ProgressionClass, ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
+    StatAllocationQuote,
 };
 pub use routine::{
     BehaviorCharacterIdentity, BehaviorCombatRequest, BehaviorContext, BehaviorDecision,

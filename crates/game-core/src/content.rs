@@ -1077,6 +1077,7 @@ struct RawProgressionRules {
     job_level_cap: NonZeroU8,
     base_xp_thresholds: Vec<u64>,
     job_xp_thresholds: Vec<u64>,
+    second_job_xp_thresholds: Vec<u64>,
     job_skill_points_per_level: NonZeroU16,
     maximum_base_stat: NonZeroU16,
     stat_coefficients: RawProgressionCoefficients,
@@ -1584,6 +1585,22 @@ fn parse_progression_rules(
         &raw.job_xp_thresholds,
         job_cap,
     )?;
+    let second_job_cap = u8::try_from(raw.second_job_xp_thresholds.len())
+        .ok()
+        .filter(|cap| (1..=CLASSIC_BASE_LEVEL_MAX).contains(cap))
+        .ok_or_else(|| {
+            ContentError::semantic(
+                file,
+                "$.progression.second_job_xp_thresholds".to_owned(),
+                "second job curve must contain 1 to 99 thresholds".to_owned(),
+            )
+        })?;
+    validate_xp_curve(
+        file,
+        "$.progression.second_job_xp_thresholds",
+        &raw.second_job_xp_thresholds,
+        second_job_cap,
+    )?;
 
     let mut classes = BTreeMap::new();
     let mut class_ids = std::collections::BTreeSet::new();
@@ -1676,6 +1693,7 @@ fn parse_progression_rules(
         job_cap,
         raw.base_xp_thresholds,
         raw.job_xp_thresholds,
+        raw.second_job_xp_thresholds,
         raw.job_skill_points_per_level.get(),
         raw.maximum_base_stat.get(),
         raw.stat_coefficients.hp_per_vitality.get(),

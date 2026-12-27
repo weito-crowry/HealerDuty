@@ -1315,6 +1315,33 @@ impl Simulation {
         Ok(())
     }
 
+    /// Internal job transition used by the progression contract. No player UI is exposed yet.
+    pub fn change_character_job(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        target: crate::CharacterJob,
+    ) -> Result<(), ProgressionError> {
+        if self.combat_session.rosters().is_some() {
+            return Err(ProgressionError::CombatActive);
+        }
+        if self.practice_access
+            || self
+                .world
+                .entity(actor)
+                .is_none_or(|entity| !entity.is_alive())
+            || self.combatants.values().any(|state| state.cast.is_some())
+        {
+            return Err(ProgressionError::CharacterUnavailable);
+        }
+        self.progression
+            .get_mut(&actor)
+            .ok_or(ProgressionError::UnknownCharacter)?
+            .change_job(target)?;
+        self.refresh_learned_perception(content, actor);
+        Ok(())
+    }
+
     pub(super) fn scale_progression_effect(
         &self,
         source: EntityId,

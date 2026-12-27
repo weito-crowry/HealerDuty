@@ -861,11 +861,6 @@ fn a_zero_taunt_margin_is_valid_and_keeps_the_maximum_threat_value() {
 fn phase7cd_content_fixture() -> String {
     let mut content: serde_json::Value =
         serde_json::from_str(include_str!("../content/demo.json")).unwrap();
-    content["progression"]["job_level_cap"] = serde_json::json!(20);
-    content["progression"]["job_xp_thresholds"] = serde_json::json!([
-        0, 25, 65, 120, 190, 275, 375, 490, 620, 765, 925, 1105, 1305, 1525, 1765, 2025, 2305,
-        2605, 2925, 3265
-    ]);
     content["skills"] = serde_json::Value::Array(
         content["skills"]
             .as_array()

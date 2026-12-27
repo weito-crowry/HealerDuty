@@ -20,6 +20,7 @@ const MAX_BOSS_FIGHT_TICKS: usize = 1_600;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FieldRun {
+    initial_wave_ticks: u64,
     first_slime: CombatRewardSummary,
     second_slime: CombatRewardSummary,
     next_wolf: CombatRewardSummary,
@@ -94,10 +95,10 @@ pub fn run_scenario() -> Result<String, String> {
             first.baseline_bolt, first.improved_bolt
         ));
     }
-    if first.player_base_level != 5
-        || first.player_job_level != 5
-        || first.player_stat_points != 54
-        || first.player_skill_points != 1
+    if first.player_base_level != 7
+        || first.player_job_level != 4
+        || first.player_stat_points != 62
+        || first.player_skill_points != 0
         || first.player_base_xp != 290
         || first.player_job_xp != 190
         || first.tank_base_xp != first.player_base_xp
@@ -153,6 +154,17 @@ pub fn run_scenario() -> Result<String, String> {
     writeln!(
         output,
         "Phase 7C/D progression scenario (core 20Hz; ordinary field rewards and CombatRequest only)"
+    )
+    .unwrap();
+    let job_40_xp = content.progression().unwrap().job_xp_thresholds()[39];
+    let waves = job_40_xp.div_ceil(first.player_job_xp);
+    writeln!(
+        output,
+        "Job40 reference: initial 8-enemy wave={} job XP in {} ticks (20Hz); constant-wave estimate={} waves / {:.1} hours, excluding travel, rest and respawn waits",
+        first.player_job_xp,
+        first.initial_wave_ticks,
+        waves,
+        (u128::from(waves) * u128::from(first.initial_wave_ticks)) as f64 / 72_000.0,
     )
     .unwrap();
     writeln!(
@@ -245,7 +257,7 @@ pub fn run_save_scenario() -> Result<String, String> {
     )
     .unwrap();
     writeln!(output, "field cycle: 8 initial monsters, XP/reward→stat allocation→Barrier/HP sensing→shop/equipment/potion/material sale→continued fight").unwrap();
-    writeln!(output, "snapshot: tick={} schema v4/content demo-v2/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
+    writeln!(output, "snapshot: tick={} schema v5/content demo-v3/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
     writeln!(output, "reward idempotence: previous report session {} unchanged on load; next victory granted as session {}", save.previous_reward_session_id, save.continued_reward_session_id).unwrap();
     writeln!(output, "new-process JSON read smoke: PASS").unwrap();
     Ok(output)
@@ -372,7 +384,7 @@ pub fn run_balance_scenario() -> Result<String, String> {
     }
     writeln!(
         output,
-        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v4 roundtrip=PASS",
+        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v5 roundtrip=PASS",
         boss.outcome,
         boss.ticks,
         boss.phases,
@@ -1569,7 +1581,7 @@ fn run_field_cycle_with_balance_path(
     let growth = simulation
         .progression_character(player)
         .ok_or_else(|| "healer progression record is missing".to_owned())?;
-    if growth.base_level() != 2 || growth.job_level() != 2 || growth.unspent_stat_points() != 51 {
+    if growth.base_level() != 4 || growth.job_level() != 2 || growth.unspent_stat_points() != 57 {
         return Err(
             "two slime victories did not produce the expected first level and points".to_owned(),
         );
@@ -1746,6 +1758,7 @@ fn run_field_cycle_with_balance_path(
         ensure_field_victory(&result, "forest caster")?;
         late_field_reports.push(result.summary);
     }
+    let initial_wave_ticks = simulation.tick();
 
     let wallet_before_charm = simulation
         .progression_character(player)
@@ -1789,9 +1802,6 @@ fn run_field_cycle_with_balance_path(
     if hp_tier_after_charm != ObservationTier::Basic {
         return Err("sensing_charm did not grant its independent HP Basic tier".to_owned());
     }
-    simulation
-        .learn_skill_node(content, player, "hp_basic")
-        .map_err(|error| format!("earned Job points could not learn hp_basic: {error}"))?;
     if balance_path {
         simulation
             .learn_skill_node(content, player, "statuses_basic")
@@ -1804,6 +1814,9 @@ fn run_field_cycle_with_balance_path(
                 format!("earned Job points could not learn telegraph_basic: {error}")
             })?;
     } else {
+        simulation
+            .learn_skill_node(content, player, "hp_basic")
+            .map_err(|error| format!("earned Job points could not learn hp_basic: {error}"))?;
         simulation
             .learn_skill_node(content, player, "hp_precise")
             .map_err(|error| format!("earned Job points could not learn hp_precise: {error}"))?;
@@ -1906,6 +1919,7 @@ fn run_field_cycle_with_balance_path(
     };
 
     Ok(FieldRun {
+        initial_wave_ticks,
         first_slime: first.summary,
         second_slime: second.summary,
         next_wolf: next.summary,
@@ -2821,7 +2835,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP deficit at end/healer MP spent=347/208"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=417/231"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }
