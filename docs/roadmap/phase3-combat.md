@@ -210,4 +210,4 @@ PRは[#7](https://github.com/weito-crowry/HealerDuty/pull/7)、baseは`main`（`
 | `pre_renewal_normal_attack` | PASS、新規15件 |
 | `git diff --check` | PASS、CRLF正規化に関するwarningのみ |
 
-PRとTaskHub証跡はレビュー依頼後に追記する。既存CombatRequest、Godot、Lua、操作、NPC AIへの本格接続は3-Dで行う。
+PRは[#8](https://github.com/weito-crowry/HealerDuty/pull/8)、baseは`main`（`c2fbed73eb33a74af24b78d1c910512dd210a062`）、head branchは`phase3c-normal-attack-aspd`。GitHubでOPEN/mergeableを確認し、自己mergeせずレビュー待ちとした。TaskHub #959には報告コメント#2537を記録し、statusを`review_pending`へ変更した。TaskHub task/activity API応答にexecution thread_id欄がないため、この連携からのThread ID報告は`UNAVAILABLE`。
