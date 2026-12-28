@@ -5,7 +5,9 @@
 
 mod attributes;
 mod combat;
+mod defense;
 mod healing;
+mod stats;
 mod timing;
 
 pub use attributes::{
@@ -14,11 +16,22 @@ pub use attributes::{
     total_base_stat_points_at_level,
 };
 pub use combat::{
-    DEFAULT_MAX_HIT_RATE_PERCENT, DEFAULT_MIN_HIT_RATE_PERCENT, MagicAttackRange, StatAttackKind,
-    base_flee, base_hit, base_matk_range, default_normal_attack_hit_rate_percent,
-    stat_attack_component,
+    DEFAULT_MAX_HIT_RATE_PERCENT, DEFAULT_MIN_HIT_RATE_PERCENT, base_flee, base_hit,
+    default_normal_attack_hit_rate_percent,
+};
+pub use defense::{
+    CombatantKind, DefenseComponents, DefenseDamageStages, DefenseRollBounds, PhysicalDefenseRange,
+    apply_magic_defense, apply_physical_defense, magic_defense_components,
+    physical_defense_components, physical_defense_range, physical_defense_roll_bounds,
 };
 pub use healing::{
     AL_HEAL_MAX_LEVEL, HIGHNESS_HEAL_MAX_LEVEL, HealCalculation, al_heal, highness_heal,
+};
+pub use stats::{
+    CombatValueRange, EffectiveCombatStats, MagicAttackComponents, MagicAttackRange,
+    PhysicalAttackComponents, PhysicalAttackSource, StatAttackKind, base_matk_range,
+    effective_combat_stats, effective_matk_status_range, effective_stat_attack_component,
+    magic_attack_components, matk_from_exclusive_offset, physical_attack_components,
+    stat_attack_component,
 };
 pub use timing::{MAX_REFERENCE_ASPD, MIN_REFERENCE_ASPD, classic_aspd_interval_milliseconds};

@@ -13,6 +13,8 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | 3E | KO/reviveのゲーム仕様、combat report | closeout済み |
 | 3F | 統合・操作/情報境界の仕上げ | closeout済み |
 
+2026-12-28以降のTaskHub #955は、Pre-Renewal式の実装を別の小段階として進める: 3-AはATK/MATK/DEF/MDEFのpure formula、3-BはHIT/FLEE、3-Cは通常攻撃/ASPD、3-Dは実戦接続。以下の旧3A〜3F記録は当時の戦闘・skill基盤のcloseout履歴として保持し、TaskHub #955の式段階を混同しない。
+
 ## 3A — 戦闘状態と観測
 
 - HP/MPの正本は`healer-duty-core`の`WorldState`。MPは0〜最大値、HPも既存の上限を保つ。
@@ -155,3 +157,22 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | `git diff --check` | PASS、exit 0、約0.1秒 |
 
 基本戦闘の自動受入を完了した。Phase 4 NPC自律戦闘AI、Phase 5本格レポートUI、GUI目視は未実施。その他の未確認事項はない。
+
+## TaskHub #955 — Pre-Renewal式段階
+
+### 3-A: 戦闘式基盤（2026-12-28）
+
+- [確定契約](../design/phase3a-combat-formulas.md)に従い、`formulas::pre_renewal`へeffective stat由来のstatus ATK/MATK、physical hard/soft DEF、magic hard/soft MDEFの純粋計算APIを追加した。Phase 1-Aの既存関数は公開名を維持した。
+- base statは1..=99で検証し、既存`BaseStats`のbonusを加えたeffective statは99で切らない。Playerはmelee/ranged status ATK curveと入力済みweapon rangeを使い、non-playerはcontent attack rangeを使う。player/non-player soft VIT DEFは別の式・乱数境界を使う。
+- weapon/equipment ATK/MATK/DEF/MDEFは数値入力契約に留めた。weapon DB、element/race/size、HIT/FLEEの追加補正、通常攻撃/ASPD、combat接続と既存battle挙動の変更は行っていない。乱数値は関数入力で受け、global RNG stateを導入しない。
+- Golden vectorsはPhase 1-Aの回帰に加え、effective stat 109/104、melee/ranged ATK、MATKのexclusive上限、player VIT roll 35 inclusive、non-player VIT roll 16 exclusiveと幅0を固定する。詳細は契約と`pre_renewal_combat_stats.rs`を参照。
+- TaskHub #60 rev.1、#63 rev.3、Phase 1-A文書、rAthena固定revision `1c3305835acb7387463b9e1395c2b58082bc8a1b`の該当Pre-RE式とdefault configを照合した。GPLコード/DB本文・行データの転記はない。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0、警告なし |
+| `cargo test --workspace` | PASS、exit 0。新規combat formula test 8件を含めworkspace全件成功 |
+| `git diff --check` | PASS、exit 0。WindowsのCRLF正規化に関するwarningを表示 |
+
+PRとTaskHub review_pending証跡は提出後に追記する。

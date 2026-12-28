@@ -71,6 +71,7 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [TaskHub #934 Phase 2-C skill system契約](docs/design/phase2c-skill-system.md)
 - [TaskHub #934 Phase 2-C closeout](docs/roadmap/phase2c-skill-system.md)
 - [Phase 3 戦闘・スキル実行](docs/roadmap/phase3-combat.md)
+- [TaskHub #955 Phase 3-A Pre-Renewal戦闘式基盤](docs/design/phase3a-combat-formulas.md)
 - [Phase 4 NPC自律戦闘](docs/roadmap/phase4-npc-ai.md)
 - [Phase 5 戦闘UI](docs/roadmap/phase5-combat-ui.md)
 - [Phase 6 森林の敵・狩場](docs/roadmap/phase6-monsters-hunting.md)
