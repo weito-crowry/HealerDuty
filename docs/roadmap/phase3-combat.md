@@ -192,4 +192,4 @@ PRは[#6](https://github.com/weito-crowry/HealerDuty/pull/6)、baseは`main`。T
 | `cargo test --workspace` | PASS、exit 0。新規`pre_renewal_accuracy` 7件を含むworkspace全件成功 |
 | `git diff --check` | PASS、exit 0。CRLF正規化warningあり |
 
-TaskHub #958はPR作成後に検証コメントを記録し、`review_pending`へ移行する。PR番号とTaskHub comment IDはcloseout時に追記する。ChatGPT execution thread IDはTaskHub API応答で取得できないため、`UNAVAILABLE`として報告する。
+PRは[#7](https://github.com/weito-crowry/HealerDuty/pull/7)、baseは`main`（`2e58df37aa6ba11a509fc8d0549a4877e77e5986`）。GitHubでOPEN/CLEANを確認し、未mergeのレビュー待ち。TaskHub #958へ検証コメントを記録して`review_pending`へ移行する。ChatGPT execution thread IDはTaskHub API応答で取得できないため、`UNAVAILABLE`として報告する。
