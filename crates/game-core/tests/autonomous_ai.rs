@@ -163,11 +163,15 @@ fn ai_roles_use_common_skill_requests_and_enemy_targets_tank() {
         skill_id: "taunt".to_owned(),
         skill_rank: 1,
     }));
-    assert!(tick.combat_events().contains(&CombatEvent::CastCompleted {
-        actor: fixture.melee,
-        target: fixture.enemy,
-        skill_id: "melee_strike".to_owned(),
-        skill_rank: 1,
+    assert!(tick.combat_events().iter().any(|event| {
+        matches!(
+            event,
+            CombatEvent::NormalAttackResolved {
+                actor,
+                target,
+                ..
+            } if *actor == fixture.melee && *target == fixture.enemy
+        )
     }));
     assert!(tick.combat_events().contains(&CombatEvent::CastStarted {
         actor: fixture.mage,
@@ -176,11 +180,15 @@ fn ai_roles_use_common_skill_requests_and_enemy_targets_tank() {
         skill_rank: 1,
         completes_at_tick: 21,
     }));
-    assert!(tick.combat_events().contains(&CombatEvent::CastCompleted {
-        actor: fixture.enemy,
-        target: fixture.tank,
-        skill_id: "enemy_strike".to_owned(),
-        skill_rank: 1,
+    assert!(tick.combat_events().iter().any(|event| {
+        matches!(
+            event,
+            CombatEvent::NormalAttackResolved {
+                actor,
+                target,
+                ..
+            } if *actor == fixture.enemy && *target == fixture.tank
+        )
     }));
     assert_eq!(
         fixture.simulation.threat_target(fixture.enemy),
@@ -195,6 +203,117 @@ fn ai_roles_use_common_skill_requests_and_enemy_targets_tank() {
             |rejection| rejection.actor() == fixture.tank || rejection.actor() == fixture.melee
         )
     );
+}
+
+#[test]
+fn npc_and_enemy_normal_attacks_run_in_the_session_damage_hp_and_emit_attack_kind() {
+    let mut fixture = fixture();
+    let starting_tank_hp = fixture
+        .simulation
+        .world()
+        .entity(fixture.tank)
+        .unwrap()
+        .current_hp();
+    let mut normal_attacks = Vec::new();
+    let mut damaged_tank = false;
+
+    for _ in 0..180 {
+        let tick = fixture
+            .simulation
+            .advance_autonomous_combat_tick(&fixture.content, &[], &clear_los(&fixture))
+            .unwrap();
+        normal_attacks.extend(tick.combat_events().iter().filter_map(|event| match event {
+            CombatEvent::NormalAttackResolved {
+                actor,
+                target,
+                kind,
+                effective_damage,
+            } => Some((*actor, *target, *kind, *effective_damage)),
+            _ => None,
+        }));
+        damaged_tank |= tick.events().iter().any(|event| {
+            matches!(
+                event,
+                healer_duty_core::SimulationEvent::Damaged { target, effective, .. }
+                    if *target == fixture.tank && *effective > 0
+            )
+        });
+        if !fixture.simulation.combat_active() {
+            break;
+        }
+    }
+
+    assert!(
+        normal_attacks
+            .iter()
+            .any(|(actor, _, _, _)| *actor == fixture.enemy),
+        "the session enemy should use the normal attack resolver"
+    );
+    assert!(
+        normal_attacks
+            .iter()
+            .any(|(actor, _, _, _)| *actor == fixture.melee || *actor == fixture.tank),
+        "a party NPC should use the normal attack resolver"
+    );
+    assert!(
+        damaged_tank,
+        "normal enemy attacks should flow through HP damage"
+    );
+    assert!(
+        normal_attacks.iter().any(|(actor, target, _, damage)| {
+            *actor == fixture.enemy
+                && *target == fixture.tank
+                && damage.is_some_and(|amount| amount > 0)
+        }),
+        "the enemy normal attack event should report effective damage against the tank"
+    );
+    assert!(
+        fixture
+            .simulation
+            .world()
+            .entity(fixture.tank)
+            .unwrap()
+            .current_hp()
+            < starting_tank_hp
+    );
+}
+
+#[test]
+fn stop_normal_attack_suppresses_enemy_auto_attack_until_its_target_changes() {
+    let mut fixture = fixture();
+    fixture
+        .simulation
+        .advance_autonomous_combat_tick(&fixture.content, &[], &clear_los(&fixture))
+        .unwrap();
+    let actions = fixture.simulation.npc_actions();
+    let enemy_action = action_for(&actions, fixture.enemy);
+    assert_eq!(enemy_action.target(), Some(fixture.tank));
+
+    let stopped = fixture
+        .simulation
+        .advance_autonomous_combat_tick(
+            &fixture.content,
+            &[CombatRequest::stop_normal_attack(fixture.enemy)],
+            &clear_los(&fixture),
+        )
+        .unwrap();
+    assert!(!stopped
+        .combat_events()
+        .iter()
+        .any(|event| matches!(event, CombatEvent::NormalAttackResolved { actor, .. } if *actor == fixture.enemy)));
+
+    for _ in 0..40 {
+        let tick = fixture
+            .simulation
+            .advance_autonomous_combat_tick(&fixture.content, &[], &clear_los(&fixture))
+            .unwrap();
+        assert!(!tick.combat_events().iter().any(|event| {
+            matches!(event, CombatEvent::NormalAttackResolved { actor, .. } if *actor == fixture.enemy)
+        }));
+        if !fixture.simulation.combat_active() {
+            break;
+        }
+    }
 }
 
 #[test]

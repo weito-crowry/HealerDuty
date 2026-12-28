@@ -16,6 +16,17 @@ pub enum NormalAttackKind {
     CriticalHit,
 }
 
+impl NormalAttackKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PerfectDodge => "perfect_dodge",
+            Self::Miss => "miss",
+            Self::Hit => "hit",
+            Self::CriticalHit => "critical_hit",
+        }
+    }
+}
+
 /// 呼び出し側でstatusを合成した後の、通常Pre-RE攻撃に必要な数値入力。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NormalAttackInput {
@@ -62,6 +73,7 @@ pub enum NormalAttackError {
     MissingRandomValue { consumed: usize },
     InvalidPerfectDodgeRate { rate_per_thousand: u16 },
     InvalidAttackRange,
+    RandomRangeExceedsU32 { width: u64 },
     ArithmeticOverflow,
 }
 
@@ -117,6 +129,29 @@ pub fn resolve_normal_attack(
 ) -> Result<NormalAttackResolution, NormalAttackError> {
     if input.attack.supplied_attack.minimum > input.attack.supplied_attack.maximum {
         return Err(NormalAttackError::InvalidAttackRange);
+    }
+    let expected_minimum = input
+        .attack
+        .status_attack
+        .checked_add(input.attack.supplied_attack.minimum)
+        .and_then(|value| value.checked_add(input.attack.equipment_attack_bonus))
+        .ok_or(NormalAttackError::ArithmeticOverflow)?;
+    let expected_maximum = input
+        .attack
+        .status_attack
+        .checked_add(input.attack.supplied_attack.maximum)
+        .and_then(|value| value.checked_add(input.attack.equipment_attack_bonus))
+        .ok_or(NormalAttackError::ArithmeticOverflow)?;
+    if input.attack.total_range.minimum != expected_minimum
+        || input.attack.total_range.maximum != expected_maximum
+    {
+        return Err(NormalAttackError::InvalidAttackRange);
+    }
+    let range_width = input.attack.supplied_attack.maximum - input.attack.supplied_attack.minimum;
+    // u32 rolls can reach every offset in widths through 2^32. Wider ranges would silently
+    // make their upper portion unreachable in the modulo-based source-compatible resolver.
+    if range_width > u64::from(u32::MAX) + 1 {
+        return Err(NormalAttackError::RandomRangeExceedsU32 { width: range_width });
     }
     if input.target_perfect_dodge_per_thousand > i16::MAX as u16 {
         return Err(NormalAttackError::InvalidPerfectDodgeRate {

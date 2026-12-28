@@ -2337,6 +2337,15 @@ fn decode_combat(value: JsonValue) -> Result<BehaviorCombatRequest, String> {
     let object = into_object(value)?;
     let kind = required_string(&object, "kind")?;
     match kind {
+        "normal_attack" => {
+            exact_fields(&object, &["kind", "target_id"])?;
+            let target = parse_entity_id(required_string(&object, "target_id")?)?;
+            Ok(BehaviorCombatRequest::NormalAttack { target })
+        }
+        "stop_normal_attack" => {
+            exact_fields(&object, &["kind"])?;
+            Ok(BehaviorCombatRequest::StopNormalAttack)
+        }
         "use_skill" => {
             if object
                 .keys()
@@ -2596,5 +2605,31 @@ mod skill_rank_request_tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn lua_normal_attack_and_stop_requests_decode_to_typed_requests() {
+        assert_eq!(
+            decode_combat(serde_json::json!({
+                "kind":"normal_attack",
+                "target_id":"7"
+            }))
+            .unwrap(),
+            BehaviorCombatRequest::NormalAttack {
+                target: EntityId::from_raw(7)
+            }
+        );
+        assert_eq!(
+            decode_combat(serde_json::json!({"kind":"stop_normal_attack"})).unwrap(),
+            BehaviorCombatRequest::StopNormalAttack
+        );
+        assert!(
+            decode_combat(serde_json::json!({
+                "kind":"normal_attack",
+                "target_id":"7",
+                "skill_id":"unexpected"
+            }))
+            .is_err()
+        );
     }
 }

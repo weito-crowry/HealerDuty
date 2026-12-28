@@ -451,8 +451,8 @@ fn caster_keeps_distance_casts_with_los_and_uses_staff_when_mp_is_below_cost() {
         .unwrap();
     assert!(fallback.combat_events().iter().any(|event| matches!(
         event,
-        CombatEvent::CastStarted { actor, skill_id, .. }
-            if *actor == caster && skill_id == "caster_staff"
+        CombatEvent::NormalAttackResolved { actor, target, .. }
+            if *actor == caster && *target == low_mp_party[1]
     )));
 }
 

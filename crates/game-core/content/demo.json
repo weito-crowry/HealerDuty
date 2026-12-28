@@ -58,7 +58,7 @@
     {"id":"minor_mana_potion", "display_name":"小魔力薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_mp", "amount":30}, "cooldown_ticks":40},
     {"id":"forest_fiber", "display_name":"森の繊維", "kind":"material"},
     {"id":"guardian_core", "display_name":"守護者の核", "kind":"material", "stack_cap":10},
-    {"id":"healing_staff", "display_name":"治癒杖", "kind":"equipment", "equipment":{"slot":"weapon", "stat_bonuses":{"int":2}}},
+    {"id":"healing_staff", "display_name":"治癒杖", "kind":"equipment", "equipment":{"slot":"weapon", "weapon_type":"staff", "attack":10, "weapon_level":3, "range_m":1, "stat_bonuses":{"int":2}}},
     {"id":"cloth_armor", "display_name":"布の防具", "kind":"equipment", "equipment":{"slot":"armor", "stat_bonuses":{"vit":1}}},
     {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}}
   ],

@@ -133,7 +133,56 @@ pub enum ItemKind {
         slot: EquipmentSlot,
         stat_bonuses: BaseStats,
         perception_bonuses: BTreeMap<PerceptionAxis, ObservationTier>,
+        weapon: Option<WeaponDefinition>,
     },
+}
+
+/// Weapon values used by the ordinary physical attack path. They deliberately omit refine,
+/// element, size, race, ammunition and weapon-card modifiers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeaponType {
+    Fist,
+    Dagger,
+    OneHandSword,
+    Staff,
+}
+
+impl WeaponType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fist => "fist",
+            Self::Dagger => "dagger",
+            Self::OneHandSword => "one_hand_sword",
+            Self::Staff => "staff",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WeaponDefinition {
+    weapon_type: WeaponType,
+    attack: u16,
+    weapon_level: u8,
+    range_m: u16,
+}
+
+impl WeaponDefinition {
+    pub const fn weapon_type(&self) -> WeaponType {
+        self.weapon_type
+    }
+
+    pub const fn attack(&self) -> u16 {
+        self.attack
+    }
+
+    pub const fn weapon_level(&self) -> u8 {
+        self.weapon_level
+    }
+
+    pub const fn range_m(&self) -> u16 {
+        self.range_m
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -1282,6 +1331,14 @@ enum RawItemEffect {
 struct RawEquipmentDefinition {
     slot: EquipmentSlot,
     #[serde(default)]
+    weapon_type: Option<WeaponType>,
+    #[serde(default)]
+    attack: Option<u16>,
+    #[serde(default)]
+    weapon_level: Option<NonZeroU8>,
+    #[serde(default)]
+    range_m: Option<NonZeroU16>,
+    #[serde(default)]
     stat_bonuses: Option<RawStatBonuses>,
     #[serde(default)]
     perception_bonuses: Vec<RawPerceptionBonus>,
@@ -1992,6 +2049,37 @@ fn parse_items(
                         "equipment item requires a slot and modifiers".to_owned(),
                     ));
                 };
+                let weapon = match (
+                    equipment.slot,
+                    equipment.weapon_type,
+                    equipment.attack,
+                    equipment.weapon_level,
+                    equipment.range_m,
+                ) {
+                    (
+                        EquipmentSlot::Weapon,
+                        Some(weapon_type),
+                        Some(attack),
+                        Some(level),
+                        Some(range_m),
+                    ) => Some(WeaponDefinition {
+                        weapon_type,
+                        attack,
+                        weapon_level: level.get(),
+                        range_m: range_m.get(),
+                    }),
+                    (EquipmentSlot::Weapon, None, None, None, None)
+                    | (EquipmentSlot::Armor | EquipmentSlot::Accessory, None, None, None, None) => {
+                        None
+                    }
+                    _ => {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{path}.equipment"),
+                            "weapon slot requires weapon_type, attack, weapon_level, and range_m together; other slots reject weapon values".to_owned(),
+                        ));
+                    }
+                };
                 let raw_stats = equipment.stat_bonuses;
                 let stat_bonuses = raw_stats.map_or(BaseStats::new(0, 0, 0, 0, 0, 0), |stats| {
                     BaseStats::new(
@@ -2026,7 +2114,7 @@ fn parse_items(
                 ]
                 .into_iter()
                 .any(|value| value != 0);
-                if !has_stat_bonus && perception_bonuses.is_empty() {
+                if !has_stat_bonus && perception_bonuses.is_empty() && weapon.is_none() {
                     return Err(ContentError::semantic(
                         file,
                         format!("{path}.equipment"),
@@ -2037,6 +2125,7 @@ fn parse_items(
                     slot: equipment.slot,
                     stat_bonuses,
                     perception_bonuses,
+                    weapon,
                 }
             }
         };

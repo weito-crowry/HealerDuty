@@ -685,8 +685,17 @@ fn noncombat_snapshot_keeps_active_status_and_cooldown() {
                 &los,
             )
             .unwrap();
+        for _ in 0..60 {
+            if simulation.combat_report().is_some() {
+                break;
+            }
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
         assert_eq!(
-            simulation.combat_report().unwrap().outcome(),
+            simulation
+                .combat_report()
+                .expect("the slime should be defeated within three ordinary-attack cadences")
+                .outcome(),
             CombatOutcome::Victory,
             "slime victory {victim} should earn normal progression"
         );

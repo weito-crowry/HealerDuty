@@ -639,6 +639,12 @@ func _verify_main_scene() -> void:
 				continue
 			var actor_id := int(event.get("actor", -1))
 			var skill_id := str(event.get("skill_id", ""))
+			var attack_kind := str(event.get("attack_kind", ""))
+			var normal_attack: bool = event.get("kind") == "normal_attack" and attack_kind in ["hit", "critical_hit", "miss", "perfect_dodge"]
+			var attack_target_id := int(event.get("target", -1))
+			tank_attack_observed = tank_attack_observed or (normal_attack and actor_id == tank_id and attack_target_id == enemy_id)
+			melee_attack_observed = melee_attack_observed or (normal_attack and actor_id == melee_id and attack_target_id == enemy_id)
+			enemy_attack_observed = enemy_attack_observed or (normal_attack and actor_id == enemy_id and attack_target_id > 0)
 			if actor_id == enemy_id and skill_id == "enemy_sweep":
 				enemy_sweep_event_trace.append("%s@%d:%s" % [str(event.get("kind", "unknown")), current_combat_tick, str(event.get("reason", ""))])
 			enemy_sweep_started = enemy_sweep_started or (event.get("kind") == "cast_started" and actor_id == enemy_id and skill_id == "enemy_sweep")
@@ -655,10 +661,7 @@ func _verify_main_scene() -> void:
 					if int(prior_party_hp.get(role, -1)) - impact_hp == 24:
 						area_damage_observed = true
 						area_damage_roles[role] = true
-			tank_attack_observed = tank_attack_observed or (actor_id == tank_id and skill_id == "tank_strike")
-			melee_attack_observed = melee_attack_observed or (actor_id == melee_id and skill_id == "melee_strike")
 			mage_attack_observed = mage_attack_observed or (actor_id == mage_id and skill_id == "magic_bolt")
-			enemy_attack_observed = enemy_attack_observed or (actor_id == enemy_id and skill_id == "enemy_strike")
 		warning_mesh_seen = warning_mesh_seen or not main.get("telegraph_nodes").is_empty()
 		for action in core.call("npc_actions"):
 			if action is Dictionary and action.get("movement_kind") == "evade":
@@ -676,7 +679,7 @@ func _verify_main_scene() -> void:
 		if npc_moved and enemy_moved and tank_attack_observed and melee_attack_observed and mage_attack_observed and enemy_attack_observed and tank_damaged and enemy_damaged and enemy_sweep_started and enemy_sweep_completed and warning_mesh_seen and npc_evasion_seen and area_damage_observed:
 			break
 	if not npc_moved or not enemy_moved or not tank_attack_observed or not melee_attack_observed or not mage_attack_observed or not enemy_attack_observed or not tank_damaged or not enemy_damaged or not enemy_sweep_started or not enemy_sweep_completed or not warning_mesh_seen or not npc_evasion_seen or not area_damage_observed:
-		_fail("main scene AI should use core position/area logic and normal skills (tick=%d sweep_ticks=%d/%d sweep_events=%s tank_move=%s enemy_move=%s tank_strike=%s melee_strike=%s mage_bolt=%s enemy_strike=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [int(core.call("current_tick")), enemy_sweep_started_tick, enemy_sweep_completed_tick, str(enemy_sweep_event_trace), str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
+		_fail("main scene AI should use core position/area logic, normal attacks and special skills (tick=%d sweep_ticks=%d/%d sweep_events=%s tank_move=%s enemy_move=%s tank_normal=%s melee_normal=%s mage_bolt=%s enemy_normal=%s tank_damaged=%s enemy_damaged=%s sweep_start=%s sweep_complete=%s warning_mesh=%s evade=%s area_hit=%s actions=%s spatial=%s)" % [int(core.call("current_tick")), enemy_sweep_started_tick, enemy_sweep_completed_tick, str(enemy_sweep_event_trace), str(npc_moved), str(enemy_moved), str(tank_attack_observed), str(melee_attack_observed), str(mage_attack_observed), str(enemy_attack_observed), str(tank_damaged), str(enemy_damaged), str(enemy_sweep_started), str(enemy_sweep_completed), str(warning_mesh_seen), str(npc_evasion_seen), str(area_damage_observed), str(core.call("npc_actions")), _spatial_candidate_summary(main)])
 		_finish(1)
 		return
 	if enemy_sweep_started_tick < 0 or enemy_sweep_completed_tick < 0:

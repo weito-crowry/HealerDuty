@@ -51,7 +51,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "select_skill_rank", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_normal_attack", "queue_stop_normal_attack", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "select_skill_rank", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -633,8 +633,35 @@ func _init() -> void:
 	if target_core.call("attack_selected_or_training", 999999) or not target_core.call("combat_session_summary").is_empty():
 		_fail("an explicitly invalid target must be rejected without attacking the training enemy")
 		return
+	var normal_attack_core: Object = ClassDB.instantiate(&"HealerCore")
+	if normal_attack_core == null or not normal_attack_core.call("initialize_demo"):
+		_fail("the normal attack projection fixture should initialize")
+		return
+	var normal_attack_roster: Array = normal_attack_core.call("demo_entities")
+	var normal_attack_player_id := -1
+	var normal_attack_enemy_id := -1
+	for entity in normal_attack_roster:
+		if entity is Dictionary:
+			if entity.get("role") == "player":
+				normal_attack_player_id = int(entity.get("id", -1))
+			elif entity.get("role") == "training_enemy":
+				normal_attack_enemy_id = int(entity.get("id", -1))
+	if normal_attack_player_id < 0 or normal_attack_enemy_id < 0 or not normal_attack_core.call("start_combat_session"):
+		_fail("the normal attack projection fixture should start a regular combat session")
+		return
+	if not normal_attack_core.call("queue_normal_attack", normal_attack_player_id, normal_attack_enemy_id) or normal_attack_core.call("advance_combat_tick", _clear_los(normal_attack_roster)) < 0:
+		_fail("an explicit player normal attack should run through the Godot bridge")
+		return
+	var normal_attack_feedback: Array = normal_attack_core.call("consume_combat_feedback")
+	var found_normal_attack_feedback := false
+	for event in normal_attack_feedback:
+		if event is Dictionary and event.get("kind") == "normal_attack" and not str(event.get("attack_kind", "")).is_empty():
+			found_normal_attack_feedback = true
+	if not found_normal_attack_feedback:
+		_fail("normal attack kind should reach the ordinary combat feedback projection")
+		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 skill_rank_projection+rejection=true presentation=true projection=independent-tiers+events+telegraphs diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
+	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 skill_rank_projection+rejection=true presentation=true projection=independent-tiers+events+telegraphs normal_attack=player-request+kind-feedback diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
 	quit(0)
 
 

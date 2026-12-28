@@ -859,9 +859,16 @@ impl HealerCore {
                     slot,
                     stat_bonuses,
                     perception_bonuses,
+                    weapon,
                 } = definition.kind()
                 {
                     item.set("slot", equipment_slot_name(*slot));
+                    if let Some(weapon) = weapon {
+                        item.set("weapon_type", weapon.weapon_type().as_str());
+                        item.set("weapon_attack", i64::from(weapon.attack()));
+                        item.set("weapon_level", i64::from(weapon.weapon_level()));
+                        item.set("weapon_range_m", i64::from(weapon.range_m()));
+                    }
                     let mut bonuses = VarDictionary::new();
                     for stat in [
                         BaseStat::Strength,
@@ -2468,6 +2475,32 @@ impl HealerCore {
     }
 
     #[func]
+    fn queue_normal_attack(&mut self, actor_raw: i64, target_raw: i64) -> bool {
+        let (Ok(actor), Ok(target)) = (u64::try_from(actor_raw), u64::try_from(target_raw)) else {
+            self.last_error = Some("actor and target IDs must be non-negative".to_owned());
+            return false;
+        };
+        self.pending_requests.push(CombatRequest::normal_attack(
+            EntityId::from_raw(actor),
+            EntityId::from_raw(target),
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_stop_normal_attack(&mut self, actor_raw: i64) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        self.pending_requests
+            .push(CombatRequest::stop_normal_attack(EntityId::from_raw(actor)));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
     fn queue_cancel_cast(&mut self, actor_raw: i64) -> bool {
         let Ok(actor) = u64::try_from(actor_raw) else {
             self.last_error = Some("actor ID must be non-negative".to_owned());
@@ -3319,7 +3352,9 @@ impl HealerCore {
                         self.pending_requests.iter().any(|request| match request {
                             CombatRequest::UseSkill { actor, .. }
                             | CombatRequest::CancelCast { actor }
-                            | CombatRequest::UseItem { actor, .. } => *actor == observer,
+                            | CombatRequest::UseItem { actor, .. }
+                            | CombatRequest::NormalAttack { actor, .. }
+                            | CombatRequest::StopNormalAttack { actor } => *actor == observer,
                         });
                     if manual_request_pending {
                         self.player_routine_movement_target = None;
@@ -3723,6 +3758,17 @@ impl HealerCore {
         for event in &self.combat_events {
             let mut dictionary = VarDictionary::new();
             match event {
+                CombatEvent::NormalAttackResolved {
+                    actor,
+                    target,
+                    kind,
+                    ..
+                } => {
+                    dictionary.set("kind", "normal_attack");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("target", godot_id(*target));
+                    dictionary.set("attack_kind", kind.as_str());
+                }
                 CombatEvent::KnockedOut { actor } => {
                     dictionary.set("kind", "knocked_out");
                     dictionary.set("actor", godot_id(*actor));
@@ -3818,6 +3864,20 @@ impl HealerCore {
         for event in &self.combat_events {
             let mut dictionary = VarDictionary::new();
             match event {
+                CombatEvent::NormalAttackResolved {
+                    actor,
+                    target,
+                    kind,
+                    effective_damage,
+                } => {
+                    dictionary.set("kind", "normal_attack");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("target", godot_id(*target));
+                    dictionary.set("attack_kind", kind.as_str());
+                    if let Some(damage) = effective_damage {
+                        dictionary.set("effective_damage", i64::from(*damage));
+                    }
+                }
                 CombatEvent::KnockedOut { actor } => {
                     dictionary.set("kind", "knocked_out");
                     dictionary.set("actor", godot_id(*actor));
@@ -4605,6 +4665,9 @@ fn combat_feedback_dictionary(core: &HealerCore, event: &PerceivedCombatEvent) -
     if let Some(phase_name) = event.phase_name() {
         dictionary.set("phase_name", phase_name);
     }
+    if let Some(kind) = event.attack_kind() {
+        dictionary.set("attack_kind", kind.as_str());
+    }
     dictionary
 }
 
@@ -4734,8 +4797,15 @@ fn item_definition_view(content: &ContentPack, item_id: &str) -> VarDictionary {
                 slot,
                 stat_bonuses,
                 perception_bonuses,
+                weapon,
             } => {
                 item.set("slot", equipment_slot_name(*slot));
+                if let Some(weapon) = weapon {
+                    item.set("weapon_type", weapon.weapon_type().as_str());
+                    item.set("weapon_attack", i64::from(weapon.attack()));
+                    item.set("weapon_level", i64::from(weapon.weapon_level()));
+                    item.set("weapon_range_m", i64::from(weapon.range_m()));
+                }
                 let mut bonuses = VarDictionary::new();
                 for stat in [
                     BaseStat::Strength,

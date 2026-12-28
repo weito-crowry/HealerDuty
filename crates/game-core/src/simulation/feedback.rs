@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::content::StatusModifier;
+use crate::formulas::pre_renewal::NormalAttackKind;
 use crate::{
     CombatRejectionReason, ContentPack, EntityId, ObservationTier, PerceptionAxis, PerceptionError,
     PerceptionSettings, StatusClassification, StatusDefinition,
@@ -26,6 +27,7 @@ pub enum CombatFeedbackKind {
     ManaSpent,
     ManaRestored,
     BossPhaseChanged,
+    NormalAttack,
 }
 
 impl CombatFeedbackKind {
@@ -47,6 +49,7 @@ impl CombatFeedbackKind {
             Self::ManaSpent => "mana_spent",
             Self::ManaRestored => "mana_restored",
             Self::BossPhaseChanged => "boss_phase_changed",
+            Self::NormalAttack => "normal_attack",
         }
     }
 }
@@ -75,6 +78,7 @@ pub struct PerceivedCombatEvent {
     cancel_reason: Option<CastCancelReason>,
     rejection_reason: Option<CombatRejectionReason>,
     phase_name: Option<String>,
+    attack_kind: Option<NormalAttackKind>,
 }
 
 impl PerceivedCombatEvent {
@@ -166,6 +170,10 @@ impl PerceivedCombatEvent {
     pub fn phase_name(&self) -> Option<&str> {
         self.phase_name.as_deref()
     }
+
+    pub const fn attack_kind(&self) -> Option<NormalAttackKind> {
+        self.attack_kind
+    }
 }
 
 struct FeedbackDraft {
@@ -189,6 +197,7 @@ struct FeedbackDraft {
     cancel_reason: Option<CastCancelReason>,
     rejection_reason: Option<CombatRejectionReason>,
     phase_name: Option<String>,
+    attack_kind: Option<NormalAttackKind>,
 }
 
 impl FeedbackDraft {
@@ -214,6 +223,7 @@ impl FeedbackDraft {
             cancel_reason: None,
             rejection_reason: None,
             phase_name: None,
+            attack_kind: None,
         }
     }
 }
@@ -565,6 +575,24 @@ impl Simulation {
         // SimulationEvent damage is excluded from feedback and has no InternalEffect Damage.
         for event in &result.combat_events {
             match event {
+                CombatEvent::NormalAttackResolved {
+                    actor,
+                    target,
+                    kind,
+                    effective_damage,
+                } => {
+                    if let Some(target_id) = visible_id(*target, &visible) {
+                        let mut draft = FeedbackDraft::new(CombatFeedbackKind::NormalAttack);
+                        draft.source = visible_id(*actor, &visible);
+                        draft.target = Some(target_id);
+                        draft.attack_kind = Some(*kind);
+                        draft.effective_hp_amount = *effective_damage;
+                        if can_observe_hp(observer, *target, settings) {
+                            draft.amount = *effective_damage;
+                        }
+                        push(&mut events, draft);
+                    }
+                }
                 CombatEvent::KnockedOut { actor }
                     if result.internal_effects.iter().any(|effect| {
                         matches!(effect, InternalEffectEvent::Damage { target, effective, .. } if target == actor && *effective > 0)
@@ -760,5 +788,6 @@ fn push(events: &mut Vec<PerceivedCombatEvent>, draft: FeedbackDraft) {
         cancel_reason: draft.cancel_reason,
         rejection_reason: draft.rejection_reason,
         phase_name: draft.phase_name,
+        attack_kind: draft.attack_kind,
     });
 }

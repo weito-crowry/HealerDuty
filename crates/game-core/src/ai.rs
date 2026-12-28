@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::content::EffectDefinition;
 use crate::{
     CombatRequest, CombatSessionError, CombatStatus, ContentPack, EntityId, Faction,
     HealthObservation, LineOfSight, LineOfSightResults, MonsterCombatLoadout,
@@ -655,11 +656,16 @@ pub(crate) fn decide_npc_action(
                 &assignment,
                 NpcAiState::Act,
                 Some(target),
-                Some(CombatRequest::use_skill(
-                    input.actor,
-                    target,
-                    secondary.skill_id(),
-                )),
+                Some(
+                    if matches!(
+                        secondary.condition(),
+                        MonsterSecondaryCondition::SelfManaBelowAttackCost
+                    ) {
+                        ordinary_attack_request(input, target, secondary.skill_id())
+                    } else {
+                        CombatRequest::use_skill(input.actor, target, secondary.skill_id())
+                    },
+                ),
                 NpcMovementKind::Stop,
                 None,
                 0,
@@ -700,11 +706,7 @@ pub(crate) fn decide_npc_action(
                     &assignment,
                     NpcAiState::Act,
                     Some(target),
-                    Some(CombatRequest::use_skill(
-                        input.actor,
-                        target,
-                        attack_skill_id,
-                    )),
+                    Some(ordinary_attack_request(input, target, attack_skill_id)),
                     NpcMovementKind::Stop,
                     None,
                     0,
@@ -1284,6 +1286,31 @@ fn skill_ready(input: &NpcDecisionInput<'_>, skill_id: &str) -> bool {
     input.content.skill(skill_id).is_some_and(|skill| {
         input.combat_status.current_mp() >= skill.mana_cost()
             && input.combat_status.cooldown_remaining_ticks(skill_id) == 0
+    })
+}
+
+fn ordinary_attack_request(
+    input: &NpcDecisionInput<'_>,
+    target: EntityId,
+    skill_id: &str,
+) -> CombatRequest {
+    if is_plain_damage_attack(input.content, skill_id) {
+        CombatRequest::normal_attack(input.actor, target)
+    } else {
+        CombatRequest::use_skill(input.actor, target, skill_id)
+    }
+}
+
+pub(crate) fn is_plain_damage_attack(content: &ContentPack, skill_id: &str) -> bool {
+    content.skill(skill_id).is_some_and(|skill| {
+        skill.cast_ticks() == 0
+            && skill.mana_cost() == 0
+            && content.effects_for_skill(skill_id).is_some_and(|effects| {
+                !effects.is_empty()
+                    && effects
+                        .iter()
+                        .all(|effect| matches!(effect, EffectDefinition::Damage { .. }))
+            })
     })
 }
 

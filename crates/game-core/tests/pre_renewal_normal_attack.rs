@@ -220,17 +220,49 @@ fn maximum_byte_sized_target_count_is_processed_without_overflow() {
 }
 
 #[test]
-fn wide_attack_range_and_checked_component_addition_do_not_wrap() {
+fn attack_components_must_match_their_total_range() {
     let mut input = normal_attack_input();
     input.attack = PhysicalAttackComponents {
         status_attack: 0,
-        supplied_attack: CombatValueRange::new(5, u64::MAX).unwrap(),
+        supplied_attack: CombatValueRange::new(5, 10).unwrap(),
         equipment_attack_bonus: 0,
-        total_range: CombatValueRange::new(5, u64::MAX).unwrap(),
+        total_range: CombatValueRange::new(5, 11).unwrap(),
     };
-    let result = resolve_normal_attack(input, &[0, 9]).unwrap();
-    assert_eq!(result.weapon_attack_value, Some(14));
-    assert_eq!(result.damage, Some(14));
+    assert_eq!(
+        resolve_normal_attack(input, &[0]),
+        Err(NormalAttackError::InvalidAttackRange)
+    );
+
+    input.attack.total_range = CombatValueRange::new(5, 10).unwrap();
+    let result = resolve_normal_attack(input, &[0, 4]).unwrap();
+    assert_eq!(result.weapon_attack_value, Some(9));
+}
+
+#[test]
+fn u32_random_range_covers_up_to_two_to_the_32_offsets_only() {
+    let mut input = normal_attack_input();
+    input.attack = PhysicalAttackComponents {
+        status_attack: 0,
+        supplied_attack: CombatValueRange::new(0, u64::from(u32::MAX) + 1).unwrap(),
+        equipment_attack_bonus: 0,
+        total_range: CombatValueRange::new(0, u64::from(u32::MAX) + 1).unwrap(),
+    };
+    let result = resolve_normal_attack(input, &[0, u32::MAX]).unwrap();
+    assert_eq!(result.weapon_attack_value, Some(u64::from(u32::MAX)));
+
+    input.attack.supplied_attack = CombatValueRange::new(0, u64::from(u32::MAX) + 2).unwrap();
+    input.attack.total_range = input.attack.supplied_attack;
+    assert_eq!(
+        resolve_normal_attack(input, &[0, 1]),
+        Err(NormalAttackError::RandomRangeExceedsU32 {
+            width: u64::from(u32::MAX) + 2,
+        })
+    );
+}
+
+#[test]
+fn checked_attack_component_addition_does_not_wrap() {
+    let mut input = normal_attack_input();
 
     input.attack = PhysicalAttackComponents {
         status_attack: u64::MAX,

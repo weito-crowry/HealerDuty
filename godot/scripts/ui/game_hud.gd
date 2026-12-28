@@ -2018,6 +2018,17 @@ func _combat_feedback_text(event: Dictionary) -> String:
 	var status_name := str(event.get("status_name", "状態"))
 	var skill_name := str(event.get("skill_name", "スキル"))
 	match kind:
+		"normal_attack":
+			var attack_kind := str(event.get("attack_kind", "hit"))
+			var attack_text := "通常攻撃"
+			match attack_kind:
+				"critical_hit": attack_text = "クリティカル攻撃"
+				"miss": attack_text = "通常攻撃が外れた"
+				"perfect_dodge": attack_text = "攻撃を回避"
+				_: attack_text = "通常攻撃"
+			if event.has("amount") and attack_kind in ["hit", "critical_hit"]:
+				attack_text += " %d" % int(event["amount"])
+			return "%sの%s → %s" % [source, attack_text, target]
 		"damage": return "%sが%sに%sダメージ" % [source, target, amount_text] if event.has("amount") else "%sが%sから被弾" % [target, source]
 		"heal":
 			var text := "%sが%sを%s回復" % [source, target, amount_text] if event.has("amount") else "%sが%sを回復" % [source, target]

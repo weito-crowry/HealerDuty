@@ -176,7 +176,7 @@ func _run() -> void:
 	if actor_reason.find(definition_id + ":lua_combat_policy") < 0:
 		_fail("projected %s actor did not expose its Lua policy action reason; seen=%s" % [definition_id, ",".join(PackedStringArray(actor_reasons.keys()))])
 	if executed_skills.is_empty():
-		_fail("normal core combat did not execute a routed monster skill")
+		_fail("normal core combat did not execute a routed monster skill or ordinary attack")
 	for reason_value in actor_reasons.keys():
 		if str(reason_value).find(definition_id + ":lua_combat_policy") >= 0:
 			actor_reason = str(reason_value)
@@ -279,6 +279,8 @@ func _capture_routine_evidence(
 			var skill_id := str(event_value.get("skill_id", ""))
 			if not skill_id.is_empty():
 				executed_skills[skill_id] = true
+		elif str(event_value.get("kind", "")) == "normal_attack":
+			executed_skills["normal_attack:" + str(event_value.get("attack_kind", "unknown"))] = true
 	return status
 
 

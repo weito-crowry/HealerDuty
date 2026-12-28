@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ai::{
     NpcAction, NpcAiState, NpcAssignment, NpcDecisionInput, NpcMovementKind, TelegraphAwareness,
     action, action_with_destination, candidate_is_in_telegraph_safety_margin, decide_npc_action,
-    evasion_candidate_score, point_inside_telegraph, telegraph_can_hit_actor,
+    evasion_candidate_score, is_plain_damage_attack, point_inside_telegraph,
+    telegraph_can_hit_actor,
 };
 use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
@@ -1048,6 +1049,10 @@ fn behavior_facing_dot(
 /// Host-bound ordinary combat request; actor identity is always supplied by the core.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BehaviorCombatRequest {
+    NormalAttack {
+        target: EntityId,
+    },
+    StopNormalAttack,
     UseSkill {
         skill_id: String,
         target: EntityId,
@@ -1071,7 +1076,10 @@ fn behavior_skill_request(request: &BehaviorCombatRequest) -> Option<(&str, Enti
             target,
             rank,
         } => Some((skill_id, *target, Some(*rank))),
-        BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. } => None,
+        BehaviorCombatRequest::NormalAttack { .. }
+        | BehaviorCombatRequest::StopNormalAttack
+        | BehaviorCombatRequest::CancelCast
+        | BehaviorCombatRequest::UseItem { .. } => None,
     }
 }
 
@@ -1960,7 +1968,12 @@ pub(crate) fn resolve_player_behavior_decision(
         match decision.combat() {
             // Player routines never cancel a cast or spend items. Cast interruption remains a
             // deliberate manual action; item use stays on the existing manual request path.
-            Some(BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. }) => {
+            Some(
+                BehaviorCombatRequest::NormalAttack { .. }
+                | BehaviorCombatRequest::StopNormalAttack
+                | BehaviorCombatRequest::CancelCast
+                | BehaviorCombatRequest::UseItem { .. },
+            ) => {
                 return Err(());
             }
             Some(
@@ -2013,6 +2026,31 @@ pub(crate) fn resolve_player_behavior_decision(
         movement,
         reason: decision.reason().to_owned(),
     })
+}
+
+fn npc_normal_attack_skill<'a>(input: &NpcDecisionInput<'a>) -> Option<&'a str> {
+    if let Some(loadout) = input.monster_loadout {
+        let primary = loadout.attack_skill_id();
+        if is_plain_damage_attack(input.content, primary) {
+            return Some(primary);
+        }
+        let primary_mana_cost = input.content.skill(primary)?.mana_cost();
+        let fallback = loadout.secondary_skill()?;
+        if matches!(
+            fallback.condition(),
+            MonsterSecondaryCondition::SelfManaBelowAttackCost
+        ) && input.combat_status.current_mp() < primary_mana_cost
+            && is_plain_damage_attack(input.content, fallback.skill_id())
+        {
+            return Some(fallback.skill_id());
+        }
+        return None;
+    }
+    input
+        .content
+        .npc_role(input.role)
+        .map(|role| role.attack_skill())
+        .filter(|skill_id| is_plain_damage_attack(input.content, skill_id))
 }
 
 /// Existing Rust NPC decisions and party target ranking, used by all legacy tick APIs.
@@ -2274,13 +2312,30 @@ pub(crate) fn resolve_behavior_decision(
         if !live_session_target(input, context, target) {
             return Err(());
         }
-        Some(rank.map_or_else(
-            || CombatRequest::use_skill(actor, target, skill_id.to_owned()),
-            |rank| CombatRequest::use_skill_at_rank(actor, target, skill_id.to_owned(), rank),
-        ))
+        Some(
+            if rank.is_none() && npc_normal_attack_skill(input) == Some(skill_id) {
+                CombatRequest::normal_attack(actor, target)
+            } else {
+                rank.map_or_else(
+                    || CombatRequest::use_skill(actor, target, skill_id.to_owned()),
+                    |rank| {
+                        CombatRequest::use_skill_at_rank(actor, target, skill_id.to_owned(), rank)
+                    },
+                )
+            },
+        )
     } else {
         match decision.combat() {
             Some(BehaviorCombatRequest::CancelCast) => Some(CombatRequest::cancel_cast(actor)),
+            Some(BehaviorCombatRequest::NormalAttack { target }) => {
+                if !live_session_target(input, context, *target) {
+                    return Err(());
+                }
+                Some(CombatRequest::normal_attack(actor, *target))
+            }
+            Some(BehaviorCombatRequest::StopNormalAttack) => {
+                Some(CombatRequest::stop_normal_attack(actor))
+            }
             Some(BehaviorCombatRequest::UseItem { item_id }) => {
                 Some(CombatRequest::use_item(actor, item_id.clone()))
             }
@@ -2291,10 +2346,14 @@ pub(crate) fn resolve_behavior_decision(
             None => None,
         }
     };
-    let request_target = decision
-        .combat()
-        .and_then(behavior_skill_request)
-        .map(|(_, target, _)| target);
+    let request_target = decision.combat().and_then(|request| {
+        behavior_skill_request(request)
+            .map(|(_, target, _)| target)
+            .or_else(|| match request {
+                BehaviorCombatRequest::NormalAttack { target } => Some(*target),
+                _ => None,
+            })
+    });
 
     if let (
         Some(focus_target),

@@ -601,6 +601,8 @@ struct AutonomousBattleResult {
     healer_effective: u64,
     tank_knockouts: u64,
     enemy_hp: u32,
+    normal_attack_events: u64,
+    normal_attack_damage: u64,
 }
 
 fn run_autonomous_combat_scenario() -> Result<String, String> {
@@ -620,6 +622,12 @@ fn run_autonomous_combat_scenario() -> Result<String, String> {
             supported.tank_knockouts,
             supported.healer_effective,
             supported.enemy_hp,
+        ));
+    }
+    if supported.normal_attack_events == 0 || supported.normal_attack_damage == 0 {
+        return Err(format!(
+            "supported autonomous battle did not resolve a damaging normal attack: events={} damage={}",
+            supported.normal_attack_events, supported.normal_attack_damage
         ));
     }
     let (healer_target_seen, tank_reclaimed, handoff_ticks) = run_threat_handoff()?;
@@ -654,22 +662,26 @@ fn run_autonomous_combat_scenario() -> Result<String, String> {
     );
     let _ = writeln!(
         output,
-        "battle support=none outcome={:?} ticks={} seconds={:.1} tank_ko={} enemy_hp={}",
+        "battle support=none outcome={:?} ticks={} seconds={:.1} tank_ko={} enemy_hp={} normal_attacks={} normal_damage={}",
         unsupported.outcome,
         unsupported.elapsed_ticks,
         unsupported.elapsed_ticks as f64 / 20.0,
         unsupported.tank_knockouts,
-        unsupported.enemy_hp
+        unsupported.enemy_hp,
+        unsupported.normal_attack_events,
+        unsupported.normal_attack_damage
     );
     let _ = writeln!(
         output,
-        "battle support=healer outcome={:?} ticks={} seconds={:.1} tank_ko={} healer_effective={} enemy_hp={}",
+        "battle support=healer outcome={:?} ticks={} seconds={:.1} tank_ko={} healer_effective={} enemy_hp={} normal_attacks={} normal_damage={}",
         supported.outcome,
         supported.elapsed_ticks,
         supported.elapsed_ticks as f64 / 20.0,
         supported.tank_knockouts,
         supported.healer_effective,
-        supported.enemy_hp
+        supported.enemy_hp,
+        supported.normal_attack_events,
+        supported.normal_attack_damage
     );
     let _ = writeln!(
         output,
@@ -968,6 +980,8 @@ fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String
         .start_autonomous_combat_session(&content, &allies, &enemies, &assignments)
         .map_err(|error| error.to_string())?;
 
+    let mut normal_attack_events = 0_u64;
+    let mut normal_attack_damage = 0_u64;
     for _ in 0..1200 {
         resolve_cli_movement(&mut simulation)?;
         let line_of_sight = cli_line_of_sight(&simulation);
@@ -978,9 +992,19 @@ fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String
         } else {
             Vec::new()
         };
-        simulation
+        let result = simulation
             .advance_autonomous_combat_tick(&content, &requests, &line_of_sight)
             .map_err(|error| error.to_string())?;
+        for event in result.combat_events() {
+            if let CombatEvent::NormalAttackResolved {
+                effective_damage, ..
+            } = event
+            {
+                normal_attack_events = normal_attack_events.saturating_add(1);
+                normal_attack_damage =
+                    normal_attack_damage.saturating_add(u64::from(effective_damage.unwrap_or(0)));
+            }
+        }
         if simulation.combat_session_summary().is_none() {
             break;
         }
@@ -1037,6 +1061,8 @@ fn run_autonomous_battle(support: bool) -> Result<AutonomousBattleResult, String
         healer_effective,
         tank_knockouts: tank_report.knockouts(),
         enemy_hp,
+        normal_attack_events,
+        normal_attack_damage,
     })
 }
 
@@ -1261,6 +1287,22 @@ fn cli_line_of_sight(simulation: &Simulation) -> LineOfSightResults {
 fn format_combat_tick(output: &mut String, result: &TickResult) {
     for event in result.combat_events() {
         match event {
+            CombatEvent::NormalAttackResolved {
+                actor,
+                target,
+                kind,
+                effective_damage,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} normal_attack actor={} target={} kind={} effective_damage={:?}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    target.as_u64(),
+                    kind.as_str(),
+                    effective_damage
+                );
+            }
             CombatEvent::KnockedOut { actor } => {
                 let _ = writeln!(
                     output,

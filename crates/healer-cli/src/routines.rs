@@ -1058,6 +1058,7 @@ fn sample_trial(
                     started.insert(skill_id.clone());
                 }
                 CombatEvent::KnockedOut { .. }
+                | CombatEvent::NormalAttackResolved { .. }
                 | CombatEvent::Revived { .. }
                 | CombatEvent::CastStarted { .. }
                 | CombatEvent::CastCompleted { .. }

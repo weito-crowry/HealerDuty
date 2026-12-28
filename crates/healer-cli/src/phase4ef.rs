@@ -25,8 +25,8 @@ pub fn run_profile_comparisons() -> Result<String, String> {
     let ordinary_caution = tank_first_skill("low_threat_manager", 70)?;
     let careful_caution = tank_first_skill("cautious_low_threat", 70)?;
     if low_attack != "tank_guard"
-        || aggressive_attack != "tank_strike"
-        || ordinary_caution != "tank_strike"
+        || aggressive_attack != "normal_attack"
+        || ordinary_caution != "normal_attack"
         || careful_caution != "tank_guard"
     {
         return Err(format!(
@@ -57,7 +57,7 @@ pub fn run_profile_comparisons() -> Result<String, String> {
 
     let aware_taunt = tank_first_skill("threat_aware", 100)?;
     let low_taunt = tank_first_skill("low_threat_manager", 100)?;
-    if aware_taunt != "taunt" || low_taunt != "tank_strike" {
+    if aware_taunt != "taunt" || low_taunt != "normal_attack" {
         return Err(format!(
             "threat priority comparison failed: aware={aware_taunt}, low={low_taunt}"
         ));
@@ -71,7 +71,7 @@ pub fn run_profile_comparisons() -> Result<String, String> {
     }
 
     Ok(format!(
-        "profiles mastery=careful_novice:{}/focused_veteran:{} reaction=fast_reactor:evade@{}-hp{}/slow_reactor:none-hp{} repeatable=true aggression=aggressive:tank_strike/neutral:tank_guard caution=careful:tank_guard/neutral:tank_strike resource=default:{}/saver:{} coordination=default:focus/lone_hunter:local/Attack:focus threat=aware:taunt+fade/low:attack",
+        "profiles mastery=careful_novice:{}/focused_veteran:{} reaction=fast_reactor:evade@{}-hp{}/slow_reactor:none-hp{} repeatable=true aggression=aggressive:normal_attack/neutral:tank_guard caution=careful:tank_guard/neutral:normal_attack resource=default:{}/saver:{} coordination=default:focus/lone_hunter:local/Attack:focus threat=aware:taunt+fade/low:attack",
         novice_position.0,
         veteran_position.0,
         fast.0.unwrap_or_default(),
@@ -137,6 +137,9 @@ fn completed_skill(events: &[CombatEvent], actor: EntityId) -> Option<String> {
             skill_id,
             ..
         } if *event_actor == actor => Some(skill_id.clone()),
+        CombatEvent::NormalAttackResolved {
+            actor: event_actor, ..
+        } if *event_actor == actor => Some("normal_attack".to_owned()),
         _ => None,
     })
 }

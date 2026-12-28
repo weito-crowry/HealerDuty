@@ -30,6 +30,17 @@ fn base_and_effective_stats_are_distinct_and_effective_stats_can_exceed_99() {
 }
 
 #[test]
+fn effective_stat_attack_curve_handles_u32_extremes_in_wide_intermediates() {
+    let stats = EffectiveCombatStats::new(u32::MAX, u32::MAX, 1, 1, u32::MAX, u32::MAX);
+    let primary = u128::from(u32::MAX);
+    let expected = primary + (primary / 10) * (primary / 10) + primary / 5 + primary / 5;
+    assert_eq!(
+        effective_stat_attack_component(StatAttackKind::Melee, stats),
+        u64::try_from(expected).unwrap()
+    );
+}
+
+#[test]
 fn player_and_non_player_physical_attack_inputs_remain_distinct() {
     let weapon_attack = CombatValueRange::new(12, 18).unwrap();
     let melee = physical_attack_components(

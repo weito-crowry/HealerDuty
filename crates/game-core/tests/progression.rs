@@ -1156,19 +1156,19 @@ fn support_contributor_receives_shared_reward_after_being_knocked_out() {
             WorldPosition::ZERO,
         )
         .unwrap();
+    let wolf = simulation
+        .spawn_entity_with_state(
+            Health::new(1, 150),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
     let tank = simulation
         .spawn_entity_with_state(
             Health::new(165, 180),
             Mana::new(100, 100),
             Faction::Ally,
-            WorldPosition::ZERO,
-        )
-        .unwrap();
-    let wolf = simulation
-        .spawn_entity_with_state(
-            Health::new(4, 150),
-            Mana::default(),
-            Faction::Enemy,
             WorldPosition::ZERO,
         )
         .unwrap();
@@ -1206,18 +1206,34 @@ fn support_contributor_receives_shared_reward_after_being_knocked_out() {
     los.set(tank, wolf, LineOfSight::Clear);
     los.set(wolf, player, LineOfSight::Clear);
     los.set(wolf, tank, LineOfSight::Clear);
-    simulation
+    let combat_tick = simulation
         .advance_combat_tick(
             &content,
             &[
                 CombatRequest::use_skill(player, tank, "quick_heal"),
-                CombatRequest::use_skill(wolf, player, "wolf_bite"),
-                CombatRequest::use_skill(tank, wolf, "tank_strike"),
+                CombatRequest::normal_attack(wolf, player),
+                CombatRequest::normal_attack(tank, wolf),
             ],
             &los,
         )
         .unwrap();
-    let report = simulation.combat_report().unwrap();
+    assert!(
+        combat_tick.combat_events().iter().any(|event| matches!(
+            event,
+            healer_duty_core::CombatEvent::NormalAttackResolved { actor, .. }
+                if *actor == wolf
+        )),
+        "the wolf should resolve its ordinary attack before the tank kills it: {:?}",
+        combat_tick.combat_events()
+    );
+    let report = simulation.combat_report().unwrap_or_else(|| {
+        panic!(
+            "expected ordered normal attacks to finish the fixture; events={:?}, player_hp={}, wolf_hp={}",
+            combat_tick.combat_events(),
+            simulation.world().entity(player).unwrap().current_hp(),
+            simulation.world().entity(wolf).unwrap().current_hp()
+        )
+    });
     assert_eq!(report.outcome(), healer_duty_core::CombatOutcome::Victory);
     assert_eq!(report.actor_report(player).unwrap().healing_effective(), 15);
     assert_eq!(report.actor_report(player).unwrap().knockouts(), 1);

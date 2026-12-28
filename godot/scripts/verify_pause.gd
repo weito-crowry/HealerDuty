@@ -95,6 +95,7 @@ func _verify_main_scene() -> void:
 				return
 			hud.call("_set_open_dock", "")
 	var defaults: Dictionary = load("res://scripts/game_settings.gd").new().call("default_settings")
+	var active_settings_before: Dictionary = (main.get("_active_settings") as Dictionary).duplicate(true)
 	var original_settings_store: Object = main.get("_settings_store")
 	var settings_probe := SettingsStoreProbe.new()
 	main.set("_settings_store", settings_probe)
@@ -122,9 +123,9 @@ func _verify_main_scene() -> void:
 	var camera := main.get("camera") as Camera3D
 	var zoom_before := camera.size
 	main.call("_adjust_camera_zoom", 2.0)
-	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18, "sfx_volume": 75, "sfx_muted": true, "player_behavior_slot_id": "", "player_growth_slot_id": ""}
+	var expected_settings := {"fullscreen": true, "fps_limit": 120, "camera_follow_rate": 8.0, "zoom_sensitivity": 3.5, "hp_warning_threshold": 18, "sfx_volume": 75, "sfx_muted": true, "player_behavior_slot_id": str(active_settings_before.get("player_behavior_slot_id", "")), "player_growth_slot_id": str(active_settings_before.get("player_growth_slot_id", ""))}
 	if settings_probe.saved_path != "user://HealerDuty/settings.cfg" or settings_probe.saved_settings != expected_settings or Engine.max_fps != 120 or not is_equal_approx(float(main.get("_camera_follow_rate")), 8.0) or not is_equal_approx(camera.size, zoom_before + 3.5) or int(hud.get("_hp_warning_threshold")) != 18:
-		_fail("settings controls should persist through the independent settings store and change live FPS/camera/HUD threshold behavior")
+		_fail("settings controls should persist through the independent settings store and change live FPS/camera/HUD threshold behavior; path=%s saved=%s fps=%d follow=%s zoom=%s expected_zoom=%s hp_warning=%s" % [settings_probe.saved_path, str(settings_probe.saved_settings), Engine.max_fps, str(main.get("_camera_follow_rate")), str(camera.size), str(zoom_before + 3.5), str(hud.get("_hp_warning_threshold"))])
 		_finish(1)
 		return
 	camera.size = zoom_before

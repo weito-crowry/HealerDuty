@@ -16,6 +16,7 @@ mod feedback;
 mod field;
 mod hazards;
 mod inventory;
+mod normal_attack;
 mod party;
 mod report;
 mod save;
@@ -30,6 +31,7 @@ pub use field::{FieldLifecycleEvent, FieldSpawnError};
 use field::{FieldSpawnRuntime, record_field_actor_despawn};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
+use normal_attack::NormalAttackSchedule;
 use report::CombatSessionState;
 use report::MonsterRewardSnapshot;
 pub use report::{
@@ -271,6 +273,13 @@ impl DiagnosticCommand {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CombatRequest {
+    NormalAttack {
+        actor: EntityId,
+        target: EntityId,
+    },
+    StopNormalAttack {
+        actor: EntityId,
+    },
     UseSkill {
         actor: EntityId,
         target: EntityId,
@@ -287,6 +296,14 @@ pub enum CombatRequest {
 }
 
 impl CombatRequest {
+    pub const fn normal_attack(actor: EntityId, target: EntityId) -> Self {
+        Self::NormalAttack { actor, target }
+    }
+
+    pub const fn stop_normal_attack(actor: EntityId) -> Self {
+        Self::StopNormalAttack { actor }
+    }
+
     pub fn use_skill(actor: EntityId, target: EntityId, skill_id: impl Into<String>) -> Self {
         Self::UseSkill {
             actor,
@@ -406,6 +423,12 @@ impl std::fmt::Display for CastCancelReason {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CombatEvent {
+    NormalAttackResolved {
+        actor: EntityId,
+        target: EntityId,
+        kind: crate::formulas::pre_renewal::NormalAttackKind,
+        effective_damage: Option<u32>,
+    },
     KnockedOut {
         actor: EntityId,
     },
@@ -743,6 +766,10 @@ pub struct Simulation {
     #[serde(skip)]
     perception_settings: BTreeMap<EntityId, PerceptionSettings>,
     combatants: BTreeMap<EntityId, CombatantState>,
+    #[serde(default)]
+    normal_attack_schedules: BTreeMap<EntityId, NormalAttackSchedule>,
+    #[serde(default)]
+    normal_attack_stopped_targets: BTreeMap<EntityId, EntityId>,
     #[serde(skip)]
     pending_combat_events: Vec<CombatEvent>,
     statuses: StatusStore,
@@ -778,6 +805,8 @@ impl Simulation {
             tick: 0,
             perception_settings: BTreeMap::new(),
             combatants: BTreeMap::new(),
+            normal_attack_schedules: BTreeMap::new(),
+            normal_attack_stopped_targets: BTreeMap::new(),
             pending_combat_events: Vec::new(),
             statuses: StatusStore::default(),
             threats: ThreatStore::default(),
@@ -1556,6 +1585,10 @@ impl Simulation {
             return false;
         }
         self.character_ids.remove(&id);
+        self.normal_attack_schedules.remove(&id);
+        self.normal_attack_stopped_targets.remove(&id);
+        self.normal_attack_stopped_targets
+            .retain(|_, target| *target != id);
         record_field_actor_despawn(
             &mut self.field_spawns,
             &mut self.field_lifecycle_events,
@@ -1848,6 +1881,8 @@ impl Simulation {
     ) -> Result<(), CombatSessionError> {
         self.combat_session
             .start(&self.world, self.tick, allies, enemies)?;
+        self.normal_attack_schedules.clear();
+        self.normal_attack_stopped_targets.clear();
         let roster = allies
             .iter()
             .chain(enemies)
@@ -2378,8 +2413,43 @@ impl Simulation {
         }
 
         let session_requests: &[CombatRequest] = if retreat_pending { &[] } else { requests };
+        let npc_request_start = session_requests.len();
         for (request_index, request) in session_requests.iter().chain(&npc_requests).enumerate() {
             match request {
+                CombatRequest::NormalAttack { actor, target } => {
+                    if request_index >= npc_request_start
+                        && self.normal_attack_stopped_targets.get(actor) == Some(target)
+                    {
+                        continue;
+                    }
+                    self.order_normal_attack(
+                        *actor,
+                        *target,
+                        request_index,
+                        &mut combat_rejections,
+                        content,
+                    );
+                }
+                CombatRequest::StopNormalAttack { actor } => {
+                    self.stop_normal_attack(*actor);
+                }
+                CombatRequest::UseSkill {
+                    actor,
+                    target,
+                    skill_id,
+                    ..
+                } if self.is_npc_normal_attack_skill(content, *actor, skill_id)
+                    && !(request_index >= npc_request_start
+                        && self.normal_attack_stopped_targets.get(actor) == Some(target)) =>
+                {
+                    self.order_normal_attack(
+                        *actor,
+                        *target,
+                        request_index,
+                        &mut combat_rejections,
+                        content,
+                    );
+                }
                 CombatRequest::CancelCast { actor } => {
                     if self.world.entity(*actor).is_none() {
                         combat_rejections.push(rejected(
@@ -2545,6 +2615,16 @@ impl Simulation {
             }
         }
 
+        if !retreat_pending {
+            self.resolve_due_normal_attacks(
+                content,
+                line_of_sight,
+                &mut events,
+                &mut combat_events,
+                &mut internal_effects,
+            );
+        }
+
         self.cancel_invalid_or_moved_casts(&mut combat_events);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
@@ -2650,6 +2730,8 @@ impl Simulation {
         self.threats = ThreatStore::default();
         self.threat_targets.clear();
         self.pending_combat_events.clear();
+        self.normal_attack_schedules.clear();
+        self.normal_attack_stopped_targets.clear();
         self.combat_session.reset();
         self.party_state = PartyState::default();
         self.npc_actors.clear();
@@ -2710,6 +2792,8 @@ impl Simulation {
     }
 
     fn cleanup_finished_session(&mut self, combat_events: &mut Vec<CombatEvent>) {
+        self.normal_attack_schedules.clear();
+        self.normal_attack_stopped_targets.clear();
         let finished_boss_encounter = self.combat_session.report().is_some_and(|report| {
             report
                 .actor_reports()

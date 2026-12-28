@@ -26,7 +26,7 @@ pub use content::{
     ShopListing, SkillDefinition, SkillEffect, SkillRankEffectParameters, SkillRankParameters,
     SkillRankPrerequisite, SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant, SkillTreeNode,
     SkillTreeNodeDomain, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
-    StatusModifier, StatusStacking, TargetRule, ThreatMode,
+    StatusModifier, StatusStacking, TargetRule, ThreatMode, WeaponDefinition, WeaponType,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{

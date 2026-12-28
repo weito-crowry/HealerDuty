@@ -165,8 +165,12 @@ fn stat_attack_curve(kind: StatAttackKind, strength: u32, dexterity: u32, luck: 
         StatAttackKind::Melee => (strength, dexterity),
         StatAttackKind::Ranged => (dexterity, strength),
     };
-    let primary = u64::from(primary);
-    primary + (primary / 10) * (primary / 10) + u64::from(secondary) / 5 + u64::from(luck) / 5
+    let primary = u128::from(primary);
+    let total = primary
+        + (primary / 10) * (primary / 10)
+        + u128::from(secondary) / 5
+        + u128::from(luck) / 5;
+    u64::try_from(total).expect("u32 combat stats produce an attack component within u64")
 }
 
 /// base statだけを使うPhase 1-Aのstatus MATK range。

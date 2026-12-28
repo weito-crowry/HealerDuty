@@ -445,6 +445,49 @@ impl Simulation {
         events: &mut Vec<SimulationEvent>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) -> u32 {
+        self.apply_damage_effect_inner(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+            true,
+        )
+    }
+
+    /// Applies an amount already produced by a combat formula, then uses the common status,
+    /// shield, threat, HP-transition, event and report path without scaling its source stat twice.
+    pub(super) fn apply_pre_scaled_damage_effect(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> u32 {
+        self.apply_damage_effect_inner(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+            false,
+        )
+    }
+
+    fn apply_damage_effect_inner(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+        scale_source_progression: bool,
+    ) -> u32 {
         if self
             .world
             .entity(target)
@@ -452,8 +495,11 @@ impl Simulation {
         {
             return 0;
         }
-        let requested =
-            self.scale_progression_effect(attribution.source, requested, content, false);
+        let requested = if scale_source_progression {
+            self.scale_progression_effect(attribution.source, requested, content, false)
+        } else {
+            requested
+        };
         let bonus = self
             .statuses
             .damage_bonus_basis_points(attribution.source, content);

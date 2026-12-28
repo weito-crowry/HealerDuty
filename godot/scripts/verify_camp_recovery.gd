@@ -60,6 +60,13 @@ func _verify_main_scene() -> void:
 		return
 
 	var party_ids := _party_entity_ids(core)
+	# Keep this recovery fixture focused on incoming ordinary attacks so the
+	# normal field balance does not determine whether a KO happens before victory.
+	for raw_actor_id in party_ids:
+		if not core.call("queue_stop_normal_attack", int(raw_actor_id)):
+			_fail("the ordinary-attack recovery fixture should be able to stop one party member's normal attack")
+			_finish(1)
+			return
 	var knocked_out_id := -1
 	for _frame in range(1800):
 		await physics_frame

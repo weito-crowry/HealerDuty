@@ -211,3 +211,23 @@ PRは[#7](https://github.com/weito-crowry/HealerDuty/pull/7)、baseは`main`（`
 | `git diff --check` | PASS、CRLF正規化に関するwarningのみ |
 
 PRは[#8](https://github.com/weito-crowry/HealerDuty/pull/8)、baseは`main`（`c2fbed73eb33a74af24b78d1c910512dd210a062`）、head branchは`phase3c-normal-attack-aspd`。GitHubでOPEN/mergeableを確認し、自己mergeせずレビュー待ちとした。TaskHub #959には報告コメント#2537を記録し、statusを`review_pending`へ変更した。TaskHub task/activity API応答にexecution thread_id欄がないため、この連携からのThread ID報告は`UNAVAILABLE`。
+
+### 3-D: 通常物理攻撃の実戦接続（TaskHub #960、2026-12-29）
+
+- 詳細設計は[Phase 3-D design](../design/phase3d-prerenewal-combat-connection.md)、試験結果は[Phase 3-D acceptance evidence](phase3d-prerenewal-combat-acceptance.md)に記録した。
+- [確定契約](../design/phase3d-prerenewal-combat-connection.md)に従い、3-A/B/Cのpure formulaと通常攻撃resolverを固定tickのSimulationへ接続した。プレイヤーは既存どおりヒーラーで、通常攻撃は明示request時だけ。session中のtarget付きAct/Wait NPCと敵はexisting plain-damage `attack_skill`を通常攻撃へ写して反復し、special/cast skillは既存経路を維持する。
+- 通常damageは既存HP/shield/mitigation/threat/report/event経路を通す。Godotへは既存feedback APIでattack kindを追加投影し、HUD logにhit/critical/miss/perfect dodgeを表示する。Lua routineのtyped requestにも通常攻撃/停止を追加した。
+- 同tickはactor EntityId昇順、1 actorあたり最大1発。遅れたdue攻撃のburst catch-upを行わず次回を現在tick起点へrebaseする。attempt前にtarget、生存、hostile session pair、range、fresh LOSを再確認し、先行lethal attack後のactorはskipする。attacker countはu8最大255へsaturateする。
+- P2のaggregate total_range整合性、u32 random width可到達性（幅2^32まで）、count 256以上のsaturationを実装・テストした。3-A effective physical status ATKの極値積算はu128へ変更し、component合算はcheckedのままにした。
+- 固定rAthena commitの代表job/weaponを照合し、現行healing_staffにstaff/ATK10/level3/range1mだけを持たせた。full DB、element/race/size/refine、dual wield、arrow/ammo、special skill、multi-attackは後続。magic resolverは接続せず、hard MDEF >100とmagic極値の実戦挙動は未確定のためPhase 3-E追跡とする。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0、警告なし |
+| `cargo test --workspace --quiet` | PASS、全workspace suite |
+| CLI autonomous / progression / balance / boss | PASS。normal attack実damage、同一fixture replay、support ON/OFF、save/new-process readを確認 |
+| Godot x64 release GDExtension build | PASS |
+| Godot headless extension / field / HUD / balance / boss / progression / save / field-roster / camp-recovery / pause / Phase 8G/H/I-A/I-B/I-C/K/L/L-live/M/8N-C/D/E/F/G/H | PASS、全25対象verifier |
+| Windows GUI目視 / OS mouse | NOT_RUN |
+| `git diff --check` | PASS、CRLF正規化warningのみ |

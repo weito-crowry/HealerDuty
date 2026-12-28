@@ -60,6 +60,9 @@ fn cast_skill(events: &[CombatEvent], actor: EntityId) -> Option<String> {
             skill_id,
             ..
         } if *event_actor == actor => Some(skill_id.clone()),
+        CombatEvent::NormalAttackResolved {
+            actor: event_actor, ..
+        } if *event_actor == actor => Some("normal_attack".to_owned()),
         _ => None,
     })
 }
@@ -173,7 +176,7 @@ fn threat_management_changes_opening_taunt_priority_without_ignoring_the_attack(
     );
     assert_eq!(
         tank_skill_at("low_threat_manager", 100, 1).as_deref(),
-        Some("tank_strike")
+        Some("normal_attack")
     );
 }
 
@@ -185,11 +188,11 @@ fn aggression_and_caution_change_tank_defense_choices_in_equal_sessions() {
     );
     assert_eq!(
         tank_skill_at("aggressive_low_threat", 60, 1).as_deref(),
-        Some("tank_strike")
+        Some("normal_attack")
     );
     assert_eq!(
         tank_skill_at("low_threat_manager", 70, 1).as_deref(),
-        Some("tank_strike")
+        Some("normal_attack")
     );
     assert_eq!(
         tank_skill_at("cautious_low_threat", 70, 1).as_deref(),
