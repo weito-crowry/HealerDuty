@@ -158,7 +158,7 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 
 基本戦闘の自動受入を完了した。Phase 4 NPC自律戦闘AI、Phase 5本格レポートUI、GUI目視は未実施。その他の未確認事項はない。
 
-## TaskHub #955 — Pre-Renewal式段階
+## Phase 3 Pre-Renewal式段階（TaskHub #955、#958）
 
 ### 3-A: 戦闘式基盤（2026-12-28）
 
@@ -176,3 +176,20 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | `git diff --check` | PASS、exit 0。WindowsのCRLF正規化に関するwarningを表示 |
 
 PRは[#6](https://github.com/weito-crowry/HealerDuty/pull/6)、baseは`main`。TaskHub #955には報告コメント#2517を記録し、statusを`review_pending`へ変更した。TaskHub task/activity応答にthread_idは含まれず、この連携からChatGPT thread IDは取得できないため`UNAVAILABLE`として報告した。
+
+### 3-B: HIT/FLEE・通常攻撃命中・CRI・完全回避（2026-12-28）
+
+- [確定契約](../design/phase3b-pre-renewal-accuracy.md)に従い、HIT/FLEE、通常攻撃命中率とdefault clamp、critical rate/抽選、perfect flee/Lucky Dodgeを`formulas::pre_renewal`へpure APIとして追加した。既存`base_hit`、`base_flee`、`default_normal_attack_hit_rate_percent`は公開互換を維持し、Phase 3-A `EffectiveCombatStats`を使うeffective APIは99超を保持する。
+- rAthena default target-count FLEE penaltyはPC対象にだけ適用し、rate clamp前に整数切捨てする。CRIは1/1000、通常hit rateは1%単位。`rnd()%1000 < rate`と`rnd()%100 < hitrate`のrollを関数入力にし、乱数生成・global stateは加えない。
+- target LUK critical shieldは通常`2*LUK`、non-PC attackerからPC targetのみ`3*LUK`。PC targetのcritical defense percentはその後に整数除算。Lucky Dodgeはcritical/hitより先に評価し、critical成立は通常hitを保証する契約を記録した。
+- skill id、必中skill/property、perfect-hit、Fogwall/arrow/weapon/status固有命中補正、range/LOS、属性等は入力対象外として明記した。現行combat実行へは接続せず、通常攻撃/ASPDは3-C、実戦接続は3-Dに残す。
+- 手計算golden vectorsと7件の新規境界テストでeffective stat 99超、PC/non-PC target-count penalty、5..=100 clamp、critical盾/PC defense順、0..999と0..99 roll境界を固定した。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0、警告なし |
+| `cargo test --workspace` | PASS、exit 0。新規`pre_renewal_accuracy` 7件を含むworkspace全件成功 |
+| `git diff --check` | PASS、exit 0。CRLF正規化warningあり |
+
+TaskHub #958はPR作成後に検証コメントを記録し、`review_pending`へ移行する。PR番号とTaskHub comment IDはcloseout時に追記する。ChatGPT execution thread IDはTaskHub API応答で取得できないため、`UNAVAILABLE`として報告する。

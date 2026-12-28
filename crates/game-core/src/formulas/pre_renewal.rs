@@ -16,8 +16,13 @@ pub use attributes::{
     total_base_stat_points_at_level,
 };
 pub use combat::{
-    DEFAULT_MAX_HIT_RATE_PERCENT, DEFAULT_MIN_HIT_RATE_PERCENT, base_flee, base_hit,
-    default_normal_attack_hit_rate_percent,
+    DEFAULT_AGI_PENALTY_COUNT, DEFAULT_AGI_PENALTY_PERCENT_PER_STEP, DEFAULT_ENABLE_CRITICAL_MASK,
+    DEFAULT_ENABLE_PERFECT_FLEE_MASK, DEFAULT_MAX_HIT_RATE_PERCENT, DEFAULT_MIN_HIT_RATE_PERCENT,
+    PERCENT_ROLL_EXCLUSIVE_MAX, THOUSANDTH_ROLL_EXCLUSIVE_MAX, base_flee, base_hit,
+    critical_hits_from_roll, critical_rate_per_thousand, default_critical_rate_per_thousand,
+    default_normal_attack_hit_rate_percent, default_perfect_dodge_rate_per_thousand,
+    default_target_flee_after_agi_penalty, effective_base_flee, effective_base_hit,
+    normal_attack_hit_rate_percent, normal_attack_hits_from_roll, perfect_dodge_from_roll,
 };
 pub use defense::{
     CombatantKind, DefenseComponents, DefenseDamageStages, DefenseRollBounds, PhysicalDefenseRange,
