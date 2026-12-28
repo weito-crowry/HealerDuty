@@ -3,6 +3,7 @@
 //! 関数が返すのは明記した基礎成分だけで、完全なキャラクターステータスや
 //! 戦闘結果を計算するものではない。
 
+mod attack;
 mod attributes;
 mod combat;
 mod defense;
@@ -10,6 +11,11 @@ mod healing;
 mod stats;
 mod timing;
 
+pub use attack::{
+    NormalAttackError, NormalAttackInput, NormalAttackKind, NormalAttackResolution,
+    non_player_normal_weapon_attack_range, player_normal_weapon_attack_range,
+    resolve_normal_attack,
+};
 pub use attributes::{
     CLASSIC_BASE_LEVEL_MAX, CLASSIC_BASE_LEVEL_MIN, CLASSIC_INITIAL_STAT_POINTS, CLASSIC_STAT_MAX,
     CLASSIC_STAT_MIN, base_level_stat_points_to_gain, stat_point_cost_to_raise,
@@ -39,4 +45,9 @@ pub use stats::{
     magic_attack_components, matk_from_exclusive_offset, physical_attack_components,
     stat_attack_component,
 };
-pub use timing::{MAX_REFERENCE_ASPD, MIN_REFERENCE_ASPD, classic_aspd_interval_milliseconds};
+pub use timing::{
+    AttackCadence, DEFAULT_MAX_PLAYER_ASPD, MAX_ATTACK_DELAY_MILLISECONDS, MAX_REFERENCE_ASPD,
+    MIN_NON_PLAYER_ATTACK_DELAY_MILLISECONDS, MIN_REFERENCE_ASPD, NonPlayerAttackTiming,
+    PlayerAttackTiming, classic_aspd_interval_milliseconds, non_player_attack_timing,
+    player_attack_timing,
+};

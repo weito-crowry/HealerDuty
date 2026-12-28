@@ -193,3 +193,21 @@ PRは[#6](https://github.com/weito-crowry/HealerDuty/pull/6)、baseは`main`。T
 | `git diff --check` | PASS、exit 0。CRLF正規化warningあり |
 
 PRは[#7](https://github.com/weito-crowry/HealerDuty/pull/7)、baseは`main`（`2e58df37aa6ba11a509fc8d0549a4877e77e5986`）。GitHubでOPEN/CLEANを確認し、未mergeのレビュー待ち。TaskHub #958へ検証コメントを記録して`review_pending`へ移行する。ChatGPT execution thread IDはTaskHub API応答で取得できないため、`UNAVAILABLE`として報告する。
+
+### 3-C: 通常攻撃・ASPD（2026-12-28）
+
+- [確定契約](../design/phase3c-pre-renewal-normal-attack-aspd.md)に従い、job×weaponの基礎motion値を数値入力とするPC ASPD/motion/delay計算と、content AttackMotion/AttackDelayを分けたordinary monster計算を追加した。職業/weapon全tableはPhase 7へ残した。
+- Phase 3-A/B APIを合成する単発物理attack resolverを追加した。perfect dodge→critical→hit、critical weapon maximumとDEF無視、通常hitのexclusive weapon range roll、hard→soft DEF、minimum damage 1、条件付きrandom stream消費順を実装した。
+- `AttackCadence`は絶対millisecond時刻でdue件数を返し、遅れ後もcadence phaseを保つ。UI/action timing・session中断処理へは接続しない。
+- review #2520/#2529の関連P2を確認した。stat/motionの積はu128、attack component和と時刻進行はoverflowを明示処理。critical defense u16/全u8 attacker count/乱数消費順を境界テストにした。MDEF policy、256以上roster countへの変換、multi-attackの前段抽選は3-Dへ記録した。
+- 代表job/weapon値はNovice/Fist=500ms、Swordman/1hSword=550msのみをfixtureとして利用した。fixed rAthena Pre-RE commit `1c3305835acb7387463b9e1395c2b58082bc8a1b` のsource linkと手計算vectorsを契約へ記録し、GPL code/DB rowを転記していない。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0 |
+| `cargo check --workspace` | PASS、exit 0、警告なし |
+| `cargo test --workspace --quiet` | PASS、全416件成功、0 failed |
+| `pre_renewal_normal_attack` | PASS、新規15件 |
+| `git diff --check` | PASS、CRLF正規化に関するwarningのみ |
+
+PRとTaskHub証跡はレビュー依頼後に追記する。既存CombatRequest、Godot、Lua、操作、NPC AIへの本格接続は3-Dで行う。
