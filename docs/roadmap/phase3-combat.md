@@ -175,4 +175,4 @@ Phase 3では、Phase 2のフィールド位置と空間queryを使い、coreを
 | `cargo test --workspace` | PASS、exit 0。新規combat formula test 8件を含めworkspace全件成功 |
 | `git diff --check` | PASS、exit 0。WindowsのCRLF正規化に関するwarningを表示 |
 
-PRとTaskHub review_pending証跡は提出後に追記する。
+PRは[#6](https://github.com/weito-crowry/HealerDuty/pull/6)、baseは`main`。TaskHub #955には報告コメント#2517を記録し、statusを`review_pending`へ変更した。TaskHub task/activity応答にthread_idは含まれず、この連携からChatGPT thread IDは取得できないため`UNAVAILABLE`として報告した。
