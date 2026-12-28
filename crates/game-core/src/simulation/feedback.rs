@@ -592,6 +592,7 @@ impl Simulation {
                     actor,
                     target,
                     skill_id,
+                    ..
                 } => {
                     let mut draft = FeedbackDraft::new(CombatFeedbackKind::CastCompleted);
                     draft.source = visible_id(*actor, &visible);

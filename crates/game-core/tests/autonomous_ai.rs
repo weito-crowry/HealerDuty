@@ -161,22 +161,26 @@ fn ai_roles_use_common_skill_requests_and_enemy_targets_tank() {
         actor: fixture.tank,
         target: fixture.enemy,
         skill_id: "taunt".to_owned(),
+        skill_rank: 1,
     }));
     assert!(tick.combat_events().contains(&CombatEvent::CastCompleted {
         actor: fixture.melee,
         target: fixture.enemy,
         skill_id: "melee_strike".to_owned(),
+        skill_rank: 1,
     }));
     assert!(tick.combat_events().contains(&CombatEvent::CastStarted {
         actor: fixture.mage,
         target: fixture.enemy,
         skill_id: "magic_bolt".to_owned(),
+        skill_rank: 1,
         completes_at_tick: 21,
     }));
     assert!(tick.combat_events().contains(&CombatEvent::CastCompleted {
         actor: fixture.enemy,
         target: fixture.tank,
         skill_id: "enemy_strike".to_owned(),
+        skill_rank: 1,
     }));
     assert_eq!(
         fixture.simulation.threat_target(fixture.enemy),
@@ -213,6 +217,7 @@ fn tank_uses_its_configured_defense_skill_from_its_own_health_observation() {
         actor: fixture.tank,
         target: fixture.tank,
         skill_id: "tank_guard".to_owned(),
+        skill_rank: 1,
     }));
     let actions = fixture.simulation.npc_actions();
     assert_eq!(
@@ -465,6 +470,7 @@ fn casting_npc_stops_and_mage_restores_mp_through_its_configured_skill() {
         actor: fixture.mage,
         target: fixture.enemy,
         skill_id: "magic_bolt".to_owned(),
+        skill_rank: 1,
         completes_at_tick: 21,
     }));
 
@@ -502,6 +508,7 @@ fn casting_npc_stops_and_mage_restores_mp_through_its_configured_skill() {
                 actor: empty_mana.mage,
                 target: empty_mana.mage,
                 skill_id: "meditation".to_owned(),
+                skill_rank: 1,
             })
     );
     assert_eq!(

@@ -657,7 +657,12 @@ fn injected_provider_uses_host_bound_actor_and_the_normal_combat_request_path() 
         .unwrap();
     assert!(matches!(
         action.request(),
-        Some(healer_duty_core::CombatRequest::UseSkill { actor, target, skill_id })
+        Some(healer_duty_core::CombatRequest::UseSkill {
+            actor,
+            target,
+            skill_id,
+            ..
+        })
             if *actor == fixture.tank && *target == fixture.enemy && skill_id == "taunt"
     ));
     assert!(result.failures().is_empty());

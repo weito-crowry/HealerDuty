@@ -24,7 +24,7 @@ mod threat;
 
 pub use boss::BossEncounterError;
 use boss::BossEncounterRuntime;
-use combat::EffectAttribution;
+use combat::{EffectAttribution, SkillRequestValidation};
 pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
 pub use field::{FieldLifecycleEvent, FieldSpawnError};
 use field::{FieldSpawnRuntime, record_field_actor_despawn};
@@ -275,6 +275,7 @@ pub enum CombatRequest {
         actor: EntityId,
         target: EntityId,
         skill_id: String,
+        skill_rank: Option<u8>,
     },
     CancelCast {
         actor: EntityId,
@@ -291,6 +292,21 @@ impl CombatRequest {
             actor,
             target,
             skill_id: skill_id.into(),
+            skill_rank: None,
+        }
+    }
+
+    pub fn use_skill_at_rank(
+        actor: EntityId,
+        target: EntityId,
+        skill_id: impl Into<String>,
+        skill_rank: u8,
+    ) -> Self {
+        Self::UseSkill {
+            actor,
+            target,
+            skill_id: skill_id.into(),
+            skill_rank: Some(skill_rank),
         }
     }
 
@@ -316,6 +332,7 @@ pub enum CombatRejectionReason {
     TargetCannotBeRevived,
     UnknownSkill,
     SkillNotLearned,
+    SkillRankNotLearned,
     UnknownItem,
     NotConsumable,
     ItemNotOwned,
@@ -344,6 +361,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::TargetCannotBeRevived => "target_cannot_be_revived",
             Self::UnknownSkill => "unknown_skill",
             Self::SkillNotLearned => "skill_not_learned",
+            Self::SkillRankNotLearned => "skill_rank_not_learned",
             Self::UnknownItem => "unknown_item",
             Self::NotConsumable => "not_consumable",
             Self::ItemNotOwned => "item_not_owned",
@@ -399,12 +417,14 @@ pub enum CombatEvent {
         actor: EntityId,
         target: EntityId,
         skill_id: String,
+        skill_rank: u8,
         completes_at_tick: u64,
     },
     CastCompleted {
         actor: EntityId,
         target: EntityId,
         skill_id: String,
+        skill_rank: u8,
     },
     CastCancelled {
         actor: EntityId,
@@ -572,6 +592,7 @@ impl RejectedCommand {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CastProgress {
     skill_id: String,
+    skill_rank: u8,
     target: EntityId,
     started_at_tick: u64,
     completes_at_tick: u64,
@@ -580,6 +601,9 @@ pub struct CastProgress {
 impl CastProgress {
     pub fn skill_id(&self) -> &str {
         &self.skill_id
+    }
+    pub const fn skill_rank(&self) -> u8 {
+        self.skill_rank
     }
     pub const fn target(&self) -> EntityId {
         self.target
@@ -629,6 +653,7 @@ impl CombatStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ActiveCast {
     skill_id: String,
+    skill_rank: u8,
     target_rule: TargetRule,
     target: EntityId,
     start_position: WorldPosition,
@@ -1004,11 +1029,13 @@ impl Simulation {
             .filter_map(|skill_id| {
                 let definition = content.skill(skill_id)?;
                 let cooldown_remaining_ticks = combat_status.cooldown_remaining_ticks(skill_id);
-                Some(BehaviorSkill::from_content(
+                Some(BehaviorSkill::from_content_ranked(
                     definition,
                     skill_id.clone(),
                     &combat_status,
                     cooldown_remaining_ticks,
+                    progression.learned_skill_rank(skill_id),
+                    progression.selected_skill_rank(skill_id),
                 ))
             })
             .collect::<Vec<_>>();
@@ -1089,7 +1116,7 @@ impl Simulation {
         let record = self.progression.get(&actor)?;
         let can_apply_now = self.combat_session.rosters().is_none();
         let tree = (record.role() == ProgressionRole::Player)
-            .then(|| content.skill_tree(record.class_id()))
+            .then(|| content.skill_tree_for_job(record.class_id(), record.job()))
             .flatten();
         let character_identity = self
             .character_id(actor)
@@ -1112,6 +1139,7 @@ impl Simulation {
             tick: self.tick,
             domain,
             record,
+            content,
             character_identity,
             tree,
             can_apply_now,
@@ -1219,7 +1247,7 @@ impl Simulation {
             CharacterProgression::new(class, entity.maximum_hp(), entity.mana().maximum_mp())
         });
         if role == ProgressionRole::Player {
-            if let Some(tree) = content.skill_tree(class.id()) {
+            if let Some(tree) = content.skill_tree_for_job(class.id(), character.job()) {
                 for node in tree.nodes().filter(|node| node.initial()) {
                     character.learn_initial_node(node.id(), node.grant());
                 }
@@ -1245,9 +1273,6 @@ impl Simulation {
         let Some(character) = self.progression.get(&actor) else {
             return;
         };
-        let Some(tree) = content.skill_tree(character.class_id()) else {
-            return;
-        };
         let mut settings = if self.practice_access {
             self.perception_settings
                 .get(&actor)
@@ -1256,14 +1281,16 @@ impl Simulation {
         } else {
             PerceptionSettings::default()
         };
-        for node in tree.nodes() {
-            if !character.learned_nodes().contains(node.id()) {
-                continue;
-            }
-            if let crate::SkillTreeGrant::Perception { axis, tier } = node.grant()
-                && *tier > settings.tier(*axis)
-            {
-                settings = settings.with_tier(*axis, *tier);
+        for tree in content.skill_trees_for_class(character.class_id()) {
+            for node in tree.nodes() {
+                if !character.learned_nodes().contains(node.id()) {
+                    continue;
+                }
+                if let crate::SkillTreeGrant::Perception { axis, tier } = node.grant()
+                    && *tier > settings.tier(*axis)
+                {
+                    settings = settings.with_tier(*axis, *tier);
+                }
             }
         }
         for (_, instance_id) in character.equipped_items() {
@@ -1302,7 +1329,7 @@ impl Simulation {
             return Err(ProgressionError::NotPlayerCharacter);
         }
         let tree = content
-            .skill_tree(character.class_id())
+            .skill_tree_for_job(character.class_id(), character.job())
             .ok_or(ProgressionError::SkillTreeUnavailable)?;
         let node = tree
             .node(node_id)
@@ -1313,6 +1340,30 @@ impl Simulation {
             .learn_node(node)?;
         self.refresh_learned_perception(content, actor);
         Ok(())
+    }
+
+    /// Selects a learned skill rank for later requests; the core revalidates it on every request.
+    pub fn select_skill_rank(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        skill_id: &str,
+        rank: u8,
+    ) -> Result<(), ProgressionError> {
+        let skill = content
+            .skill(skill_id)
+            .ok_or(ProgressionError::UnknownSkill)?;
+        let character = self
+            .progression
+            .get_mut(&actor)
+            .ok_or(ProgressionError::UnknownCharacter)?;
+        if character.role() != ProgressionRole::Player {
+            return Err(ProgressionError::NotPlayerCharacter);
+        }
+        if rank == 0 || rank > skill.max_rank() {
+            return Err(ProgressionError::SkillRankNotLearned);
+        }
+        character.select_skill_rank(skill_id, rank)
     }
 
     /// Internal job transition used by the progression contract. No player UI is exposed yet.
@@ -2375,29 +2426,41 @@ impl Simulation {
                     actor,
                     target,
                     skill_id,
+                    skill_rank,
                 } => {
-                    if let Err(reason) = self.validate_skill_request(
-                        *actor,
-                        *target,
-                        skill_id,
+                    let skill_rank = match self.validate_skill_request(
+                        SkillRequestValidation {
+                            actor: *actor,
+                            target: *target,
+                            skill_id,
+                            requested_rank: *skill_rank,
+                            check_readiness: true,
+                        },
                         content,
                         line_of_sight,
-                        true,
                     ) {
-                        combat_rejections.push(rejected(
-                            request_index,
-                            *actor,
-                            Some(*target),
-                            Some(skill_id.clone()),
-                            reason,
-                        ));
-                        continue;
-                    }
+                        Ok(rank) => rank,
+                        Err(reason) => {
+                            combat_rejections.push(rejected(
+                                request_index,
+                                *actor,
+                                Some(*target),
+                                Some(skill_id.clone()),
+                                reason,
+                            ));
+                            continue;
+                        }
+                    };
                     let skill = content
                         .skill(skill_id)
                         .expect("skill was validated")
                         .clone();
-                    let completes_at_tick = self.tick.saturating_add(u64::from(skill.cast_ticks()));
+                    let rank_parameters = skill
+                        .rank_parameters(skill_rank)
+                        .expect("skill rank was validated");
+                    let completes_at_tick = self
+                        .tick
+                        .saturating_add(u64::from(rank_parameters.cast_ticks()));
                     let actor_position = self
                         .world
                         .entity(*actor)
@@ -2406,18 +2469,22 @@ impl Simulation {
                     self.combatants
                         .get_mut(actor)
                         .expect("live actors have combat state")
-                        .gcd_until_tick = self.tick.saturating_add(u64::from(skill.gcd_ticks()));
+                        .gcd_until_tick = self
+                        .tick
+                        .saturating_add(u64::from(rank_parameters.gcd_ticks()));
                     combat_events.push(CombatEvent::CastStarted {
                         actor: *actor,
                         target: *target,
                         skill_id: skill_id.clone(),
+                        skill_rank,
                         completes_at_tick,
                     });
-                    if skill.cast_ticks() == 0 {
+                    if rank_parameters.cast_ticks() == 0 {
                         if let Err(reason) = self.resolve_skill(
                             *actor,
                             *target,
                             skill_id,
+                            skill_rank,
                             content,
                             line_of_sight,
                             &mut events,
@@ -2434,6 +2501,7 @@ impl Simulation {
                                 actor: *actor,
                                 target: *target,
                                 skill_id: skill_id.clone(),
+                                skill_rank,
                             });
                         }
                     } else {
@@ -2446,6 +2514,7 @@ impl Simulation {
                             .expect("live actors have combat state")
                             .cast = Some(ActiveCast {
                             skill_id: skill_id.clone(),
+                            skill_rank,
                             target_rule: skill.target(),
                             target: *target,
                             start_position: actor_position,
@@ -2513,6 +2582,7 @@ impl Simulation {
             maximum_mp: entity.mana().maximum_mp(),
             cast: state.cast.as_ref().map(|cast| CastProgress {
                 skill_id: cast.skill_id.clone(),
+                skill_rank: cast.skill_rank,
                 target: cast.target,
                 started_at_tick: cast.started_at_tick,
                 completes_at_tick: cast.completes_at_tick,
@@ -3009,6 +3079,7 @@ mod tests {
             actor,
             target,
             skill_id: "resurrection".into(),
+            skill_rank: 1,
             completes_at_tick: 61,
         }));
         for _ in 0..59 {

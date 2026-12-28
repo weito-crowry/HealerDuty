@@ -922,6 +922,93 @@ fn typed_skill_tree_items_and_safe_camp_shop_are_accepted() {
 }
 
 #[test]
+fn skill_rank_contract_and_job_tree_inheritance_keep_perception_separate() {
+    let mut content: serde_json::Value = serde_json::from_str(&phase7cd_content_fixture()).unwrap();
+    let heal = content["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "basic_heal")
+        .unwrap();
+    heal["id"] = serde_json::json!("AL_HEAL");
+    heal["job_id"] = serde_json::json!("acolyte");
+    heal["rank_parameters"] = serde_json::Value::Array(
+        (1_u8..=10)
+            .map(|rank| {
+                serde_json::json!({
+                    "rank":rank,
+                    "mana_cost":8 + rank,
+                    "cast_ticks":20 + rank,
+                    "cooldown_ticks":20,
+                    "effect":{"power_basis_points":10_000 + u32::from(rank) * 250}
+                })
+            })
+            .collect(),
+    );
+    content["skill_trees"][0]["nodes"][0]["grant"]["skill_id"] = serde_json::json!("AL_HEAL");
+    content["skill_trees"][0]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id":"basic_heal_rank_2",
+            "job_id":"acolyte",
+            "branch":"recovery",
+            "display_name":"基本回復 II",
+            "description":"ランクfixture",
+            "grant":{"kind":"skill","skill_id":"AL_HEAL","rank":2},
+            "skill_prerequisites":[{"skill_id":"AL_HEAL","rank":1}],
+            "point_cost":1,
+            "required_job_level":2,
+            "prerequisites":[]
+        }));
+    content["skill_trees"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "class_id":"healer",
+            "job_id":"priest",
+            "inherits":["acolyte"],
+            "display_name":"Priest fixture",
+            "branches":[],
+            "nodes":[]
+        }));
+
+    let parsed =
+        ContentPack::load_json("skill-rank-inheritance.json", &content.to_string()).unwrap();
+    let heal = parsed.skill("AL_HEAL").unwrap();
+    assert_eq!(heal.max_rank(), 10);
+    assert_eq!(heal.rank_parameters(2).unwrap().mana_cost(), 10);
+    assert_eq!(
+        heal.rank_parameters(2)
+            .unwrap()
+            .effect()
+            .power_basis_points(),
+        10_500
+    );
+    let priest = parsed
+        .skill_tree_for_job("healer", healer_duty_core::CharacterJob::Priest)
+        .unwrap();
+    assert!(priest.node("starter_basic_heal").is_some());
+    assert!(priest.node("basic_heal_rank_2").is_some());
+    assert_eq!(
+        priest.node("hp_basic").unwrap().domain(),
+        healer_duty_core::SkillTreeNodeDomain::PerceptionExtension
+    );
+
+    content["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "AL_HEAL")
+        .unwrap()["rank_parameters"] = serde_json::json!([
+        {"rank":2,"mana_cost":13}
+    ]);
+    let error =
+        ContentPack::load_json("rank-without-rank-one.json", &content.to_string()).unwrap_err();
+    assert!(error.to_string().contains("contiguous and start at rank 1"));
+}
+
+#[test]
 fn skill_tree_and_item_shop_content_rejects_invalid_references_and_cycles() {
     let mut cyclic: serde_json::Value = serde_json::from_str(&phase7cd_content_fixture()).unwrap();
     cyclic["skill_trees"][0]["nodes"][1]["prerequisites"] = serde_json::json!(["hp_precise"]);

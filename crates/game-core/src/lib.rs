@@ -23,8 +23,9 @@ pub use content::{
     ItemKind, LootEntry, LootTable, MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout,
     MonsterDefinition, MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill,
     NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole, NpcRoleDefinition, ShopDefinition,
-    ShopListing, SkillDefinition, SkillEffect, SkillTreeBranch, SkillTreeDefinition,
-    SkillTreeGrant, SkillTreeNode, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
+    ShopListing, SkillDefinition, SkillEffect, SkillRankEffectParameters, SkillRankParameters,
+    SkillRankPrerequisite, SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant, SkillTreeNode,
+    SkillTreeNodeDomain, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
     StatusModifier, StatusStacking, TargetRule, ThreatMode,
 };
 pub use health::{HealingOutcome, Health, Mana};
@@ -41,7 +42,7 @@ pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPosi
 pub use progression::{
     BaseStat, BaseStats, CharacterJob, CharacterProgression, EquipmentInstance, InventoryError,
     ProgressionClass, ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
-    StatAllocationQuote,
+    SkillPointHistory, StatAllocationQuote,
 };
 pub use routine::{
     BehaviorCharacterIdentity, BehaviorCombatRequest, BehaviorContext, BehaviorDecision,

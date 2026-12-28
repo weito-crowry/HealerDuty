@@ -14,8 +14,8 @@ use healer_duty_core::{
     ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
     RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    SenseLevel, Simulation, SimulationError, SkillTreeGrant, SpaceQuery, StatusClassification,
-    TargetRule, TelegraphId, TrainingCommand, WorldPosition,
+    SenseLevel, Simulation, SimulationError, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery,
+    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -952,13 +952,31 @@ impl HealerCore {
         let Some(character) = self.simulation.progression_character(player) else {
             return result;
         };
-        let Some(tree) = content.skill_tree(character.class_id()) else {
+        let Some(tree) = content.skill_tree_for_job(character.class_id(), character.job()) else {
             return result;
         };
         result.set("enabled", true);
         result.set("practice_fixture", self.practice_fixture_mode);
+        result.set(
+            "job_id",
+            format!("{:?}", character.job()).to_ascii_lowercase(),
+        );
         result.set("job_level", i64::from(character.job_level()));
         result.set("skill_points", i64::from(character.unspent_skill_points()));
+        let mut point_history = VarArray::new();
+        for (job, history) in character.skill_point_history() {
+            let mut job_history = VarDictionary::new();
+            job_history.set("job_id", format!("{:?}", job).to_ascii_lowercase());
+            job_history.set("earned", i64::from(history.earned()));
+            job_history.set("spent", i64::from(history.spent()));
+            point_history.push(&job_history);
+        }
+        result.set("skill_point_history", &point_history);
+        let mut inherits = VarArray::new();
+        for job in tree.inherits() {
+            inherits.push(format!("{:?}", job).to_ascii_lowercase());
+        }
+        result.set("inherits", &inherits);
         let mut branches = VarArray::new();
         for branch in tree.branches() {
             let mut branch_view = VarDictionary::new();
@@ -971,21 +989,51 @@ impl HealerCore {
                 let prerequisites_met = node
                     .prerequisites()
                     .iter()
-                    .all(|required| character.learned_nodes().contains(required));
-                let level_met = character.skill_tree_job_level() >= node.required_job_level();
+                    .all(|required| character.learned_nodes().contains(required))
+                    && node.skill_prerequisites().iter().all(|required| {
+                        character.learned_skill_rank(required.skill_id()) >= required.rank()
+                    });
+                let level_met = character.job_level_for(node.job_id()) >= node.required_job_level();
                 let points_met = character.unspent_skill_points() >= u32::from(node.point_cost());
                 let mut node_view = VarDictionary::new();
                 node_view.set("id", node.id());
+                node_view.set("job_id", format!("{:?}", node.job_id()).to_lowercase());
+                node_view.set(
+                    "domain",
+                    match node.domain() {
+                        SkillTreeNodeDomain::RoSkill => "ro_skill",
+                        SkillTreeNodeDomain::PerceptionExtension => "perception_extension",
+                    },
+                );
                 node_view.set("display_name", node.display_name());
                 node_view.set("description", node.description());
                 node_view.set("cost", i64::from(node.point_cost()));
                 node_view.set("required_job_level", i64::from(node.required_job_level()));
+                let rank_order_met = match node.grant() {
+                    SkillTreeGrant::Skill { skill_id, rank } => {
+                        let current_rank = character.learned_skill_rank(skill_id);
+                        node_view.set("rank", i64::from(*rank));
+                        node_view.set("learned_rank", i64::from(current_rank));
+                        node_view.set(
+                            "max_rank",
+                            i64::from(content.skill(skill_id).map_or(1, |skill| skill.max_rank())),
+                        );
+                        current_rank.checked_add(1) == Some(*rank)
+                    }
+                    SkillTreeGrant::Perception { .. } => {
+                        node_view.set("rank", 0_i64);
+                        node_view.set("learned_rank", 0_i64);
+                        node_view.set("max_rank", 0_i64);
+                        true
+                    }
+                };
                 node_view.set("learned", learned);
                 node_view.set("initial", node.initial());
                 node_view.set(
                     "available",
                     !learned
                         && prerequisites_met
+                        && rank_order_met
                         && level_met
                         && points_met
                         && self.field_mode
@@ -993,6 +1041,7 @@ impl HealerCore {
                         && self.simulation.combat_session_summary().is_none(),
                 );
                 node_view.set("prerequisites_met", prerequisites_met);
+                node_view.set("rank_order_met", rank_order_met);
                 node_view.set("level_met", level_met);
                 node_view.set("points_met", points_met);
                 let mut prerequisites = VarArray::new();
@@ -1000,10 +1049,19 @@ impl HealerCore {
                     prerequisites.push(prerequisite.as_str());
                 }
                 node_view.set("prerequisites", &prerequisites);
+                let mut skill_prerequisites = VarArray::new();
+                for prerequisite in node.skill_prerequisites() {
+                    let mut prerequisite_view = VarDictionary::new();
+                    prerequisite_view.set("skill_id", prerequisite.skill_id());
+                    prerequisite_view.set("rank", i64::from(prerequisite.rank()));
+                    skill_prerequisites.push(&prerequisite_view);
+                }
+                node_view.set("skill_prerequisites", &skill_prerequisites);
                 match node.grant() {
-                    SkillTreeGrant::Skill { skill_id } => {
+                    SkillTreeGrant::Skill { skill_id, rank } => {
                         node_view.set("grant_kind", "skill");
                         node_view.set("grant_id", skill_id.as_str());
+                        node_view.set("grant_rank", i64::from(*rank));
                     }
                     SkillTreeGrant::Perception { axis, tier } => {
                         node_view.set("grant_kind", "perception");
@@ -1040,6 +1098,33 @@ impl HealerCore {
             }
             Err(error) => {
                 self.last_error = Some(progression_error_japanese(error).to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn select_skill_rank(&mut self, skill_id: GString, rank: i64) -> bool {
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.last_error = Some("スキルデータを読み込めません。".to_owned());
+            return false;
+        };
+        let Ok(rank) = u8::try_from(rank) else {
+            self.last_error = Some("選択ランクが不正です。".to_owned());
+            return false;
+        };
+        match self.simulation.select_skill_rank(
+            content,
+            player,
+            skill_id.to_string().as_str(),
+            rank,
+        ) {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_string());
                 false
             }
         }
@@ -1259,18 +1344,59 @@ impl HealerCore {
             if !skill.player_learnable_for(character.class_id()) {
                 continue;
             }
+            let learned_rank = character.learned_skill_rank(id);
+            let selected_rank = character.selected_skill_rank(id);
             let learned = self.practice_fixture_mode || character.knows_skill(id);
+            let rank_parameters = skill
+                .rank_parameters(selected_rank)
+                .or_else(|| skill.rank_parameters(1))
+                .expect("validated skills have rank 1 parameters");
             let mut dictionary = VarDictionary::new();
             dictionary.set("id", id);
             dictionary.set("display_name", skill.display_name());
             dictionary.set("description", skill.description());
             dictionary.set("target_rule", target_rule_name(skill.target()));
-            dictionary.set("mana_cost", i64::from(skill.mana_cost()));
-            dictionary.set("cast_ticks", i64::from(skill.cast_ticks()));
-            dictionary.set("cooldown_ticks", i64::from(skill.cooldown_ticks()));
-            dictionary.set("gcd_ticks", i64::from(skill.gcd_ticks()));
-            dictionary.set("recovery_ticks", i64::from(skill.recovery_ticks()));
-            dictionary.set("range_m", i64::from(skill.range_m()));
+            dictionary.set("max_rank", i64::from(skill.max_rank()));
+            dictionary.set("learned_rank", i64::from(learned_rank));
+            dictionary.set("selected_rank", i64::from(selected_rank));
+            dictionary.set("mana_cost", i64::from(rank_parameters.mana_cost()));
+            dictionary.set("cast_ticks", i64::from(rank_parameters.cast_ticks()));
+            dictionary.set(
+                "cooldown_ticks",
+                i64::from(rank_parameters.cooldown_ticks()),
+            );
+            dictionary.set("gcd_ticks", i64::from(rank_parameters.gcd_ticks()));
+            dictionary.set(
+                "recovery_ticks",
+                i64::from(rank_parameters.recovery_ticks()),
+            );
+            dictionary.set("range_m", i64::from(rank_parameters.range_m()));
+            let mut ranks = VarArray::new();
+            for rank in 1..=skill.max_rank() {
+                let parameters = skill.rank_parameters(rank).expect("ranks are contiguous");
+                let mut rank_view = VarDictionary::new();
+                rank_view.set("rank", i64::from(rank));
+                rank_view.set("mana_cost", i64::from(parameters.mana_cost()));
+                rank_view.set("cast_ticks", i64::from(parameters.cast_ticks()));
+                rank_view.set("cooldown_ticks", i64::from(parameters.cooldown_ticks()));
+                rank_view.set("gcd_ticks", i64::from(parameters.gcd_ticks()));
+                rank_view.set("recovery_ticks", i64::from(parameters.recovery_ticks()));
+                rank_view.set("range_m", i64::from(parameters.range_m()));
+                rank_view.set(
+                    "effect_power_basis_points",
+                    i64::from(parameters.effect().power_basis_points()),
+                );
+                rank_view.set(
+                    "effect_flat_amount",
+                    i64::from(parameters.effect().flat_amount()),
+                );
+                rank_view.set(
+                    "effect_duration_ticks",
+                    i64::from(parameters.effect().duration_ticks()),
+                );
+                ranks.push(&rank_view);
+            }
+            dictionary.set("rank_parameters", &ranks);
             dictionary.set("requires_line_of_sight", skill.requires_line_of_sight());
             dictionary.set("learned", learned);
             dictionary.set("locked", !learned);
@@ -3623,12 +3749,14 @@ impl HealerCore {
                     actor,
                     target,
                     skill_id,
+                    skill_rank,
                 } => {
                     dictionary.set("kind", "cast_completed");
                     dictionary.set("actor", godot_id(*actor));
                     if *actor == player {
                         dictionary.set("target", godot_id(*target));
                         dictionary.set("skill_id", skill_id.as_str());
+                        dictionary.set("skill_rank", i64::from(*skill_rank));
                     }
                 }
                 CombatEvent::CastCancelled {
@@ -3703,12 +3831,14 @@ impl HealerCore {
                     actor,
                     target,
                     skill_id,
+                    skill_rank,
                     completes_at_tick,
                 } => {
                     dictionary.set("kind", "cast_started");
                     dictionary.set("actor", godot_id(*actor));
                     dictionary.set("target", godot_id(*target));
                     dictionary.set("skill_id", skill_id.as_str());
+                    dictionary.set("skill_rank", i64::from(*skill_rank));
                     dictionary.set(
                         "completes_at_tick",
                         i64::try_from(*completes_at_tick).unwrap_or(i64::MAX),
@@ -3718,11 +3848,13 @@ impl HealerCore {
                     actor,
                     target,
                     skill_id,
+                    skill_rank,
                 } => {
                     dictionary.set("kind", "cast_completed");
                     dictionary.set("actor", godot_id(*actor));
                     dictionary.set("target", godot_id(*target));
                     dictionary.set("skill_id", skill_id.as_str());
+                    dictionary.set("skill_rank", i64::from(*skill_rank));
                 }
                 CombatEvent::CastCancelled {
                     actor,
@@ -4530,8 +4662,11 @@ fn progression_error_japanese(error: ProgressionError) -> &'static str {
         ProgressionError::StatCapExceeded => "能力値の上限を超えます。",
         ProgressionError::RewardCapacityExceeded => "所持上限のため報酬を受け取れません。",
         ProgressionError::SkillTreeUnavailable => "この職業のスキルツリーはありません。",
+        ProgressionError::UnknownSkill => "指定したスキルはありません。",
         ProgressionError::UnknownSkillNode => "指定した習得nodeはありません。",
         ProgressionError::SkillNodeAlreadyLearned => "このnodeは習得済みです。",
+        ProgressionError::SkillRankOutOfOrder => "スキルランクは順番に習得してください。",
+        ProgressionError::SkillRankNotLearned => "指定したスキルランクは未習得です。",
         ProgressionError::InsufficientSkillPoints => "未使用のスキルポイントが足りません。",
         ProgressionError::JobLevelTooLow => "必要Job Lv.に達していません。",
         ProgressionError::PrerequisiteNotLearned => "必要な前提nodeを先に習得してください。",

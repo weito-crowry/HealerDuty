@@ -79,6 +79,165 @@ fn content_with_slime_reward(base_xp: u64, job_xp: u64) -> ContentPack {
     ContentPack::load_json("progression-fixture.json", &source).unwrap()
 }
 
+fn ranked_heal_content() -> ContentPack {
+    let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    let heal = data["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "basic_heal")
+        .unwrap();
+    heal["job_id"] = serde_json::json!("acolyte");
+    heal["rank_parameters"] = serde_json::json!([
+        {"rank":1,"mana_cost":8,"cast_ticks":20,"cooldown_ticks":20,"range_m":12},
+        {"rank":2,"mana_cost":13,"cast_ticks":30,"cooldown_ticks":40,"range_m":12,
+         "effect":{"power_basis_points":12500,"flat_amount":2,"duration_ticks":0}}
+    ]);
+    data["skill_trees"][0]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id":"basic_heal_rank_2",
+            "job_id":"acolyte",
+            "branch":"recovery",
+            "display_name":"基本回復 II",
+            "description":"基本回復の第2ランクを習得します。",
+            "grant":{"kind":"skill","skill_id":"basic_heal","rank":2},
+            "skill_prerequisites":[{"skill_id":"basic_heal","rank":1}],
+            "point_cost":1,
+            "required_job_level":2,
+            "prerequisites":[]
+        }));
+    data["monsters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|monster| monster["id"] == "slime")
+        .unwrap()["reward"]["job_xp"] = serde_json::json!(503);
+    ContentPack::load_json("ranked-heal-fixture.json", &data.to_string()).unwrap()
+}
+
+#[test]
+fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
+    let content = ranked_heal_content();
+    let heal = content.skill("basic_heal").unwrap();
+    assert_eq!(heal.job_id(), Some(healer_duty_core::CharacterJob::Acolyte));
+    assert_eq!(heal.max_rank(), 2);
+    assert_eq!(heal.rank_parameters(2).unwrap().mana_cost(), 13);
+    assert_eq!(
+        heal.rank_parameters(2)
+            .unwrap()
+            .effect()
+            .power_basis_points(),
+        12_500
+    );
+
+    let (mut simulation, player, tank, slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    let before = simulation.progression_character(player).unwrap().clone();
+    assert_eq!(
+        simulation.select_skill_rank(&content, player, "basic_heal", 2),
+        Err(ProgressionError::SkillRankNotLearned)
+    );
+    assert_eq!(simulation.progression_character(player).unwrap(), &before);
+
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(tank, slime, "tank_strike")],
+            &los,
+        )
+        .unwrap();
+    assert!(
+        simulation
+            .progression_character(player)
+            .unwrap()
+            .unspent_skill_points()
+            > 0
+    );
+    simulation
+        .learn_skill_node(&content, player, "basic_heal_rank_2")
+        .unwrap();
+    let learned = simulation.progression_character(player).unwrap();
+    assert_eq!(learned.learned_skill_rank("basic_heal"), 2);
+    assert_eq!(learned.selected_skill_rank("basic_heal"), 1);
+    simulation
+        .select_skill_rank(&content, player, "basic_heal", 2)
+        .unwrap();
+
+    let next_enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            next_enemy,
+            FieldActorIdentity::new(FieldActorKind::Monster, "slime", "スライム"),
+            Some(NpcAssignment::new(next_enemy, NpcRole::Enemy, None)),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session_with_content(&content, &[player, tank], &[next_enemy])
+        .unwrap();
+    let mut next_los = LineOfSightResults::new();
+    for source in [player, tank, next_enemy] {
+        for target in [player, tank, next_enemy] {
+            if source != target {
+                next_los.set(source, target, LineOfSight::Clear);
+            }
+        }
+    }
+    let mp_before = simulation.combat_status(player).unwrap().current_mp();
+    let result = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, tank, "basic_heal")],
+            &next_los,
+        )
+        .unwrap();
+    assert!(
+        result.combat_rejections().is_empty(),
+        "ranked heal was rejected: {:?}",
+        result.combat_rejections()
+    );
+    assert_eq!(
+        simulation.combat_status(player).unwrap().current_mp(),
+        mp_before
+    );
+    assert_eq!(
+        simulation
+            .combat_status(player)
+            .unwrap()
+            .cast()
+            .unwrap()
+            .skill_rank(),
+        2
+    );
+    assert!(result.combat_events().iter().any(|event| matches!(
+        event,
+        healer_duty_core::CombatEvent::CastStarted {
+            actor,
+            skill_id,
+            skill_rank: 2,
+            ..
+        } if *actor == player && skill_id == "basic_heal"
+    )));
+    for _ in 0..30 {
+        simulation
+            .advance_combat_tick(&content, &[], &next_los)
+            .unwrap();
+    }
+    assert_eq!(
+        simulation.combat_status(player).unwrap().current_mp(),
+        mp_before - 13
+    );
+}
+
 #[test]
 fn ordinary_victory_skill_points_unlock_a_skill_for_the_next_combat_request() {
     let content = content_with_slime_reward(500, 503);
@@ -347,6 +506,47 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
         .find(|entry| entry["id"] == "slime")
         .unwrap();
     slime["reward"]["job_xp"] = serde_json::json!(threshold);
+    data["skills"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id":"priest_fixture_skill",
+            "job_id":"priest",
+            "player_classes":["healer"],
+            "display_name":"プリースト検証技能",
+            "description":"職業所属別JobLv判定のfixtureです。",
+            "effect_id":"apply_blessing",
+            "target":"friendly",
+            "range_m":12,
+            "requires_line_of_sight":true,
+            "mana_cost":10,
+            "cast_ticks":0,
+            "cooldown_ticks":20,
+            "gcd_ticks":20,
+            "recovery_ticks":5,
+            "interrupt_on_movement":false
+        }));
+    data["skill_trees"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "class_id":"healer",
+            "job_id":"priest",
+            "inherits":["acolyte"],
+            "display_name":"プリースト検証系譜",
+            "branches":[{"id":"priest_fixture","display_name":"検証"}],
+            "nodes":[{
+                "id":"priest_fixture_node",
+                "job_id":"priest",
+                "branch":"priest_fixture",
+                "display_name":"プリースト技能",
+                "description":"Priest Job Lv.2で習得します。",
+                "grant":{"kind":"skill","skill_id":"priest_fixture_skill","rank":1},
+                "point_cost":1,
+                "required_job_level":2,
+                "prerequisites":[]
+            }]
+        }));
     let node = data["skill_trees"][0]["nodes"]
         .as_array_mut()
         .unwrap()
@@ -378,13 +578,30 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     sim.learn_skill_node(&content, player, "barrier").unwrap();
     sim.change_character_job(&content, player, CharacterJob::Priest)
         .unwrap();
-    let changed = sim.progression_character(player).unwrap();
+    let changed = sim.progression_character(player).unwrap().clone();
     assert_eq!(
         (changed.job(), changed.job_level(), changed.job_xp()),
         (CharacterJob::Priest, 1, 0)
     );
     assert_eq!(changed.previous_job_level(), Some(40));
     assert!(changed.knows_skill("barrier"));
+    assert_eq!(changed.unspent_skill_points(), 0);
+    assert_eq!(
+        changed.skill_point_history()[&CharacterJob::Acolyte].earned(),
+        39
+    );
+    assert_eq!(
+        changed.skill_point_history()[&CharacterJob::Acolyte].spent(),
+        39
+    );
+    assert_eq!(
+        changed.skill_point_history()[&CharacterJob::Priest].earned(),
+        0
+    );
+    assert_eq!(
+        sim.learn_skill_node(&content, player, "priest_fixture_node"),
+        Err(ProgressionError::JobLevelTooLow)
+    );
     assert_eq!(
         changed.job_xp_to_next_level(content.progression().unwrap()),
         Some(144)

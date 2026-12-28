@@ -1,6 +1,7 @@
 extends Button
 
 signal skill_requested(skill_id: String)
+signal skill_rank_selection_requested(skill_id: String, rank: int)
 
 const IconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
 
@@ -63,7 +64,7 @@ func sync_access(skill: Dictionary) -> void:
 		cooldown_fill.hide()
 		icon_shade.hide()
 		return
-	cost_label.text = "MP %d" % int(skill.get("mana_cost", 0))
+	cost_label.text = "L%d/%d" % [int(skill.get("selected_rank", 1)), int(skill.get("max_rank", 1))]
 	name_label.text = str(skill.get("display_name", skill_id))
 	icon_texture.texture = IconRegistry.skill_icon(skill_id)
 	icon_texture.tooltip_text = name_label.text
@@ -112,11 +113,24 @@ func _on_pressed() -> void:
 		skill_requested.emit(skill_id)
 
 
+func _gui_input(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
+		return
+	var learned_rank := int(presentation.get("learned_rank", 0))
+	if learned_rank < 2:
+		return
+	var selected_rank := int(presentation.get("selected_rank", 1))
+	var next_rank := selected_rank % learned_rank + 1
+	skill_rank_selection_requested.emit(skill_id, next_rank)
+	accept_event()
+
+
 func _tooltip(skill: Dictionary) -> String:
 	var target_name := "自分" if skill.get("target_rule") == "self_only" else ("戦闘不能の味方" if skill.get("target_rule") == "friendly_knocked_out" else ("敵" if skill.get("target_rule") == "hostile" else "味方"))
 	var lines := PackedStringArray([
 		str(skill.get("display_name", skill.get("id", ""))),
 		str(skill.get("description", "")),
+		"習得ランク: %d / %d　使用ランク: %d（右クリックで変更）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1)), int(skill.get("selected_rank", 1))],
 		"対象: %s" % target_name,
 		"MP: %d" % int(skill.get("mana_cost", 0)),
 		"詠唱: %s" % _seconds(int(skill.get("cast_ticks", 0))),

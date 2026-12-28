@@ -51,7 +51,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "select_skill_rank", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -84,6 +84,20 @@ func _init() -> void:
 	var basic_heal: Dictionary = presentations_by_id.get("basic_heal", {})
 	if presentations_by_id.size() != 14 or basic_heal.get("display_name", "").is_empty() or basic_heal.get("description", "").is_empty() or basic_heal.get("target_rule") != "friendly" or basic_heal.get("mana_cost") != 8 or basic_heal.get("cast_ticks") != 20 or basic_heal.get("cooldown_ticks") != 20 or basic_heal.get("range_m") != 12:
 		_fail("skill presentation bridge should expose player-known Japanese names and content-defined combat values")
+		return
+	var heal_ranks: Variant = basic_heal.get("rank_parameters", null)
+	if basic_heal.get("max_rank") != 1 or basic_heal.get("learned_rank") != 1 or basic_heal.get("selected_rank") != 1 or not heal_ranks is Array or heal_ranks.size() != 1 or heal_ranks[0].get("rank") != 1 or not heal_ranks[0].has("effect_power_basis_points"):
+		_fail("skill presentations should expose the typed rank table and current learned/selected rank")
+		return
+	if core.call("select_skill_rank", "basic_heal", 2):
+		_fail("the Godot bridge must reject a selected rank that is not learned")
+		return
+	var unchanged_heal: Dictionary = {}
+	for presentation in core.call("skill_presentations"):
+		if presentation is Dictionary and presentation.get("id") == "basic_heal":
+			unchanged_heal = presentation
+	if unchanged_heal.get("selected_rank") != 1:
+		_fail("a rejected rank selection must leave the core-selected rank unchanged")
 		return
 	for hidden_skill_id in ["enemy_strike", "enemy_sweep", "tank_guard", "practice_heal", "practice_damage"]:
 		if presentations_by_id.has(hidden_skill_id):
@@ -620,7 +634,7 @@ func _init() -> void:
 		_fail("an explicitly invalid target must be rejected without attacking the training enemy")
 		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 presentation=true projection=independent-tiers+events+telegraphs diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
+	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 skill_rank_projection+rejection=true presentation=true projection=independent-tiers+events+telegraphs diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
 	quit(0)
 
 

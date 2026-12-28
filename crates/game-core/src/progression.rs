@@ -259,6 +259,7 @@ pub struct CharacterProgression {
     role: ProgressionRole,
     job: CharacterJob,
     previous_job_level: Option<u8>,
+    #[serde(default)]
     previous_job_nodes: BTreeSet<String>,
     base_level: u8,
     job_level: u8,
@@ -266,6 +267,8 @@ pub struct CharacterProgression {
     job_xp: u64,
     unspent_stat_points: u32,
     unspent_skill_points: u32,
+    #[serde(default)]
+    skill_point_history: BTreeMap<CharacterJob, SkillPointHistory>,
     base_stats: BaseStats,
     baseline_stats: BaseStats,
     equipment_stat_bonuses: BaseStats,
@@ -275,8 +278,29 @@ pub struct CharacterProgression {
     inventory: BTreeMap<String, u32>,
     learned_nodes: BTreeSet<String>,
     learned_skills: BTreeSet<String>,
+    #[serde(default)]
+    learned_skill_ranks: BTreeMap<String, u8>,
+    #[serde(default)]
+    selected_skill_ranks: BTreeMap<String, u8>,
     equipment_items: BTreeMap<u64, EquipmentInstance>,
     equipped_items: BTreeMap<EquipmentSlot, u64>,
+}
+
+/// Durable point totals attributed to the job that awarded and spent them.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SkillPointHistory {
+    earned: u32,
+    spent: u32,
+}
+
+impl SkillPointHistory {
+    pub const fn earned(self) -> u32 {
+        self.earned
+    }
+
+    pub const fn spent(self) -> u32 {
+        self.spent
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -383,8 +407,11 @@ pub enum ProgressionError {
     StatCapExceeded,
     RewardCapacityExceeded,
     SkillTreeUnavailable,
+    UnknownSkill,
     UnknownSkillNode,
     SkillNodeAlreadyLearned,
+    SkillRankOutOfOrder,
+    SkillRankNotLearned,
     InsufficientSkillPoints,
     JobLevelTooLow,
     PrerequisiteNotLearned,
@@ -404,8 +431,11 @@ impl std::fmt::Display for ProgressionError {
             Self::StatCapExceeded => "allocation would exceed the base stat cap",
             Self::RewardCapacityExceeded => "reward exceeds wallet or inventory capacity",
             Self::SkillTreeUnavailable => "actor has no skill tree",
+            Self::UnknownSkill => "skill does not exist",
             Self::UnknownSkillNode => "skill tree node does not exist",
             Self::SkillNodeAlreadyLearned => "skill tree node is already learned",
+            Self::SkillRankOutOfOrder => "skill ranks must be learned in order",
+            Self::SkillRankNotLearned => "selected skill rank has not been learned",
             Self::InsufficientSkillPoints => "not enough unspent skill points",
             Self::JobLevelTooLow => "job level is too low for this node",
             Self::PrerequisiteNotLearned => "a prerequisite node has not been learned",
@@ -439,6 +469,10 @@ impl CharacterProgression {
             job_xp: 0,
             unspent_stat_points: u32::from(CLASSIC_INITIAL_STAT_POINTS),
             unspent_skill_points: 0,
+            skill_point_history: BTreeMap::from([(
+                CharacterJob::initial_for_role(class.role()),
+                SkillPointHistory::default(),
+            )]),
             base_stats: class.initial_stats(),
             baseline_stats: class.initial_stats(),
             equipment_stat_bonuses: BaseStats::new(0, 0, 0, 0, 0, 0),
@@ -448,6 +482,8 @@ impl CharacterProgression {
             inventory: BTreeMap::new(),
             learned_nodes: BTreeSet::new(),
             learned_skills: BTreeSet::new(),
+            learned_skill_ranks: BTreeMap::new(),
+            selected_skill_ranks: BTreeMap::new(),
             equipment_items: BTreeMap::new(),
             equipped_items: BTreeMap::new(),
         }
@@ -471,9 +507,22 @@ impl CharacterProgression {
     pub const fn previous_job_level(&self) -> Option<u8> {
         self.previous_job_level
     }
-    /// The current tree contains first-job skills, including after a job change.
+    /// Compatibility projection for the active job; tree nodes should use job_level_for.
     pub fn skill_tree_job_level(&self) -> u8 {
-        self.previous_job_level.unwrap_or(self.job_level)
+        self.job_level
+    }
+
+    pub fn job_level_for(&self, job: CharacterJob) -> u8 {
+        if job == self.job {
+            self.job_level
+        } else if self.job == CharacterJob::Priest
+            && job == CharacterJob::Acolyte
+            && self.previous_job_level.is_some()
+        {
+            self.previous_job_level.unwrap_or_default()
+        } else {
+            0
+        }
     }
     pub const fn base_xp(&self) -> u64 {
         self.base_xp
@@ -486,6 +535,27 @@ impl CharacterProgression {
     }
     pub const fn unspent_skill_points(&self) -> u32 {
         self.unspent_skill_points
+    }
+    pub fn skill_point_history(&self) -> &BTreeMap<CharacterJob, SkillPointHistory> {
+        &self.skill_point_history
+    }
+    pub fn learned_skill_ranks(&self) -> &BTreeMap<String, u8> {
+        &self.learned_skill_ranks
+    }
+    pub fn selected_skill_ranks(&self) -> &BTreeMap<String, u8> {
+        &self.selected_skill_ranks
+    }
+    pub fn learned_skill_rank(&self, skill_id: &str) -> u8 {
+        self.learned_skill_ranks
+            .get(skill_id)
+            .copied()
+            .unwrap_or_else(|| u8::from(self.learned_skills.contains(skill_id)))
+    }
+    pub fn selected_skill_rank(&self, skill_id: &str) -> u8 {
+        self.selected_skill_ranks
+            .get(skill_id)
+            .copied()
+            .unwrap_or(1)
     }
     pub const fn base_stats(&self) -> BaseStats {
         self.base_stats
@@ -730,7 +800,6 @@ impl CharacterProgression {
             return false;
         }
 
-        let mut spent_skill_points = 0_u32;
         let mut expected_skills = BTreeSet::new();
         match self.role {
             ProgressionRole::Player => {
@@ -744,28 +813,31 @@ impl CharacterProgression {
                     return false;
                 }
                 for node_id in &self.learned_nodes {
-                    let Some(node) = tree.node(node_id) else {
+                    let Some(node) = content
+                        .skill_trees_for_class(&self.class_id)
+                        .find_map(|candidate| candidate.node(node_id))
+                    else {
                         return false;
                     };
-                    if node.required_job_level() > self.skill_tree_job_level()
+                    if node.required_job_level() > self.job_level_for(node.job_id())
                         || node
                             .prerequisites()
                             .iter()
                             .any(|required| !self.learned_nodes.contains(required))
+                        || node.skill_prerequisites().iter().any(|required| {
+                            self.learned_skill_rank(required.skill_id()) < required.rank()
+                        })
                     {
                         return false;
                     }
-                    let Some(next_spent) =
-                        spent_skill_points.checked_add(u32::from(node.point_cost()))
-                    else {
-                        return false;
-                    };
-                    spent_skill_points = next_spent;
-                    if let SkillTreeGrant::Skill { skill_id } = node.grant() {
+                    if let SkillTreeGrant::Skill { skill_id, rank } = node.grant() {
+                        if self.learned_skill_rank(skill_id) < *rank {
+                            return false;
+                        }
                         expected_skills.insert(skill_id.clone());
                     }
                 }
-                if expected_skills != self.learned_skills {
+                if !expected_skills.is_subset(&self.learned_skills) {
                     return false;
                 }
             }
@@ -800,38 +872,70 @@ impl CharacterProgression {
             .learned_skills
             .iter()
             .any(|skill_id| content.skill(skill_id).is_none())
+            || self.learned_skill_ranks.keys().collect::<BTreeSet<_>>()
+                != self.learned_skills.iter().collect::<BTreeSet<_>>()
+            || self.learned_skill_ranks.iter().any(|(skill_id, rank)| {
+                *rank == 0
+                    || content
+                        .skill(skill_id)
+                        .is_none_or(|skill| *rank > skill.max_rank())
+            })
+            || self
+                .selected_skill_ranks
+                .iter()
+                .any(|(skill_id, rank)| *rank == 0 || *rank > self.learned_skill_rank(skill_id))
+            || self
+                .selected_skill_ranks
+                .keys()
+                .any(|skill_id| !self.learned_skills.contains(skill_id))
         {
             return false;
         }
         if !self.previous_job_nodes.is_subset(&self.learned_nodes) {
             return false;
         }
+        let mut expected_history = BTreeMap::from([(
+            self.job,
+            u32::from(self.job_level - 1)
+                .checked_mul(u32::from(rules.job_skill_points_per_level())),
+        )]);
         if let Some(level) = self.previous_job_level {
-            let Some(tree) = content.skill_tree(&self.class_id) else {
+            expected_history.insert(
+                CharacterJob::Acolyte,
+                u32::from(level - 1).checked_mul(u32::from(rules.job_skill_points_per_level())),
+            );
+        }
+        if expected_history.len() != self.skill_point_history.len() {
+            return false;
+        }
+        let mut earned_points = 0_u32;
+        let mut spent_points = 0_u32;
+        for (job, expected_earned) in expected_history {
+            let Some(expected_earned) = expected_earned else {
                 return false;
             };
-            let previous_spent = self.previous_job_nodes.iter().try_fold(0_u32, |sum, id| {
-                sum.checked_add(u32::from(tree.node(id)?.point_cost()))
-            });
-            if previous_spent
-                != u32::from(level - 1).checked_mul(u32::from(rules.job_skill_points_per_level()))
+            let Some(history) = self.skill_point_history.get(&job) else {
+                return false;
+            };
+            if history.earned != expected_earned || history.spent > history.earned {
+                return false;
+            }
+            if job == CharacterJob::Acolyte
+                && self.previous_job_level.is_some()
+                && history.spent != history.earned
             {
                 return false;
             }
+            let Some(next_earned) = earned_points.checked_add(history.earned) else {
+                return false;
+            };
+            let Some(next_spent) = spent_points.checked_add(history.spent) else {
+                return false;
+            };
+            earned_points = next_earned;
+            spent_points = next_spent;
         }
-        let Some(earned_skill_points) = u32::from(self.job_level - 1)
-            .checked_mul(u32::from(rules.job_skill_points_per_level()))
-        else {
-            return false;
-        };
-        let previous_earned = self.previous_job_level.map_or(0, |level| {
-            u32::from(level - 1) * u32::from(rules.job_skill_points_per_level())
-        });
-        if earned_skill_points
-            .checked_add(previous_earned)
-            .and_then(|total| total.checked_sub(spent_skill_points))
-            != Some(self.unspent_skill_points)
-        {
+        if earned_points.checked_sub(spent_points) != Some(self.unspent_skill_points) {
             return false;
         }
 
@@ -907,13 +1011,26 @@ impl CharacterProgression {
         grant: &crate::content::SkillTreeGrant,
     ) {
         self.learned_nodes.insert(node_id.to_owned());
-        if let crate::content::SkillTreeGrant::Skill { skill_id } = grant {
+        if let crate::content::SkillTreeGrant::Skill { skill_id, rank } = grant {
             self.learned_skills.insert(skill_id.clone());
+            self.learned_skill_ranks
+                .entry(skill_id.clone())
+                .and_modify(|learned| *learned = (*learned).max(*rank))
+                .or_insert(*rank);
+            self.selected_skill_ranks
+                .entry(skill_id.clone())
+                .or_insert(*rank);
         }
     }
 
     pub(crate) fn learn_npc_skill(&mut self, skill_id: &str) {
         self.learned_skills.insert(skill_id.to_owned());
+        self.learned_skill_ranks
+            .entry(skill_id.to_owned())
+            .or_insert(1);
+        self.selected_skill_ranks
+            .entry(skill_id.to_owned())
+            .or_insert(1);
     }
 
     pub(crate) fn learn_node(
@@ -926,7 +1043,7 @@ impl CharacterProgression {
         if self.learned_nodes.contains(node.id()) {
             return Err(ProgressionError::SkillNodeAlreadyLearned);
         }
-        if self.skill_tree_job_level() < node.required_job_level() {
+        if self.job_level_for(node.job_id()) < node.required_job_level() {
             return Err(ProgressionError::JobLevelTooLow);
         }
         if node
@@ -936,15 +1053,53 @@ impl CharacterProgression {
         {
             return Err(ProgressionError::PrerequisiteNotLearned);
         }
+        if node
+            .skill_prerequisites()
+            .iter()
+            .any(|required| self.learned_skill_rank(required.skill_id()) < required.rank())
+        {
+            return Err(ProgressionError::PrerequisiteNotLearned);
+        }
+        if let crate::content::SkillTreeGrant::Skill { skill_id, rank } = node.grant()
+            && self.learned_skill_rank(skill_id).checked_add(1) != Some(*rank)
+        {
+            return Err(ProgressionError::SkillRankOutOfOrder);
+        }
         if u32::from(node.point_cost()) > self.unspent_skill_points {
             return Err(ProgressionError::InsufficientSkillPoints);
         }
+        let cost = u32::from(node.point_cost());
+        let next_spent = self
+            .skill_point_history
+            .get(&self.job)
+            .copied()
+            .unwrap_or_default()
+            .spent
+            .checked_add(cost)
+            .ok_or(ProgressionError::InsufficientSkillPoints)?;
 
-        self.unspent_skill_points -= u32::from(node.point_cost());
+        self.unspent_skill_points -= cost;
+        self.skill_point_history.entry(self.job).or_default().spent = next_spent;
         self.learned_nodes.insert(node.id().to_owned());
-        if let crate::content::SkillTreeGrant::Skill { skill_id } = node.grant() {
+        if let crate::content::SkillTreeGrant::Skill { skill_id, rank } = node.grant() {
             self.learned_skills.insert(skill_id.clone());
+            self.learned_skill_ranks.insert(skill_id.clone(), *rank);
+            self.selected_skill_ranks
+                .entry(skill_id.clone())
+                .or_insert(*rank);
         }
+        Ok(())
+    }
+
+    pub(crate) fn select_skill_rank(
+        &mut self,
+        skill_id: &str,
+        rank: u8,
+    ) -> Result<(), ProgressionError> {
+        if rank == 0 || rank > self.learned_skill_rank(skill_id) {
+            return Err(ProgressionError::SkillRankNotLearned);
+        }
+        self.selected_skill_ranks.insert(skill_id.to_owned(), rank);
         Ok(())
     }
 
@@ -962,9 +1117,16 @@ impl CharacterProgression {
         if self.unspent_skill_points != 0 {
             return Err(ProgressionError::UnspentJobPoints);
         }
+        let Some(previous_history) = self.skill_point_history.get(&self.job) else {
+            return Err(ProgressionError::UnspentJobPoints);
+        };
+        if previous_history.earned != previous_history.spent {
+            return Err(ProgressionError::UnspentJobPoints);
+        }
         self.previous_job_level = Some(self.job_level);
         self.previous_job_nodes = self.learned_nodes.clone();
         self.job = target;
+        self.skill_point_history.entry(target).or_default();
         self.job_level = 1;
         self.job_xp = 0;
         Ok(())
@@ -1103,10 +1265,13 @@ impl CharacterProgression {
             .sum::<u32>();
         self.base_level = new_base_level;
         self.job_level = new_job_level;
-        self.unspent_skill_points = self.unspent_skill_points.saturating_add(
-            u32::from(job_levels_gained)
-                .saturating_mul(u32::from(rules.job_skill_points_per_level)),
-        );
+        let skill_points_gained = u32::from(job_levels_gained)
+            .saturating_mul(u32::from(rules.job_skill_points_per_level));
+        self.unspent_skill_points = self
+            .unspent_skill_points
+            .saturating_add(skill_points_gained);
+        let history = self.skill_point_history.entry(self.job).or_default();
+        history.earned = history.earned.saturating_add(skill_points_gained);
         ProgressionGain {
             base_xp: self.base_xp.saturating_sub(base_previous),
             job_xp: self.job_xp.saturating_sub(job_previous),

@@ -6,8 +6,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BaseStat, BaseStats, DiagnosticCommand, EntityId, ObservationTier, PerceptionAxis,
-    ProgressionClass, ProgressionRole, ProgressionRules, WorldPosition,
+    BaseStat, BaseStats, CharacterJob, DiagnosticCommand, EntityId, ObservationTier,
+    PerceptionAxis, ProgressionClass, ProgressionRole, ProgressionRules, WorldPosition,
 };
 
 /// Validated skill, effect, status and diagnostic definitions shared by all adapters.
@@ -26,7 +26,7 @@ pub struct ContentPack {
     progression: Option<ProgressionRules>,
     items: BTreeMap<String, ItemDefinition>,
     loot_tables: BTreeMap<String, LootTable>,
-    skill_trees: BTreeMap<String, SkillTreeDefinition>,
+    skill_trees: BTreeMap<(String, CharacterJob), SkillTreeDefinition>,
     shops: BTreeMap<String, ShopDefinition>,
 }
 
@@ -154,6 +154,7 @@ pub enum ItemEffect {
 pub enum SkillTreeGrant {
     Skill {
         skill_id: String,
+        rank: u8,
     },
     Perception {
         axis: PerceptionAxis,
@@ -184,9 +185,12 @@ impl SkillTreeBranch {
 pub struct SkillTreeNode {
     id: String,
     branch_id: String,
+    job_id: CharacterJob,
+    domain: SkillTreeNodeDomain,
     display_name: String,
     description: String,
     grant: SkillTreeGrant,
+    skill_prerequisites: Vec<SkillRankPrerequisite>,
     point_cost: u16,
     required_job_level: u8,
     prerequisites: Vec<String>,
@@ -200,6 +204,12 @@ impl SkillTreeNode {
     pub fn branch_id(&self) -> &str {
         &self.branch_id
     }
+    pub const fn job_id(&self) -> CharacterJob {
+        self.job_id
+    }
+    pub const fn domain(&self) -> SkillTreeNodeDomain {
+        self.domain
+    }
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
@@ -208,6 +218,9 @@ impl SkillTreeNode {
     }
     pub const fn grant(&self) -> &SkillTreeGrant {
         &self.grant
+    }
+    pub fn skill_prerequisites(&self) -> &[SkillRankPrerequisite] {
+        &self.skill_prerequisites
     }
     pub const fn point_cost(&self) -> u16 {
         self.point_cost
@@ -223,9 +236,34 @@ impl SkillTreeNode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SkillTreeNodeDomain {
+    RoSkill,
+    PerceptionExtension,
+}
+
+/// A minimum learned rank required before another skill rank can be learned.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillRankPrerequisite {
+    skill_id: String,
+    rank: u8,
+}
+
+impl SkillRankPrerequisite {
+    pub fn skill_id(&self) -> &str {
+        &self.skill_id
+    }
+
+    pub const fn rank(&self) -> u8 {
+        self.rank
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillTreeDefinition {
     class_id: String,
+    job_id: CharacterJob,
+    inherits: Vec<CharacterJob>,
     display_name: String,
     branches: BTreeMap<String, SkillTreeBranch>,
     nodes: BTreeMap<String, SkillTreeNode>,
@@ -237,6 +275,12 @@ impl SkillTreeDefinition {
     }
     pub fn display_name(&self) -> &str {
         &self.display_name
+    }
+    pub const fn job_id(&self) -> CharacterJob {
+        self.job_id
+    }
+    pub fn inherits(&self) -> &[CharacterJob] {
+        &self.inherits
     }
     pub fn branch(&self, id: &str) -> Option<&SkillTreeBranch> {
         self.branches.get(id)
@@ -805,6 +849,8 @@ pub enum TargetRule {
 pub struct SkillDefinition {
     display_name: String,
     description: String,
+    job_id: Option<CharacterJob>,
+    rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
     target: TargetRule,
     range_m: u16,
@@ -817,6 +863,67 @@ pub struct SkillDefinition {
     interrupt_on_movement: bool,
     area_targeting: Option<AreaTargeting>,
     player_classes: std::collections::BTreeSet<String>,
+}
+
+/// Rank-scoped resource, timing, reach and generic effect parameters.
+/// Effect parameters are data only in Phase 2-C; individual skill effect execution is later work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillRankParameters {
+    rank: u8,
+    mana_cost: u32,
+    cast_ticks: u32,
+    cooldown_ticks: u32,
+    gcd_ticks: u32,
+    recovery_ticks: u32,
+    range_m: u16,
+    effect: SkillRankEffectParameters,
+}
+
+impl SkillRankParameters {
+    pub const fn rank(&self) -> u8 {
+        self.rank
+    }
+    pub const fn mana_cost(&self) -> u32 {
+        self.mana_cost
+    }
+    pub const fn cast_ticks(&self) -> u32 {
+        self.cast_ticks
+    }
+    pub const fn cooldown_ticks(&self) -> u32 {
+        self.cooldown_ticks
+    }
+    pub const fn gcd_ticks(&self) -> u32 {
+        self.gcd_ticks
+    }
+    pub const fn recovery_ticks(&self) -> u32 {
+        self.recovery_ticks
+    }
+    pub const fn range_m(&self) -> u16 {
+        self.range_m
+    }
+    pub const fn effect(&self) -> SkillRankEffectParameters {
+        self.effect
+    }
+}
+
+/// Generic values that later job phases can interpret without changing the rank contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SkillRankEffectParameters {
+    power_basis_points: u32,
+    flat_amount: u32,
+    duration_ticks: u32,
+}
+
+impl SkillRankEffectParameters {
+    pub const fn power_basis_points(self) -> u32 {
+        self.power_basis_points
+    }
+    pub const fn flat_amount(self) -> u32 {
+        self.flat_amount
+    }
+    pub const fn duration_ticks(self) -> u32 {
+        self.duration_ticks
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -847,6 +954,26 @@ pub enum AreaTargetShape {
 }
 
 impl SkillDefinition {
+    pub const fn job_id(&self) -> Option<CharacterJob> {
+        self.job_id
+    }
+
+    pub fn max_rank(&self) -> u8 {
+        self.rank_parameters
+            .last()
+            .map_or(1, SkillRankParameters::rank)
+    }
+
+    pub fn rank_parameters(&self, rank: u8) -> Option<&SkillRankParameters> {
+        rank.checked_sub(1)
+            .and_then(|index| self.rank_parameters.get(usize::from(index)))
+            .filter(|parameters| parameters.rank() == rank)
+    }
+
+    pub fn rank_parameters_all(&self) -> &[SkillRankParameters] {
+        &self.rank_parameters
+    }
+
     pub fn player_classes(&self) -> impl Iterator<Item = &str> {
         self.player_classes.iter().map(String::as_str)
     }
@@ -1188,6 +1315,10 @@ struct RawPerceptionBonus {
 #[serde(deny_unknown_fields)]
 struct RawSkillTree {
     class_id: String,
+    #[serde(default)]
+    job_id: Option<CharacterJob>,
+    #[serde(default)]
+    inherits: Vec<CharacterJob>,
     display_name: String,
     branches: Vec<RawSkillTreeBranch>,
     nodes: Vec<RawSkillTreeNode>,
@@ -1207,9 +1338,13 @@ struct RawSkillTreeBranch {
 struct RawSkillTreeNode {
     id: String,
     branch: String,
+    #[serde(default)]
+    job_id: Option<CharacterJob>,
     display_name: String,
     description: String,
     grant: RawSkillTreeGrant,
+    #[serde(default)]
+    skill_prerequisites: Vec<RawSkillRankPrerequisite>,
     point_cost: u16,
     required_job_level: NonZeroU8,
     prerequisites: Vec<String>,
@@ -1222,11 +1357,24 @@ struct RawSkillTreeNode {
 enum RawSkillTreeGrant {
     Skill {
         skill_id: String,
+        #[serde(default = "default_skill_rank")]
+        rank: u8,
     },
     Perception {
         axis: PerceptionAxis,
         tier: ObservationTier,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillRankPrerequisite {
+    skill_id: String,
+    rank: NonZeroU8,
+}
+
+const fn default_skill_rank() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -1448,6 +1596,8 @@ struct RawEffect {
 struct RawSkill {
     id: String,
     #[serde(default)]
+    job_id: Option<CharacterJob>,
+    #[serde(default)]
     display_name: Option<String>,
     #[serde(default)]
     description: Option<String>,
@@ -1467,7 +1617,40 @@ struct RawSkill {
     recovery_ticks: u32,
     interrupt_on_movement: bool,
     #[serde(default)]
+    rank_parameters: Vec<RawSkillRankParameters>,
+    #[serde(default)]
     area: Option<RawAreaTargeting>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillRankParameters {
+    rank: NonZeroU8,
+    #[serde(default)]
+    mana_cost: Option<u32>,
+    #[serde(default)]
+    cast_ticks: Option<u32>,
+    #[serde(default)]
+    cooldown_ticks: Option<u32>,
+    #[serde(default)]
+    gcd_ticks: Option<u32>,
+    #[serde(default)]
+    recovery_ticks: Option<u32>,
+    #[serde(default)]
+    range_m: Option<NonZeroU16>,
+    #[serde(default)]
+    effect: Option<RawSkillRankEffectParameters>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillRankEffectParameters {
+    #[serde(default)]
+    power_basis_points: Option<u32>,
+    #[serde(default)]
+    flat_amount: Option<u32>,
+    #[serde(default)]
+    duration_ticks: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -1941,7 +2124,7 @@ fn parse_skill_trees(
     raw_trees: Vec<RawSkillTree>,
     progression: Option<&ProgressionRules>,
     skills: &BTreeMap<String, SkillDefinition>,
-) -> Result<BTreeMap<String, SkillTreeDefinition>, ContentError> {
+) -> Result<BTreeMap<(String, CharacterJob), SkillTreeDefinition>, ContentError> {
     let mut trees = BTreeMap::new();
     for (tree_index, raw_tree) in raw_trees.into_iter().enumerate() {
         let path = format!("$.skill_trees[{tree_index}]");
@@ -1968,6 +2151,16 @@ fn parse_skill_trees(
                 file,
                 format!("{path}.class_id"),
                 "player skill trees may only target the player class".to_owned(),
+            ));
+        }
+        let tree_job_id = raw_tree
+            .job_id
+            .unwrap_or_else(|| CharacterJob::initial_for_role(class.role()));
+        if !matches!(tree_job_id, CharacterJob::Acolyte | CharacterJob::Priest) {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.job_id"),
+                "the player skill tree supports Acolyte and Priest jobs".to_owned(),
             ));
         }
         if raw_tree.display_name.trim().is_empty() {
@@ -2006,6 +2199,14 @@ fn parse_skill_trees(
         let mut initial_skills = 0_usize;
         for (node_index, raw_node) in raw_tree.nodes.into_iter().enumerate() {
             let node_path = format!("{path}.nodes[{node_index}]");
+            let node_job_id = raw_node.job_id.unwrap_or(tree_job_id);
+            if !matches!(node_job_id, CharacterJob::Acolyte | CharacterJob::Priest) {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.job_id"),
+                    "skill node job must be Acolyte or Priest".to_owned(),
+                ));
+            }
             validate_id(file, &format!("{node_path}.id"), &raw_node.id)?;
             validate_id(file, &format!("{node_path}.branch"), &raw_node.branch)?;
             if !branches.contains_key(&raw_node.branch) {
@@ -2023,17 +2224,22 @@ fn parse_skill_trees(
                 ));
             }
             let required_job_level = raw_node.required_job_level.get();
-            if required_job_level > rules.job_level_cap() {
+            if required_job_level > rules.job_level_cap_for(node_job_id) {
                 return Err(ContentError::semantic(
                     file,
                     format!("{node_path}.required_job_level"),
-                    format!("required job level exceeds cap {}", rules.job_level_cap()),
+                    format!(
+                        "required job level exceeds cap {}",
+                        rules.job_level_cap_for(node_job_id)
+                    ),
                 ));
             }
             if raw_node.initial {
                 if raw_node.point_cost != 0
                     || required_job_level != 1
+                    || node_job_id != tree_job_id
                     || !raw_node.prerequisites.is_empty()
+                    || !raw_node.skill_prerequisites.is_empty()
                 {
                     return Err(ContentError::semantic(
                         file,
@@ -2050,7 +2256,7 @@ fn parse_skill_trees(
                 ));
             }
             let grant = match raw_node.grant {
-                RawSkillTreeGrant::Skill { skill_id } => {
+                RawSkillTreeGrant::Skill { skill_id, rank } => {
                     validate_id(file, &format!("{node_path}.grant.skill_id"), &skill_id)?;
                     let Some(skill) = skills.get(&skill_id) else {
                         return Err(ContentError::semantic(
@@ -2069,10 +2275,24 @@ fn parse_skill_trees(
                             ),
                         ));
                     }
+                    if rank == 0 || rank > skill.max_rank() {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{node_path}.grant.rank"),
+                            format!("skill rank must be between 1 and {}", skill.max_rank()),
+                        ));
+                    }
+                    if skill.job_id().is_some_and(|job_id| job_id != node_job_id) {
+                        return Err(ContentError::semantic(
+                            file,
+                            format!("{node_path}.job_id"),
+                            format!("skill '{skill_id}' belongs to a different job"),
+                        ));
+                    }
                     if raw_node.initial {
                         initial_skills += 1;
                     }
-                    SkillTreeGrant::Skill { skill_id }
+                    SkillTreeGrant::Skill { skill_id, rank }
                 }
                 RawSkillTreeGrant::Perception { axis, tier } => {
                     if raw_node.initial || tier == ObservationTier::None {
@@ -2086,7 +2306,7 @@ fn parse_skill_trees(
                 }
             };
             let grant_key = match &grant {
-                SkillTreeGrant::Skill { skill_id } => format!("skill:{skill_id}"),
+                SkillTreeGrant::Skill { skill_id, rank } => format!("skill:{skill_id}:{rank}"),
                 SkillTreeGrant::Perception { axis, tier } => {
                     format!("perception:{axis:?}:{tier:?}")
                 }
@@ -2120,12 +2340,62 @@ fn parse_skill_trees(
                     ));
                 }
             }
+            let mut skill_prerequisites = Vec::new();
+            let mut unique_skill_prerequisites = std::collections::BTreeSet::new();
+            for (prerequisite_index, prerequisite) in
+                raw_node.skill_prerequisites.into_iter().enumerate()
+            {
+                let prerequisite_path =
+                    format!("{node_path}.skill_prerequisites[{prerequisite_index}]");
+                validate_id(
+                    file,
+                    &format!("{prerequisite_path}.skill_id"),
+                    &prerequisite.skill_id,
+                )?;
+                let Some(prerequisite_skill) = skills.get(&prerequisite.skill_id) else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{prerequisite_path}.skill_id"),
+                        format!("unknown skill ID '{}'", prerequisite.skill_id),
+                    ));
+                };
+                if prerequisite.rank.get() > prerequisite_skill.max_rank() {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{prerequisite_path}.rank"),
+                        format!(
+                            "required rank exceeds skill maximum {}",
+                            prerequisite_skill.max_rank()
+                        ),
+                    ));
+                }
+                if !unique_skill_prerequisites
+                    .insert((prerequisite.skill_id.clone(), prerequisite.rank.get()))
+                {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{prerequisite_path}.rank"),
+                        "duplicate skill rank prerequisite".to_owned(),
+                    ));
+                }
+                skill_prerequisites.push(SkillRankPrerequisite {
+                    skill_id: prerequisite.skill_id,
+                    rank: prerequisite.rank.get(),
+                });
+            }
             let node = SkillTreeNode {
                 id: raw_node.id.clone(),
                 branch_id: raw_node.branch,
+                job_id: node_job_id,
+                domain: if matches!(&grant, SkillTreeGrant::Perception { .. }) {
+                    SkillTreeNodeDomain::PerceptionExtension
+                } else {
+                    SkillTreeNodeDomain::RoSkill
+                },
                 display_name: raw_node.display_name.trim().to_owned(),
                 description: raw_node.description.trim().to_owned(),
                 grant,
+                skill_prerequisites,
                 point_cost: raw_node.point_cost,
                 required_job_level,
                 prerequisites: raw_node.prerequisites,
@@ -2139,7 +2409,7 @@ fn parse_skill_trees(
                 ));
             }
         }
-        if initial_skills == 0 {
+        if tree_job_id == CharacterJob::initial_for_role(class.role()) && initial_skills == 0 {
             return Err(ContentError::semantic(
                 file,
                 format!("{path}.nodes"),
@@ -2155,6 +2425,18 @@ fn parse_skill_trees(
                         format!("unknown prerequisite node '{prerequisite_id}'"),
                     ));
                 }
+            }
+            if let SkillTreeGrant::Skill { skill_id, rank } = node.grant()
+                && *rank > 1
+                && !node.skill_prerequisites().iter().any(|prerequisite| {
+                    prerequisite.skill_id() == skill_id && prerequisite.rank() == rank - 1
+                })
+            {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{path}.nodes.{}.skill_prerequisites", node.id()),
+                    "each higher skill rank must require the preceding rank".to_owned(),
+                ));
             }
             if let SkillTreeGrant::Perception {
                 axis,
@@ -2182,19 +2464,103 @@ fn parse_skill_trees(
         validate_skill_tree_acyclic(file, &path, &nodes)?;
         let tree = SkillTreeDefinition {
             class_id: raw_tree.class_id.clone(),
+            job_id: tree_job_id,
+            inherits: raw_tree.inherits.clone(),
             display_name: raw_tree.display_name.trim().to_owned(),
             branches,
             nodes,
         };
-        if trees.insert(tree.class_id.clone(), tree).is_some() {
+        let key = (tree.class_id.clone(), tree.job_id());
+        if trees.insert(key, tree).is_some() {
             return Err(ContentError::semantic(
                 file,
-                format!("{path}.class_id"),
-                format!("duplicate skill tree for class '{}'", raw_tree.class_id),
+                format!("{path}.job_id"),
+                format!("duplicate skill tree for '{}' and job", raw_tree.class_id),
             ));
         }
     }
+    resolve_skill_tree_inheritance(file, &mut trees)?;
     Ok(trees)
+}
+
+fn resolve_skill_tree_inheritance(
+    file: &str,
+    trees: &mut BTreeMap<(String, CharacterJob), SkillTreeDefinition>,
+) -> Result<(), ContentError> {
+    fn resolve(
+        file: &str,
+        key: &(String, CharacterJob),
+        source: &BTreeMap<(String, CharacterJob), SkillTreeDefinition>,
+        visiting: &mut std::collections::BTreeSet<(String, CharacterJob)>,
+        resolved: &mut BTreeMap<(String, CharacterJob), SkillTreeDefinition>,
+    ) -> Result<SkillTreeDefinition, ContentError> {
+        if let Some(tree) = resolved.get(key) {
+            return Ok(tree.clone());
+        }
+        let Some(mut tree) = source.get(key).cloned() else {
+            return Err(ContentError::semantic(
+                file,
+                "$.skill_trees".to_owned(),
+                format!("skill tree inherits missing job {:?}", key.1),
+            ));
+        };
+        if !visiting.insert(key.clone()) {
+            return Err(ContentError::semantic(
+                file,
+                "$.skill_trees".to_owned(),
+                "skill tree inheritance contains a cycle".to_owned(),
+            ));
+        }
+        for inherited_job in tree.inherits.clone() {
+            if inherited_job == tree.job_id {
+                return Err(ContentError::semantic(
+                    file,
+                    "$.skill_trees.inherits".to_owned(),
+                    "a skill tree cannot inherit itself".to_owned(),
+                ));
+            }
+            let inherited_key = (tree.class_id.clone(), inherited_job);
+            let inherited = resolve(file, &inherited_key, source, visiting, resolved)?;
+            for (branch_id, branch) in inherited.branches {
+                if let Some(existing) = tree.branches.get(&branch_id) {
+                    if existing != &branch {
+                        return Err(ContentError::semantic(
+                            file,
+                            "$.skill_trees.branches".to_owned(),
+                            format!("inherited branch '{branch_id}' conflicts with the child tree"),
+                        ));
+                    }
+                } else {
+                    tree.branches.insert(branch_id, branch);
+                }
+            }
+            for (node_id, node) in inherited.nodes {
+                if let Some(existing) = tree.nodes.get(&node_id) {
+                    if existing != &node {
+                        return Err(ContentError::semantic(
+                            file,
+                            "$.skill_trees.nodes".to_owned(),
+                            format!("inherited node '{node_id}' conflicts with the child tree"),
+                        ));
+                    }
+                } else {
+                    tree.nodes.insert(node_id, node);
+                }
+            }
+        }
+        visiting.remove(key);
+        resolved.insert(key.clone(), tree.clone());
+        Ok(tree)
+    }
+
+    let source = trees.clone();
+    let mut resolved = BTreeMap::new();
+    let mut visiting = std::collections::BTreeSet::new();
+    for key in source.keys() {
+        resolve(file, key, &source, &mut visiting, &mut resolved)?;
+    }
+    *trees = resolved;
+    Ok(())
 }
 
 fn validate_skill_tree_acyclic(
@@ -2627,6 +2993,88 @@ impl ContentPack {
                 None
             };
 
+            let rank_parameters = if raw_skill.rank_parameters.is_empty() {
+                vec![SkillRankParameters {
+                    rank: 1,
+                    mana_cost: raw_skill.mana_cost,
+                    cast_ticks: raw_skill.cast_ticks,
+                    cooldown_ticks: raw_skill.cooldown_ticks,
+                    gcd_ticks: raw_skill.gcd_ticks,
+                    recovery_ticks: raw_skill.recovery_ticks,
+                    range_m: raw_skill.range_m.get(),
+                    effect: SkillRankEffectParameters {
+                        power_basis_points: 10_000,
+                        flat_amount: 0,
+                        duration_ticks: 0,
+                    },
+                }]
+            } else {
+                if raw_skill.rank_parameters.len() > 20 {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.rank_parameters"),
+                        "skill rank count must be between 1 and 20".to_owned(),
+                    ));
+                }
+                let mut rows = BTreeMap::new();
+                for (rank_index, raw_rank) in raw_skill.rank_parameters.into_iter().enumerate() {
+                    let rank_path = format!("{path}.rank_parameters[{rank_index}]");
+                    if rows.contains_key(&raw_rank.rank.get()) {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{rank_path}.rank"),
+                            "rank entries must be unique".to_owned(),
+                        ));
+                    }
+                    let effect = raw_rank.effect.map_or(
+                        SkillRankEffectParameters {
+                            power_basis_points: 10_000,
+                            flat_amount: 0,
+                            duration_ticks: 0,
+                        },
+                        |effect| SkillRankEffectParameters {
+                            power_basis_points: effect.power_basis_points.unwrap_or(10_000),
+                            flat_amount: effect.flat_amount.unwrap_or(0),
+                            duration_ticks: effect.duration_ticks.unwrap_or(0),
+                        },
+                    );
+                    if effect.power_basis_points() > 100_000 {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{rank_path}.effect.power_basis_points"),
+                            "effect power must not exceed 100000 basis points".to_owned(),
+                        ));
+                    }
+                    rows.insert(
+                        raw_rank.rank.get(),
+                        SkillRankParameters {
+                            rank: raw_rank.rank.get(),
+                            mana_cost: raw_rank.mana_cost.unwrap_or(raw_skill.mana_cost),
+                            cast_ticks: raw_rank.cast_ticks.unwrap_or(raw_skill.cast_ticks),
+                            cooldown_ticks: raw_rank
+                                .cooldown_ticks
+                                .unwrap_or(raw_skill.cooldown_ticks),
+                            gcd_ticks: raw_rank.gcd_ticks.unwrap_or(raw_skill.gcd_ticks),
+                            recovery_ticks: raw_rank
+                                .recovery_ticks
+                                .unwrap_or(raw_skill.recovery_ticks),
+                            range_m: raw_rank
+                                .range_m
+                                .map_or(raw_skill.range_m.get(), NonZeroU16::get),
+                            effect,
+                        },
+                    );
+                }
+                if rows.keys().copied().ne(1..=rows.len() as u8) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.rank_parameters"),
+                        "rank entries must be contiguous and start at rank 1".to_owned(),
+                    ));
+                }
+                rows.into_values().collect()
+            };
+
             let id = raw_skill.id;
             let display_name = presentation_text(
                 &file,
@@ -2640,6 +3088,8 @@ impl ContentPack {
             let definition = SkillDefinition {
                 display_name,
                 description,
+                job_id: raw_skill.job_id,
+                rank_parameters,
                 effect_ids,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
@@ -3434,7 +3884,29 @@ impl ContentPack {
     }
 
     pub fn skill_tree(&self, class_id: &str) -> Option<&SkillTreeDefinition> {
-        self.skill_trees.get(class_id)
+        self.skill_tree_for_job(class_id, CharacterJob::Acolyte)
+            .or_else(|| {
+                self.skill_trees
+                    .values()
+                    .find(|tree| tree.class_id() == class_id)
+            })
+    }
+
+    pub fn skill_tree_for_job(
+        &self,
+        class_id: &str,
+        job_id: CharacterJob,
+    ) -> Option<&SkillTreeDefinition> {
+        self.skill_trees.get(&(class_id.to_owned(), job_id))
+    }
+
+    pub fn skill_trees_for_class(
+        &self,
+        class_id: &str,
+    ) -> impl Iterator<Item = &SkillTreeDefinition> {
+        self.skill_trees
+            .values()
+            .filter(move |tree| tree.class_id() == class_id)
     }
 
     pub fn skill_trees(&self) -> impl Iterator<Item = &SkillTreeDefinition> {

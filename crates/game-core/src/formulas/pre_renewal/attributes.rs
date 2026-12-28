@@ -21,7 +21,7 @@ pub fn stat_point_cost_to_raise(current_stat: u8, target_stat: u8) -> Option<u16
 
     Some(
         (current_stat..target_stat)
-            .map(|stat| 1 + (u16::from(stat) + 9) / 10)
+            .map(|stat| 1 + u16::from(stat).div_ceil(10))
             .sum(),
     )
 }

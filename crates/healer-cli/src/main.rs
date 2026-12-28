@@ -1282,29 +1282,33 @@ fn format_combat_tick(output: &mut String, result: &TickResult) {
                 actor,
                 target,
                 skill_id,
+                skill_rank,
                 completes_at_tick,
             } => {
                 let _ = writeln!(
                     output,
-                    "tick={} cast_started actor={} target={} skill={} completes_at={completes_at_tick}",
+                    "tick={} cast_started actor={} target={} skill={} rank={} completes_at={completes_at_tick}",
                     result.snapshot().tick(),
                     actor.as_u64(),
                     target.as_u64(),
-                    skill_id
+                    skill_id,
+                    skill_rank
                 );
             }
             CombatEvent::CastCompleted {
                 actor,
                 target,
                 skill_id,
+                skill_rank,
             } => {
                 let _ = writeln!(
                     output,
-                    "tick={} cast_completed actor={} target={} skill={}",
+                    "tick={} cast_completed actor={} target={} skill={} rank={}",
                     result.snapshot().tick(),
                     actor.as_u64(),
                     target.as_u64(),
-                    skill_id
+                    skill_id,
+                    skill_rank
                 );
             }
             CombatEvent::CastCancelled {
@@ -1578,8 +1582,10 @@ mod tests {
         let first = run_combat_scenario_with_internal(false).unwrap();
         let second = run_combat_scenario_with_internal(false).unwrap();
         assert_eq!(first, second);
-        assert!(first.contains("cast_started actor=1 target=2 skill=basic_heal completes_at=21"));
-        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=basic_heal"));
+        assert!(
+            first.contains("cast_started actor=1 target=2 skill=basic_heal rank=1 completes_at=21")
+        );
+        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=basic_heal rank=1"));
         assert!(
             first.contains("effect=heal target=2 hp=35->60 requested=25 effective=25 overheal=0")
         );

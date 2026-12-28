@@ -131,6 +131,7 @@ func _ready() -> void:
 func _connect_hud() -> void:
 	hud.entity_selected.connect(_select_entity)
 	hud.skill_requested.connect(_submit_skill)
+	hud.skill_rank_selection_requested.connect(_select_skill_rank)
 	hud.sense_requested.connect(_advance_sense)
 	hud.perception_axis_set.connect(_set_perception_axis)
 	hud.perception_axis_advance.connect(_advance_perception_axis)
@@ -2339,6 +2340,16 @@ func _submit_skill(skill_id: String) -> void:
 		])
 	else:
 		hud.set_feedback("スキル要求を受け付けられませんでした。")
+
+
+func _select_skill_rank(skill_id: String, rank: int) -> void:
+	if core == null:
+		return
+	if core.call("select_skill_rank", skill_id, rank):
+		hud.set_feedback("%sの使用ランクを%dにしました。" % [skill_id, rank])
+	else:
+		hud.set_feedback(_core_feedback("使用ランクを変更できませんでした。"))
+	_refresh_hud()
 
 
 func _cancel_cast() -> void:

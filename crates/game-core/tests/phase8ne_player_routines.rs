@@ -104,6 +104,7 @@ fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
         actor,
         target,
         skill_id,
+        ..
     }) = result.request().cloned()
     else {
         panic!("legal player skill should resolve to a normal CombatRequest");

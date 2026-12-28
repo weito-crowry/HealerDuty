@@ -2338,10 +2338,32 @@ fn decode_combat(value: JsonValue) -> Result<BehaviorCombatRequest, String> {
     let kind = required_string(&object, "kind")?;
     match kind {
         "use_skill" => {
-            exact_fields(&object, &["kind", "skill_id", "target_id"])?;
+            if object
+                .keys()
+                .any(|key| !["kind", "skill_id", "target_id", "rank"].contains(&key.as_str()))
+                || ["kind", "skill_id", "target_id"]
+                    .iter()
+                    .any(|field| !object.contains_key(*field))
+            {
+                return Err("decision fields do not match the declared request kind".to_owned());
+            }
             let skill_id = bounded_identifier(required_string(&object, "skill_id")?)?;
             let target = parse_entity_id(required_string(&object, "target_id")?)?;
-            Ok(BehaviorCombatRequest::UseSkill { skill_id, target })
+            match object.get("rank") {
+                Some(value) => {
+                    let rank = value
+                        .as_u64()
+                        .and_then(|value| u8::try_from(value).ok())
+                        .filter(|rank| (1..=20).contains(rank))
+                        .ok_or_else(|| "skill rank must be an integer from 1 to 20".to_owned())?;
+                    Ok(BehaviorCombatRequest::UseSkillAtRank {
+                        skill_id,
+                        target,
+                        rank,
+                    })
+                }
+                None => Ok(BehaviorCombatRequest::UseSkill { skill_id, target }),
+            }
         }
         "cancel_cast" => {
             exact_fields(&object, &["kind"])?;
@@ -2520,5 +2542,59 @@ fn bounded_identifier(value: &str) -> Result<String, String> {
         Err("identifier must be 1-96 UTF-8 bytes without control characters".to_owned())
     } else {
         Ok(value.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod skill_rank_request_tests {
+    use super::decode_combat;
+    use healer_duty_core::{BehaviorCombatRequest, EntityId};
+
+    #[test]
+    fn lua_skill_rank_is_optional_bounded_and_preserved_as_typed_request() {
+        let default = decode_combat(serde_json::json!({
+            "kind":"use_skill",
+            "skill_id":"basic_heal",
+            "target_id":"7"
+        }))
+        .unwrap();
+        assert_eq!(
+            default,
+            BehaviorCombatRequest::UseSkill {
+                skill_id: "basic_heal".to_owned(),
+                target: EntityId::from_raw(7)
+            }
+        );
+
+        let selected = decode_combat(serde_json::json!({
+            "kind":"use_skill",
+            "skill_id":"basic_heal",
+            "target_id":"7",
+            "rank":2
+        }))
+        .unwrap();
+        assert_eq!(
+            selected,
+            BehaviorCombatRequest::UseSkillAtRank {
+                skill_id: "basic_heal".to_owned(),
+                target: EntityId::from_raw(7),
+                rank: 2
+            }
+        );
+        for rank in [
+            serde_json::json!(0),
+            serde_json::json!(21),
+            serde_json::json!(2.5),
+        ] {
+            assert!(
+                decode_combat(serde_json::json!({
+                    "kind":"use_skill",
+                    "skill_id":"basic_heal",
+                    "target_id":"7",
+                    "rank":rank
+                }))
+                .is_err()
+            );
+        }
     }
 }

@@ -188,6 +188,7 @@ impl Simulation {
         &mut self,
         caster: EntityId,
         skill_id: &str,
+        skill_rank: u8,
         area: AreaCastSnapshot,
         content: &crate::ContentPack,
         line_of_sight: &LineOfSightResults,
@@ -203,6 +204,9 @@ impl Simulation {
         let skill = content
             .skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
+        let rank_parameters = skill
+            .rank_parameters(skill_rank)
+            .ok_or(CombatRejectionReason::SkillRankNotLearned)?;
         debug_assert!(self.tick >= area.impact_tick);
         let mut events = Vec::new();
         let mut internal_effects = Vec::new();
@@ -210,13 +214,13 @@ impl Simulation {
             .world
             .mana_mut(caster)
             .expect("live caster has mana")
-            .consume(skill.mana_cost())
+            .consume(rank_parameters.mana_cost())
         {
             return Err(CombatRejectionReason::NotEnoughMana);
         }
         internal_effects.push(InternalEffectEvent::ManaSpent {
             actor: caster,
-            amount: skill.mana_cost(),
+            amount: rank_parameters.mana_cost(),
         });
 
         let caster_faction = caster_entity.faction();
@@ -267,9 +271,12 @@ impl Simulation {
             .expect("live caster has combat state");
         state.cooldowns.insert(
             skill_id.to_owned(),
-            self.tick.saturating_add(u64::from(skill.cooldown_ticks())),
+            self.tick
+                .saturating_add(u64::from(rank_parameters.cooldown_ticks())),
         );
-        state.recovery_until_tick = self.tick.saturating_add(u64::from(skill.recovery_ticks()));
+        state.recovery_until_tick = self
+            .tick
+            .saturating_add(u64::from(rank_parameters.recovery_ticks()));
         Ok((events, internal_effects))
     }
 }

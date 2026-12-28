@@ -182,7 +182,12 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
     assert_eq!(first.reason(), "1");
     assert!(matches!(
         first.request(),
-        Some(CombatRequest::UseSkill { actor, target, skill_id })
+        Some(CombatRequest::UseSkill {
+            actor,
+            target,
+            skill_id,
+            ..
+        })
             if *actor == player && *target == player && skill_id == "basic_heal"
     ));
     assert_eq!(manager.metrics().calls, 1);
@@ -1725,7 +1730,12 @@ fn active_lua_provider_returns_host_bound_combat_request_in_normal_core_tick() {
         .unwrap();
     assert!(matches!(
         action.request(),
-        Some(healer_duty_core::CombatRequest::UseSkill { actor, target, skill_id })
+        Some(healer_duty_core::CombatRequest::UseSkill {
+            actor,
+            target,
+            skill_id,
+            ..
+        })
             if *actor == fixture.tank && *target == fixture.enemy && skill_id == "taunt"
     ));
     assert_eq!(action.reason(), "lua provider");

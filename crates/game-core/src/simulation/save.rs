@@ -10,7 +10,7 @@ use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, Progres
 use super::Simulation;
 mod legacy_progression;
 
-const SAVE_SCHEMA_VERSION: u32 = 5;
+const SAVE_SCHEMA_VERSION: u32 = 6;
 const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
 const MND_SAVE_SCHEMA_VERSION: u32 = 2;
 const SIX_STAT_SAVE_SCHEMA_VERSION: u32 = 3;
@@ -251,6 +251,7 @@ impl Simulation {
         );
         let needs_stat_migration = needs_mnd_migration || version == SIX_STAT_SAVE_SCHEMA_VERSION;
         let needs_progression_migration = needs_stat_migration || version == 4;
+        let needs_skill_migration = (1..SAVE_SCHEMA_VERSION).contains(&version);
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -260,7 +261,10 @@ impl Simulation {
                 "campaign_id".to_owned(),
                 serde_json::Value::String(legacy_campaign_id(json)),
             );
-        } else if !needs_progression_migration && version != SAVE_SCHEMA_VERSION {
+        } else if version != SAVE_SCHEMA_VERSION
+            && !needs_progression_migration
+            && !needs_skill_migration
+        {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
         if needs_mnd_migration {
@@ -269,6 +273,9 @@ impl Simulation {
         if needs_progression_migration {
             migrate_legacy_content_version(&mut value, content.content_version())?;
             legacy_progression::migrate(&mut value, content)?;
+        }
+        if needs_skill_migration {
+            migrate_legacy_skill_progression(&mut value, content)?;
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
         if simulation_value
@@ -792,6 +799,102 @@ fn migrate_legacy_content_version(
         return Ok(());
     }
     Err(SaveError::ContentVersionMismatch)
+}
+
+fn migrate_legacy_skill_progression(
+    value: &mut serde_json::Value,
+    content: &ContentPack,
+) -> Result<(), SaveError> {
+    let points_per_level = u32::from(
+        content
+            .progression()
+            .ok_or(SaveError::InvalidSnapshot(
+                SaveValidationError::InvalidProgression,
+            ))?
+            .job_skill_points_per_level(),
+    );
+    let records = value
+        .get_mut("simulation")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|simulation| simulation.get_mut("progression"))
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or(SaveError::InvalidJson)?;
+    for record in records.values_mut() {
+        let object = record.as_object_mut().ok_or(SaveError::InvalidJson)?;
+        let job = object
+            .get("job")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(SaveError::InvalidJson)?;
+        let job_level = object
+            .get("job_level")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|level| u32::try_from(level).ok())
+            .filter(|level| *level > 0)
+            .ok_or(SaveError::InvalidJson)?;
+        let unspent = object
+            .get("unspent_skill_points")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|points| u32::try_from(points).ok())
+            .ok_or(SaveError::InvalidJson)?;
+        let current_earned = job_level
+            .checked_sub(1)
+            .and_then(|levels| levels.checked_mul(points_per_level))
+            .ok_or(SaveError::InvalidSnapshot(
+                SaveValidationError::InvalidProgression,
+            ))?;
+        let current_spent =
+            current_earned
+                .checked_sub(unspent)
+                .ok_or(SaveError::InvalidSnapshot(
+                    SaveValidationError::InvalidProgression,
+                ))?;
+        let mut history = serde_json::Map::new();
+        history.insert(
+            job.to_owned(),
+            serde_json::json!({"earned": current_earned, "spent": current_spent}),
+        );
+        if let Some(previous_level) = object
+            .get("previous_job_level")
+            .and_then(serde_json::Value::as_u64)
+        {
+            let previous_earned = u32::try_from(previous_level)
+                .ok()
+                .and_then(|level| level.checked_sub(1))
+                .and_then(|levels| levels.checked_mul(points_per_level))
+                .ok_or(SaveError::InvalidSnapshot(
+                    SaveValidationError::InvalidProgression,
+                ))?;
+            // Job changes were accepted only with zero remaining points. Store that historical
+            // total directly instead of looking up old node IDs in today's content.
+            history.insert(
+                "acolyte".to_owned(),
+                serde_json::json!({"earned": previous_earned, "spent": previous_earned}),
+            );
+        }
+        let learned_skills = object
+            .get("learned_skills")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut ranks = serde_json::Map::new();
+        for skill_id in learned_skills {
+            let skill_id = skill_id.as_str().ok_or(SaveError::InvalidJson)?;
+            ranks.insert(skill_id.to_owned(), serde_json::Value::from(1));
+        }
+        object.insert(
+            "skill_point_history".to_owned(),
+            serde_json::Value::Object(history),
+        );
+        object.insert(
+            "learned_skill_ranks".to_owned(),
+            serde_json::Value::Object(ranks.clone()),
+        );
+        object.insert(
+            "selected_skill_ranks".to_owned(),
+            serde_json::Value::Object(ranks),
+        );
+    }
+    Ok(())
 }
 
 fn legacy_campaign_id(json: &str) -> String {

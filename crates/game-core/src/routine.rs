@@ -116,6 +116,9 @@ pub struct BehaviorSkill {
     gcd_ticks: u32,
     recovery_ticks: u32,
     cooldown_remaining_ticks: u32,
+    learned_rank: u8,
+    selected_rank: u8,
+    rank_parameters: Vec<crate::SkillRankParameters>,
     ready: bool,
 }
 
@@ -126,21 +129,59 @@ impl BehaviorSkill {
         combat_status: &CombatStatus,
         cooldown_remaining_ticks: u32,
     ) -> Self {
+        Self::from_content_ranked(skill, id, combat_status, cooldown_remaining_ticks, 1, 1)
+    }
+
+    pub(crate) fn from_content_ranked(
+        skill: &crate::SkillDefinition,
+        id: String,
+        combat_status: &CombatStatus,
+        cooldown_remaining_ticks: u32,
+        learned_rank: u8,
+        selected_rank: u8,
+    ) -> Self {
+        let selected = skill
+            .rank_parameters(selected_rank)
+            .or_else(|| skill.rank_parameters(1));
+        let (mana_cost, cast_ticks, cooldown_ticks, gcd_ticks, recovery_ticks, range_m) = selected
+            .map_or(
+                (
+                    skill.mana_cost(),
+                    skill.cast_ticks(),
+                    skill.cooldown_ticks(),
+                    skill.gcd_ticks(),
+                    skill.recovery_ticks(),
+                    skill.range_m(),
+                ),
+                |rank| {
+                    (
+                        rank.mana_cost(),
+                        rank.cast_ticks(),
+                        rank.cooldown_ticks(),
+                        rank.gcd_ticks(),
+                        rank.recovery_ticks(),
+                        rank.range_m(),
+                    )
+                },
+            );
         Self {
             id,
             display_name: skill.display_name().to_owned(),
             description: skill.description().to_owned(),
             target: skill.target(),
-            range_m: skill.range_m(),
+            range_m,
             requires_line_of_sight: skill.requires_line_of_sight(),
-            mana_cost: skill.mana_cost(),
-            cast_ticks: skill.cast_ticks(),
-            cooldown_ticks: skill.cooldown_ticks(),
-            gcd_ticks: skill.gcd_ticks(),
-            recovery_ticks: skill.recovery_ticks(),
+            mana_cost,
+            cast_ticks,
+            cooldown_ticks,
+            gcd_ticks,
+            recovery_ticks,
             cooldown_remaining_ticks,
+            learned_rank,
+            selected_rank,
+            rank_parameters: skill.rank_parameters_all().to_vec(),
             ready: combat_status.cast().is_none()
-                && combat_status.current_mp() >= skill.mana_cost()
+                && combat_status.current_mp() >= mana_cost
                 && cooldown_remaining_ticks == 0
                 && combat_status.global_cooldown_remaining_ticks() == 0
                 && combat_status.recovery_remaining_ticks() == 0,
@@ -182,6 +223,15 @@ impl BehaviorSkill {
     }
     pub const fn cooldown_remaining_ticks(&self) -> u32 {
         self.cooldown_remaining_ticks
+    }
+    pub const fn learned_rank(&self) -> u8 {
+        self.learned_rank
+    }
+    pub const fn selected_rank(&self) -> u8 {
+        self.selected_rank
+    }
+    pub fn rank_parameters(&self) -> &[crate::SkillRankParameters] {
+        &self.rank_parameters
     }
     /// Resource and timer readiness only; target/range/LOS are still core-validated.
     pub const fn ready(&self) -> bool {
@@ -691,26 +741,12 @@ impl<'a> BehaviorContext<'a> {
             .filter_map(|id| {
                 let skill = input.content.skill(&id)?;
                 let cooldown_remaining_ticks = input.combat_status.cooldown_remaining_ticks(&id);
-                let ready = input.combat_status.cast().is_none()
-                    && input.combat_status.current_mp() >= skill.mana_cost()
-                    && cooldown_remaining_ticks == 0
-                    && input.combat_status.global_cooldown_remaining_ticks() == 0
-                    && input.combat_status.recovery_remaining_ticks() == 0;
-                Some(BehaviorSkill {
+                Some(BehaviorSkill::from_content(
+                    skill,
                     id,
-                    display_name: skill.display_name().to_owned(),
-                    description: skill.description().to_owned(),
-                    target: skill.target(),
-                    range_m: skill.range_m(),
-                    requires_line_of_sight: skill.requires_line_of_sight(),
-                    mana_cost: skill.mana_cost(),
-                    cast_ticks: skill.cast_ticks(),
-                    cooldown_ticks: skill.cooldown_ticks(),
-                    gcd_ticks: skill.gcd_ticks(),
-                    recovery_ticks: skill.recovery_ticks(),
+                    input.combat_status,
                     cooldown_remaining_ticks,
-                    ready,
-                })
+                ))
             })
             .collect();
         let actor_position = input.positions.get(&input.actor).copied();
@@ -1012,9 +1048,31 @@ fn behavior_facing_dot(
 /// Host-bound ordinary combat request; actor identity is always supplied by the core.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BehaviorCombatRequest {
-    UseSkill { skill_id: String, target: EntityId },
+    UseSkill {
+        skill_id: String,
+        target: EntityId,
+    },
+    UseSkillAtRank {
+        skill_id: String,
+        target: EntityId,
+        rank: u8,
+    },
     CancelCast,
-    UseItem { item_id: String },
+    UseItem {
+        item_id: String,
+    },
+}
+
+fn behavior_skill_request(request: &BehaviorCombatRequest) -> Option<(&str, EntityId, Option<u8>)> {
+    match request {
+        BehaviorCombatRequest::UseSkill { skill_id, target } => Some((skill_id, *target, None)),
+        BehaviorCombatRequest::UseSkillAtRank {
+            skill_id,
+            target,
+            rank,
+        } => Some((skill_id, *target, Some(*rank))),
+        BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. } => None,
+    }
 }
 
 /// Movement modes accepted by an external behavior provider.
@@ -1123,6 +1181,7 @@ pub(crate) struct GrowthContextInput<'a> {
     pub tick: u64,
     pub domain: GrowthDomain,
     pub record: &'a CharacterProgression,
+    pub content: &'a crate::ContentPack,
     pub character_identity: Option<BehaviorCharacterIdentity>,
     pub tree: Option<&'a crate::SkillTreeDefinition>,
     pub can_apply_now: bool,
@@ -1140,16 +1199,20 @@ pub struct GrowthContext {
     knocked_out: bool,
     class_id: String,
     role: ProgressionRole,
+    job: crate::CharacterJob,
     character_identity: Option<BehaviorCharacterIdentity>,
     base_level: u8,
     job_level: u8,
     unspent_stat_points: u32,
     unspent_skill_points: u32,
+    skill_point_history: BTreeMap<crate::CharacterJob, crate::SkillPointHistory>,
     base_stats: BaseStats,
     maximum_base_stat: Option<u16>,
     stat_allocations: BTreeMap<BaseStat, crate::StatAllocationQuote>,
     learned_nodes: BTreeSet<String>,
     learned_skills: BTreeSet<String>,
+    learned_skill_ranks: BTreeMap<String, u8>,
+    selected_skill_ranks: BTreeMap<String, u8>,
     nodes: Vec<GrowthNode>,
     can_apply_now: bool,
     skill_tree_available: bool,
@@ -1162,6 +1225,7 @@ impl GrowthContext {
             tick,
             domain,
             record,
+            content,
             character_identity,
             tree,
             can_apply_now,
@@ -1171,6 +1235,8 @@ impl GrowthContext {
         } = input;
         let learned_nodes = record.learned_nodes().clone();
         let learned_skills = record.learned_skills().clone();
+        let learned_skill_ranks = record.learned_skill_ranks().clone();
+        let selected_skill_ranks = record.selected_skill_ranks().clone();
         let nodes = tree
             .into_iter()
             .flat_map(crate::SkillTreeDefinition::nodes)
@@ -1179,15 +1245,31 @@ impl GrowthContext {
                 let prerequisites_met = node
                     .prerequisites()
                     .iter()
-                    .all(|prerequisite| learned_nodes.contains(prerequisite));
+                    .all(|prerequisite| learned_nodes.contains(prerequisite))
+                    && node.skill_prerequisites().iter().all(|prerequisite| {
+                        record.learned_skill_rank(prerequisite.skill_id()) >= prerequisite.rank()
+                    });
+                let (skill_rank, max_rank) = match node.grant() {
+                    SkillTreeGrant::Skill { skill_id, rank } => (
+                        Some(*rank),
+                        content.skill(skill_id).map(|skill| skill.max_rank()),
+                    ),
+                    SkillTreeGrant::Perception { .. } => (None, None),
+                };
                 let blocking_reason = if learned {
                     Some(GrowthNodeBlockReason::AlreadyLearned)
                 } else if !can_apply_now {
                     Some(GrowthNodeBlockReason::CombatActive)
                 } else if record.role() != ProgressionRole::Player {
                     Some(GrowthNodeBlockReason::NotPlayerCharacter)
-                } else if node.required_job_level() > record.skill_tree_job_level() {
+                } else if node.required_job_level() > record.job_level_for(node.job_id()) {
                     Some(GrowthNodeBlockReason::JobLevelTooLow)
+                } else if let (SkillTreeGrant::Skill { skill_id, rank }, Some(max_rank)) =
+                    (node.grant(), max_rank)
+                    && (*rank > max_rank
+                        || record.learned_skill_rank(skill_id).checked_add(1) != Some(*rank))
+                {
+                    Some(GrowthNodeBlockReason::SkillRankOutOfOrder)
                 } else if !prerequisites_met {
                     Some(GrowthNodeBlockReason::PrerequisiteNotLearned)
                 } else if u32::from(node.point_cost()) > record.unspent_skill_points() {
@@ -1198,9 +1280,14 @@ impl GrowthContext {
                 GrowthNode {
                     id: node.id().to_owned(),
                     branch_id: node.branch_id().to_owned(),
+                    job_id: node.job_id(),
+                    domain: node.domain(),
                     display_name: node.display_name().to_owned(),
                     description: node.description().to_owned(),
                     grant: node.grant().clone(),
+                    skill_rank,
+                    max_rank,
+                    skill_prerequisites: node.skill_prerequisites().to_vec(),
                     point_cost: node.point_cost(),
                     required_job_level: node.required_job_level(),
                     prerequisites: node.prerequisites().to_vec(),
@@ -1217,11 +1304,13 @@ impl GrowthContext {
             knocked_out,
             class_id: record.class_id().to_owned(),
             role: record.role(),
+            job: record.job(),
             character_identity,
             base_level: record.base_level(),
             job_level: record.job_level(),
             unspent_stat_points: record.unspent_stat_points(),
             unspent_skill_points: record.unspent_skill_points(),
+            skill_point_history: record.skill_point_history().clone(),
             base_stats: record.base_stats(),
             maximum_base_stat: rules.map(crate::ProgressionRules::maximum_base_stat),
             stat_allocations: rules
@@ -1233,6 +1322,8 @@ impl GrowthContext {
                 .collect(),
             learned_nodes,
             learned_skills,
+            learned_skill_ranks,
+            selected_skill_ranks,
             nodes,
             can_apply_now,
             skill_tree_available,
@@ -1257,6 +1348,9 @@ impl GrowthContext {
     pub const fn role(&self) -> ProgressionRole {
         self.role
     }
+    pub const fn job(&self) -> crate::CharacterJob {
+        self.job
+    }
     pub fn character_identity(&self) -> Option<&BehaviorCharacterIdentity> {
         self.character_identity.as_ref()
     }
@@ -1272,6 +1366,9 @@ impl GrowthContext {
     pub const fn unspent_skill_points(&self) -> u32 {
         self.unspent_skill_points
     }
+    pub fn skill_point_history(&self) -> &BTreeMap<crate::CharacterJob, crate::SkillPointHistory> {
+        &self.skill_point_history
+    }
     pub const fn base_stats(&self) -> BaseStats {
         self.base_stats
     }
@@ -1286,6 +1383,12 @@ impl GrowthContext {
     }
     pub fn learned_skills(&self) -> &BTreeSet<String> {
         &self.learned_skills
+    }
+    pub fn learned_skill_ranks(&self) -> &BTreeMap<String, u8> {
+        &self.learned_skill_ranks
+    }
+    pub fn selected_skill_ranks(&self) -> &BTreeMap<String, u8> {
+        &self.selected_skill_ranks
     }
     pub fn nodes(&self) -> &[GrowthNode] {
         &self.nodes
@@ -1306,9 +1409,14 @@ impl GrowthContext {
 pub struct GrowthNode {
     id: String,
     branch_id: String,
+    job_id: crate::CharacterJob,
+    domain: crate::SkillTreeNodeDomain,
     display_name: String,
     description: String,
     grant: SkillTreeGrant,
+    skill_rank: Option<u8>,
+    max_rank: Option<u8>,
+    skill_prerequisites: Vec<crate::content::SkillRankPrerequisite>,
     point_cost: u16,
     required_job_level: u8,
     prerequisites: Vec<String>,
@@ -1324,6 +1432,7 @@ pub enum GrowthNodeBlockReason {
     NotPlayerCharacter,
     JobLevelTooLow,
     PrerequisiteNotLearned,
+    SkillRankOutOfOrder,
     InsufficientSkillPoints,
 }
 
@@ -1334,6 +1443,12 @@ impl GrowthNode {
     pub fn branch_id(&self) -> &str {
         &self.branch_id
     }
+    pub const fn job_id(&self) -> crate::CharacterJob {
+        self.job_id
+    }
+    pub const fn domain(&self) -> crate::SkillTreeNodeDomain {
+        self.domain
+    }
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
@@ -1342,6 +1457,15 @@ impl GrowthNode {
     }
     pub fn grant(&self) -> &SkillTreeGrant {
         &self.grant
+    }
+    pub const fn skill_rank(&self) -> Option<u8> {
+        self.skill_rank
+    }
+    pub const fn max_rank(&self) -> Option<u8> {
+        self.max_rank
+    }
+    pub fn skill_prerequisites(&self) -> &[crate::content::SkillRankPrerequisite] {
+        &self.skill_prerequisites
     }
     pub const fn point_cost(&self) -> u16 {
         self.point_cost
@@ -1423,7 +1547,7 @@ pub(crate) fn validate_growth_decision(
             {
                 return false;
             }
-            let Some(tree) = content.skill_tree(record.class_id()) else {
+            let Some(tree) = content.skill_tree_for_job(record.class_id(), record.job()) else {
                 return false;
             };
             let Some(node) = tree.node(node_id) else {
@@ -1793,46 +1917,58 @@ pub(crate) fn resolve_player_behavior_decision(
         return Err(());
     }
 
-    let request = match decision.combat() {
-        Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
-            let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
-                return Err(());
-            };
-            if !authorized_target(*target) {
-                return Err(());
-            }
-            let target_view = context.perception().entity(*target).ok_or(())?;
-            let actor_view = context.perception().entity(actor).ok_or(())?;
-            let valid = match skill.target() {
-                TargetRule::SelfOnly => *target == actor,
-                TargetRule::Friendly => {
-                    target_view.is_alive()
-                        && context.party_targets().contains(target)
-                        && actor_view.faction().is_friendly_to(target_view.faction())
-                }
-                TargetRule::FriendlyKnockedOut => {
-                    *target != actor
-                        && !target_view.is_alive()
-                        && context.party_targets().contains(target)
-                        && actor_view.faction().is_friendly_to(target_view.faction())
-                }
-                TargetRule::Hostile => {
-                    target_view.is_alive()
-                        && context.hostile_session_targets().contains(target)
-                        && actor_view.faction().is_hostile_to(target_view.faction())
-                }
-            };
-            if !valid {
-                return Err(());
-            }
-            Some(CombatRequest::use_skill(actor, *target, skill_id.clone()))
-        }
-        // Player routines never cancel a cast or spend items. Cast interruption remains a
-        // deliberate manual action; item use stays on the existing manual request path.
-        Some(BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. }) => {
+    let request = if let Some((skill_id, target, rank)) =
+        decision.combat().and_then(behavior_skill_request)
+    {
+        let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
+            return Err(());
+        };
+        if rank.is_some_and(|rank| rank == 0 || rank > skill.learned_rank())
+            || !authorized_target(target)
+        {
             return Err(());
         }
-        None => None,
+        let target_view = context.perception().entity(target).ok_or(())?;
+        let actor_view = context.perception().entity(actor).ok_or(())?;
+        let valid = match skill.target() {
+            TargetRule::SelfOnly => target == actor,
+            TargetRule::Friendly => {
+                target_view.is_alive()
+                    && context.party_targets().contains(&target)
+                    && actor_view.faction().is_friendly_to(target_view.faction())
+            }
+            TargetRule::FriendlyKnockedOut => {
+                target != actor
+                    && !target_view.is_alive()
+                    && context.party_targets().contains(&target)
+                    && actor_view.faction().is_friendly_to(target_view.faction())
+            }
+            TargetRule::Hostile => {
+                target_view.is_alive()
+                    && context.hostile_session_targets().contains(&target)
+                    && actor_view.faction().is_hostile_to(target_view.faction())
+            }
+        };
+        if !valid {
+            return Err(());
+        }
+        Some(rank.map_or_else(
+            || CombatRequest::use_skill(actor, target, skill_id.to_owned()),
+            |rank| CombatRequest::use_skill_at_rank(actor, target, skill_id.to_owned(), rank),
+        ))
+    } else {
+        match decision.combat() {
+            // Player routines never cancel a cast or spend items. Cast interruption remains a
+            // deliberate manual action; item use stays on the existing manual request path.
+            Some(BehaviorCombatRequest::CancelCast | BehaviorCombatRequest::UseItem { .. }) => {
+                return Err(());
+            }
+            Some(
+                BehaviorCombatRequest::UseSkill { .. }
+                | BehaviorCombatRequest::UseSkillAtRank { .. },
+            ) => unreachable!("skill request was handled above"),
+            None => None,
+        }
     };
 
     let movement = if !movement_allowed {
@@ -1858,19 +1994,17 @@ pub(crate) fn resolve_player_behavior_decision(
         }
     };
     if let (
-        Some(CombatRequest::UseSkill {
-            target, skill_id, ..
-        }),
+        Some((skill_id, target, _)),
         Some(BehaviorMovementRequest::Follow {
             target: movement_target,
         }),
-    ) = (&request, movement)
+    ) = (decision.combat().and_then(behavior_skill_request), movement)
         && context
             .skills()
             .iter()
             .find(|skill| skill.id() == skill_id)
             .is_some_and(|skill| skill.target() == TargetRule::Hostile)
-        && target != &movement_target
+        && target != movement_target
     {
         return Err(());
     }
@@ -2125,7 +2259,7 @@ pub(crate) fn resolve_behavior_decision(
     }
 
     let actor = context.actor();
-    if let Some(BehaviorCombatRequest::UseSkill { skill_id, .. }) = decision.combat()
+    if let Some((skill_id, _, _)) = decision.combat().and_then(behavior_skill_request)
         && input.content.skill(skill_id).is_some()
         && !context.skills().iter().any(|skill| skill.id() == skill_id)
     {
@@ -2134,29 +2268,40 @@ pub(crate) fn resolve_behavior_decision(
 
     let attack_order_target = designated_party_attack_target(input, context);
     let assignment = NpcAssignment::new(actor, context.role(), input.follow_target);
-    let request = match decision.combat() {
-        Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
-            if !live_session_target(input, context, *target) {
-                return Err(());
+    let request = if let Some((skill_id, target, rank)) =
+        decision.combat().and_then(behavior_skill_request)
+    {
+        if !live_session_target(input, context, target) {
+            return Err(());
+        }
+        Some(rank.map_or_else(
+            || CombatRequest::use_skill(actor, target, skill_id.to_owned()),
+            |rank| CombatRequest::use_skill_at_rank(actor, target, skill_id.to_owned(), rank),
+        ))
+    } else {
+        match decision.combat() {
+            Some(BehaviorCombatRequest::CancelCast) => Some(CombatRequest::cancel_cast(actor)),
+            Some(BehaviorCombatRequest::UseItem { item_id }) => {
+                Some(CombatRequest::use_item(actor, item_id.clone()))
             }
-            Some(CombatRequest::use_skill(actor, *target, skill_id.clone()))
+            Some(
+                BehaviorCombatRequest::UseSkill { .. }
+                | BehaviorCombatRequest::UseSkillAtRank { .. },
+            ) => unreachable!("skill request was handled above"),
+            None => None,
         }
-        Some(BehaviorCombatRequest::CancelCast) => Some(CombatRequest::cancel_cast(actor)),
-        Some(BehaviorCombatRequest::UseItem { item_id }) => {
-            Some(CombatRequest::use_item(actor, item_id.clone()))
-        }
-        None => None,
     };
-    let request_target = match decision.combat() {
-        Some(BehaviorCombatRequest::UseSkill { target, .. }) => Some(*target),
-        _ => None,
-    };
+    let request_target = decision
+        .combat()
+        .and_then(behavior_skill_request)
+        .map(|(_, target, _)| target);
 
     if let (
         Some(focus_target),
         Some(request_target),
-        Some(BehaviorCombatRequest::UseSkill { skill_id, .. }),
+        Some(BehaviorCombatRequest::UseSkill { .. } | BehaviorCombatRequest::UseSkillAtRank { .. }),
     ) = (decision.target(), request_target, decision.combat())
+        && let Some((skill_id, _, _)) = decision.combat().and_then(behavior_skill_request)
         && input
             .content
             .skill(skill_id)
@@ -2185,7 +2330,10 @@ pub(crate) fn resolve_behavior_decision(
                     .is_some_and(|entity| actor_faction.is_hostile_to(entity.faction()))
         });
         let attack_conflicts = match decision.combat() {
-            Some(BehaviorCombatRequest::UseSkill { skill_id, target }) => {
+            Some(BehaviorCombatRequest::UseSkill { skill_id, target })
+            | Some(BehaviorCombatRequest::UseSkillAtRank {
+                skill_id, target, ..
+            }) => {
                 *target != order_target
                     && input
                         .content
@@ -2508,7 +2656,12 @@ mod player_behavior_tests {
             .expect("valid learned resurrection target");
         assert!(matches!(
             result.request(),
-            Some(crate::CombatRequest::UseSkill { actor, target, skill_id })
+            Some(crate::CombatRequest::UseSkill {
+                actor,
+                target,
+                skill_id,
+                ..
+            })
                 if *actor == player && *target == downed && skill_id == "resurrection"
         ));
 

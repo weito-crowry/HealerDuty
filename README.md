@@ -48,6 +48,8 @@
 | Phase 8N-F | party自律狩りのCamp/Mobile方針をLuaへ接続し、`176bf2b0`でmainへ統合済み |
 | Phase 8N-G | NPC個体の自動ステ配分とplayer育成slotを通常fieldへ接続し`c28bf76d`でmainへ統合済み |
 
+TaskHub #934のPhase 2-Cでは、RO Pre-Renewalを参照したskill rank、job別tree、職別point履歴、save移行の共通基盤を追加しました。個別技能の完全な数値・効果は後続のAcolyte/Priest段階で確定します。[Phase 2-C契約](docs/design/phase2c-skill-system.md)と[closeout](docs/roadmap/phase2c-skill-system.md)を参照してください。
+
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
 Phase 7A/Bでは通常森林fieldの勝利からplayerと味方NPCへBase/Job XP、currency、個別抽選itemを付与し、成長と受領報酬をcore正本で保持します。当初の7A/B上限はBase/Jobとも20/10、開始Levelは1、Base levelごと能力point+3、Job levelごとskill point+1でした。7CでJob capを20へ延長し、既存のLevel 1〜10 XP閾値を保ちました。slime 1体はBase XP 25/Job XP 15を与えるため、2体撃破で最初のBase/Job level upに届きます。能力pointをINTに3配るとmax MPが24増え、現在MPを変えず、通常skill効果へ反映します。P0空間query改善ではverify-bossのcandidate数を345,280から128,592へ62.8%減らし、同じ582 tick勝利を維持しました。詳細な仮値、性能前後、検証は[Phase 7ロードマップ](docs/roadmap/phase7-progression.md)と[7A/B契約](docs/design/phase7ab-progression-rewards.md)を参照してください。7E/Fでは通常fieldの進行をversion付きJSONで保存し、Windows user dataの`user://HealerDuty/save.json`と直前backupを使います。GUI目視とOS mouse eventは`NOT_RUN`です。
@@ -66,6 +68,8 @@ Phase 1A〜F、Phase 2、Phase 3A/B、Phase 3C/D、Phase 3E/F、Phase 4A/B〜4F�
 - [ロードマップとPhase 1B〜Fの実装契約](docs/roadmap/phase1a-design-foundation.md)
 - [Phase 1-B 6能力体系・旧save移行契約](docs/design/phase1b-six-attributes-mnd-migration.md)
 - [Phase 2 フィールド移動と空間境界](docs/roadmap/phase2-field-movement.md)
+- [TaskHub #934 Phase 2-C skill system契約](docs/design/phase2c-skill-system.md)
+- [TaskHub #934 Phase 2-C closeout](docs/roadmap/phase2c-skill-system.md)
 - [Phase 3 戦闘・スキル実行](docs/roadmap/phase3-combat.md)
 - [Phase 4 NPC自律戦闘](docs/roadmap/phase4-npc-ai.md)
 - [Phase 5 戦闘UI](docs/roadmap/phase5-combat-ui.md)
@@ -157,7 +161,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
 - **自己・仲間・対象情報**: 自分のHP/MPは左上で数値表示します。右上は自分を除く仲間3人の名前/役割/投影済みlevel/status iconを表示し、hoverで感知tierに応じた情報を確認します。頭上は透明背景のHP/MP barのみで、自己HP/MPは常に正確なbar、仲間HP/MPは既存tierに従います。HP未習得は公開された定性状態、Basicは公開割合、Preciseは既存の数値/割合を使い、MP Noneは隠します。名前は足元の14px以上固定画面ラベルで表示します。HP警告閾値はpause設定で5〜30%（初期10%）へ変更でき、許可された割合が閾値未満なら赤、閾値ちょうどは緑です。敵意の詳細はparty row tooltipまたは対象情報で確認します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。tierが低下すると許可外の値をclearします。
 - **Escape pause menu / 操作案内**: 起動時に案内dialogは出ません。Escapeでpause menuを開き、最上段の「ゲームに戻る」、保存/読込/backup復元/新規開始、設定、操作案内、育成/skill tree、所持品/装備、shop、終了を選びます。操作案内はmenuからいつでも開けます。空間同期中は再開buttonが無効です。load/backup/new game/終了は確認dialogが出ます。
-- **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。hover tooltipにcontentの効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。`X`で詠唱中断を要求し、`Escape`はpause menuを開閉します。
+- **ホットバー 1〜0 / U・M・T・R**: 1/Qは基本回復、2は即時回復、3は大回復、4は魔法弾、5は再生、6は障壁、7は祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じスキル要求を送ります。習得済みの複数rankがあるskillはslotを右クリックして使用rankを巡回します。hover tooltipにcore投影のrank、効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。MP不足等は目安で、最終可否はcoreが判定します。`X`で詠唱中断を要求し、`Escape`はpause menuを開閉します。
 - **F（明示practice fixtureのみ）**: HP感知段階を切り替えます。「練習・開発」panelのHP/MP/状態/敵意/予兆ごとの自由設定もpractice fixture内だけで有効です。通常森林fieldではこれらのcontrolを無効化し、coreも変更要求を拒否します。訓練damage/poisonと練習リセットも明示的な単一敵training fixture用です。現在の各tierはhotbar上に簡潔に表示し、通常HUDにはAI内部理由やraw tickを常時表示しません。
 - **J / K / G / B**: partyへFollow / Wait / Gather / Restを指示します。Restは戦闘外だけ受理され、解除後は回復を止めます。C / PはCamp（現在地をanchorにする）/ MoveWithPlayer（player追従）を切り替えます。
 - **H / 自律狩り**: 初期OFFです。Hまたは下部操作領域のbuttonで開始/停止します。Campではanchor近辺、MoveWithPlayerではplayer近辺からtankが到達可能な敵を選び、戦闘後はparty状態に応じ休憩または次戦へ進みます。playerの移動/skill/healは手動です。Wait/Rest/Retreatは新しいpullを止めます。KOした味方は自動蘇生せず、蘇生後に再開してください。

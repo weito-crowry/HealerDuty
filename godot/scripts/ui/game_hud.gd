@@ -13,6 +13,7 @@ signal camp_rescue_requested
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
+signal skill_rank_selection_requested(skill_id: String, rank: int)
 signal skill_node_learn_requested(node_id: String)
 signal progression_allocate_requested(stat: String, count: int)
 signal item_use_requested(item_id: String)
@@ -1666,6 +1667,7 @@ func configure_skills(presentations: Array) -> bool:
 			container.add_child(slot)
 			slot.configure(by_id[skill_id], slot_key)
 			slot.skill_requested.connect(_emit_skill_request)
+			slot.skill_rank_selection_requested.connect(_emit_skill_rank_selection)
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
 	_update_hotbar_layout()
@@ -1681,6 +1683,16 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 		var target_rule := str(value.get("target_rule", ""))
 		if skill_id.is_empty() or by_id.has(skill_id) or target_rule not in ["self_only", "friendly", "friendly_knocked_out", "hostile"]:
 			return false
+		var maximum_rank := int(value.get("max_rank", 0))
+		var learned_rank := int(value.get("learned_rank", -1))
+		var selected_rank := int(value.get("selected_rank", 0))
+		var rank_parameters: Variant = value.get("rank_parameters", null)
+		if maximum_rank < 1 or learned_rank < 0 or learned_rank > maximum_rank or selected_rank < 1 or selected_rank > maximum_rank or not rank_parameters is Array or rank_parameters.size() != maximum_rank:
+			return false
+		for index in range(rank_parameters.size()):
+			var parameters: Variant = rank_parameters[index]
+			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or int(parameters.get("mana_cost", -1)) < 0 or int(parameters.get("cast_ticks", -1)) < 0 or int(parameters.get("cooldown_ticks", -1)) < 0:
+				return false
 		by_id[skill_id] = true
 	for assignment in NUMBERED_SKILLS + AUXILIARY_SKILLS:
 		if not by_id.has(str(assignment[1])):
@@ -1717,6 +1729,10 @@ func sync_skill_presentations(presentations: Array) -> void:
 
 func _emit_skill_request(skill_id: String) -> void:
 	skill_requested.emit(skill_id)
+
+
+func _emit_skill_rank_selection(skill_id: String, rank: int) -> void:
+	skill_rank_selection_requested.emit(skill_id, rank)
 
 
 func _update_player_combat_status(status: Dictionary, entities: Array, current_tick: int) -> void:

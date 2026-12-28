@@ -52,7 +52,24 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "gcd_ticks": skill.gcd_ticks(),
                 "recovery_ticks": skill.recovery_ticks(),
                 "cooldown_remaining_ticks": skill.cooldown_remaining_ticks(),
-                "ready": skill.ready()
+                "ready": skill.ready(),
+                "learned_rank": skill.learned_rank(),
+                "selected_rank": skill.selected_rank(),
+                "max_rank": skill.rank_parameters().last().map_or(1, |rank| rank.rank()),
+                "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
+                    "rank": rank.rank(),
+                    "mana_cost": rank.mana_cost(),
+                    "cast_ticks": rank.cast_ticks(),
+                    "cooldown_ticks": rank.cooldown_ticks(),
+                    "gcd_ticks": rank.gcd_ticks(),
+                    "recovery_ticks": rank.recovery_ticks(),
+                    "range_m": rank.range_m(),
+                    "effect": {
+                        "power_basis_points": rank.effect().power_basis_points(),
+                        "flat_amount": rank.effect().flat_amount(),
+                        "duration_ticks": rank.effect().duration_ticks()
+                    }
+                })).collect::<Vec<_>>()
             })
         })
         .collect::<Vec<_>>();
@@ -212,6 +229,7 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
     let cast = context.combat_status().cast().map(|cast| {
         json!({
             "skill_id": cast.skill_id(),
+            "skill_rank": cast.skill_rank(),
             "target_id": cast.target().as_u64().to_string(),
             "started_at_tick": cast.started_at_tick(),
             "completes_at_tick": cast.completes_at_tick()
@@ -299,7 +317,24 @@ pub(crate) fn player_behavior(
                 "gcd_ticks": skill.gcd_ticks(),
                 "recovery_ticks": skill.recovery_ticks(),
                 "cooldown_remaining_ticks": skill.cooldown_remaining_ticks(),
-                "ready": skill.ready()
+                "ready": skill.ready(),
+                "learned_rank": skill.learned_rank(),
+                "selected_rank": skill.selected_rank(),
+                "max_rank": skill.rank_parameters().last().map_or(1, |rank| rank.rank()),
+                "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
+                    "rank": rank.rank(),
+                    "mana_cost": rank.mana_cost(),
+                    "cast_ticks": rank.cast_ticks(),
+                    "cooldown_ticks": rank.cooldown_ticks(),
+                    "gcd_ticks": rank.gcd_ticks(),
+                    "recovery_ticks": rank.recovery_ticks(),
+                    "range_m": rank.range_m(),
+                    "effect": {
+                        "power_basis_points": rank.effect().power_basis_points(),
+                        "flat_amount": rank.effect().flat_amount(),
+                        "duration_ticks": rank.effect().duration_ticks()
+                    }
+                })).collect::<Vec<_>>()
             })
         })
         .collect::<Vec<_>>();
@@ -308,6 +343,7 @@ pub(crate) fn player_behavior(
     let cast = status.cast().map(|cast| {
         json!({
             "skill_id": cast.skill_id(),
+            "skill_rank": cast.skill_rank(),
             "target_id": cast.target().as_u64().to_string(),
             "started_at_tick": cast.started_at_tick(),
             "completes_at_tick": cast.completes_at_tick()
@@ -407,8 +443,8 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
         .iter()
         .map(|node| {
             let grant = match node.grant() {
-                healer_duty_core::SkillTreeGrant::Skill { skill_id } => {
-                    json!({"kind": "skill", "skill_id": skill_id})
+                healer_duty_core::SkillTreeGrant::Skill { skill_id, rank } => {
+                    json!({"kind": "skill", "skill_id": skill_id, "rank": rank})
                 }
                 healer_duty_core::SkillTreeGrant::Perception { axis, tier } => {
                     json!({"kind": "perception", "axis": format!("{axis:?}").to_ascii_lowercase(), "tier": format!("{tier:?}").to_ascii_lowercase()})
@@ -417,12 +453,23 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
             json!({
                 "id": node.id(),
                 "branch_id": node.branch_id(),
+                "job_id": format!("{:?}", node.job_id()).to_ascii_lowercase(),
+                "domain": match node.domain() {
+                    healer_duty_core::SkillTreeNodeDomain::RoSkill => "ro_skill",
+                    healer_duty_core::SkillTreeNodeDomain::PerceptionExtension => "perception_extension"
+                },
                 "display_name": node.display_name(),
                 "description": node.description(),
                 "grant": grant,
                 "point_cost": node.point_cost(),
                 "required_job_level": node.required_job_level(),
                 "prerequisites": node.prerequisites(),
+                "skill_prerequisites": node.skill_prerequisites().iter().map(|prerequisite| json!({
+                    "skill_id": prerequisite.skill_id(),
+                    "rank": prerequisite.rank()
+                })).collect::<Vec<_>>(),
+                "skill_rank": node.skill_rank(),
+                "max_rank": node.max_rank(),
                 "learned": node.learned(),
                 "eligible": node.eligible(),
                 "blocking_reason": node.blocking_reason().map(|reason| format!("{reason:?}").to_ascii_lowercase())
@@ -443,6 +490,16 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
             )
         })
         .collect::<BTreeMap<_, _>>();
+    let skill_point_history = context
+        .skill_point_history()
+        .iter()
+        .map(|(job, history)| {
+            (
+                format!("{:?}", job).to_ascii_lowercase(),
+                json!({"earned": history.earned(), "spent": history.spent()}),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     let value = json!({
         "api_version": 1,
         "actor_id": context.actor().as_u64().to_string(),
@@ -451,11 +508,13 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
         "knocked_out": context.is_knocked_out(),
         "character_identity": character_identity,
         "class_id": context.class_id(),
+        "job_id": format!("{:?}", context.job()).to_ascii_lowercase(),
         "role": format!("{:?}", context.role()).to_ascii_lowercase(),
         "base_level": context.base_level(),
         "job_level": context.job_level(),
         "unspent_stat_points": context.unspent_stat_points(),
         "unspent_skill_points": context.unspent_skill_points(),
+        "skill_point_history": skill_point_history,
         "base_stats": {
             "str": context.base_stats().strength(),
             "vit": context.base_stats().vitality(),
@@ -469,6 +528,8 @@ pub(crate) fn growth(context: &GrowthContext) -> Result<Value, String> {
         "unconnected_combat_stats": context.unconnected_combat_stats().iter().map(|stat| stat.key()).collect::<Vec<_>>(),
         "learned_nodes": context.learned_nodes(),
         "learned_skills": context.learned_skills(),
+        "learned_skill_ranks": context.learned_skill_ranks(),
+        "selected_skill_ranks": context.selected_skill_ranks(),
         "nodes": nodes,
         "can_apply_now": context.can_apply_now(),
         "skill_tree_available": context.skill_tree_available()

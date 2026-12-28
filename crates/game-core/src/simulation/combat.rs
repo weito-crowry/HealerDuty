@@ -13,16 +13,29 @@ pub(super) struct EffectAttribution<'a> {
     pub status_id: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SkillRequestValidation<'a> {
+    pub actor: EntityId,
+    pub target: EntityId,
+    pub skill_id: &'a str,
+    pub requested_rank: Option<u8>,
+    pub check_readiness: bool,
+}
+
 impl Simulation {
     pub(super) fn validate_skill_request(
         &self,
-        actor: EntityId,
-        target: EntityId,
-        skill_id: &str,
+        request: SkillRequestValidation<'_>,
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
-        check_readiness: bool,
-    ) -> Result<(), CombatRejectionReason> {
+    ) -> Result<u8, CombatRejectionReason> {
+        let SkillRequestValidation {
+            actor,
+            target,
+            skill_id,
+            requested_rank,
+            check_readiness,
+        } = request;
         let actor_entity = self
             .world
             .entity(actor)
@@ -40,6 +53,22 @@ impl Simulation {
         {
             return Err(CombatRejectionReason::SkillNotLearned);
         }
+        let learned_rank = self
+            .progression_character(actor)
+            .map_or(1, |character| character.learned_skill_rank(skill_id));
+        let skill_rank = requested_rank.unwrap_or_else(|| {
+            self.progression_character(actor)
+                .map_or(1, |character| character.selected_skill_rank(skill_id))
+        });
+        if skill_rank == 0
+            || skill.rank_parameters(skill_rank).is_none()
+            || (!self.practice_access && skill_rank > learned_rank)
+        {
+            return Err(CombatRejectionReason::SkillRankNotLearned);
+        }
+        let rank_parameters = skill
+            .rank_parameters(skill_rank)
+            .expect("rank was validated above");
         let target_entity = self
             .world
             .entity(target)
@@ -88,7 +117,7 @@ impl Simulation {
         if actor_entity
             .position()
             .distance_to(target_entity.position())
-            > f64::from(skill.range_m())
+            > f64::from(rank_parameters.range_m())
         {
             return Err(CombatRejectionReason::OutOfRange);
         }
@@ -104,7 +133,7 @@ impl Simulation {
                 }
             }
         }
-        if actor_entity.mana().current_mp() < skill.mana_cost() {
+        if actor_entity.mana().current_mp() < rank_parameters.mana_cost() {
             return Err(CombatRejectionReason::NotEnoughMana);
         }
         if check_readiness {
@@ -129,7 +158,7 @@ impl Simulation {
                 return Err(CombatRejectionReason::Cooldown);
             }
         }
-        Ok(())
+        Ok(skill_rank)
     }
 
     pub(super) fn cancel_invalid_or_moved_casts(&mut self, events: &mut Vec<CombatEvent>) {
@@ -212,16 +241,24 @@ impl Simulation {
                 continue;
             };
             let result = if let Some(area) = cast.area {
-                self.resolve_area_cast(actor, &cast.skill_id, area, content, line_of_sight)
-                    .map(|(area_events, area_internal_effects)| {
-                        events.extend(area_events);
-                        internal_effects.extend(area_internal_effects);
-                    })
+                self.resolve_area_cast(
+                    actor,
+                    &cast.skill_id,
+                    cast.skill_rank,
+                    area,
+                    content,
+                    line_of_sight,
+                )
+                .map(|(area_events, area_internal_effects)| {
+                    events.extend(area_events);
+                    internal_effects.extend(area_internal_effects);
+                })
             } else {
                 self.resolve_skill(
                     actor,
                     cast.target,
                     &cast.skill_id,
+                    cast.skill_rank,
                     content,
                     line_of_sight,
                     events,
@@ -233,6 +270,7 @@ impl Simulation {
                     actor,
                     target: cast.target,
                     skill_id: cast.skill_id,
+                    skill_rank: cast.skill_rank,
                 }),
                 Err(reason) => combat_events.push(CombatEvent::CastCancelled {
                     actor,
@@ -251,15 +289,29 @@ impl Simulation {
         actor: EntityId,
         target: EntityId,
         skill_id: &str,
+        skill_rank: u8,
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
         events: &mut Vec<SimulationEvent>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) -> Result<(), CombatRejectionReason> {
-        self.validate_skill_request(actor, target, skill_id, content, line_of_sight, false)?;
+        self.validate_skill_request(
+            SkillRequestValidation {
+                actor,
+                target,
+                skill_id,
+                requested_rank: Some(skill_rank),
+                check_readiness: false,
+            },
+            content,
+            line_of_sight,
+        )?;
         let skill = content
             .skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
+        let rank_parameters = skill
+            .rank_parameters(skill_rank)
+            .ok_or(CombatRejectionReason::SkillRankNotLearned)?;
         let effects = content
             .effects_for_skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
@@ -267,13 +319,13 @@ impl Simulation {
             .world
             .mana_mut(actor)
             .expect("live actor has mana")
-            .consume(skill.mana_cost())
+            .consume(rank_parameters.mana_cost())
         {
             return Err(CombatRejectionReason::NotEnoughMana);
         }
         internal_effects.push(InternalEffectEvent::ManaSpent {
             actor,
-            amount: skill.mana_cost(),
+            amount: rank_parameters.mana_cost(),
         });
 
         for effect in effects {
@@ -375,9 +427,12 @@ impl Simulation {
             .expect("live actor has combat state");
         state.cooldowns.insert(
             skill_id.to_owned(),
-            self.tick.saturating_add(u64::from(skill.cooldown_ticks())),
+            self.tick
+                .saturating_add(u64::from(rank_parameters.cooldown_ticks())),
         );
-        state.recovery_until_tick = self.tick.saturating_add(u64::from(skill.recovery_ticks()));
+        state.recovery_until_tick = self
+            .tick
+            .saturating_add(u64::from(rank_parameters.recovery_ticks()));
         Ok(())
     }
 
