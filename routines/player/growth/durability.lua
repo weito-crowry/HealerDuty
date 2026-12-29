@@ -1,4 +1,4 @@
-local skill_priority = { "barrier", "protection", "greater_heal", "hp_basic", "statuses_basic", "resurrection" }
+local skill_priority = { "barrier", "protection", "al_heal", "hp_basic", "statuses_basic", "resurrection" }
 local stat_priority = { "vit", "int", "str" }
 
 local function wait(state)

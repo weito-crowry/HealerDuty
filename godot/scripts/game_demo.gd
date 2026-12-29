@@ -131,6 +131,7 @@ func _ready() -> void:
 func _connect_hud() -> void:
 	hud.entity_selected.connect(_select_entity)
 	hud.skill_requested.connect(_submit_skill)
+	hud.skill_rank_use_requested.connect(_submit_skill)
 	hud.skill_rank_selection_requested.connect(_select_skill_rank)
 	hud.sense_requested.connect(_advance_sense)
 	hud.perception_axis_set.connect(_set_perception_axis)
@@ -704,13 +705,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_advance_sense()
 				get_viewport().set_input_as_handled()
 			KEY_Q, KEY_1:
-				_heal_selected()
+				_submit_skill("al_heal", 1)
 				get_viewport().set_input_as_handled()
 			KEY_2:
 				_submit_skill("quick_heal")
 				get_viewport().set_input_as_handled()
 			KEY_3:
-				_submit_skill("greater_heal")
+				_submit_skill("al_heal", 2)
 				get_viewport().set_input_as_handled()
 			KEY_4:
 				_submit_skill("magic_bolt")
@@ -722,7 +723,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_submit_skill("barrier")
 				get_viewport().set_input_as_handled()
 			KEY_7:
-				_submit_skill("blessing")
+				_submit_skill("custom_damage_blessing")
 				get_viewport().set_input_as_handled()
 			KEY_8:
 				_submit_skill("protection")
@@ -2317,10 +2318,10 @@ func _pick_entity_from_world(screen_position: Vector2) -> bool:
 	return false
 
 
-func _heal_selected() -> void: _submit_skill("basic_heal")
+func _heal_selected() -> void: _submit_skill("al_heal", 1)
 
 
-func _submit_skill(skill_id: String) -> void:
+func _submit_skill(skill_id: String, requested_rank: int = 0) -> void:
 	if core == null or not entity_ids_by_role.has("player"):
 		return
 	var presentation: Dictionary = hud.skill_presentation(skill_id)
@@ -2332,7 +2333,7 @@ func _submit_skill(skill_id: String) -> void:
 	if target_id < 0:
 		hud.set_feedback("対象を選択してください。")
 		return
-	var queued: bool = core.call("queue_skill", player_id, target_id, skill_id)
+	var queued: bool = core.call("queue_skill_at_rank", player_id, target_id, skill_id, requested_rank) if requested_rank > 0 else core.call("queue_skill", player_id, target_id, skill_id)
 	if queued:
 		hud.set_feedback("%sへ%sを要求しました。" % [
 			"自分" if target_id == player_id else _actor_display_name(target_id),

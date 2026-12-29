@@ -134,7 +134,7 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
     );
     root.write(
         "player/heal.lua",
-        "return { decide = function(ctx, state) state = state or {}; local found = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'basic_heal' then found = true end end; if not found then error('learned skill missing') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'basic_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
+        "return { decide = function(ctx, state) state = state or {}; local found = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found = true end end; if not found then error('learned skill missing') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
     );
     root.write(
         "player/support.lua",
@@ -188,7 +188,7 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
             skill_id,
             ..
         })
-            if *actor == player && *target == player && skill_id == "basic_heal"
+            if *actor == player && *target == player && skill_id == "al_heal"
     ));
     assert_eq!(manager.metrics().calls, 1);
 

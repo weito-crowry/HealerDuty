@@ -1,7 +1,7 @@
 extends SceneTree
 
 const VIEWPORTS := [Vector2i(1024, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]
-const EXPECTED_SKILL_TREE_NODES := 24
+const EXPECTED_SKILL_TREE_NODES := 124
 const MAX_VERIFICATION_FRAMES := 1800
 
 var verification_finished := false

@@ -244,6 +244,7 @@ pub struct SkillTreeNode {
     required_job_level: u8,
     prerequisites: Vec<String>,
     initial: bool,
+    acquisition: SkillTreeAcquisition,
 }
 
 impl SkillTreeNode {
@@ -283,6 +284,18 @@ impl SkillTreeNode {
     pub const fn initial(&self) -> bool {
         self.initial
     }
+
+    pub const fn acquisition(&self) -> SkillTreeAcquisition {
+        self.acquisition
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillTreeAcquisition {
+    #[default]
+    SkillPoints,
+    Quest,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -927,6 +940,7 @@ pub struct SkillDefinition {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillRankParameters {
     rank: u8,
+    display_name: Option<String>,
     mana_cost: u32,
     cast_ticks: u32,
     cooldown_ticks: u32,
@@ -934,11 +948,16 @@ pub struct SkillRankParameters {
     recovery_ticks: u32,
     range_m: u16,
     effect: SkillRankEffectParameters,
+    execution_state: SkillExecutionState,
+    effect_ids: Vec<String>,
 }
 
 impl SkillRankParameters {
     pub const fn rank(&self) -> u8 {
         self.rank
+    }
+    pub fn display_name(&self) -> Option<&str> {
+        self.display_name.as_deref()
     }
     pub const fn mana_cost(&self) -> u32 {
         self.mana_cost
@@ -960,6 +979,37 @@ impl SkillRankParameters {
     }
     pub const fn effect(&self) -> SkillRankEffectParameters {
         self.effect
+    }
+
+    pub const fn execution_state(&self) -> SkillExecutionState {
+        self.execution_state
+    }
+
+    pub fn effect_ids(&self) -> &[String] {
+        &self.effect_ids
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillExecutionState {
+    #[default]
+    Implemented,
+    LegacyCompatible,
+    NotImplemented,
+}
+
+impl SkillExecutionState {
+    pub const fn is_usable(self) -> bool {
+        !matches!(self, Self::NotImplemented)
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Implemented => "implemented",
+            Self::LegacyCompatible => "legacy_compatible",
+            Self::NotImplemented => "not_implemented",
+        }
     }
 }
 
@@ -1418,6 +1468,8 @@ struct RawSkillTreeNode {
     prerequisites: Vec<String>,
     #[serde(default)]
     initial: bool,
+    #[serde(default)]
+    acquisition: SkillTreeAcquisition,
 }
 
 #[derive(Deserialize)]
@@ -1676,6 +1728,8 @@ struct RawSkill {
     #[serde(default)]
     effect_ids: Option<Vec<String>>,
     #[serde(default)]
+    execution_state: SkillExecutionState,
+    #[serde(default)]
     damage_formula: Option<SkillDamageFormula>,
     target: TargetRule,
     range_m: NonZeroU16,
@@ -1697,6 +1751,8 @@ struct RawSkill {
 struct RawSkillRankParameters {
     rank: NonZeroU8,
     #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
     mana_cost: Option<u32>,
     #[serde(default)]
     cast_ticks: Option<u32>,
@@ -1710,6 +1766,10 @@ struct RawSkillRankParameters {
     range_m: Option<NonZeroU16>,
     #[serde(default)]
     effect: Option<RawSkillRankEffectParameters>,
+    #[serde(default)]
+    execution_state: Option<SkillExecutionState>,
+    #[serde(default)]
+    effect_ids: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -2338,6 +2398,7 @@ fn parse_skill_trees(
             }
             if raw_node.initial {
                 if raw_node.point_cost != 0
+                    || raw_node.acquisition != SkillTreeAcquisition::SkillPoints
                     || required_job_level != 1
                     || node_job_id != tree_job_id
                     || !raw_node.prerequisites.is_empty()
@@ -2350,11 +2411,21 @@ fn parse_skill_trees(
                             .to_owned(),
                     ));
                 }
-            } else if raw_node.point_cost == 0 {
+            } else if raw_node.acquisition == SkillTreeAcquisition::SkillPoints
+                && raw_node.point_cost == 0
+            {
                 return Err(ContentError::semantic(
                     file,
                     format!("{node_path}.point_cost"),
                     "non-initial node cost must be positive".to_owned(),
+                ));
+            } else if raw_node.acquisition == SkillTreeAcquisition::Quest
+                && raw_node.point_cost != 0
+            {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{node_path}.point_cost"),
+                    "quest nodes cannot consume skill points".to_owned(),
                 ));
             }
             let grant = match raw_node.grant {
@@ -2502,6 +2573,7 @@ fn parse_skill_trees(
                 required_job_level,
                 prerequisites: raw_node.prerequisites,
                 initial: raw_node.initial,
+                acquisition: raw_node.acquisition,
             };
             if nodes.insert(node.id.clone(), node).is_some() {
                 return Err(ContentError::semantic(
@@ -2518,9 +2590,36 @@ fn parse_skill_trees(
                 "player skill tree requires at least one initial skill".to_owned(),
             ));
         }
-        for node in nodes.values() {
+        let tree = SkillTreeDefinition {
+            class_id: raw_tree.class_id.clone(),
+            job_id: tree_job_id,
+            inherits: raw_tree.inherits.clone(),
+            display_name: raw_tree.display_name.trim().to_owned(),
+            branches,
+            nodes,
+        };
+        let key = (tree.class_id.clone(), tree.job_id());
+        if trees.insert(key, tree).is_some() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{path}.job_id"),
+                format!("duplicate skill tree for '{}' and job", raw_tree.class_id),
+            ));
+        }
+    }
+    resolve_skill_tree_inheritance(file, &mut trees)?;
+    for tree in trees.values() {
+        let path = format!(
+            "$.skill_trees[class_id={}][job={:?}]",
+            tree.class_id(),
+            tree.job_id()
+        );
+        for node in tree.nodes() {
             for prerequisite_id in node.prerequisites() {
-                if !nodes.contains_key(prerequisite_id) {
+                if !tree
+                    .nodes()
+                    .any(|candidate| candidate.id() == prerequisite_id)
+                {
                     return Err(ContentError::semantic(
                         file,
                         format!("{path}.nodes.{}.prerequisites", node.id()),
@@ -2545,7 +2644,7 @@ fn parse_skill_trees(
                 tier: ObservationTier::Precise,
             } = node.grant()
                 && !node.prerequisites().iter().any(|prerequisite_id| {
-                    nodes.get(prerequisite_id).is_some_and(|prerequisite| {
+                    tree.node(prerequisite_id).is_some_and(|prerequisite| {
                         matches!(
                             prerequisite.grant(),
                             SkillTreeGrant::Perception {
@@ -2563,25 +2662,8 @@ fn parse_skill_trees(
                 ));
             }
         }
-        validate_skill_tree_acyclic(file, &path, &nodes)?;
-        let tree = SkillTreeDefinition {
-            class_id: raw_tree.class_id.clone(),
-            job_id: tree_job_id,
-            inherits: raw_tree.inherits.clone(),
-            display_name: raw_tree.display_name.trim().to_owned(),
-            branches,
-            nodes,
-        };
-        let key = (tree.class_id.clone(), tree.job_id());
-        if trees.insert(key, tree).is_some() {
-            return Err(ContentError::semantic(
-                file,
-                format!("{path}.job_id"),
-                format!("duplicate skill tree for '{}' and job", raw_tree.class_id),
-            ));
-        }
+        validate_skill_tree_acyclic(file, &path, &tree.nodes)?;
     }
-    resolve_skill_tree_inheritance(file, &mut trees)?;
     Ok(trees)
 }
 
@@ -2960,6 +3042,11 @@ impl ContentPack {
                         "effect_ids must not be empty".to_owned(),
                     ));
                 }
+                (None, None)
+                    if raw_skill.execution_state == SkillExecutionState::NotImplemented =>
+                {
+                    Vec::new()
+                }
                 (None, None) => {
                     return Err(ContentError::semantic(
                         &file,
@@ -3116,6 +3203,7 @@ impl ContentPack {
             let rank_parameters = if raw_skill.rank_parameters.is_empty() {
                 vec![SkillRankParameters {
                     rank: 1,
+                    display_name: None,
                     mana_cost: raw_skill.mana_cost,
                     cast_ticks: raw_skill.cast_ticks,
                     cooldown_ticks: raw_skill.cooldown_ticks,
@@ -3127,6 +3215,8 @@ impl ContentPack {
                         flat_amount: 0,
                         duration_ticks: 0,
                     },
+                    execution_state: raw_skill.execution_state,
+                    effect_ids: effect_ids.clone(),
                 }]
             } else {
                 if raw_skill.rank_parameters.len() > 20 {
@@ -3158,6 +3248,12 @@ impl ContentPack {
                             duration_ticks: effect.duration_ticks.unwrap_or(0),
                         },
                     );
+                    let display_name = raw_rank
+                        .display_name
+                        .map(|value| {
+                            presentation_text(&file, &rank_path, "display_name", Some(value), None)
+                        })
+                        .transpose()?;
                     if effect.power_basis_points() > 100_000 {
                         return Err(ContentError::semantic(
                             &file,
@@ -3165,10 +3261,31 @@ impl ContentPack {
                             "effect power must not exceed 100000 basis points".to_owned(),
                         ));
                     }
+                    let execution_state = raw_rank
+                        .execution_state
+                        .unwrap_or(raw_skill.execution_state);
+                    let rank_effect_ids = raw_rank.effect_ids.unwrap_or_else(|| effect_ids.clone());
+                    if execution_state.is_usable() && rank_effect_ids.is_empty() {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{rank_path}.effect_ids"),
+                            "usable skill ranks require at least one effect".to_owned(),
+                        ));
+                    }
+                    for (effect_index, effect_id) in rank_effect_ids.iter().enumerate() {
+                        if !effects.contains_key(effect_id) {
+                            return Err(ContentError::semantic(
+                                &file,
+                                format!("{rank_path}.effect_ids[{effect_index}]"),
+                                format!("unknown effect ID '{effect_id}'"),
+                            ));
+                        }
+                    }
                     rows.insert(
                         raw_rank.rank.get(),
                         SkillRankParameters {
                             rank: raw_rank.rank.get(),
+                            display_name,
                             mana_cost: raw_rank.mana_cost.unwrap_or(raw_skill.mana_cost),
                             cast_ticks: raw_rank.cast_ticks.unwrap_or(raw_skill.cast_ticks),
                             cooldown_ticks: raw_rank
@@ -3182,6 +3299,8 @@ impl ContentPack {
                                 .range_m
                                 .map_or(raw_skill.range_m.get(), NonZeroU16::get),
                             effect,
+                            execution_state,
+                            effect_ids: rank_effect_ids,
                         },
                     );
                 }
@@ -4068,6 +4187,27 @@ impl ContentPack {
                     self.effects
                         .get(effect_id)
                         .expect("validated skill effect reference")
+                        .clone()
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn effects_for_skill_rank(
+        &self,
+        skill_id: &str,
+        rank: u8,
+    ) -> Option<Vec<EffectDefinition>> {
+        let skill = self.skills.get(skill_id)?;
+        let parameters = skill.rank_parameters(rank)?;
+        Some(
+            parameters
+                .effect_ids()
+                .iter()
+                .map(|effect_id| {
+                    self.effects
+                        .get(effect_id)
+                        .expect("validated rank effect reference")
                         .clone()
                 })
                 .collect(),

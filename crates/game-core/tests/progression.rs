@@ -1,7 +1,7 @@
 use healer_duty_core::{
-    BaseStat, CombatRequest, ContentPack, Faction, FieldActorIdentity, FieldActorKind, Health,
-    LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole, ProgressionError,
-    ProgressionRole, Simulation, WorldPosition,
+    BaseStat, CombatRejectionReason, CombatRequest, ContentPack, Faction, FieldActorIdentity,
+    FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
+    ProgressionError, ProgressionRole, Simulation, WorldPosition,
 };
 
 const DEMO: &str = include_str!("../content/demo.json");
@@ -85,29 +85,31 @@ fn ranked_heal_content() -> ContentPack {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|skill| skill["id"] == "basic_heal")
+        .find(|skill| skill["id"] == "al_heal")
         .unwrap();
     heal["job_id"] = serde_json::json!("acolyte");
-    heal["rank_parameters"] = serde_json::json!([
-        {"rank":1,"mana_cost":8,"cast_ticks":20,"cooldown_ticks":20,"range_m":12},
-        {"rank":2,"mana_cost":13,"cast_ticks":30,"cooldown_ticks":40,"range_m":12,
-         "effect":{"power_basis_points":12500,"flat_amount":2,"duration_ticks":0}}
-    ]);
-    data["skill_trees"][0]["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({
-            "id":"basic_heal_rank_2",
-            "job_id":"acolyte",
-            "branch":"recovery",
-            "display_name":"基本回復 II",
-            "description":"基本回復の第2ランクを習得します。",
-            "grant":{"kind":"skill","skill_id":"basic_heal","rank":2},
-            "skill_prerequisites":[{"skill_id":"basic_heal","rank":1}],
-            "point_cost":1,
-            "required_job_level":2,
-            "prerequisites":[]
-        }));
+    heal["rank_parameters"] = serde_json::Value::Array(
+        (1_u8..=10)
+            .map(|rank| match rank {
+                1 => serde_json::json!({
+                    "rank":rank,"effect_ids":["heal_small"],"execution_state":"implemented",
+                    "mana_cost":8,"cast_ticks":20,"cooldown_ticks":20,"gcd_ticks":20,
+                    "recovery_ticks":5,"range_m":12
+                }),
+                2 => serde_json::json!({
+                    "rank":rank,"effect_ids":["heal_greater"],"execution_state":"implemented",
+                    "mana_cost":13,"cast_ticks":30,"cooldown_ticks":40,"gcd_ticks":20,
+                    "recovery_ticks":5,"range_m":12,
+                    "effect":{"power_basis_points":12500,"flat_amount":2,"duration_ticks":0}
+                }),
+                _ => serde_json::json!({
+                    "rank":rank,"execution_state":"not_implemented","mana_cost":0,
+                    "cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,
+                    "range_m":1
+                }),
+            })
+            .collect(),
+    );
     data["monsters"]
         .as_array_mut()
         .unwrap()
@@ -120,9 +122,9 @@ fn ranked_heal_content() -> ContentPack {
 #[test]
 fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
     let content = ranked_heal_content();
-    let heal = content.skill("basic_heal").unwrap();
+    let heal = content.skill("al_heal").unwrap();
     assert_eq!(heal.job_id(), Some(healer_duty_core::CharacterJob::Acolyte));
-    assert_eq!(heal.max_rank(), 2);
+    assert_eq!(heal.max_rank(), 10);
     assert_eq!(heal.rank_parameters(2).unwrap().mana_cost(), 13);
     assert_eq!(
         heal.rank_parameters(2)
@@ -136,7 +138,7 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
         setup_slime_battle(&content, Health::new(100, 100), 4);
     let before = simulation.progression_character(player).unwrap().clone();
     assert_eq!(
-        simulation.select_skill_rank(&content, player, "basic_heal", 2),
+        simulation.select_skill_rank(&content, player, "al_heal", 2),
         Err(ProgressionError::SkillRankNotLearned)
     );
     assert_eq!(simulation.progression_character(player).unwrap(), &before);
@@ -156,13 +158,13 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
             > 0
     );
     simulation
-        .learn_skill_node(&content, player, "basic_heal_rank_2")
+        .learn_skill_node(&content, player, "acolyte_al_heal_rank_2")
         .unwrap();
     let learned = simulation.progression_character(player).unwrap();
-    assert_eq!(learned.learned_skill_rank("basic_heal"), 2);
-    assert_eq!(learned.selected_skill_rank("basic_heal"), 1);
+    assert_eq!(learned.learned_skill_rank("al_heal"), 2);
+    assert_eq!(learned.selected_skill_rank("al_heal"), 1);
     simulation
-        .select_skill_rank(&content, player, "basic_heal", 2)
+        .select_skill_rank(&content, player, "al_heal", 2)
         .unwrap();
 
     let next_enemy = simulation
@@ -196,7 +198,7 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
     let result = simulation
         .advance_combat_tick(
             &content,
-            &[CombatRequest::use_skill(player, tank, "basic_heal")],
+            &[CombatRequest::use_skill(player, tank, "al_heal")],
             &next_los,
         )
         .unwrap();
@@ -225,7 +227,7 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
             skill_id,
             skill_rank: 2,
             ..
-        } if *actor == player && skill_id == "basic_heal"
+        } if *actor == player && skill_id == "al_heal"
     )));
     for _ in 0..30 {
         simulation
@@ -239,13 +241,47 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
 }
 
 #[test]
+fn a_catalogued_unimplemented_skill_is_rejected_before_resource_or_timing_changes() {
+    let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    let quick_heal = data["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "quick_heal")
+        .unwrap();
+    quick_heal["execution_state"] = serde_json::json!("not_implemented");
+    let content =
+        ContentPack::load_json("unimplemented-quick-heal.json", &data.to_string()).unwrap();
+    let (mut simulation, player, tank, _slime, los) =
+        setup_slime_battle(&content, Health::new(100, 100), 4);
+    let before_mp = simulation.combat_status(player).unwrap().current_mp();
+    let result = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, tank, "quick_heal")],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(result.combat_rejections().len(), 1);
+    assert_eq!(
+        result.combat_rejections()[0].reason(),
+        CombatRejectionReason::SkillEffectNotImplemented
+    );
+    let status = simulation.combat_status(player).unwrap();
+    assert_eq!(status.current_mp(), before_mp);
+    assert_eq!(status.cooldown_remaining_ticks("quick_heal"), 0);
+    assert_eq!(status.cast(), None);
+    assert!(simulation.combat_active());
+}
+
+#[test]
 fn ordinary_victory_skill_points_unlock_a_skill_for_the_next_combat_request() {
     let content = content_with_slime_reward(500, 503);
     let (mut simulation, player, tank, slime, mut los) =
         setup_slime_battle(&content, Health::new(100, 100), 1);
 
     let before = simulation.progression_character(player).unwrap().clone();
-    assert!(before.knows_skill("basic_heal"));
+    assert!(before.knows_skill("al_heal"));
     assert!(before.knows_skill("magic_bolt"));
     assert!(!before.knows_skill("barrier"));
     let tank_loadout = simulation.progression_character(tank).unwrap();
@@ -683,14 +719,14 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     assert_eq!(priest.unspent_skill_points(), 28);
     assert!(priest.knows_skill("barrier"));
     restored
-        .learn_skill_node(&content, player, "greater_heal")
+        .learn_skill_node(&content, player, "acolyte_al_heal_rank_2")
         .unwrap();
 }
 
 #[test]
 fn job_change_respects_level_39_and_50_boundaries() {
     use healer_duty_core::CharacterJob;
-    for level in [39_u8, 50] {
+    for level in [39_u8, 40, 50] {
         let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
         let threshold = data["progression"]["job_xp_thresholds"][usize::from(level - 1)].clone();
         let slime = data["monsters"]
@@ -722,6 +758,17 @@ fn job_change_respects_level_39_and_50_boundaries() {
             level
         );
         sim.learn_skill_node(&content, player, "barrier").unwrap();
+        let allocated = sim.progression_character(player).unwrap();
+        assert_eq!(
+            allocated.skill_point_history()[&CharacterJob::Acolyte].earned(),
+            u32::from(level - 1)
+        );
+        assert_eq!(
+            allocated.skill_point_history()[&CharacterJob::Acolyte].spent(),
+            u32::from(level - 1),
+            "Job Lv.{level} can allocate the full earned point budget"
+        );
+        assert_eq!(allocated.unspent_skill_points(), 0);
         let before = sim.progression_character(player).unwrap().clone();
         let result = sim.change_character_job(&content, player, CharacterJob::Priest);
         if level == 39 {
@@ -733,10 +780,60 @@ fn job_change_respects_level_39_and_50_boundaries() {
                 sim.progression_character(player)
                     .unwrap()
                     .previous_job_level(),
-                Some(50)
+                Some(level)
             );
         }
     }
+}
+
+#[test]
+fn quest_skill_nodes_are_catalogued_but_not_skill_point_learnable() {
+    use healer_duty_core::SkillTreeAcquisition;
+
+    let content = ContentPack::embedded_demo().unwrap();
+    let tree = content
+        .skill_tree_for_job("healer", healer_duty_core::CharacterJob::Acolyte)
+        .unwrap();
+    let first_aid = tree.node("novice_nv_firstaid_rank_1").unwrap();
+    let family_skill = tree.node("novice_we_callbaby_rank_1").unwrap();
+    let holy_light = tree.node("acolyte_al_holylight_rank_1").unwrap();
+    assert_eq!(first_aid.acquisition(), SkillTreeAcquisition::Quest);
+    assert_eq!(family_skill.acquisition(), SkillTreeAcquisition::Quest);
+    assert_eq!(holy_light.acquisition(), SkillTreeAcquisition::Quest);
+    assert_eq!(first_aid.point_cost(), 0);
+    assert_eq!(family_skill.point_cost(), 0);
+    assert_eq!(holy_light.point_cost(), 0);
+    assert_eq!(content.skill("nv_firstaid").unwrap().max_rank(), 1);
+    assert_eq!(content.skill("we_callbaby").unwrap().max_rank(), 1);
+    assert!(content.skill("nv_trickdead").is_none());
+
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+            None,
+        )
+        .unwrap();
+    let before = simulation.progression_character(player).unwrap().clone();
+    for node in [first_aid, family_skill, holy_light] {
+        assert_eq!(
+            simulation.learn_skill_node(&content, player, node.id()),
+            Err(ProgressionError::QuestSkillRequiresAward),
+            "{} is quest-awarded rather than skill-point learned",
+            node.id()
+        );
+    }
+    assert_eq!(simulation.progression_character(player).unwrap(), &before);
 }
 
 #[test]
@@ -825,7 +922,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     los.set(player, patient, LineOfSight::Clear);
     for tick in 0..=20 {
         let requests = if tick == 0 {
-            vec![CombatRequest::use_skill(player, patient, "basic_heal")]
+            vec![CombatRequest::use_skill(player, patient, "al_heal")]
         } else {
             Vec::new()
         };

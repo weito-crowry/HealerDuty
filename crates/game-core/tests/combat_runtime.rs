@@ -102,7 +102,7 @@ fn cast_resolves_at_start_tick_plus_duration_and_applies_mp_only_on_success() {
     let los = clear_pairs(&f);
     let start = combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &los
     );
     assert_eq!(hp(&f, f.ally), 50);
@@ -133,7 +133,7 @@ fn cast_resolves_at_start_tick_plus_duration_and_applies_mp_only_on_success() {
         f.simulation.combat_status(f.player).unwrap().current_mp(),
         92
     );
-    assert!(finish.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "basic_heal")));
+    assert!(finish.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "al_heal")));
 }
 
 #[test]
@@ -730,7 +730,7 @@ fn invalid_request_does_not_block_later_actor_or_same_actor_request() {
     let result = combat_tick!(
         f,
         &[
-            CombatRequest::use_skill(f.player, f.enemy, "basic_heal"),
+            CombatRequest::use_skill(f.player, f.enemy, "al_heal"),
             CombatRequest::use_skill(f.player, f.ally, "quick_heal"),
             CombatRequest::use_skill(second_player, f.ally, "quick_heal"),
         ],
@@ -765,7 +765,7 @@ fn one_actor_cannot_start_two_skills_during_the_same_tick_gcd() {
         f,
         &[
             CombatRequest::use_skill(f.player, f.ally, "quick_heal"),
-            CombatRequest::use_skill(f.player, f.ally, "basic_heal"),
+            CombatRequest::use_skill(f.player, f.ally, "al_heal"),
         ],
         &los
     );
@@ -788,7 +788,7 @@ fn mp_exhaustion_and_target_side_are_checked_before_skill_start() {
     let result = combat_tick!(
         f,
         &[
-            CombatRequest::use_skill(f.player, f.ally, "basic_heal"),
+            CombatRequest::use_skill(f.player, f.ally, "al_heal"),
             CombatRequest::use_skill(f.player, f.enemy, "magic_bolt"),
         ],
         &los
@@ -1099,7 +1099,7 @@ fn cast_rechecks_blocked_los_at_completion_and_spends_no_mp() {
     let clear = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &clear
     );
     for _ in 0..19 {
@@ -1119,7 +1119,7 @@ fn cast_rechecks_blocked_los_at_completion_and_spends_no_mp() {
             .contains(&CombatEvent::CastCancelled {
                 actor: f.player,
                 target: f.ally,
-                skill_id: "basic_heal".into(),
+                skill_id: "al_heal".into(),
                 reason: CastCancelReason::InvalidAtCompletion(
                     CombatRejectionReason::LineOfSightBlocked
                 ),
@@ -1133,7 +1133,7 @@ fn cast_rechecks_range_at_completion() {
     let clear = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &clear
     );
     f.simulation
@@ -1155,7 +1155,7 @@ fn manual_cancel_and_player_movement_keep_gcd_but_do_not_spend_mp_or_cooldown() 
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &los
     );
     let cancelled = combat_tick!(f, &[CombatRequest::cancel_cast(f.player)], &los);
@@ -1170,7 +1170,7 @@ fn manual_cancel_and_player_movement_keep_gcd_but_do_not_spend_mp_or_cooldown() 
     assert!(status.cast().is_none());
     assert_eq!(status.current_mp(), 100);
     assert_eq!(status.global_cooldown_remaining_ticks(), 19);
-    assert_eq!(status.cooldown_remaining_ticks("basic_heal"), 0);
+    assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
 
     let mut moved_fixture = fixture(100, 50);
     let moved_los = clear_pairs(&moved_fixture);
@@ -1181,7 +1181,7 @@ fn manual_cancel_and_player_movement_keep_gcd_but_do_not_spend_mp_or_cooldown() 
         &[CombatRequest::use_skill(
             moved_player,
             moved_ally,
-            "basic_heal"
+            "al_heal"
         )],
         &moved_los
     );
@@ -1216,7 +1216,7 @@ fn completion_precedes_same_tick_cancel_and_success_starts_recovery_and_cooldown
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &los
     );
     for _ in 0..19 {
@@ -1232,7 +1232,7 @@ fn completion_precedes_same_tick_cancel_and_success_starts_recovery_and_cooldown
         f.simulation
             .combat_status(f.player)
             .unwrap()
-            .cooldown_remaining_ticks("basic_heal"),
+            .cooldown_remaining_ticks("al_heal"),
         20
     );
     let result = combat_tick!(
@@ -1252,7 +1252,7 @@ fn despawning_a_cast_target_cleans_the_actor_cast_state() {
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
         &los
     );
     assert!(f.simulation.despawn_entity(f.ally));
@@ -1280,7 +1280,7 @@ fn identical_combat_inputs_produce_identical_results() {
         let los = clear_pairs(&f);
         let mut results = vec![combat_tick!(
             f,
-            &[CombatRequest::use_skill(f.player, f.ally, "basic_heal")],
+            &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
             &los
         )];
         for _ in 0..20 {

@@ -14,8 +14,9 @@ use healer_duty_core::{
     ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
     RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    SenseLevel, Simulation, SimulationError, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery,
-    StatusClassification, TargetRule, TelegraphId, TrainingCommand, WorldPosition,
+    SenseLevel, Simulation, SimulationError, SkillTreeAcquisition, SkillTreeGrant,
+    SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
+    TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -1016,6 +1017,13 @@ impl HealerCore {
                 node_view.set("description", node.description());
                 node_view.set("cost", i64::from(node.point_cost()));
                 node_view.set("required_job_level", i64::from(node.required_job_level()));
+                node_view.set(
+                    "acquisition",
+                    match node.acquisition() {
+                        SkillTreeAcquisition::SkillPoints => "skill_points",
+                        SkillTreeAcquisition::Quest => "quest",
+                    },
+                );
                 let rank_order_met = match node.grant() {
                     SkillTreeGrant::Skill { skill_id, rank } => {
                         let current_rank = character.learned_skill_rank(skill_id);
@@ -1025,6 +1033,13 @@ impl HealerCore {
                             "max_rank",
                             i64::from(content.skill(skill_id).map_or(1, |skill| skill.max_rank())),
                         );
+                        if let Some(execution_state) = content
+                            .skill(skill_id)
+                            .and_then(|skill| skill.rank_parameters(*rank))
+                            .map(|parameters| parameters.execution_state())
+                        {
+                            node_view.set("execution_state", execution_state.key());
+                        }
                         current_rank.checked_add(1) == Some(*rank)
                     }
                     SkillTreeGrant::Perception { .. } => {
@@ -1043,6 +1058,7 @@ impl HealerCore {
                         && rank_order_met
                         && level_met
                         && points_met
+                        && node.acquisition() == SkillTreeAcquisition::SkillPoints
                         && self.field_mode
                         && !self.practice_fixture_mode
                         && self.simulation.combat_session_summary().is_none(),
@@ -1366,41 +1382,50 @@ impl HealerCore {
             dictionary.set("max_rank", i64::from(skill.max_rank()));
             dictionary.set("learned_rank", i64::from(learned_rank));
             dictionary.set("selected_rank", i64::from(selected_rank));
-            dictionary.set("mana_cost", i64::from(rank_parameters.mana_cost()));
-            dictionary.set("cast_ticks", i64::from(rank_parameters.cast_ticks()));
-            dictionary.set(
-                "cooldown_ticks",
-                i64::from(rank_parameters.cooldown_ticks()),
-            );
-            dictionary.set("gcd_ticks", i64::from(rank_parameters.gcd_ticks()));
-            dictionary.set(
-                "recovery_ticks",
-                i64::from(rank_parameters.recovery_ticks()),
-            );
-            dictionary.set("range_m", i64::from(rank_parameters.range_m()));
+            dictionary.set("execution_state", rank_parameters.execution_state().key());
+            if rank_parameters.execution_state().is_usable() {
+                dictionary.set("mana_cost", i64::from(rank_parameters.mana_cost()));
+                dictionary.set("cast_ticks", i64::from(rank_parameters.cast_ticks()));
+                dictionary.set(
+                    "cooldown_ticks",
+                    i64::from(rank_parameters.cooldown_ticks()),
+                );
+                dictionary.set("gcd_ticks", i64::from(rank_parameters.gcd_ticks()));
+                dictionary.set(
+                    "recovery_ticks",
+                    i64::from(rank_parameters.recovery_ticks()),
+                );
+                dictionary.set("range_m", i64::from(rank_parameters.range_m()));
+            }
             let mut ranks = VarArray::new();
             for rank in 1..=skill.max_rank() {
                 let parameters = skill.rank_parameters(rank).expect("ranks are contiguous");
                 let mut rank_view = VarDictionary::new();
                 rank_view.set("rank", i64::from(rank));
-                rank_view.set("mana_cost", i64::from(parameters.mana_cost()));
-                rank_view.set("cast_ticks", i64::from(parameters.cast_ticks()));
-                rank_view.set("cooldown_ticks", i64::from(parameters.cooldown_ticks()));
-                rank_view.set("gcd_ticks", i64::from(parameters.gcd_ticks()));
-                rank_view.set("recovery_ticks", i64::from(parameters.recovery_ticks()));
-                rank_view.set("range_m", i64::from(parameters.range_m()));
-                rank_view.set(
-                    "effect_power_basis_points",
-                    i64::from(parameters.effect().power_basis_points()),
-                );
-                rank_view.set(
-                    "effect_flat_amount",
-                    i64::from(parameters.effect().flat_amount()),
-                );
-                rank_view.set(
-                    "effect_duration_ticks",
-                    i64::from(parameters.effect().duration_ticks()),
-                );
+                if let Some(display_name) = parameters.display_name() {
+                    rank_view.set("display_name", display_name);
+                }
+                rank_view.set("execution_state", parameters.execution_state().key());
+                if parameters.execution_state().is_usable() {
+                    rank_view.set("mana_cost", i64::from(parameters.mana_cost()));
+                    rank_view.set("cast_ticks", i64::from(parameters.cast_ticks()));
+                    rank_view.set("cooldown_ticks", i64::from(parameters.cooldown_ticks()));
+                    rank_view.set("gcd_ticks", i64::from(parameters.gcd_ticks()));
+                    rank_view.set("recovery_ticks", i64::from(parameters.recovery_ticks()));
+                    rank_view.set("range_m", i64::from(parameters.range_m()));
+                    rank_view.set(
+                        "effect_power_basis_points",
+                        i64::from(parameters.effect().power_basis_points()),
+                    );
+                    rank_view.set(
+                        "effect_flat_amount",
+                        i64::from(parameters.effect().flat_amount()),
+                    );
+                    rank_view.set(
+                        "effect_duration_ticks",
+                        i64::from(parameters.effect().duration_ticks()),
+                    );
+                }
                 ranks.push(&rank_view);
             }
             dictionary.set("rank_parameters", &ranks);
@@ -2469,6 +2494,32 @@ impl HealerCore {
             EntityId::from_raw(actor),
             EntityId::from_raw(target),
             skill_id.to_string(),
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_skill_at_rank(
+        &mut self,
+        actor_raw: i64,
+        target_raw: i64,
+        skill_id: GString,
+        rank_raw: i64,
+    ) -> bool {
+        let (Ok(actor), Ok(target)) = (u64::try_from(actor_raw), u64::try_from(target_raw)) else {
+            self.last_error = Some("actor and target IDs must be non-negative".to_owned());
+            return false;
+        };
+        let Ok(rank) = u8::try_from(rank_raw) else {
+            self.last_error = Some("skill rank must be between 1 and 255".to_owned());
+            return false;
+        };
+        self.pending_requests.push(CombatRequest::use_skill_at_rank(
+            EntityId::from_raw(actor),
+            EntityId::from_raw(target),
+            skill_id.to_string(),
+            rank,
         ));
         self.last_error = None;
         true
@@ -4169,6 +4220,7 @@ impl HealerCore {
         if let Some(cast) = status.cast() {
             let mut cast_dictionary = VarDictionary::new();
             cast_dictionary.set("skill_id", cast.skill_id());
+            cast_dictionary.set("skill_rank", i64::from(cast.skill_rank()));
             cast_dictionary.set("target", godot_id(cast.target()));
             cast_dictionary.set(
                 "started_at_tick",
@@ -4725,6 +4777,9 @@ fn progression_error_japanese(error: ProgressionError) -> &'static str {
         ProgressionError::StatCapExceeded => "能力値の上限を超えます。",
         ProgressionError::RewardCapacityExceeded => "所持上限のため報酬を受け取れません。",
         ProgressionError::SkillTreeUnavailable => "この職業のスキルツリーはありません。",
+        ProgressionError::QuestSkillRequiresAward => {
+            "クエスト取得技能はスキルpointでは習得できません。"
+        }
         ProgressionError::UnknownSkill => "指定したスキルはありません。",
         ProgressionError::UnknownSkillNode => "指定した習得nodeはありません。",
         ProgressionError::SkillNodeAlreadyLearned => "このnodeは習得済みです。",
@@ -5082,7 +5137,7 @@ mod phase8cd_tests {
         assert_eq!(core.camp_recovery_blocking_reason(), "");
         assert_eq!(core.save_boundary_blocking_reason(), None);
         core.pending_requests
-            .push(CombatRequest::use_skill(tank, tank, "basic_heal"));
+            .push(CombatRequest::use_skill_at_rank(tank, tank, "al_heal", 1));
         assert!(!core.camp_recovery_available());
         assert_eq!(
             core.save_boundary_blocking_reason(),

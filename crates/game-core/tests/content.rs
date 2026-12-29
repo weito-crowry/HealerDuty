@@ -325,8 +325,7 @@ fn pre_renewal_magic_formula_is_explicit_and_rejects_non_direct_hostile_damage()
         Some(SkillDamageFormula::PreRenewalMagic)
     );
     for skill_id in [
-        "basic_heal",
-        "greater_heal",
+        "al_heal",
         "barrier",
         "poison",
         "practice_strike",
@@ -345,7 +344,7 @@ fn pre_renewal_magic_formula_is_explicit_and_rejects_non_direct_hostile_damage()
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|skill| skill["id"] == "basic_heal")
+        .find(|skill| skill["id"] == "al_heal")
         .unwrap();
     skill["damage_formula"] = serde_json::json!("pre_renewal_magic");
     let error =
@@ -418,6 +417,13 @@ fn skill_presentation_metadata_rejects_blank_values_at_the_field_path() {
             ),
             "skills[0].description",
         ),
+        (
+            VALID_CONTENT.replace(
+                "\"interrupt_on_movement\": true}",
+                "\"interrupt_on_movement\": true, \"rank_parameters\":[{\"rank\":1,\"display_name\":\"  \"}]}",
+            ),
+            "skills[0].rank_parameters[0].display_name",
+        ),
     ] {
         let error = ContentPack::load_json("invalid-presentation.json", &source).unwrap_err();
         assert!(error.to_string().contains(expected_path), "{error}");
@@ -428,13 +434,12 @@ fn skill_presentation_metadata_rejects_blank_values_at_the_field_path() {
 fn demo_player_hotbar_skills_have_japanese_presentation_metadata() {
     let content = ContentPack::embedded_demo().unwrap();
     for skill_id in [
-        "basic_heal",
+        "al_heal",
         "quick_heal",
-        "greater_heal",
         "magic_bolt",
         "regen",
         "barrier",
-        "blessing",
+        "custom_damage_blessing",
         "protection",
         "poison",
         "cleanse",
@@ -447,6 +452,98 @@ fn demo_player_hotbar_skills_have_japanese_presentation_metadata() {
         assert!(!skill.display_name().trim().is_empty(), "{skill_id}");
         assert!(!skill.description().trim().is_empty(), "{skill_id}");
     }
+    let al_heal = content.skill("al_heal").unwrap();
+    assert_eq!(
+        al_heal.rank_parameters(1).unwrap().display_name(),
+        Some("基本回復")
+    );
+    assert_eq!(
+        al_heal.rank_parameters(2).unwrap().display_name(),
+        Some("大回復")
+    );
+}
+
+#[test]
+fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_boundary() {
+    use healer_duty_core::{
+        CharacterJob, SkillExecutionState, SkillTreeAcquisition, SkillTreeGrant,
+    };
+
+    let content = ContentPack::embedded_demo().unwrap();
+    let tree = content
+        .skill_tree_for_job("healer", CharacterJob::Acolyte)
+        .unwrap();
+    let expected = [
+        ("al_heal", 10),
+        ("al_dp", 10),
+        ("al_demonbane", 10),
+        ("al_ruwach", 1),
+        ("al_pneuma", 1),
+        ("al_teleport", 2),
+        ("al_warp", 4),
+        ("al_incagi", 10),
+        ("al_decagi", 10),
+        ("al_holywater", 1),
+        ("al_crucis", 10),
+        ("al_angelus", 10),
+        ("al_blessing", 10),
+        ("al_cure", 1),
+        ("al_holylight", 1),
+        ("nv_basic", 9),
+        ("nv_firstaid", 1),
+        ("we_callbaby", 1),
+    ];
+    for (skill_id, maximum_rank) in expected {
+        let skill = content
+            .skill(skill_id)
+            .unwrap_or_else(|| panic!("missing {skill_id}"));
+        assert_eq!(skill.max_rank(), maximum_rank, "{skill_id}");
+        for rank in 1..=maximum_rank {
+            let node_id = if skill_id.starts_with("nv_") || skill_id == "we_callbaby" {
+                format!("novice_{skill_id}_rank_{rank}")
+            } else {
+                format!("acolyte_{skill_id}_rank_{rank}")
+            };
+            let node = tree
+                .node(&node_id)
+                .unwrap_or_else(|| panic!("missing {node_id}"));
+            assert_eq!(
+                node.grant(),
+                &SkillTreeGrant::Skill {
+                    skill_id: skill_id.to_owned(),
+                    rank,
+                }
+            );
+            if matches!(skill_id, "nv_firstaid" | "we_callbaby" | "al_holylight") {
+                assert_eq!(node.acquisition(), SkillTreeAcquisition::Quest);
+                assert_eq!(node.point_cost(), 0);
+            } else {
+                assert_eq!(node.acquisition(), SkillTreeAcquisition::SkillPoints);
+                let expected_cost = if skill_id == "al_heal" && rank == 1 {
+                    0
+                } else {
+                    1
+                };
+                assert_eq!(node.point_cost(), expected_cost, "{node_id}");
+            }
+            if rank > 1 {
+                assert!(node.skill_prerequisites().iter().any(|prerequisite| {
+                    prerequisite.skill_id() == skill_id && prerequisite.rank() == rank - 1
+                }));
+            }
+            let parameters = skill.rank_parameters(rank).unwrap();
+            assert_eq!(
+                parameters.execution_state(),
+                if skill_id == "al_heal" && rank <= 2 {
+                    SkillExecutionState::LegacyCompatible
+                } else {
+                    SkillExecutionState::NotImplemented
+                },
+                "{skill_id} rank {rank} must not advertise a missing effect as usable"
+            );
+        }
+    }
+    assert!(content.skill("nv_trickdead").is_none());
 }
 
 #[test]
@@ -948,7 +1045,7 @@ fn phase7cd_content_fixture() -> String {
         "display_name": "癒しの系譜",
         "branches": [{"id": "recovery", "display_name": "回復"}, {"id": "perception", "display_name": "感知"}],
         "nodes": [
-            {"id": "starter_basic_heal", "branch": "recovery", "display_name": "基本回復", "description": "味方を回復します。", "grant": {"kind": "skill", "skill_id": "basic_heal"}, "point_cost": 0, "required_job_level": 1, "prerequisites": [], "initial": true},
+            {"id": "acolyte_al_heal_rank_1", "job_id":"acolyte", "branch": "recovery", "display_name": "ヒール Lv.1", "description": "味方を回復します。", "grant": {"kind": "skill", "skill_id": "al_heal", "rank":1}, "point_cost": 0, "required_job_level": 1, "prerequisites": [], "initial": true},
             {"id": "hp_basic", "branch": "perception", "display_name": "生命感知", "description": "HPを段階表示します。", "grant": {"kind": "perception", "axis": "hp", "tier": "basic"}, "point_cost": 1, "required_job_level": 2, "prerequisites": [], "initial": false},
             {"id": "hp_precise", "branch": "perception", "display_name": "精密生命感知", "description": "HPを数値表示します。", "grant": {"kind": "perception", "axis": "hp", "tier": "precise"}, "point_cost": 1, "required_job_level": 3, "prerequisites": ["hp_basic"], "initial": false}
         ]
@@ -977,7 +1074,7 @@ fn skill_rank_contract_and_job_tree_inheritance_keep_perception_separate() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|skill| skill["id"] == "basic_heal")
+        .find(|skill| skill["id"] == "al_heal")
         .unwrap();
     heal["id"] = serde_json::json!("AL_HEAL");
     heal["job_id"] = serde_json::json!("acolyte");
@@ -1018,8 +1115,17 @@ fn skill_rank_contract_and_job_tree_inheritance_keep_perception_separate() {
             "job_id":"priest",
             "inherits":["acolyte"],
             "display_name":"Priest fixture",
-            "branches":[],
-            "nodes":[]
+            "branches":[{"id":"priest_path","display_name":"Priest専用"}],
+            "nodes":[{
+                "id":"priest_after_inherited_heal",
+                "branch":"priest_path",
+                "display_name":"継承前提fixture",
+                "description":"継承したAcolyte nodeを前提にします。",
+                "grant":{"kind":"perception","axis":"statuses","tier":"basic"},
+                "point_cost":1,
+                "required_job_level":1,
+                "prerequisites":["acolyte_al_heal_rank_1"]
+            }]
         }));
 
     let parsed =
@@ -1037,8 +1143,15 @@ fn skill_rank_contract_and_job_tree_inheritance_keep_perception_separate() {
     let priest = parsed
         .skill_tree_for_job("healer", healer_duty_core::CharacterJob::Priest)
         .unwrap();
-    assert!(priest.node("starter_basic_heal").is_some());
+    assert!(priest.node("acolyte_al_heal_rank_1").is_some());
     assert!(priest.node("basic_heal_rank_2").is_some());
+    assert_eq!(
+        priest
+            .node("priest_after_inherited_heal")
+            .unwrap()
+            .prerequisites(),
+        &["acolyte_al_heal_rank_1"]
+    );
     assert_eq!(
         priest.node("hp_basic").unwrap().domain(),
         healer_duty_core::SkillTreeNodeDomain::PerceptionExtension

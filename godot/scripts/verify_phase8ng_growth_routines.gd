@@ -232,14 +232,14 @@ func _run() -> void:
 	var tree_before_manual: Dictionary = _core.call("player_skill_tree")
 	var skill_points_before_manual := int(tree_before_manual.get("skill_points", 0))
 	var manual_learned := false
-	if skill_points_before_manual > 0 and not _learned_node_ids(tree_before_manual).has("greater_heal"):
-		_main.call("_learn_skill_node", "greater_heal")
+	if skill_points_before_manual > 0 and not _learned_node_ids(tree_before_manual).has("acolyte_al_heal_rank_2"):
+		_main.call("_learn_skill_node", "acolyte_al_heal_rank_2")
 		var tree_after_manual: Dictionary = _core.call("player_skill_tree")
-		manual_learned = _learned_node_ids(tree_after_manual).has("greater_heal")
+		manual_learned = _learned_node_ids(tree_after_manual).has("acolyte_al_heal_rank_2")
 		if not manual_learned or int(tree_after_manual.get("skill_points", 0)) != skill_points_before_manual - 1:
 			_fail("manual skill learning did not use the normal core tree request")
 	if not manual_learned:
-		_fail("ordinary reward sequence did not produce an eligible greater_heal node for manual-priority verification")
+		_fail("ordinary reward sequence did not produce an eligible AL_HEAL rank 2 for manual-priority verification")
 	var paused_tick_after_manual := int(_core.call("current_tick"))
 	for _frame in range(8):
 		await physics_frame
@@ -391,7 +391,7 @@ func _queue_growth_verifier_action(target_id: int) -> void:
 	if status.is_empty() or not (status.get("cast", {}) as Dictionary).is_empty() or int(status.get("gcd_remaining_ticks", 0)) > 0 or int(status.get("recovery_remaining_ticks", 0)) > 0:
 		return
 	var cooldowns: Dictionary = status.get("cooldowns", {})
-	var skill_costs := {"quick_heal": 12, "basic_heal": 8, "magic_bolt": 5, "meditation": 0}
+	var skill_costs := {"quick_heal": 12, "al_heal": 8, "magic_bolt": 5, "meditation": 0}
 	var learned: Dictionary = {}
 	for skill in _core.call("skill_presentations"):
 		if skill is Dictionary:
@@ -410,8 +410,8 @@ func _queue_growth_verifier_action(target_id: int) -> void:
 			if can_use.call("quick_heal"):
 				_core.call("queue_skill", player_id, player_id, "quick_heal")
 				return
-			if can_use.call("basic_heal"):
-				_core.call("queue_skill", player_id, player_id, "basic_heal")
+			if can_use.call("al_heal"):
+				_core.call("queue_skill", player_id, player_id, "al_heal")
 				return
 	var tank_id := int((_main.get("entity_ids_by_role") as Dictionary).get("tank", -1))
 	var tank_view: Dictionary = entities.get(tank_id, {})
@@ -429,8 +429,8 @@ func _queue_growth_verifier_action(target_id: int) -> void:
 		if can_use.call("quick_heal"):
 			_core.call("queue_skill", player_id, tank_id, "quick_heal")
 			return
-		if can_use.call("basic_heal"):
-			_core.call("queue_skill", player_id, tank_id, "basic_heal")
+		if can_use.call("al_heal"):
+			_core.call("queue_skill", player_id, tank_id, "al_heal")
 			return
 	if int(status.get("current_mp", 0)) < 14 and can_use.call("meditation"):
 		_core.call("queue_skill", player_id, player_id, "meditation")

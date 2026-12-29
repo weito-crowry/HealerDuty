@@ -252,6 +252,21 @@ impl Simulation {
         let needs_stat_migration = needs_mnd_migration || version == SIX_STAT_SAVE_SCHEMA_VERSION;
         let needs_progression_migration = needs_stat_migration || version == 4;
         let needs_skill_migration = (1..SAVE_SCHEMA_VERSION).contains(&version);
+        let saved_content_version = value
+            .get("content_version")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or(SaveError::InvalidJson)?;
+        // Apply identity migration after each schema's own historical migrations. The mapper
+        // leaves records already using current IDs untouched, which also keeps old regression
+        // fixtures that were serialized from newer content valid.
+        let needs_demo_v3_skill_id_migration = content.content_version() == "demo-v4"
+            && (version < SAVE_SCHEMA_VERSION
+                && matches!(
+                    saved_content_version.as_str(),
+                    "demo-v1" | "demo-v2" | "demo-v3"
+                )
+                || version == SAVE_SCHEMA_VERSION && saved_content_version == "demo-v3");
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -267,6 +282,15 @@ impl Simulation {
         {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
+        if version < SAVE_SCHEMA_VERSION {
+            migrate_legacy_content_version(&mut value, content.content_version())?;
+        } else if saved_content_version != content.content_version() {
+            if saved_content_version == "demo-v3" && content.content_version() == "demo-v4" {
+                migrate_legacy_content_version(&mut value, content.content_version())?;
+            } else {
+                return Err(SaveError::ContentVersionMismatch);
+            }
+        }
         if needs_mnd_migration {
             migrate_legacy_progression(&mut value)?;
         }
@@ -276,6 +300,9 @@ impl Simulation {
         }
         if needs_skill_migration {
             migrate_legacy_skill_progression(&mut value, content)?;
+        }
+        if needs_demo_v3_skill_id_migration {
+            migrate_legacy_demo_skill_ids(&mut value)?;
         }
         let simulation_value = value.get("simulation").ok_or(SaveError::InvalidJson)?;
         if simulation_value
@@ -791,6 +818,8 @@ fn migrate_legacy_content_version(
     }
     if matches!(saved_content_version, "demo-v1" | "demo-v2")
         && current_content_version == "demo-v3"
+        || matches!(saved_content_version, "demo-v1" | "demo-v2" | "demo-v3")
+            && current_content_version == "demo-v4"
     {
         envelope.insert(
             "content_version".to_owned(),
@@ -799,6 +828,232 @@ fn migrate_legacy_content_version(
         return Ok(());
     }
     Err(SaveError::ContentVersionMismatch)
+}
+
+fn migrate_legacy_demo_skill_ids(value: &mut serde_json::Value) -> Result<(), SaveError> {
+    use std::collections::BTreeSet;
+
+    let invalid = || SaveError::InvalidSnapshot(SaveValidationError::InvalidProgression);
+    let records = value
+        .get_mut("simulation")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|simulation| simulation.get_mut("progression"))
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or(SaveError::InvalidJson)?;
+
+    for record in records.values_mut() {
+        let object = record.as_object_mut().ok_or(SaveError::InvalidJson)?;
+        let contains_legacy_id = |value: Option<&serde_json::Value>, ids: &[&str]| {
+            value.is_some_and(|value| match value {
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .any(|item| item.as_str().is_some_and(|id| ids.contains(&id))),
+                serde_json::Value::Object(items) => ids.iter().any(|id| items.contains_key(*id)),
+                _ => false,
+            })
+        };
+        let heal_ids = ["starter_basic_heal", "greater_heal", "basic_heal"];
+        let blessing_ids = ["blessing"];
+        let has_legacy_heal = ["learned_nodes", "previous_job_nodes", "learned_skills"]
+            .iter()
+            .any(|field| contains_legacy_id(object.get(*field), &heal_ids))
+            || ["learned_skill_ranks", "selected_skill_ranks"]
+                .iter()
+                .any(|field| contains_legacy_id(object.get(*field), &heal_ids));
+        let has_legacy_blessing = ["learned_nodes", "previous_job_nodes", "learned_skills"]
+            .iter()
+            .any(|field| contains_legacy_id(object.get(*field), &blessing_ids))
+            || ["learned_skill_ranks", "selected_skill_ranks"]
+                .iter()
+                .any(|field| contains_legacy_id(object.get(*field), &blessing_ids));
+        if !has_legacy_heal && !has_legacy_blessing {
+            continue;
+        }
+        if let Some(nodes) = object.get_mut("learned_nodes") {
+            rename_legacy_node_ids(nodes)?;
+        } else if has_legacy_heal || has_legacy_blessing {
+            return Err(SaveError::InvalidJson);
+        }
+        if let Some(nodes) = object.get_mut("previous_job_nodes") {
+            rename_legacy_node_ids(nodes)?;
+        }
+
+        let old_skills = object
+            .get("learned_skills")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(SaveError::InvalidJson)?
+            .iter()
+            .map(|skill| {
+                skill
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(SaveError::InvalidJson)
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let had_basic_skill = old_skills.contains("basic_heal");
+        let had_greater_skill = old_skills.contains("greater_heal");
+        let mut learned = BTreeSet::new();
+        for id in old_skills {
+            let mapped = match id.as_str() {
+                "basic_heal" | "greater_heal" => "al_heal",
+                "blessing" => "custom_damage_blessing",
+                _ => id.as_str(),
+            };
+            if !learned.insert(mapped.to_owned()) && mapped != "al_heal" {
+                return Err(invalid());
+            }
+        }
+        object.insert(
+            "learned_skills".to_owned(),
+            serde_json::Value::Array(
+                learned
+                    .iter()
+                    .cloned()
+                    .map(serde_json::Value::String)
+                    .collect(),
+            ),
+        );
+
+        let learned_node_set = object["learned_nodes"]
+            .as_array()
+            .ok_or(SaveError::InvalidJson)?
+            .iter()
+            .map(|node| {
+                node.as_str()
+                    .map(str::to_owned)
+                    .ok_or(SaveError::InvalidJson)
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let has_heal_node = learned_node_set.contains("acolyte_al_heal_rank_1");
+        let has_greater_node = learned_node_set.contains("acolyte_al_heal_rank_2");
+        // Rank 2 is a paid promotion. It is only derivable from the old greater-heal node and
+        // skill together with the old starter-heal pair and one or more points in its ledger.
+        if has_legacy_heal
+            && (has_heal_node != had_basic_skill
+                || has_greater_node != had_greater_skill
+                || has_greater_node && (!has_heal_node || !had_basic_skill))
+        {
+            return Err(invalid());
+        }
+
+        let mut ranks = object
+            .get_mut("learned_skill_ranks")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(SaveError::InvalidJson)?
+            .clone();
+        let old_basic_rank = ranks.remove("basic_heal");
+        let old_greater_rank = ranks.remove("greater_heal");
+        let greater_is_learned = has_greater_node && had_greater_skill;
+        if has_legacy_heal
+            && (old_basic_rank
+                .as_ref()
+                .is_some_and(|rank| rank.as_u64() != Some(1))
+                || old_greater_rank
+                    .as_ref()
+                    .is_some_and(|rank| rank.as_u64() != Some(1))
+                || old_basic_rank.is_some() != has_heal_node
+                || old_greater_rank.is_some() != greater_is_learned
+                || ranks.contains_key("al_heal"))
+        {
+            return Err(invalid());
+        }
+        if has_legacy_heal && has_heal_node {
+            ranks.insert(
+                "al_heal".to_owned(),
+                serde_json::Value::from(if greater_is_learned { 2 } else { 1 }),
+            );
+        }
+        if has_legacy_blessing && let Some(rank) = ranks.remove("blessing") {
+            if ranks
+                .insert("custom_damage_blessing".to_owned(), rank)
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        object.insert(
+            "learned_skill_ranks".to_owned(),
+            serde_json::Value::Object(ranks),
+        );
+
+        let mut selected = object
+            .get_mut("selected_skill_ranks")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(SaveError::InvalidJson)?
+            .clone();
+        let old_basic_selected = selected.remove("basic_heal");
+        let old_greater_selected = selected.remove("greater_heal");
+        if has_legacy_heal
+            && (old_basic_selected
+                .as_ref()
+                .is_some_and(|rank| rank.as_u64() != Some(1))
+                || old_greater_selected
+                    .as_ref()
+                    .is_some_and(|rank| rank.as_u64() != Some(1))
+                || old_basic_selected.is_none() && has_heal_node
+                || old_greater_selected.is_none() && greater_is_learned
+                || old_basic_selected.is_some() && !has_heal_node
+                || old_greater_selected.is_some() && !greater_is_learned
+                || selected.contains_key("al_heal"))
+        {
+            return Err(invalid());
+        }
+        if has_legacy_heal && greater_is_learned && old_greater_selected.is_some() {
+            selected.insert("al_heal".to_owned(), serde_json::Value::from(2));
+        } else if has_legacy_heal && has_heal_node && old_basic_selected.is_some() {
+            selected.insert("al_heal".to_owned(), serde_json::Value::from(1));
+        }
+        if has_legacy_blessing && let Some(rank) = selected.remove("blessing") {
+            if selected
+                .insert("custom_damage_blessing".to_owned(), rank)
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        object.insert(
+            "selected_skill_ranks".to_owned(),
+            serde_json::Value::Object(selected),
+        );
+
+        if has_legacy_heal && greater_is_learned {
+            let history = object
+                .get("skill_point_history")
+                .and_then(serde_json::Value::as_object)
+                .ok_or(SaveError::InvalidJson)?;
+            let acolyte_spent = history
+                .get("acolyte")
+                .and_then(|entry| entry.get("spent"))
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(invalid)?;
+            if acolyte_spent == 0 {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rename_legacy_node_ids(value: &mut serde_json::Value) -> Result<(), SaveError> {
+    use std::collections::BTreeSet;
+
+    let invalid = || SaveError::InvalidSnapshot(SaveValidationError::InvalidProgression);
+    let nodes = value.as_array_mut().ok_or(SaveError::InvalidJson)?;
+    let mut seen = BTreeSet::new();
+    for node in nodes {
+        let id = node.as_str().ok_or(SaveError::InvalidJson)?;
+        let mapped = match id {
+            "starter_basic_heal" => "acolyte_al_heal_rank_1",
+            "greater_heal" => "acolyte_al_heal_rank_2",
+            "blessing" => "custom_damage_blessing",
+            _ => id,
+        };
+        if !seen.insert(mapped.to_owned()) {
+            return Err(invalid());
+        }
+        *node = serde_json::Value::String(mapped.to_owned());
+    }
+    Ok(())
 }
 
 fn migrate_legacy_skill_progression(

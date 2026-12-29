@@ -169,36 +169,36 @@ func _run() -> void:
 		if int(_main.call("_advance_core_combat_tick")) < 0:
 			_finish(1, "ordinary core tick failed before manual-priority check")
 			return
-	if not bool(core.call("queue_skill", player_id, guardian_id, "basic_heal")):
+	if not bool(core.call("queue_skill", player_id, guardian_id, "al_heal")):
 		_fail("manual CombatRequest fixture was not queued")
 	var manual_priority_tick := int(_main.call("_advance_core_combat_tick"))
 	if manual_priority_tick < 0:
 		_finish(1, "ordinary core tick failed while testing manual request priority")
 		return
-	if not _has_rejection(core, player_id, "basic_heal"):
+	if not _has_rejection(core, player_id, "al_heal"):
 		_fail("invalid manual request should reach normal core rejection while automatic action is suppressed")
 	if _has_player_cast_event(core, player_id, "magic_bolt", ["cast_started", "cast_completed"]):
 		_fail("player slot emitted an automatic request in the same tick as a queued manual request")
 
 	# A legitimate manual friendly cast uses the normal game-demo request path and is not replaced.
 	_main.call("_select_entity", player_id)
-	_main.call("_submit_skill", "basic_heal")
+	_main.call("_submit_skill", "al_heal")
 	var manual_cast_started := false
 	for _tick in range(8):
 		if int(_main.call("_advance_core_combat_tick")) < 0:
 			break
-		if _has_player_cast_event(core, player_id, "basic_heal", ["cast_started"]):
+		if _has_player_cast_event(core, player_id, "al_heal", ["cast_started"]):
 			manual_cast_started = true
 			break
 	if not manual_cast_started:
-		_fail("normal HUD skill request did not start the manual basic_heal cast")
+		_fail("normal HUD skill request did not start the manual AL_HEAL cast")
 	else:
 		_main.call("_select_entity", guardian_id)
 		var cast_before: Dictionary = core.call("combat_status", player_id).get("cast", {})
 		for _tick in range(2):
 			_main.call("_advance_core_combat_tick")
 		var cast_after: Dictionary = core.call("combat_status", player_id).get("cast", {})
-		if not cast_after.is_empty() and str(cast_after.get("skill_id", "")) != "basic_heal":
+		if not cast_after.is_empty() and str(cast_after.get("skill_id", "")) != "al_heal":
 			_fail("player routine replaced the active manual cast")
 		if not cast_before.is_empty() and _has_player_rejection(core, player_id, "magic_bolt"):
 			_fail("player routine attempted its attack while a manual cast was active")
@@ -250,20 +250,20 @@ func _run() -> void:
 			var wounded_after_tick: Array[int] = _party_health_needing_heal(core, _main)
 			if not wounded_before_tick.is_empty() or not wounded_after_tick.is_empty():
 				health_wounded = true
-			if _has_player_cast_event(core, player_id, "basic_heal", ["cast_started"]):
+			if _has_player_cast_event(core, player_id, "al_heal", ["cast_started"]):
 				heal_cast_seen = true
 				for event_value in core.call("diagnostic_combat_events"):
-					if event_value is Dictionary and int(event_value.get("actor", -1)) == player_id and str(event_value.get("skill_id", "")) == "basic_heal":
+					if event_value is Dictionary and int(event_value.get("actor", -1)) == player_id and str(event_value.get("skill_id", "")) == "al_heal":
 						heal_target_id = int(event_value.get("target", -1))
 						break
 				if not wounded_before_tick.has(heal_target_id) and not wounded_after_tick.has(heal_target_id):
-					_fail("Lua basic_heal target was not wounded in the player's public perception projection")
+					_fail("Lua AL_HEAL target was not wounded in the player's public perception projection")
 		if heal_cast_seen:
 			break
 	if not health_wounded:
 		_fail("ordinary guardian combat did not expose a wounded party member through the player's existing HP projection")
 	if not heal_cast_seen:
-		_fail("heal-first Lua slot did not cast basic_heal after ordinary combat damage")
+		_fail("heal-first Lua slot did not cast AL_HEAL after ordinary combat damage")
 	elif heal_target_id != tank_id and heal_target_id != player_id:
 		_fail("Lua healer selected a target outside the player's party projection: %d" % heal_target_id)
 	var player_tiers: Dictionary = core.call("perception_tiers")

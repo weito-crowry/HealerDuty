@@ -57,6 +57,67 @@ fn ordinary_field() -> (ContentPack, Simulation, Vec<healer_duty_core::EntityId>
     (content, simulation, actors)
 }
 
+fn legacy_demo_v3_skill_save(json: &str) -> serde_json::Value {
+    let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
+    value["content_version"] = serde_json::json!("demo-v3");
+    let records = value["simulation"]["progression"].as_object_mut().unwrap();
+    for record in records.values_mut() {
+        for field in ["learned_nodes", "previous_job_nodes"] {
+            if let Some(nodes) = record[field].as_array_mut() {
+                for node in nodes {
+                    if node == "acolyte_al_heal_rank_1" {
+                        *node = serde_json::json!("starter_basic_heal");
+                    } else if node == "acolyte_al_heal_rank_2" {
+                        *node = serde_json::json!("greater_heal");
+                    } else if node == "custom_damage_blessing" {
+                        *node = serde_json::json!("blessing");
+                    }
+                }
+            }
+        }
+        if let Some(skills) = record["learned_skills"].as_array_mut() {
+            for skill in skills {
+                if skill == "al_heal" {
+                    *skill = serde_json::json!("basic_heal");
+                } else if skill == "custom_damage_blessing" {
+                    *skill = serde_json::json!("blessing");
+                }
+            }
+        }
+        for field in ["learned_skill_ranks", "selected_skill_ranks"] {
+            if let Some(ranks) = record[field].as_object_mut() {
+                for (old, new) in [
+                    ("al_heal", "basic_heal"),
+                    ("custom_damage_blessing", "blessing"),
+                ] {
+                    if let Some(rank) = ranks.remove(old) {
+                        ranks.insert(new.to_owned(), rank);
+                    }
+                }
+            }
+        }
+    }
+    value
+}
+
+fn add_paid_legacy_greater_heal(value: &mut serde_json::Value) {
+    let player = &mut value["simulation"]["progression"]["1"];
+    player["learned_nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("greater_heal"));
+    player["learned_skills"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("greater_heal"));
+    player["learned_skill_ranks"]["greater_heal"] = serde_json::json!(1);
+    player["selected_skill_ranks"]["greater_heal"] = serde_json::json!(1);
+    player["job_level"] = serde_json::json!(2);
+    player["job_xp"] = serde_json::json!(30);
+    player["unspent_skill_points"] = serde_json::json!(0);
+    player["skill_point_history"]["acolyte"] = serde_json::json!({"earned":1,"spent":1});
+}
+
 fn spawn_slime(
     content: &ContentPack,
     simulation: &mut Simulation,
@@ -486,7 +547,7 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
     let saved = migrated.save_json(&content, "forest").unwrap();
     let saved_value: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_value["schema_version"], 6);
-    assert_eq!(saved_value["content_version"], "demo-v3");
+    assert_eq!(saved_value["content_version"], "demo-v4");
     assert!(
         saved_value["simulation"]["progression"]["1"]["base_stats"]
             .get("mind")
@@ -517,8 +578,7 @@ fn schema_v5_skill_points_and_legacy_ranks_migrate_without_repricing_nodes() {
     use healer_duty_core::CharacterJob;
 
     let (content, simulation, actors) = ordinary_field();
-    let mut legacy: serde_json::Value =
-        serde_json::from_str(&simulation.save_json(&content, "forest").unwrap()).unwrap();
+    let mut legacy = legacy_demo_v3_skill_save(&simulation.save_json(&content, "forest").unwrap());
     legacy["schema_version"] = serde_json::json!(5);
     let records = legacy["simulation"]["progression"].as_object_mut().unwrap();
     for record in records.values_mut() {
@@ -551,15 +611,203 @@ fn schema_v5_skill_points_and_legacy_ranks_migrate_without_repricing_nodes() {
     assert_eq!(history[&CharacterJob::Priest].earned(), 1);
     assert_eq!(history[&CharacterJob::Priest].spent(), 0);
     assert_eq!(record.unspent_skill_points(), 1);
-    assert_eq!(record.learned_skill_rank("basic_heal"), 1);
-    assert_eq!(record.selected_skill_rank("basic_heal"), 1);
-    assert!(record.learned_nodes().contains("starter_basic_heal"));
+    assert_eq!(record.learned_skill_rank("al_heal"), 1);
+    assert_eq!(record.selected_skill_rank("al_heal"), 1);
+    assert!(record.learned_nodes().contains("acolyte_al_heal_rank_1"));
 
     let saved: serde_json::Value =
         serde_json::from_str(&migrated.save_json(&content, "forest").unwrap()).unwrap();
     assert_eq!(saved["schema_version"], 6);
     let restored = Simulation::from_save_json(&content, "forest", &saved.to_string()).unwrap();
     assert_eq!(restored.progression_character(actors[0]), Some(record));
+}
+
+#[test]
+fn schema_v4_legacy_heal_names_migrate_after_existing_progression_migration() {
+    let (content, simulation, actors) = ordinary_field();
+    let mut legacy = legacy_demo_v3_skill_save(&simulation.save_json(&content, "forest").unwrap());
+    add_paid_legacy_greater_heal(&mut legacy);
+    legacy["schema_version"] = serde_json::json!(4);
+    for record in legacy["simulation"]["progression"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        let object = record.as_object_mut().unwrap();
+        object.remove("job");
+        object.remove("previous_job_level");
+        object.remove("previous_job_nodes");
+        object.remove("skill_point_history");
+        object.remove("learned_skill_ranks");
+        object.remove("selected_skill_ranks");
+    }
+
+    let restored = Simulation::from_save_json(&content, "forest", &legacy.to_string()).unwrap();
+    let player = restored.progression_character(actors[0]).unwrap();
+    assert_eq!(player.learned_skill_rank("al_heal"), 2);
+    assert_eq!(player.selected_skill_rank("al_heal"), 2);
+    assert!(player.learned_nodes().contains("acolyte_al_heal_rank_2"));
+    assert_eq!(
+        player.skill_point_history()[&healer_duty_core::CharacterJob::Acolyte].spent(),
+        1
+    );
+}
+
+#[test]
+fn schema_v6_demo_v3_heal_migration_preserves_rank_selection_and_paid_points() {
+    let (content, simulation, actors) = ordinary_field();
+    let source = simulation.save_json(&content, "forest").unwrap();
+
+    let old_basic = legacy_demo_v3_skill_save(&source);
+    let restored = Simulation::from_save_json(&content, "forest", &old_basic.to_string()).unwrap();
+    let basic = restored.progression_character(actors[0]).unwrap();
+    assert_eq!(basic.learned_skill_rank("al_heal"), 1);
+    assert_eq!(basic.selected_skill_rank("al_heal"), 1);
+    assert!(basic.learned_nodes().contains("acolyte_al_heal_rank_1"));
+    assert_eq!(basic.unspent_skill_points(), 0);
+    assert_eq!(
+        basic.skill_point_history()[&healer_duty_core::CharacterJob::Acolyte].spent(),
+        0
+    );
+
+    let mut old_greater = legacy_demo_v3_skill_save(&source);
+    add_paid_legacy_greater_heal(&mut old_greater);
+    let restored =
+        Simulation::from_save_json(&content, "forest", &old_greater.to_string()).unwrap();
+    let greater = restored.progression_character(actors[0]).unwrap();
+    assert_eq!(greater.learned_skill_rank("al_heal"), 2);
+    assert_eq!(greater.selected_skill_rank("al_heal"), 2);
+    assert!(greater.learned_nodes().contains("acolyte_al_heal_rank_2"));
+    assert_eq!(greater.unspent_skill_points(), 0);
+    assert_eq!(
+        greater.skill_point_history()[&healer_duty_core::CharacterJob::Acolyte].spent(),
+        1,
+        "the old paid greater_heal node remains paid after becoming AL_HEAL rank 2"
+    );
+
+    let mut malformed_rank = legacy_demo_v3_skill_save(&source);
+    add_paid_legacy_greater_heal(&mut malformed_rank);
+    malformed_rank["simulation"]["progression"]["1"]["learned_skill_ranks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("greater_heal");
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &malformed_rank.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    ));
+
+    let mut malformed_selection = legacy_demo_v3_skill_save(&source);
+    add_paid_legacy_greater_heal(&mut malformed_selection);
+    malformed_selection["simulation"]["progression"]["1"]["selected_skill_ranks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("greater_heal");
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &malformed_selection.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    ));
+
+    let mut malformed_pair = legacy_demo_v3_skill_save(&source);
+    malformed_pair["simulation"]["progression"]["1"]["learned_skills"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|skill| skill != "basic_heal");
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &malformed_pair.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    ));
+}
+
+#[test]
+fn schema_v6_demo_v3_keeps_quick_heal_and_custom_damage_blessing_distinct() {
+    let (content, simulation, actors) = ordinary_field();
+    let mut old = legacy_demo_v3_skill_save(&simulation.save_json(&content, "forest").unwrap());
+    let player = &mut old["simulation"]["progression"]["1"];
+    player["learned_nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("custom_damage_blessing"));
+    player["learned_skills"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("custom_damage_blessing"));
+    player["learned_skill_ranks"]["custom_damage_blessing"] = serde_json::json!(1);
+    player["selected_skill_ranks"]["custom_damage_blessing"] = serde_json::json!(1);
+    player["job_level"] = serde_json::json!(2);
+    player["job_xp"] = serde_json::json!(30);
+    player["unspent_skill_points"] = serde_json::json!(0);
+    player["skill_point_history"]["acolyte"] = serde_json::json!({"earned":1,"spent":1});
+
+    let restored = Simulation::from_save_json(&content, "forest", &old.to_string()).unwrap();
+    let progression = restored.progression_character(actors[0]).unwrap();
+    assert_eq!(progression.learned_skill_rank("quick_heal"), 1);
+    assert_eq!(progression.learned_skill_rank("custom_damage_blessing"), 1);
+    assert_eq!(progression.learned_skill_rank("al_blessing"), 0);
+}
+
+#[test]
+fn schema_v6_demo_v3_priest_migration_maps_inherited_nodes_and_rejects_free_rank_two() {
+    let (content, simulation, actors) = ordinary_field();
+    let source = simulation.save_json(&content, "forest").unwrap();
+    let mut old_priest = legacy_demo_v3_skill_save(&source);
+    add_paid_legacy_greater_heal(&mut old_priest);
+    let player = &mut old_priest["simulation"]["progression"]["1"];
+    player["job"] = serde_json::json!("priest");
+    player["previous_job_level"] = serde_json::json!(40);
+    player["previous_job_nodes"] = serde_json::json!(["starter_basic_heal", "greater_heal"]);
+    player["job_level"] = serde_json::json!(1);
+    player["job_xp"] = serde_json::json!(0);
+    player["unspent_skill_points"] = serde_json::json!(0);
+    player["skill_point_history"] = serde_json::json!({
+        "acolyte":{"earned":39,"spent":39},
+        "priest":{"earned":0,"spent":0}
+    });
+
+    let restored = Simulation::from_save_json(&content, "forest", &old_priest.to_string()).unwrap();
+    let record = restored.progression_character(actors[0]).unwrap();
+    assert_eq!(record.learned_skill_rank("al_heal"), 2);
+    assert_eq!(record.selected_skill_rank("al_heal"), 2);
+    assert_eq!(
+        record.skill_point_history()[&healer_duty_core::CharacterJob::Acolyte].spent(),
+        39
+    );
+    let restored_json: serde_json::Value =
+        serde_json::from_str(&restored.save_json(&content, "forest").unwrap()).unwrap();
+    let previous_nodes = restored_json["simulation"]["progression"]["1"]["previous_job_nodes"]
+        .as_array()
+        .unwrap();
+    assert!(previous_nodes.contains(&serde_json::json!("acolyte_al_heal_rank_1")));
+    assert!(previous_nodes.contains(&serde_json::json!("acolyte_al_heal_rank_2")));
+
+    let mut free_rank_two = legacy_demo_v3_skill_save(&source);
+    add_paid_legacy_greater_heal(&mut free_rank_two);
+    free_rank_two["simulation"]["progression"]["1"]["skill_point_history"]["acolyte"]["spent"] =
+        serde_json::json!(0);
+    assert!(matches!(
+        Simulation::from_save_json(&content, "forest", &free_rank_two.to_string()),
+        Err(healer_duty_core::SaveError::InvalidSnapshot(
+            healer_duty_core::SaveValidationError::InvalidProgression
+        ))
+    ));
+
+    let mut v6_v2 = legacy_demo_v3_skill_save(&source);
+    v6_v2["content_version"] = serde_json::json!("demo-v2");
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &v6_v2.to_string()),
+        Err(healer_duty_core::SaveError::ContentVersionMismatch)
+    );
+    let mut unknown_content = legacy_demo_v3_skill_save(&source);
+    unknown_content["content_version"] = serde_json::json!("demo-v99");
+    assert_eq!(
+        Simulation::from_save_json(&content, "forest", &unknown_content.to_string()),
+        Err(healer_duty_core::SaveError::ContentVersionMismatch)
+    );
 }
 
 #[test]

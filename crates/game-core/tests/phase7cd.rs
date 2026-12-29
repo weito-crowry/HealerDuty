@@ -251,7 +251,7 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
     let mut result = simulation
         .advance_combat_tick(
             &content,
-            &[CombatRequest::use_skill(player, player, "basic_heal")],
+            &[CombatRequest::use_skill(player, player, "al_heal")],
             &LineOfSightResults::new(),
         )
         .unwrap();

@@ -169,7 +169,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.call("_select_entity", int((main.get("entity_ids_by_role") as Dictionary)["player"]))
-	main.call("_submit_skill", "basic_heal")
+	main.call("_submit_skill", "al_heal")
 	var player_id := int((main.get("entity_ids_by_role") as Dictionary)["player"])
 	var cast_ready := false
 	for _frame in range(12):

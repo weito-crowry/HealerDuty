@@ -58,6 +58,7 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "max_rank": skill.rank_parameters().last().map_or(1, |rank| rank.rank()),
                 "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
                     "rank": rank.rank(),
+                    "display_name": rank.display_name(),
                     "mana_cost": rank.mana_cost(),
                     "cast_ticks": rank.cast_ticks(),
                     "cooldown_ticks": rank.cooldown_ticks(),
@@ -323,6 +324,7 @@ pub(crate) fn player_behavior(
                 "max_rank": skill.rank_parameters().last().map_or(1, |rank| rank.rank()),
                 "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
                     "rank": rank.rank(),
+                    "display_name": rank.display_name(),
                     "mana_cost": rank.mana_cost(),
                     "cast_ticks": rank.cast_ticks(),
                     "cooldown_ticks": rank.cooldown_ticks(),

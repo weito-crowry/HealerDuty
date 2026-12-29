@@ -196,6 +196,8 @@ func _tooltip(node: Dictionary) -> String:
 		lines.append("クリックで習得")
 	else:
 		var reasons := PackedStringArray()
+		if str(node.get("acquisition", "skill_points")) == "quest":
+			reasons.append("クエスト取得技能（取得経路は未実装）")
 		if not bool(node.get("prerequisites_met", true)):
 			reasons.append("前提未習得")
 		if not bool(node.get("level_met", true)):
@@ -220,6 +222,11 @@ func _tooltip(node: Dictionary) -> String:
 			lines.append("詠唱: %.1f秒" % (float(skill["cast_ticks"]) / 20.0))
 		if skill.has("cooldown_ticks"):
 			lines.append("CD: %.1f秒" % (float(skill["cooldown_ticks"]) / 20.0))
+	var execution_state := str(node.get("execution_state", "implemented"))
+	if execution_state == "not_implemented":
+		lines.append("効果は後続段階で実装します。習得しても現時点では使用できません。")
+	elif execution_state == "legacy_compatible":
+		lines.append("既存効果互換。RO準拠効果は後続段階で実装します。")
 	return "\n".join(lines)
 
 

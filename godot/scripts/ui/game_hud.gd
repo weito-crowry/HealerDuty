@@ -13,6 +13,7 @@ signal camp_rescue_requested
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
+signal skill_rank_use_requested(skill_id: String, rank: int)
 signal skill_rank_selection_requested(skill_id: String, rank: int)
 signal skill_node_learn_requested(node_id: String)
 signal progression_allocate_requested(stat: String, count: int)
@@ -45,8 +46,8 @@ const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
 const SkillTreeGraph = preload("res://scripts/ui/skill_tree_graph.gd")
 const HealthBarStyle = preload("res://scripts/ui/health_bar_style.gd")
 const NUMBERED_SKILLS := [
-	["1", "basic_heal"], ["2", "quick_heal"], ["3", "greater_heal"], ["4", "magic_bolt"],
-	["5", "regen"], ["6", "barrier"], ["7", "blessing"], ["8", "protection"],
+	["1", "al_heal", 1], ["2", "quick_heal"], ["3", "al_heal", 2], ["4", "magic_bolt"],
+	["5", "regen"], ["6", "barrier"], ["7", "custom_damage_blessing"], ["8", "protection"],
 	["9", "poison"], ["0", "cleanse"],
 ]
 const AUXILIARY_SKILLS := [["U", "resurrection"], ["M", "meditation"], ["T", "taunt"], ["R", "fade"]]
@@ -343,7 +344,11 @@ func _update_combat_status_summary(status: Dictionary, entities: Array, current_
 		cast_progress.value = clampf(100.0 * float(current_tick - started_tick) / float(duration), 0.0, 100.0)
 		cast_progress.show()
 		var skill_id := str(cast.get("skill_id", ""))
-		var skill_name := str(skill_presentation(skill_id).get("display_name", skill_id))
+		var cast_rank := int(cast.get("skill_rank", 1))
+		var skill_view := skill_presentation(skill_id)
+		var skill_ranks: Variant = skill_view.get("rank_parameters", [])
+		var skill_rank_view: Dictionary = skill_ranks[cast_rank - 1] if skill_ranks is Array and cast_rank > 0 and cast_rank <= skill_ranks.size() and skill_ranks[cast_rank - 1] is Dictionary else {}
+		var skill_name := str(skill_rank_view.get("display_name", skill_view.get("display_name", skill_id)))
 		var target_name_for_cast := _entity_name(entities, int(cast.get("target", -1)))
 		pieces.append("詠唱 %s → %s %.1f秒" % [skill_name, target_name_for_cast if not target_name_for_cast.is_empty() else "対象", float(remaining) / 20.0])
 	if gcd_remaining > 0:
@@ -1665,8 +1670,10 @@ func configure_skills(presentations: Array) -> bool:
 				return false
 			var slot := SKILL_SLOT_SCENE.instantiate() as SkillSlot
 			container.add_child(slot)
-			slot.configure(by_id[skill_id], slot_key)
+			var request_rank := int(assignment[2]) if assignment.size() > 2 else 0
+			slot.configure(by_id[skill_id], slot_key, request_rank)
 			slot.skill_requested.connect(_emit_skill_request)
+			slot.skill_rank_use_requested.connect(_emit_skill_rank_use_request)
 			slot.skill_rank_selection_requested.connect(_emit_skill_rank_selection)
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
@@ -1691,7 +1698,9 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 			return false
 		for index in range(rank_parameters.size()):
 			var parameters: Variant = rank_parameters[index]
-			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or int(parameters.get("mana_cost", -1)) < 0 or int(parameters.get("cast_ticks", -1)) < 0 or int(parameters.get("cooldown_ticks", -1)) < 0:
+			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or str(parameters.get("execution_state", "")) not in ["implemented", "legacy_compatible", "not_implemented"]:
+				return false
+			if str(parameters.get("execution_state")) != "not_implemented" and (int(parameters.get("mana_cost", -1)) < 0 or int(parameters.get("cast_ticks", -1)) < 0 or int(parameters.get("cooldown_ticks", -1)) < 0):
 				return false
 		by_id[skill_id] = true
 	for assignment in NUMBERED_SKILLS + AUXILIARY_SKILLS:
@@ -1729,6 +1738,10 @@ func sync_skill_presentations(presentations: Array) -> void:
 
 func _emit_skill_request(skill_id: String) -> void:
 	skill_requested.emit(skill_id)
+
+
+func _emit_skill_rank_use_request(skill_id: String, rank: int) -> void:
+	skill_rank_use_requested.emit(skill_id, rank)
 
 
 func _emit_skill_rank_selection(skill_id: String, rank: int) -> void:
@@ -2078,6 +2091,7 @@ func _feedback_actor_name(event: Dictionary, prefix: String) -> String:
 
 func _rejection_name(reason: String) -> String:
 	match reason:
+		"skill_effect_not_implemented": return "この効果は後続段階で実装します"
 		"insufficient_mana": return "MP不足"
 		"target_out_of_range": return "射程外"
 		"line_of_sight_blocked": return "視線が通らない"

@@ -1,7 +1,7 @@
 extends SceneTree
 
 const SKILL_IDS := [
-	"basic_heal", "quick_heal", "greater_heal", "magic_bolt", "regen", "barrier", "blessing", "protection", "poison", "cleanse",
+	"al_heal", "quick_heal", "al_heal", "magic_bolt", "regen", "barrier", "custom_damage_blessing", "protection", "poison", "cleanse",
 	"resurrection", "meditation", "taunt", "fade",
 ]
 const SKILL_KEYS := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "U", "M", "T", "R"]
@@ -88,17 +88,19 @@ func _verify_main_scene() -> void:
 	for index in SKILL_IDS.size():
 		var slot := skills.get_child(index) as Button
 		var skill_id := str(slot.get("skill_id"))
+		var skill_rank := int(slot.get("request_rank"))
 		var presentation: Dictionary = slot.get("presentation")
 		var key_label := slot.get_node("KeyLabel") as Label
 		var icon := slot.get_node("Icon") as TextureRect
-		var icon_path := Registry.skill_icon_path(skill_id)
+		var icon_path := Registry.skill_icon_path(skill_id, skill_rank)
 		var icon_source := FileAccess.get_file_as_string(icon_path)
-		var should_show := not bool(presentation.get("locked", false)) or bool(presentation.get("practice_fixture", false))
+		var required_rank := skill_rank if skill_rank > 0 else int(presentation.get("selected_rank", 1))
+		var should_show := int(presentation.get("learned_rank", 0)) >= required_rank or bool(presentation.get("practice_fixture", false))
 		if skill_id != SKILL_IDS[index] or str(key_label.text) != SKILL_KEYS[index] or presentation.is_empty():
 			_fail("hotbar slot %d should preserve its fixed skill ID, key, and content presentation" % index)
 			_finish(1)
 			return
-		if icon_path.is_empty() or icon_source.is_empty() or icon_sources.has(icon_source) or Registry.skill_icon(skill_id) == null:
+		if icon_path.is_empty() or icon_source.is_empty() or icon_sources.has(icon_source) or Registry.skill_icon(skill_id, skill_rank) == null:
 			_fail("each of the 14 skills should have a distinct readable self-created SVG icon: %s" % skill_id)
 			_finish(1)
 			return

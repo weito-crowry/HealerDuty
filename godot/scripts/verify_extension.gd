@@ -81,20 +81,24 @@ func _init() -> void:
 	for presentation in presentations:
 		if presentation is Dictionary:
 			presentations_by_id[presentation.get("id", "")] = presentation
-	var basic_heal: Dictionary = presentations_by_id.get("basic_heal", {})
-	if presentations_by_id.size() != 14 or basic_heal.get("display_name", "").is_empty() or basic_heal.get("description", "").is_empty() or basic_heal.get("target_rule") != "friendly" or basic_heal.get("mana_cost") != 8 or basic_heal.get("cast_ticks") != 20 or basic_heal.get("cooldown_ticks") != 20 or basic_heal.get("range_m") != 12:
+	var al_heal: Dictionary = presentations_by_id.get("al_heal", {})
+	if presentations_by_id.size() < 14 or al_heal.get("display_name", "").is_empty() or al_heal.get("description", "").is_empty() or al_heal.get("target_rule") != "friendly" or al_heal.get("mana_cost") != 8 or al_heal.get("cast_ticks") != 20 or al_heal.get("cooldown_ticks") != 20 or al_heal.get("range_m") != 12:
 		_fail("skill presentation bridge should expose player-known Japanese names and content-defined combat values")
 		return
-	var heal_ranks: Variant = basic_heal.get("rank_parameters", null)
-	if basic_heal.get("max_rank") != 1 or basic_heal.get("learned_rank") != 1 or basic_heal.get("selected_rank") != 1 or not heal_ranks is Array or heal_ranks.size() != 1 or heal_ranks[0].get("rank") != 1 or not heal_ranks[0].has("effect_power_basis_points"):
-		_fail("skill presentations should expose the typed rank table and current learned/selected rank")
+	var heal_ranks: Variant = al_heal.get("rank_parameters", null)
+	if al_heal.get("max_rank") != 10 or al_heal.get("learned_rank") != 1 or al_heal.get("selected_rank") != 1 or not heal_ranks is Array or heal_ranks.size() != 10 or heal_ranks[0].get("rank") != 1 or heal_ranks[0].get("execution_state") != "legacy_compatible" or not heal_ranks[0].has("effect_power_basis_points") or heal_ranks[2].get("execution_state") != "not_implemented" or heal_ranks[2].has("mana_cost"):
+		_fail("AL_HEAL should project legacy-compatible rank 1 and hide unimplemented rank values")
 		return
-	if core.call("select_skill_rank", "basic_heal", 2):
+	for catalogued_id in ["nv_basic", "nv_firstaid", "we_callbaby", "al_blessing", "custom_damage_blessing"]:
+		if not presentations_by_id.has(catalogued_id):
+			_fail("player skill catalog is missing %s" % catalogued_id)
+			return
+	if core.call("select_skill_rank", "al_heal", 2):
 		_fail("the Godot bridge must reject a selected rank that is not learned")
 		return
 	var unchanged_heal: Dictionary = {}
 	for presentation in core.call("skill_presentations"):
-		if presentation is Dictionary and presentation.get("id") == "basic_heal":
+		if presentation is Dictionary and presentation.get("id") == "al_heal":
 			unchanged_heal = presentation
 	if unchanged_heal.get("selected_rank") != 1:
 		_fail("a rejected rank selection must leave the core-selected rank unchanged")
@@ -237,7 +241,7 @@ func _init() -> void:
 		_fail("untrained projected damage event exposed its amount")
 		return
 
-	if not core.call("queue_skill", source_id, target_id, "basic_heal") or core.call("advance_combat_tick", los) != 2:
+	if not core.call("queue_skill", source_id, target_id, "al_heal") or core.call("advance_combat_tick", los) != 2:
 		_fail("basic heal should queue through the common combat request path")
 		return
 	var cast_status: Dictionary = core.call("combat_status", source_id)

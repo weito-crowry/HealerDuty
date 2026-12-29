@@ -351,6 +351,7 @@ pub enum CombatRejectionReason {
     UnknownSkill,
     SkillNotLearned,
     SkillRankNotLearned,
+    SkillEffectNotImplemented,
     UnknownItem,
     NotConsumable,
     ItemNotOwned,
@@ -381,6 +382,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::UnknownSkill => "unknown_skill",
             Self::SkillNotLearned => "skill_not_learned",
             Self::SkillRankNotLearned => "skill_rank_not_learned",
+            Self::SkillEffectNotImplemented => "skill_effect_not_implemented",
             Self::UnknownItem => "unknown_item",
             Self::NotConsumable => "not_consumable",
             Self::ItemNotOwned => "item_not_owned",
@@ -3083,7 +3085,7 @@ mod tests {
         simulation
             .advance_combat_tick(
                 &content,
-                &[CombatRequest::use_skill(actor, target, "basic_heal")],
+                &[CombatRequest::use_skill(actor, target, "al_heal")],
                 &line_of_sight,
             )
             .unwrap();
@@ -3109,7 +3111,7 @@ mod tests {
             simulation
                 .combat_status(actor)
                 .unwrap()
-                .cooldown_remaining_ticks("basic_heal"),
+                .cooldown_remaining_ticks("al_heal"),
             0
         );
         assert_eq!(
@@ -3125,7 +3127,7 @@ mod tests {
                 .contains(&CombatEvent::CastCancelled {
                     actor,
                     target,
-                    skill_id: "basic_heal".into(),
+                    skill_id: "al_heal".into(),
                     reason: CastCancelReason::InvalidAtCompletion(
                         CombatRejectionReason::NotEnoughMana
                     ),
@@ -3276,19 +3278,19 @@ mod growth_routine_tests {
         assert_eq!(simulation.world().entity(player).unwrap().maximum_hp(), 112);
 
         let mut skill_provider = FixedGrowthDecision(GrowthDecision::LearnSkillNode {
-            node_id: "greater_heal".to_owned(),
+            node_id: "acolyte_al_heal_rank_2".to_owned(),
         });
         assert_eq!(
             simulation
                 .apply_growth_routine(&content, player, GrowthDomain::Skills, &mut skill_provider)
                 .unwrap(),
             Some(GrowthDecision::LearnSkillNode {
-                node_id: "greater_heal".to_owned(),
+                node_id: "acolyte_al_heal_rank_2".to_owned(),
             })
         );
         let record = simulation.progression_character(player).unwrap();
         assert_eq!(record.unspent_skill_points(), 0);
-        assert!(record.knows_skill("greater_heal"));
+        assert!(record.knows_skill("al_heal"));
     }
 
     #[test]
@@ -3307,7 +3309,7 @@ mod growth_routine_tests {
         assert_eq!(simulation.progression_character(player).unwrap(), &before);
 
         let mut cross_domain = FixedGrowthDecision(GrowthDecision::LearnSkillNode {
-            node_id: "greater_heal".to_owned(),
+            node_id: "acolyte_al_heal_rank_2".to_owned(),
         });
         assert!(matches!(
             simulation.apply_growth_routine(

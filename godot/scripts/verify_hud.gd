@@ -35,8 +35,8 @@ const REQUIRED_HUD_PATHS := [
 	"HUD/Layout/PracticePanel/Content/Items/PerceptionAxes/TelegraphAxisRow/Tier",
 ]
 const EXPECTED_SKILLS := [
-	"basic_heal", "quick_heal", "greater_heal", "magic_bolt",
-	"regen", "barrier", "blessing", "protection", "poison", "cleanse",
+	"al_heal", "quick_heal", "al_heal", "magic_bolt",
+	"regen", "barrier", "custom_damage_blessing", "protection", "poison", "cleanse",
 ]
 const EXPECTED_AUXILIARY_SKILLS := ["resurrection", "meditation", "taunt", "fade"]
 
@@ -439,7 +439,7 @@ func _verify_main_scene() -> void:
 			_fail("slot %s should request %s against EntityId %d through the player path" % [slot.get("slot_key"), skill_id, target_id])
 			_finish(1)
 			return
-		if skill_id == "greater_heal":
+		if skill_id == "al_heal" and int(slot.get("request_rank")) == 2:
 			main.call("_refresh_hud")
 			var cast_status := hud.get_node("Layout/HotbarPanel/Content/CastRow/CastStatus") as Label
 			var cast_progress := hud.get_node("Layout/HotbarPanel/Content/CastRow/CastProgress") as ProgressBar
@@ -476,7 +476,7 @@ func _verify_main_scene() -> void:
 				return
 		main.call("_refresh_hud")
 	var basic_slot := skill_slots.get_child(0) as Button
-	basic_slot.call("apply_status", {"cooldowns": {"basic_heal": 5}, "gcd_remaining_ticks": 4, "recovery_remaining_ticks": 2}, 0)
+	basic_slot.call("apply_status", {"cooldowns": {"al_heal": 5}, "gcd_remaining_ticks": 4, "recovery_remaining_ticks": 2}, 0)
 	if basic_slot.disabled or not str(basic_slot.get_node("HintLabel").text).contains("MP不足") or not bool(basic_slot.get_node("CooldownFill").visible):
 		_fail("MP/CD hints should not disable skill requests")
 		_finish(1)
@@ -492,7 +492,7 @@ func _verify_main_scene() -> void:
 		return
 	var q_alias_found := false
 	for event in core.call("combat_events"):
-		q_alias_found = q_alias_found or (event is Dictionary and int(event.get("actor", -1)) == player_id and event.get("skill_id") == "basic_heal" and int(event.get("target", -1)) == tank_id)
+		q_alias_found = q_alias_found or (event is Dictionary and int(event.get("actor", -1)) == player_id and event.get("skill_id") == "al_heal" and int(event.get("target", -1)) == tank_id)
 	if not q_alias_found:
 		_fail("Q should remain an alias for slot 1 basic heal")
 		_finish(1)
@@ -678,7 +678,7 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	hud.clear_combat_log()
-	hud.append_combat_feedback({"kind": "request_rejected", "source_id": player_id, "skill_id": "basic_heal", "target_id": tank_id, "rejection_reason": "cooldown"})
+	hud.append_combat_feedback({"kind": "request_rejected", "source_id": player_id, "skill_id": "al_heal", "target_id": tank_id, "rejection_reason": "cooldown"})
 	hud.append_combat_feedback({"kind": "request_rejected", "source_id": player_id, "skill_id": "quick_heal", "target_id": tank_id, "rejection_reason": "cooldown"})
 	if hud.combat_log_messages().size() != 2:
 		_fail("different rejected skills should not be merged by a common message prefix")

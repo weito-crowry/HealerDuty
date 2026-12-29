@@ -727,8 +727,8 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 			if can_use.call("quick_heal", 12):
 				core.call("queue_skill", player_id, player_id, "quick_heal")
 				return
-			if can_use.call("basic_heal", 8):
-				core.call("queue_skill", player_id, player_id, "basic_heal")
+			if can_use.call("al_heal", 8):
+				core.call("queue_skill", player_id, player_id, "al_heal")
 				return
 	var lowest_actor_id := -1
 	var lowest_percent := 100
@@ -741,8 +741,8 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("quick_heal", 12):
 		core.call("queue_skill", player_id, lowest_actor_id, "quick_heal")
 		return
-	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("basic_heal", 8):
-		core.call("queue_skill", player_id, lowest_actor_id, "basic_heal")
+	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("al_heal", 8):
+		core.call("queue_skill", player_id, lowest_actor_id, "al_heal")
 		return
 	var tank_id := int(ids_by_role.get("tank", -1))
 	var tank: Dictionary = by_id.get(tank_id, {})

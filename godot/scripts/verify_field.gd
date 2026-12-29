@@ -431,7 +431,7 @@ func _verify_main_scene() -> void:
 			break
 
 	main.call("_choose_target", "tank")
-	main.call("_submit_skill", "basic_heal")
+	main.call("_submit_skill", "al_heal")
 	var heal_cast_started := false
 	for _frame in range(6):
 		await physics_frame

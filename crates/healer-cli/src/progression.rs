@@ -1160,7 +1160,8 @@ fn healer_request(
         progression.knows_skill(skill_id)
             && content
                 .skill(skill_id)
-                .is_some_and(|skill| status.current_mp() >= skill.mana_cost())
+                .and_then(|skill| skill.rank_parameters(1))
+                .is_some_and(|rank| status.current_mp() >= rank.mana_cost())
             && status.cooldown_remaining_ticks(skill_id) == 0
     };
     if progressed
@@ -1217,8 +1218,10 @@ fn healer_request(
         if ready("quick_heal") {
             return Some(CombatRequest::use_skill(player, target, "quick_heal"));
         }
-        if ready("basic_heal") {
-            return Some(CombatRequest::use_skill(player, target, "basic_heal"));
+        if ready("al_heal") {
+            return Some(CombatRequest::use_skill_at_rank(
+                player, target, "al_heal", 1,
+            ));
         }
     }
     if status.current_mp() <= 20 && ready("meditation") {
@@ -2503,7 +2506,9 @@ fn fight_field_enemy(
         {
             requests.push(CombatRequest::use_skill(player, target, skill));
         } else if open_with_heal && tick < 20 {
-            requests.push(CombatRequest::use_skill(player, party[1], "basic_heal"));
+            requests.push(CombatRequest::use_skill_at_rank(
+                player, party[1], "al_heal", 1,
+            ));
         } else if let Some(skill) = followup_player_skill {
             requests.push(CombatRequest::use_skill(player, enemy, skill));
         }

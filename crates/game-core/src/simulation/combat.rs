@@ -74,6 +74,9 @@ impl Simulation {
         let rank_parameters = skill
             .rank_parameters(skill_rank)
             .expect("rank was validated above");
+        if !rank_parameters.execution_state().is_usable() {
+            return Err(CombatRejectionReason::SkillEffectNotImplemented);
+        }
         let target_entity = self
             .world
             .entity(target)
@@ -318,7 +321,7 @@ impl Simulation {
             .rank_parameters(skill_rank)
             .ok_or(CombatRejectionReason::SkillRankNotLearned)?;
         let effects = content
-            .effects_for_skill(skill_id)
+            .effects_for_skill_rank(skill_id, skill_rank)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
         let pre_renewal_magic_damage =
             if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalMagic) {

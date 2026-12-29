@@ -19,7 +19,7 @@ return {
 		state = state or {}
 		local heal = nil
 		for _, skill in ipairs(ctx.skills) do
-			if skill.id == "basic_heal" and skill.ready then heal = skill; break end
+			if skill.id == "al_heal" and skill.ready then heal = skill; break end
 		end
 		local best_id = nil
 		local best_priority = 0.85
@@ -38,7 +38,7 @@ return {
 		end
 		state.decisions = (state.decisions or 0) + 1
 		if best_id ~= nil then
-			return { decision = { reason = "回復優先", combat = { kind = "use_skill", skill_id = "basic_heal", target_id = best_id } }, state = state }
+			return { decision = { reason = "回復優先", combat = { kind = "use_skill", skill_id = "al_heal", target_id = best_id } }, state = state }
 		end
 		return { decision = { reason = "回復対象なし" }, state = state }
 	end

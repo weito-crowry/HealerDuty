@@ -1,6 +1,6 @@
 local stat_priority = { "vit", "int", "str" }
 local skill_priority = {
-	"greater_heal", "barrier", "regen", "blessing", "protection",
+	"al_heal", "barrier", "regen", "custom_damage_blessing", "protection",
 	"hp_basic", "mana_basic", "statuses_basic", "resurrection"
 }
 

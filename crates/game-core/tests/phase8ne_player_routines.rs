@@ -55,7 +55,7 @@ fn player_fixture() -> (ContentPack, Simulation, healer_duty_core::EntityId) {
 fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
     let (content, mut simulation, player) = player_fixture();
     let decision = BehaviorDecision::default().with_combat(BehaviorCombatRequest::UseSkill {
-        skill_id: "basic_heal".to_owned(),
+        skill_id: "al_heal".to_owned(),
         target: player,
     });
     let mut provider = PlayerDecision {
@@ -89,11 +89,7 @@ fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
         .unwrap()
         .expect("fourth upcoming tick invokes the selected player provider");
     assert_eq!(provider.calls, 1);
-    assert!(
-        provider
-            .observed_skill_ids
-            .contains(&"basic_heal".to_owned())
-    );
+    assert!(provider.observed_skill_ids.contains(&"al_heal".to_owned()));
     assert!(provider.observed_skill_ids.iter().all(|skill| {
         simulation
             .progression_character(player)
@@ -111,11 +107,11 @@ fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
     };
     assert_eq!(actor, player);
     assert_eq!(target, player);
-    assert_eq!(skill_id, "basic_heal");
+    assert_eq!(skill_id, "al_heal");
     simulation
         .advance_combat_tick(
             &content,
-            &[CombatRequest::use_skill(player, player, "basic_heal")],
+            &[CombatRequest::use_skill(player, player, "al_heal")],
             &los,
         )
         .unwrap();
@@ -126,7 +122,7 @@ fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
             .cast()
             .unwrap()
             .skill_id(),
-        "basic_heal"
+        "al_heal"
     );
 }
 

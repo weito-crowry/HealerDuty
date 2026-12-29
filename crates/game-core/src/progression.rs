@@ -407,6 +407,7 @@ pub enum ProgressionError {
     StatCapExceeded,
     RewardCapacityExceeded,
     SkillTreeUnavailable,
+    QuestSkillRequiresAward,
     UnknownSkill,
     UnknownSkillNode,
     SkillNodeAlreadyLearned,
@@ -431,6 +432,7 @@ impl std::fmt::Display for ProgressionError {
             Self::StatCapExceeded => "allocation would exceed the base stat cap",
             Self::RewardCapacityExceeded => "reward exceeds wallet or inventory capacity",
             Self::SkillTreeUnavailable => "actor has no skill tree",
+            Self::QuestSkillRequiresAward => "quest skills cannot be learned with skill points",
             Self::UnknownSkill => "skill does not exist",
             Self::UnknownSkillNode => "skill tree node does not exist",
             Self::SkillNodeAlreadyLearned => "skill tree node is already learned",
@@ -1042,6 +1044,9 @@ impl CharacterProgression {
         }
         if self.learned_nodes.contains(node.id()) {
             return Err(ProgressionError::SkillNodeAlreadyLearned);
+        }
+        if node.acquisition() == crate::SkillTreeAcquisition::Quest {
+            return Err(ProgressionError::QuestSkillRequiresAward);
         }
         if self.job_level_for(node.job_id()) < node.required_job_level() {
             return Err(ProgressionError::JobLevelTooLow);

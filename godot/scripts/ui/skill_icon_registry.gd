@@ -1,13 +1,14 @@
 extends RefCounted
 
 const SKILL_ICON_PATHS := {
-	"basic_heal": "res://assets/ui/skills/basic_heal.svg",
+	"al_heal": "res://assets/ui/skills/basic_heal.svg",
+	"al_heal_rank_1": "res://assets/ui/skills/basic_heal.svg",
+	"al_heal_rank_2": "res://assets/ui/skills/greater_heal.svg",
 	"quick_heal": "res://assets/ui/skills/quick_heal.svg",
-	"greater_heal": "res://assets/ui/skills/greater_heal.svg",
 	"magic_bolt": "res://assets/ui/skills/magic_bolt.svg",
 	"regen": "res://assets/ui/skills/regen.svg",
 	"barrier": "res://assets/ui/skills/barrier.svg",
-	"blessing": "res://assets/ui/skills/blessing.svg",
+	"custom_damage_blessing": "res://assets/ui/skills/blessing.svg",
 	"protection": "res://assets/ui/skills/protection.svg",
 	"poison": "res://assets/ui/skills/poison.svg",
 	"cleanse": "res://assets/ui/skills/cleanse.svg",
@@ -48,12 +49,13 @@ const STATUS_ICON_PATHS := {
 static var _texture_cache: Dictionary = {}
 
 
-static func skill_icon_path(skill_id: String) -> String:
-	return str(SKILL_ICON_PATHS.get(skill_id, STATUS_ICON_PATHS["unknown"]))
+static func skill_icon_path(skill_id: String, rank: int = 0) -> String:
+	var rank_key := "%s_rank_%d" % [skill_id, rank]
+	return str(SKILL_ICON_PATHS.get(rank_key, SKILL_ICON_PATHS.get(skill_id, STATUS_ICON_PATHS["unknown"])))
 
 
-static func skill_icon(skill_id: String) -> Texture2D:
-	return _texture(skill_icon_path(skill_id))
+static func skill_icon(skill_id: String, rank: int = 0) -> Texture2D:
+	return _texture(skill_icon_path(skill_id, rank))
 
 
 static func perception_icon(axis: String, tier: String) -> Texture2D:

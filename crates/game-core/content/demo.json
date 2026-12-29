@@ -1,5 +1,5 @@
 {
-  "content_version": "demo-v3",
+  "content_version": "demo-v4",
   "progression": {
     "base_level_cap": 99,
     "job_level_cap": 50,
@@ -109,41 +109,1784 @@
     {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]}
   ],
   "skills": [
-    {"id": "basic_heal", "player_classes":["healer"], "display_name": "基本回復", "description": "味方1人のHPを回復します。", "effect_id": "heal_small", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "quick_heal", "player_classes":["healer"], "display_name": "即時回復", "description": "短時間で味方1人のHPを回復します。", "effect_id": "heal_quick", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "greater_heal", "player_classes":["healer"], "display_name": "大回復", "description": "詠唱して味方1人のHPを大きく回復します。", "effect_id": "heal_greater", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 22, "cast_ticks": 50, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "magic_bolt", "player_classes":["healer"], "display_name": "魔法弾", "description": "敵1体に魔法ダメージを与えます。", "effect_id": "damage_magic", "damage_formula":"pre_renewal_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "regen", "player_classes":["healer"], "display_name": "再生", "description": "味方1人へ継続回復を付与します。", "effect_id": "apply_regeneration", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "barrier", "player_classes":["healer"], "display_name": "障壁", "description": "味方1人に防護シールドを付与します。", "effect_id": "apply_barrier", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 14, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "blessing", "player_classes":["healer"], "display_name": "祝福", "description": "味方1人の攻撃を強化します。", "effect_id": "apply_blessing", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "protection", "player_classes":["healer"], "display_name": "保護", "description": "味方1人の被ダメージを軽減します。", "effect_id": "apply_protection", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 12, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "poison", "player_classes":["healer"], "display_name": "毒", "description": "敵1体へ毒を付与します。", "effect_id": "apply_poison", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 10, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "cleanse", "player_classes":["healer"], "display_name": "浄化", "description": "味方1人から有害な状態を除去します。", "effect_id": "cleanse_harmful", "target": "friendly", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "meditation", "player_classes":["healer"], "display_name": "瞑想", "description": "自分のMPを回復します。", "effect_id": "restore_mana", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "taunt", "player_classes":["healer"], "display_name": "挑発", "description": "敵1体の注意を引きます。", "effect_id": "taunt_effect", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 8, "cast_ticks": 0, "cooldown_ticks": 60, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "fade", "player_classes":["healer"], "display_name": "影隠れ", "description": "自分への脅威を抑えます。", "effect_id": "fade_effect", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 5, "cast_ticks": 0, "cooldown_ticks": 80, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "practice_strike", "effect_id": "damage_training_strike", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "resurrection", "player_classes":["healer"], "display_name": "蘇生", "description": "KOした味方を蘇生します。", "effect_id": "resurrect", "target": "friendly_knocked_out", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 30, "cast_ticks": 60, "cooldown_ticks": 300, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "tank_strike", "effect_id": "damage_tank_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "melee_strike", "effect_id": "damage_melee_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "enemy_strike", "effect_id": "damage_enemy_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 30, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "enemy_sweep", "effect_id": "damage_enemy_sweep", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 10, "cast_ticks": 20, "cooldown_ticks": 80, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
-      "area": {"kind": "cone", "range_m": 5, "half_angle_degrees": 40, "telegraph_ticks": 20}},
-    {"id": "slime_slam", "effect_id": "damage_slime_slam", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 40, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "wolf_bite", "effect_id": "damage_wolf_bite", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 16, "gcd_ticks": 16, "recovery_ticks": 4, "interrupt_on_movement": false},
-    {"id": "spider_bite", "effect_id": "damage_spider_bite", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 24, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "spider_venom", "effect_id": "apply_poison", "target": "hostile", "range_m": 3, "requires_line_of_sight": true, "mana_cost": 2, "cast_ticks": 10, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "caster_bolt", "effect_id": "damage_caster_bolt", "damage_formula":"pre_renewal_magic", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 5, "cast_ticks": 20, "cooldown_ticks": 24, "gcd_ticks": 24, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "caster_staff", "effect_id": "damage_caster_staff", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 4, "interrupt_on_movement": false},
-    {"id": "guardian_strike", "effect_id": "damage_guardian_strike", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 20, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false},
-    {"id": "guardian_frenzy_strike", "effect_id": "damage_guardian_frenzy", "target": "hostile", "range_m": 2, "requires_line_of_sight": true, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 16, "gcd_ticks": 16, "recovery_ticks": 4, "interrupt_on_movement": false},
-    {"id": "guardian_crush", "effect_id": "damage_guardian_crush", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 16, "cast_ticks": 40, "cooldown_ticks": 100, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
-      "area": {"kind": "cone", "range_m": 6, "half_angle_degrees": 50, "telegraph_ticks": 40}},
-    {"id": "guardian_quake", "effect_id": "damage_guardian_quake", "target": "hostile", "range_m": 12, "requires_line_of_sight": true, "mana_cost": 16, "cast_ticks": 40, "cooldown_ticks": 100, "gcd_ticks": 30, "recovery_ticks": 5, "interrupt_on_movement": true,
-      "area": {"kind": "circle", "radius_m": 5, "telegraph_ticks": 40}},
-    {"id": "guardian_venom", "effect_id": "apply_guardian_venom", "target": "hostile", "range_m": 3, "requires_line_of_sight": true, "mana_cost": 4, "cast_ticks": 10, "cooldown_ticks": 100, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": true},
-    {"id": "tank_guard", "effect_id": "apply_protection", "target": "self_only", "range_m": 1, "requires_line_of_sight": false, "mana_cost": 0, "cast_ticks": 0, "cooldown_ticks": 120, "gcd_ticks": 20, "recovery_ticks": 5, "interrupt_on_movement": false}
-  ],
+    {
+      "id": "al_heal",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ヒール (AL_HEAL)",
+      "description": "既存基本回復・大回復をrank 1/2の互換挙動として保持。rank 3以上のRO効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "display_name": "基本回復",
+          "effect_ids": [
+            "heal_small"
+          ],
+          "execution_state": "legacy_compatible",
+          "mana_cost": 8,
+          "cast_ticks": 20,
+          "cooldown_ticks": 20,
+          "gcd_ticks": 20,
+          "recovery_ticks": 5,
+          "range_m": 12
+        },
+        {
+          "rank": 2,
+          "display_name": "大回復",
+          "effect_ids": [
+            "heal_greater"
+          ],
+          "execution_state": "legacy_compatible",
+          "mana_cost": 22,
+          "cast_ticks": 50,
+          "cooldown_ticks": 60,
+          "gcd_ticks": 20,
+          "recovery_ticks": 5,
+          "range_m": 12
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "nv_basic",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "基礎技能 (NV_BASIC)",
+      "description": "Noviceから継承する基礎技能です。rank効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "nv_firstaid",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "応急手当 (NV_FIRSTAID)",
+      "description": "Noviceのquest取得技能です。取得経路と効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "we_callbaby",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "家族招集 (WE_CALLBABY)",
+      "description": "婚姻・family条件のあるNovice継承技能です。family機能と取得経路は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "al_dp",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ディバインプロテクション (AL_DP)",
+      "description": "対undead/Demon防御passive。効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_demonbane",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "デーモンベイン (AL_DEMONBANE)",
+      "description": "対undead/Demon攻撃bonus。効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "hostile",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_ruwach",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ルアフ (AL_RUWACH)",
+      "description": "隠れた対象の検出とHoly攻撃。効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "al_pneuma",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ニューマ (AL_PNEUMA)",
+      "description": "地面設置・遠距離攻撃遮断。ground adapter効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "al_teleport",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "テレポート (AL_TELEPORT)",
+      "description": "map移動・memo依存のため効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_warp",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ワープポータル (AL_WARP)",
+      "description": "地面設置・Gemstone・destination依存のため効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_incagi",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "速度増加 (AL_INCAGI)",
+      "description": "AGI・移動速度・ASPD status効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "friendly",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_decagi",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "速度減少 (AL_DECAGI)",
+      "description": "AGI・移動速度status効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "hostile",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_holywater",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "アクアベネディクタ (AL_HOLYWATER)",
+      "description": "water state・Empty Bottle依存の生成効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "al_crucis",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "シグナムクルシス (AL_CRUCIS)",
+      "description": "race・element・area依存の効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "hostile",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_angelus",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "エンジェラス (AL_ANGELUS)",
+      "description": "party area DEF status効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "friendly",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_blessing",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ブレッシング (AL_BLESSING)",
+      "description": "STR/INT/DEX status効果は後続段階で実装します。既存damage bonus blessingとは別技能です。",
+      "execution_state": "not_implemented",
+      "target": "friendly",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1
+        }
+      ]
+    },
+    {
+      "id": "al_cure",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "キュアー (AL_CURE)",
+      "description": "指定状態だけを解除する効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "friendly",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "al_holylight",
+      "job_id": "acolyte",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ホーリーライト (AL_HOLYLIGHT)",
+      "description": "quest取得・Holy damage効果は後続段階で実装します。",
+      "execution_state": "not_implemented",
+      "target": "hostile",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "custom_damage_blessing",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "独自祝福 (Damage Bonus)",
+      "description": "既存の与ダメージbonus効果を付与します。RO AL_BLESSINGとは別技能です。",
+      "effect_id": "apply_blessing",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 12,
+      "cast_ticks": 0,
+      "cooldown_ticks": 120,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "quick_heal",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "即時回復",
+      "description": "短時間で味方1人のHPを回復します。",
+      "effect_id": "heal_quick",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 12,
+      "cast_ticks": 0,
+      "cooldown_ticks": 40,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "magic_bolt",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "魔法弾",
+      "description": "敵1体に魔法ダメージを与えます。",
+      "effect_id": "damage_magic",
+      "damage_formula": "pre_renewal_magic",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 5,
+      "cast_ticks": 20,
+      "cooldown_ticks": 20,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "regen",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "再生",
+      "description": "味方1人へ継続回復を付与します。",
+      "effect_id": "apply_regeneration",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 10,
+      "cast_ticks": 0,
+      "cooldown_ticks": 80,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "barrier",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "障壁",
+      "description": "味方1人に防護シールドを付与します。",
+      "effect_id": "apply_barrier",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 14,
+      "cast_ticks": 0,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "protection",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "保護",
+      "description": "味方1人の被ダメージを軽減します。",
+      "effect_id": "apply_protection",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 12,
+      "cast_ticks": 0,
+      "cooldown_ticks": 120,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "poison",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "毒",
+      "description": "敵1体へ毒を付与します。",
+      "effect_id": "apply_poison",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 10,
+      "cast_ticks": 10,
+      "cooldown_ticks": 60,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "cleanse",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "浄化",
+      "description": "味方1人から有害な状態を除去します。",
+      "effect_id": "cleanse_harmful",
+      "target": "friendly",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 8,
+      "cast_ticks": 0,
+      "cooldown_ticks": 60,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "meditation",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "瞑想",
+      "description": "自分のMPを回復します。",
+      "effect_id": "restore_mana",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "taunt",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "挑発",
+      "description": "敵1体の注意を引きます。",
+      "effect_id": "taunt_effect",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 8,
+      "cast_ticks": 0,
+      "cooldown_ticks": 60,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "fade",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "影隠れ",
+      "description": "自分への脅威を抑えます。",
+      "effect_id": "fade_effect",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 5,
+      "cast_ticks": 0,
+      "cooldown_ticks": 80,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "practice_strike",
+      "effect_id": "damage_training_strike",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 40,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "resurrection",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "蘇生",
+      "description": "KOした味方を蘇生します。",
+      "effect_id": "resurrect",
+      "target": "friendly_knocked_out",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 30,
+      "cast_ticks": 60,
+      "cooldown_ticks": 300,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "tank_strike",
+      "effect_id": "damage_tank_strike",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 20,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "melee_strike",
+      "effect_id": "damage_melee_strike",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 20,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "enemy_strike",
+      "effect_id": "damage_enemy_strike",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 30,
+      "gcd_ticks": 30,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "enemy_sweep",
+      "effect_id": "damage_enemy_sweep",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 10,
+      "cast_ticks": 20,
+      "cooldown_ticks": 80,
+      "gcd_ticks": 30,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true,
+      "area": {
+        "kind": "cone",
+        "range_m": 5,
+        "half_angle_degrees": 40,
+        "telegraph_ticks": 20
+      }
+    },
+    {
+      "id": "slime_slam",
+      "effect_id": "damage_slime_slam",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 40,
+      "gcd_ticks": 30,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "wolf_bite",
+      "effect_id": "damage_wolf_bite",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 16,
+      "gcd_ticks": 16,
+      "recovery_ticks": 4,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "spider_bite",
+      "effect_id": "damage_spider_bite",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 24,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "spider_venom",
+      "effect_id": "apply_poison",
+      "target": "hostile",
+      "range_m": 3,
+      "requires_line_of_sight": true,
+      "mana_cost": 2,
+      "cast_ticks": 10,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "caster_bolt",
+      "effect_id": "damage_caster_bolt",
+      "damage_formula": "pre_renewal_magic",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 5,
+      "cast_ticks": 20,
+      "cooldown_ticks": 24,
+      "gcd_ticks": 24,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "caster_staff",
+      "effect_id": "damage_caster_staff",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 20,
+      "gcd_ticks": 20,
+      "recovery_ticks": 4,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "guardian_strike",
+      "effect_id": "damage_guardian_strike",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 20,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "guardian_frenzy_strike",
+      "effect_id": "damage_guardian_frenzy",
+      "target": "hostile",
+      "range_m": 2,
+      "requires_line_of_sight": true,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 16,
+      "gcd_ticks": 16,
+      "recovery_ticks": 4,
+      "interrupt_on_movement": false
+    },
+    {
+      "id": "guardian_crush",
+      "effect_id": "damage_guardian_crush",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 16,
+      "cast_ticks": 40,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 30,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true,
+      "area": {
+        "kind": "cone",
+        "range_m": 6,
+        "half_angle_degrees": 50,
+        "telegraph_ticks": 40
+      }
+    },
+    {
+      "id": "guardian_quake",
+      "effect_id": "damage_guardian_quake",
+      "target": "hostile",
+      "range_m": 12,
+      "requires_line_of_sight": true,
+      "mana_cost": 16,
+      "cast_ticks": 40,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 30,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true,
+      "area": {
+        "kind": "circle",
+        "radius_m": 5,
+        "telegraph_ticks": 40
+      }
+    },
+    {
+      "id": "guardian_venom",
+      "effect_id": "apply_guardian_venom",
+      "target": "hostile",
+      "range_m": 3,
+      "requires_line_of_sight": true,
+      "mana_cost": 4,
+      "cast_ticks": 10,
+      "cooldown_ticks": 100,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": true
+    },
+    {
+      "id": "tank_guard",
+      "effect_id": "apply_protection",
+      "target": "self_only",
+      "range_m": 1,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 120,
+      "gcd_ticks": 20,
+      "recovery_ticks": 5,
+      "interrupt_on_movement": false
+    }],
   "diagnostic_effects": [
     {"id": "practice_heal", "effect_id": "heal_small"},
     {"id": "practice_damage", "effect_id": "damage_practice"}
@@ -236,43 +1979,2392 @@
   "skill_trees": [
     {
       "class_id": "healer",
-      "display_name": "癒しの系譜",
+      "display_name": "Acolyte・ヒーラー系譜",
       "branches": [
-        {"id":"recovery", "display_name":"回復", "description":"味方の生命力を保ちます。"},
-        {"id":"protection", "display_name":"防護", "description":"被害を抑え、守りを固めます。"},
-        {"id":"enhancement", "display_name":"強化", "description":"味方の力を高めます。"},
-        {"id":"purification_rescue", "display_name":"浄化・救命", "description":"状態異常を除き、仲間を救います。"},
-        {"id":"perception", "display_name":"感知", "description":"周囲の状態を見抜きます。"},
-        {"id":"self_management", "display_name":"自己管理", "description":"自分の資源と脅威を扱います。"}
+        {
+          "id": "recovery",
+          "display_name": "回復",
+          "description": "味方の生命力を保ちます。"
+        },
+        {
+          "id": "protection",
+          "display_name": "防護",
+          "description": "被害を抑え、守りを固めます。"
+        },
+        {
+          "id": "enhancement",
+          "display_name": "強化",
+          "description": "味方の力を高めます。"
+        },
+        {
+          "id": "purification_rescue",
+          "display_name": "浄化・救命",
+          "description": "状態異常を除き、仲間を救います。"
+        },
+        {
+          "id": "perception",
+          "display_name": "感知",
+          "description": "周囲の状態を見抜きます。"
+        },
+        {
+          "id": "self_management",
+          "display_name": "自己管理",
+          "description": "自分の資源と脅威を扱います。"
+        },
+        {
+          "id": "novice_inherited",
+          "display_name": "Novice継承",
+          "description": "Acolyteへ継承されるNovice技能。quest/family境界を含みます。"
+        },
+        {
+          "id": "acolyte_passive",
+          "display_name": "Acolyte修練",
+          "description": "Acolyteのpassive・対種族技能。効果は後続段階で実装します。"
+        },
+        {
+          "id": "mobility",
+          "display_name": "移動・転送",
+          "description": "map/world adapterを要する技能。効果は後続段階で実装します。"
+        },
+        {
+          "id": "holy_arts",
+          "display_name": "Holy技能",
+          "description": "ground・Holy damage等の技能。効果は後続段階で実装します。"
+        }
       ],
       "nodes": [
-        {"id":"starter_basic_heal", "branch":"recovery", "display_name":"基本回復", "description":"味方1人を回復します。", "grant":{"kind":"skill", "skill_id":"basic_heal"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
-        {"id":"starter_quick_heal", "branch":"recovery", "display_name":"即時回復", "description":"すぐに味方1人を回復します。", "grant":{"kind":"skill", "skill_id":"quick_heal"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
-        {"id":"greater_heal", "branch":"recovery", "display_name":"大回復", "description":"詠唱して大きく回復します。", "grant":{"kind":"skill", "skill_id":"greater_heal"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
-        {"id":"regen", "branch":"recovery", "display_name":"再生", "description":"継続回復を付与します。", "grant":{"kind":"skill", "skill_id":"regen"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
-        {"id":"barrier", "branch":"protection", "display_name":"障壁", "description":"味方に吸収障壁を付与します。", "grant":{"kind":"skill", "skill_id":"barrier"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
-        {"id":"protection", "branch":"protection", "display_name":"保護", "description":"味方の被ダメージを軽減します。", "grant":{"kind":"skill", "skill_id":"protection"}, "point_cost":1, "required_job_level":2, "prerequisites":["barrier"]},
-        {"id":"blessing", "branch":"enhancement", "display_name":"祝福", "description":"味方の攻撃を強化します。", "grant":{"kind":"skill", "skill_id":"blessing"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_basic_heal"]},
-        {"id":"cleanse", "branch":"purification_rescue", "display_name":"浄化", "description":"味方の有害な状態を除きます。", "grant":{"kind":"skill", "skill_id":"cleanse"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
-        {"id":"resurrection", "branch":"purification_rescue", "display_name":"蘇生", "description":"KOした味方を蘇生します。", "grant":{"kind":"skill", "skill_id":"resurrection"}, "point_cost":1, "required_job_level":3, "prerequisites":["starter_quick_heal"]},
-        {"id":"hp_basic", "branch":"perception", "display_name":"生命感知", "description":"他者HPをbarで見ます。", "grant":{"kind":"perception", "axis":"hp", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
-        {"id":"hp_precise", "branch":"perception", "display_name":"精密生命感知", "description":"他者HPを数値で見ます。", "grant":{"kind":"perception", "axis":"hp", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["hp_basic"]},
-        {"id":"mana_basic", "branch":"perception", "display_name":"魔力感知", "description":"他者MPを割合barで見ます。", "grant":{"kind":"perception", "axis":"mana", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
-        {"id":"mana_precise", "branch":"perception", "display_name":"精密魔力感知", "description":"他者MPを数値で見ます。", "grant":{"kind":"perception", "axis":"mana", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["mana_basic"]},
-        {"id":"statuses_basic", "branch":"perception", "display_name":"状態感知", "description":"他者状態の名前を見ます。", "grant":{"kind":"perception", "axis":"statuses", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
-        {"id":"statuses_precise", "branch":"perception", "display_name":"精密状態感知", "description":"状態の残りtick等を見ます。", "grant":{"kind":"perception", "axis":"statuses", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["statuses_basic"]},
-        {"id":"threat_basic", "branch":"perception", "display_name":"敵意感知", "description":"敵意順位を見ます。", "grant":{"kind":"perception", "axis":"threat", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
-        {"id":"threat_precise", "branch":"perception", "display_name":"精密敵意感知", "description":"敵意の数値を見ます。", "grant":{"kind":"perception", "axis":"threat", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["threat_basic"]},
-        {"id":"telegraph_basic", "branch":"perception", "display_name":"予兆感知", "description":"予兆の公開詳細を見ます。", "grant":{"kind":"perception", "axis":"telegraph", "tier":"basic"}, "point_cost":1, "required_job_level":2, "prerequisites":[]},
-        {"id":"telegraph_precise", "branch":"perception", "display_name":"精密予兆感知", "description":"許可された予兆値を見ます。", "grant":{"kind":"perception", "axis":"telegraph", "tier":"precise"}, "point_cost":1, "required_job_level":3, "prerequisites":["telegraph_basic"]},
-        {"id":"starter_magic_bolt", "branch":"self_management", "display_name":"魔法弾", "description":"敵1体を攻撃します。", "grant":{"kind":"skill", "skill_id":"magic_bolt"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
-        {"id":"starter_meditation", "branch":"self_management", "display_name":"瞑想", "description":"自分のMPを回復します。", "grant":{"kind":"skill", "skill_id":"meditation"}, "point_cost":0, "required_job_level":1, "prerequisites":[], "initial":true},
-        {"id":"poison", "branch":"self_management", "display_name":"毒", "description":"敵1体へ毒を付与します。", "grant":{"kind":"skill", "skill_id":"poison"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_magic_bolt"]},
-        {"id":"taunt", "branch":"self_management", "display_name":"挑発", "description":"敵1体の注意を引きます。", "grant":{"kind":"skill", "skill_id":"taunt"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_magic_bolt"]},
-        {"id":"fade", "branch":"self_management", "display_name":"影隠れ", "description":"自分への脅威を抑えます。", "grant":{"kind":"skill", "skill_id":"fade"}, "point_cost":1, "required_job_level":2, "prerequisites":["starter_meditation"]}
+        {
+          "id": "starter_quick_heal",
+          "branch": "recovery",
+          "display_name": "即時回復",
+          "description": "すぐに味方1人を回復します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "quick_heal"
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "initial": true
+        },
+        {
+          "id": "regen",
+          "branch": "recovery",
+          "display_name": "再生",
+          "description": "継続回復を付与します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "regen"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "acolyte_al_heal_rank_1"
+          ]
+        },
+        {
+          "id": "barrier",
+          "branch": "protection",
+          "display_name": "障壁",
+          "description": "味方に吸収障壁を付与します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "barrier"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "acolyte_al_heal_rank_1"
+          ]
+        },
+        {
+          "id": "protection",
+          "branch": "protection",
+          "display_name": "保護",
+          "description": "味方の被ダメージを軽減します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "protection"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "barrier"
+          ]
+        },
+        {
+          "id": "custom_damage_blessing",
+          "branch": "enhancement",
+          "display_name": "独自祝福 (Damage Bonus)",
+          "description": "既存の与ダメージbonus効果を維持します。RO AL_BLESSINGとは別技能です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "custom_damage_blessing"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "acolyte_al_heal_rank_1"
+          ]
+        },
+        {
+          "id": "cleanse",
+          "branch": "purification_rescue",
+          "display_name": "浄化",
+          "description": "味方の有害な状態を除きます。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "cleanse"
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "initial": true
+        },
+        {
+          "id": "resurrection",
+          "branch": "purification_rescue",
+          "display_name": "蘇生",
+          "description": "KOした味方を蘇生します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "resurrection"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "starter_quick_heal"
+          ]
+        },
+        {
+          "id": "hp_basic",
+          "branch": "perception",
+          "display_name": "生命感知",
+          "description": "他者HPをbarで見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "hp",
+            "tier": "basic"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": []
+        },
+        {
+          "id": "hp_precise",
+          "branch": "perception",
+          "display_name": "精密生命感知",
+          "description": "他者HPを数値で見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "hp",
+            "tier": "precise"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "hp_basic"
+          ]
+        },
+        {
+          "id": "mana_basic",
+          "branch": "perception",
+          "display_name": "魔力感知",
+          "description": "他者MPを割合barで見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "mana",
+            "tier": "basic"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": []
+        },
+        {
+          "id": "mana_precise",
+          "branch": "perception",
+          "display_name": "精密魔力感知",
+          "description": "他者MPを数値で見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "mana",
+            "tier": "precise"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "mana_basic"
+          ]
+        },
+        {
+          "id": "statuses_basic",
+          "branch": "perception",
+          "display_name": "状態感知",
+          "description": "他者状態の名前を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "statuses",
+            "tier": "basic"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": []
+        },
+        {
+          "id": "statuses_precise",
+          "branch": "perception",
+          "display_name": "精密状態感知",
+          "description": "状態の残りtick等を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "statuses",
+            "tier": "precise"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "statuses_basic"
+          ]
+        },
+        {
+          "id": "threat_basic",
+          "branch": "perception",
+          "display_name": "敵意感知",
+          "description": "敵意順位を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "threat",
+            "tier": "basic"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": []
+        },
+        {
+          "id": "threat_precise",
+          "branch": "perception",
+          "display_name": "精密敵意感知",
+          "description": "敵意の数値を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "threat",
+            "tier": "precise"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "threat_basic"
+          ]
+        },
+        {
+          "id": "telegraph_basic",
+          "branch": "perception",
+          "display_name": "予兆感知",
+          "description": "予兆の公開詳細を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "telegraph",
+            "tier": "basic"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": []
+        },
+        {
+          "id": "telegraph_precise",
+          "branch": "perception",
+          "display_name": "精密予兆感知",
+          "description": "許可された予兆値を見ます。",
+          "grant": {
+            "kind": "perception",
+            "axis": "telegraph",
+            "tier": "precise"
+          },
+          "point_cost": 1,
+          "required_job_level": 3,
+          "prerequisites": [
+            "telegraph_basic"
+          ]
+        },
+        {
+          "id": "starter_magic_bolt",
+          "branch": "self_management",
+          "display_name": "魔法弾",
+          "description": "敵1体を攻撃します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "magic_bolt"
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "initial": true
+        },
+        {
+          "id": "starter_meditation",
+          "branch": "self_management",
+          "display_name": "瞑想",
+          "description": "自分のMPを回復します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "meditation"
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "initial": true
+        },
+        {
+          "id": "poison",
+          "branch": "self_management",
+          "display_name": "毒",
+          "description": "敵1体へ毒を付与します。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "poison"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "starter_magic_bolt"
+          ]
+        },
+        {
+          "id": "taunt",
+          "branch": "self_management",
+          "display_name": "挑発",
+          "description": "敵1体の注意を引きます。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "taunt"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "starter_magic_bolt"
+          ]
+        },
+        {
+          "id": "fade",
+          "branch": "self_management",
+          "display_name": "影隠れ",
+          "description": "自分への脅威を抑えます。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "fade"
+          },
+          "point_cost": 1,
+          "required_job_level": 2,
+          "prerequisites": [
+            "starter_meditation"
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_1",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.1",
+          "description": "Novice継承 NV_BASIC rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "novice_nv_basic_rank_2",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.2",
+          "description": "Novice継承 NV_BASIC rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_3",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.3",
+          "description": "Novice継承 NV_BASIC rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_4",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.4",
+          "description": "Novice継承 NV_BASIC rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_5",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.5",
+          "description": "Novice継承 NV_BASIC rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_6",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.6",
+          "description": "Novice継承 NV_BASIC rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_7",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.7",
+          "description": "Novice継承 NV_BASIC rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_8",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.8",
+          "description": "Novice継承 NV_BASIC rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_basic_rank_9",
+          "branch": "novice_inherited",
+          "display_name": "Novice継承 NV_BASIC Lv.9",
+          "description": "Novice継承 NV_BASIC rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_basic",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "nv_basic",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "novice_nv_firstaid_rank_1",
+          "branch": "novice_inherited",
+          "display_name": "Novice quest NV_FIRSTAID",
+          "description": "クエスト取得境界。通常skill pointでは取得できず、効果/取得経路は後続段階です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "nv_firstaid",
+            "rank": 1
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [],
+          "acquisition": "quest"
+        },
+        {
+          "id": "novice_we_callbaby_rank_1",
+          "branch": "novice_inherited",
+          "display_name": "Novice family WE_CALLBABY",
+          "description": "クエスト取得境界。通常skill pointでは取得できず、効果/取得経路は後続段階です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "we_callbaby",
+            "rank": 1
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [],
+          "acquisition": "quest"
+        },
+        {
+          "id": "acolyte_al_dp_rank_1",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.1",
+          "description": "ディバインプロテクション rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "acolyte_al_dp_rank_2",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.2",
+          "description": "ディバインプロテクション rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_3",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.3",
+          "description": "ディバインプロテクション rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_4",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.4",
+          "description": "ディバインプロテクション rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_5",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.5",
+          "description": "ディバインプロテクション rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_6",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.6",
+          "description": "ディバインプロテクション rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_7",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.7",
+          "description": "ディバインプロテクション rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_8",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.8",
+          "description": "ディバインプロテクション rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_9",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.9",
+          "description": "ディバインプロテクション rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_dp_rank_10",
+          "branch": "acolyte_passive",
+          "display_name": "ディバインプロテクション Lv.10",
+          "description": "ディバインプロテクション rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_dp",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_1",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.1",
+          "description": "デーモンベイン rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_2",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.2",
+          "description": "デーモンベイン rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_3",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.3",
+          "description": "デーモンベイン rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_4",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.4",
+          "description": "デーモンベイン rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_5",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.5",
+          "description": "デーモンベイン rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_6",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.6",
+          "description": "デーモンベイン rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_7",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.7",
+          "description": "デーモンベイン rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_8",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.8",
+          "description": "デーモンベイン rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_9",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.9",
+          "description": "デーモンベイン rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_demonbane_rank_10",
+          "branch": "acolyte_passive",
+          "display_name": "デーモンベイン Lv.10",
+          "description": "デーモンベイン rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_demonbane",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_ruwach_rank_1",
+          "branch": "holy_arts",
+          "display_name": "ルアフ",
+          "description": "ルアフ rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_ruwach",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "acolyte_al_pneuma_rank_1",
+          "branch": "holy_arts",
+          "display_name": "ニューマ",
+          "description": "ニューマ rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_pneuma",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_warp",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_teleport_rank_1",
+          "branch": "mobility",
+          "display_name": "テレポート Lv.1",
+          "description": "テレポート rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_teleport",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_ruwach",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_teleport_rank_2",
+          "branch": "mobility",
+          "display_name": "テレポート Lv.2",
+          "description": "テレポート rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_teleport",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_teleport",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_warp_rank_1",
+          "branch": "mobility",
+          "display_name": "ワープポータル Lv.1",
+          "description": "ワープポータル rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_warp",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_teleport",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_warp_rank_2",
+          "branch": "mobility",
+          "display_name": "ワープポータル Lv.2",
+          "description": "ワープポータル rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_warp",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_warp",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_warp_rank_3",
+          "branch": "mobility",
+          "display_name": "ワープポータル Lv.3",
+          "description": "ワープポータル rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_warp",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_warp",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_warp_rank_4",
+          "branch": "mobility",
+          "display_name": "ワープポータル Lv.4",
+          "description": "ワープポータル rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_warp",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_warp",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_1",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.1",
+          "description": "ヒール rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 1
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [],
+          "initial": true
+        },
+        {
+          "id": "acolyte_al_heal_rank_2",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.2",
+          "description": "ヒール rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_3",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.3",
+          "description": "ヒール rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_4",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.4",
+          "description": "ヒール rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_5",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.5",
+          "description": "ヒール rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_6",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.6",
+          "description": "ヒール rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_7",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.7",
+          "description": "ヒール rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_8",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.8",
+          "description": "ヒール rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_9",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.9",
+          "description": "ヒール rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_heal_rank_10",
+          "branch": "recovery",
+          "display_name": "ヒール Lv.10",
+          "description": "ヒール rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_heal",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_1",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.1",
+          "description": "速度増加 rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_2",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.2",
+          "description": "速度増加 rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_3",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.3",
+          "description": "速度増加 rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_4",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.4",
+          "description": "速度増加 rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_5",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.5",
+          "description": "速度増加 rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_6",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.6",
+          "description": "速度増加 rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_7",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.7",
+          "description": "速度増加 rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_8",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.8",
+          "description": "速度増加 rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_9",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.9",
+          "description": "速度増加 rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_incagi_rank_10",
+          "branch": "enhancement",
+          "display_name": "速度増加 Lv.10",
+          "description": "速度増加 rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_incagi",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_1",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.1",
+          "description": "速度減少 rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_incagi",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_2",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.2",
+          "description": "速度減少 rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_3",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.3",
+          "description": "速度減少 rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_4",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.4",
+          "description": "速度減少 rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_5",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.5",
+          "description": "速度減少 rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_6",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.6",
+          "description": "速度減少 rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_7",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.7",
+          "description": "速度減少 rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_8",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.8",
+          "description": "速度減少 rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_9",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.9",
+          "description": "速度減少 rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_decagi_rank_10",
+          "branch": "enhancement",
+          "display_name": "速度減少 Lv.10",
+          "description": "速度減少 rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_decagi",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_decagi",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_holywater_rank_1",
+          "branch": "holy_arts",
+          "display_name": "アクアベネディクタ",
+          "description": "アクアベネディクタ rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_holywater",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "acolyte_al_crucis_rank_1",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.1",
+          "description": "シグナムクルシス rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_demonbane",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_2",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.2",
+          "description": "シグナムクルシス rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_3",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.3",
+          "description": "シグナムクルシス rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_4",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.4",
+          "description": "シグナムクルシス rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_5",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.5",
+          "description": "シグナムクルシス rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_6",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.6",
+          "description": "シグナムクルシス rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_7",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.7",
+          "description": "シグナムクルシス rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_8",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.8",
+          "description": "シグナムクルシス rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_9",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.9",
+          "description": "シグナムクルシス rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_crucis_rank_10",
+          "branch": "acolyte_passive",
+          "display_name": "シグナムクルシス Lv.10",
+          "description": "シグナムクルシス rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_crucis",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_crucis",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_1",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.1",
+          "description": "エンジェラス rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_2",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.2",
+          "description": "エンジェラス rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_3",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.3",
+          "description": "エンジェラス rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_4",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.4",
+          "description": "エンジェラス rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_5",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.5",
+          "description": "エンジェラス rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_6",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.6",
+          "description": "エンジェラス rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_7",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.7",
+          "description": "エンジェラス rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_8",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.8",
+          "description": "エンジェラス rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_9",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.9",
+          "description": "エンジェラス rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_angelus_rank_10",
+          "branch": "protection",
+          "display_name": "エンジェラス Lv.10",
+          "description": "エンジェラス rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_angelus",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_1",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.1",
+          "description": "ブレッシング rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_dp",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_2",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.2",
+          "description": "ブレッシング rank 2。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_3",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.3",
+          "description": "ブレッシング rank 3。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_4",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.4",
+          "description": "ブレッシング rank 4。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_5",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.5",
+          "description": "ブレッシング rank 5。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_6",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.6",
+          "description": "ブレッシング rank 6。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_7",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.7",
+          "description": "ブレッシング rank 7。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_8",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.8",
+          "description": "ブレッシング rank 8。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_9",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.9",
+          "description": "ブレッシング rank 9。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_blessing_rank_10",
+          "branch": "enhancement",
+          "display_name": "ブレッシング Lv.10",
+          "description": "ブレッシング rank 10。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_blessing",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_blessing",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_cure_rank_1",
+          "branch": "purification_rescue",
+          "display_name": "キュアー",
+          "description": "キュアー rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_cure",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "acolyte_al_holylight_rank_1",
+          "branch": "holy_arts",
+          "display_name": "ホーリーライト",
+          "description": "クエスト取得境界。通常skill pointでは取得できず、効果/取得経路は後続段階です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "al_holylight",
+            "rank": 1
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [],
+          "acquisition": "quest"
+        }
       ]
-    }
-  ],
+    }],
   "shops": [
     {
       "id":"safe_camp",

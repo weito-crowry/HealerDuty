@@ -348,7 +348,7 @@ fn run_combat_scenario_with_internal(internal: bool) -> Result<String, String> {
         .advance_combat_tick(
             &content,
             &[
-                CombatRequest::use_skill(player, ally, "basic_heal"),
+                CombatRequest::use_skill_at_rank(player, ally, "al_heal", 1),
                 CombatRequest::use_skill(enemy_one, ally, "practice_strike"),
                 CombatRequest::use_skill(enemy_two, dps, "practice_strike"),
             ],
@@ -1202,11 +1202,16 @@ fn player_support_request(
     if tank_hp < 40 && cli_skill_ready(&status, content, "quick_heal") {
         return Some(CombatRequest::use_skill(player, tank, "quick_heal"));
     }
-    if tank_hp < 85 && cli_skill_ready(&status, content, "greater_heal") {
-        return Some(CombatRequest::use_skill(player, tank, "greater_heal"));
+    if tank_hp < 85
+        && simulation
+            .progression_character(player)
+            .is_some_and(|record| record.learned_skill_rank("al_heal") >= 2)
+        && cli_skill_ready_at_rank(&status, content, "al_heal", 2)
+    {
+        return Some(CombatRequest::use_skill_at_rank(player, tank, "al_heal", 2));
     }
-    if tank_hp < 96 && cli_skill_ready(&status, content, "basic_heal") {
-        return Some(CombatRequest::use_skill(player, tank, "basic_heal"));
+    if tank_hp < 96 && cli_skill_ready_at_rank(&status, content, "al_heal", 1) {
+        return Some(CombatRequest::use_skill_at_rank(player, tank, "al_heal", 1));
     }
     if use_defensive_cooldowns {
         if cli_skill_ready(&status, content, "protection") {
@@ -1230,9 +1235,22 @@ fn cli_skill_ready(
     content: &ContentPack,
     skill_id: &str,
 ) -> bool {
-    content.skill(skill_id).is_some_and(|skill| {
-        status.current_mp() >= skill.mana_cost() && status.cooldown_remaining_ticks(skill_id) == 0
-    })
+    cli_skill_ready_at_rank(status, content, skill_id, 1)
+}
+
+fn cli_skill_ready_at_rank(
+    status: &healer_duty_core::CombatStatus,
+    content: &ContentPack,
+    skill_id: &str,
+    rank: u8,
+) -> bool {
+    content
+        .skill(skill_id)
+        .and_then(|skill| skill.rank_parameters(rank))
+        .is_some_and(|parameters| {
+            status.current_mp() >= parameters.mana_cost()
+                && status.cooldown_remaining_ticks(skill_id) == 0
+        })
 }
 
 fn resolve_cli_movement(simulation: &mut Simulation) -> Result<(), String> {
@@ -1637,9 +1655,9 @@ mod tests {
         let second = run_combat_scenario_with_internal(false).unwrap();
         assert_eq!(first, second);
         assert!(
-            first.contains("cast_started actor=1 target=2 skill=basic_heal rank=1 completes_at=21")
+            first.contains("cast_started actor=1 target=2 skill=al_heal rank=1 completes_at=21")
         );
-        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=basic_heal rank=1"));
+        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=al_heal rank=1"));
         assert!(
             first.contains("effect=heal target=2 hp=35->60 requested=25 effective=25 overheal=0")
         );

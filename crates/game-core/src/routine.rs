@@ -1248,6 +1248,7 @@ impl GrowthContext {
         let nodes = tree
             .into_iter()
             .flat_map(crate::SkillTreeDefinition::nodes)
+            .filter(|_| domain == GrowthDomain::Skills)
             .map(|node| {
                 let learned = learned_nodes.contains(node.id());
                 let prerequisites_met = node

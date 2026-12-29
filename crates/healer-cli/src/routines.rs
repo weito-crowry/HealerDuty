@@ -1001,7 +1001,11 @@ fn sample_trial(
                 choose_boss_fixture_heal(simulation, *player, targets)
                     .map(|target| (*player, target))
             })
-            .map(|(player, target)| vec![CombatRequest::use_skill(player, target, "basic_heal")])
+            .map(|(player, target)| {
+                vec![CombatRequest::use_skill_at_rank(
+                    player, target, "al_heal", 1,
+                )]
+            })
             .unwrap_or_default();
         let started_at = Instant::now();
         support_requests += player_requests.len();
@@ -1156,7 +1160,7 @@ fn choose_boss_fixture_heal(
                 && status.global_cooldown_remaining_ticks() == 0
                 && status.recovery_remaining_ticks() == 0
                 && status.cast().is_none()
-                && status.cooldown_remaining_ticks("basic_heal") == 0
+                && status.cooldown_remaining_ticks("al_heal") == 0
         })
         .then_some(target)
 }
