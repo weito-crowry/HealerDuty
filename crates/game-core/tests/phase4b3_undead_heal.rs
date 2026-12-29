@@ -270,6 +270,287 @@ fn player_rejects_friendly_undead_but_npc_healer_can_heal_it() {
 }
 
 #[test]
+fn al_blessing_applies_through_combat_request_to_hostile_demon_and_element_undead() {
+    for (race, element) in [
+        (Race::Demon, Element::Water),
+        (Race::Brute, Element::Undead),
+    ] {
+        let content = content_with_slime(race, element, 1);
+        let (mut simulation, player, enemy) = field_duel(&content, 500);
+        let los = clear_duel_los(player, enemy);
+        let applied = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    enemy,
+                    "al_blessing",
+                    10,
+                )],
+                &los,
+            )
+            .unwrap();
+
+        assert!(applied.combat_rejections().is_empty());
+        assert!(applied.internal_effects().iter().any(|effect| matches!(
+            effect,
+            InternalEffectEvent::StatusApplied {
+                source,
+                target,
+                skill_id: Some(skill_id),
+                status_id,
+                ..
+            } if *source == player && *target == enemy && skill_id == "al_blessing" && status_id == "al_blessing"
+        )));
+        assert_eq!(simulation.world().entity(enemy).unwrap().current_hp(), 100);
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            436
+        );
+        assert_eq!(
+            simulation
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            0
+        );
+        let feedback = simulation
+            .project_combat_feedback(player, &applied, &content)
+            .unwrap();
+        assert!(feedback.iter().any(|event| {
+            event.kind() == CombatFeedbackKind::StatusApplied && event.target() == Some(enemy)
+        }));
+    }
+}
+
+#[test]
+fn al_blessing_keeps_friendly_party_targeting_and_rejects_rank_overflow() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(500, 500),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let tank = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Ally,
+            WorldPosition::try_new(2.0, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Healer"),
+            None,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            tank,
+            FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "Tank"),
+            Some(NpcAssignment::new(tank, NpcRole::Tank, None)),
+        )
+        .unwrap();
+    simulation.set_practice_access(true, &content);
+    let mut los = LineOfSightResults::new();
+    los.set(player, tank, LineOfSight::Clear);
+
+    let invalid_rank = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill_at_rank(
+                player,
+                tank,
+                "al_blessing",
+                11,
+            )],
+            &los,
+        )
+        .unwrap();
+    assert_eq!(
+        invalid_rank.combat_rejections()[0].reason(),
+        CombatRejectionReason::SkillRankNotLearned
+    );
+    assert_eq!(
+        simulation
+            .world()
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp(),
+        500
+    );
+
+    let applied = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill_at_rank(
+                player,
+                tank,
+                "al_blessing",
+                10,
+            )],
+            &los,
+        )
+        .unwrap();
+    assert!(applied.combat_rejections().is_empty());
+    assert!(applied.internal_effects().iter().any(|effect| matches!(
+        effect,
+        InternalEffectEvent::StatusApplied {
+            source,
+            target,
+            skill_id: Some(skill_id),
+            status_id,
+            ..
+        } if *source == player && *target == tank && skill_id == "al_blessing" && status_id == "al_blessing"
+    )));
+    assert_eq!(
+        simulation
+            .world()
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp(),
+        436
+    );
+    let feedback = simulation
+        .project_combat_feedback(player, &applied, &content)
+        .unwrap();
+    assert!(feedback.iter().any(|event| {
+        event.kind() == CombatFeedbackKind::StatusApplied && event.target() == Some(tank)
+    }));
+}
+
+#[test]
+fn al_blessing_rejects_other_hostiles_and_undetected_undead_race_without_spending_mp() {
+    for (race, element) in [
+        (Race::Formless, Element::Water),
+        (Race::Undead, Element::Water),
+    ] {
+        let content = content_with_slime(race, element, 1);
+        let (mut simulation, player, enemy) = field_duel(&content, 500);
+        let los = clear_duel_los(player, enemy);
+        let rejected = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    enemy,
+                    "al_blessing",
+                    10,
+                )],
+                &los,
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::InvalidTarget
+        );
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            500
+        );
+        assert!(!rejected.internal_effects().iter().any(|effect| matches!(
+            effect,
+            InternalEffectEvent::StatusApplied {
+                target,
+                status_id,
+                ..
+            } if *target == enemy && status_id == "al_blessing"
+        )));
+        let feedback = simulation
+            .project_combat_feedback(player, &rejected, &content)
+            .unwrap();
+        assert!(feedback.iter().any(|event| {
+            event.kind() == CombatFeedbackKind::RequestRejected
+                && event.target() == Some(enemy)
+                && event.rejection_reason() == Some(CombatRejectionReason::InvalidTarget)
+        }));
+    }
+}
+
+#[test]
+fn al_blessing_special_hostile_request_keeps_range_and_los_checks() {
+    let content = content_with_slime(Race::Demon, Element::Water, 1);
+    let (mut out_of_range, player, enemy) = field_duel(&content, 500);
+    out_of_range
+        .commit_space_positions(&[(enemy, WorldPosition::try_new(10.0, 0.0, 0.0).unwrap())])
+        .unwrap();
+    let range_rejection = out_of_range
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill_at_rank(
+                player,
+                enemy,
+                "al_blessing",
+                10,
+            )],
+            &clear_duel_los(player, enemy),
+        )
+        .unwrap();
+    assert_eq!(
+        range_rejection.combat_rejections()[0].reason(),
+        CombatRejectionReason::OutOfRange
+    );
+    assert_eq!(
+        out_of_range
+            .world()
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp(),
+        500
+    );
+
+    let (mut blocked, blocked_player, blocked_enemy) = field_duel(&content, 500);
+    let mut blocked_los = clear_duel_los(blocked_player, blocked_enemy);
+    blocked_los.set(blocked_player, blocked_enemy, LineOfSight::Blocked);
+    let los_rejection = blocked
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill_at_rank(
+                blocked_player,
+                blocked_enemy,
+                "al_blessing",
+                10,
+            )],
+            &blocked_los,
+        )
+        .unwrap();
+    assert_eq!(
+        los_rejection.combat_rejections()[0].reason(),
+        CombatRejectionReason::LineOfSightBlocked
+    );
+    assert_eq!(
+        blocked
+            .world()
+            .entity(blocked_player)
+            .unwrap()
+            .mana()
+            .current_mp(),
+        500
+    );
+}
+
+#[test]
 fn al_heal_uses_common_damage_path_for_hostile_undead_and_keeps_holy_scaling() {
     let content = content_with_slime(Race::Brute, Element::Undead, 1);
     let (mut simulation, player, slime) = field_duel(&content, 500);

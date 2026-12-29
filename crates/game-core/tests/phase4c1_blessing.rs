@@ -179,7 +179,10 @@ fn blessing_content_has_the_rank_contract_and_keeps_legacy_damage_blessing_separ
     assert_eq!(skill.max_rank(), 10);
     assert_eq!(skill.range_m(), 9);
     assert!(skill.requires_line_of_sight());
-    assert_eq!(skill.target(), healer_duty_core::TargetRule::Friendly);
+    assert_eq!(
+        skill.target(),
+        healer_duty_core::TargetRule::FriendlyOrDemonOrUndeadHostile
+    );
     for rank in 1_u8..=10 {
         let parameters = skill.rank_parameters(rank).unwrap();
         assert_eq!(parameters.mana_cost(), 24 + 4 * u32::from(rank));

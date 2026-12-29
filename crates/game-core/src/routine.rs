@@ -1946,7 +1946,7 @@ pub(crate) fn resolve_player_behavior_decision(
                     && context.party_targets().contains(&target)
                     && actor_view.faction().is_friendly_to(target_view.faction())
             }
-            TargetRule::FriendlyOrUndeadHostile => {
+            TargetRule::FriendlyOrUndeadHostile | TargetRule::FriendlyOrDemonOrUndeadHostile => {
                 target_view.is_alive()
                     && ((context.party_targets().contains(&target)
                         && actor_view.faction().is_friendly_to(target_view.faction()))

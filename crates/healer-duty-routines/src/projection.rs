@@ -725,6 +725,7 @@ fn target_rule(target: TargetRule) -> &'static str {
         TargetRule::SelfOnly => "self",
         TargetRule::Friendly => "friendly",
         TargetRule::FriendlyOrUndeadHostile => "friendly_or_undead_hostile",
+        TargetRule::FriendlyOrDemonOrUndeadHostile => "friendly_or_demon_or_undead_hostile",
         TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
         TargetRule::Hostile => "hostile",
     }
@@ -759,5 +760,19 @@ fn ensure_context_size(value: &Value) -> Result<(), String> {
         Err("projected context exceeds 64 KiB".to_owned())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target_rule;
+    use healer_duty_core::TargetRule;
+
+    #[test]
+    fn lua_projection_names_blessing_hostile_special_target_rule() {
+        assert_eq!(
+            target_rule(TargetRule::FriendlyOrDemonOrUndeadHostile),
+            "friendly_or_demon_or_undead_hostile"
+        );
     }
 }

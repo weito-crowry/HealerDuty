@@ -152,7 +152,7 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _tooltip(skill: Dictionary, effective_rank: int) -> String:
-	var target_name := "自分" if skill.get("target_rule") == "self_only" else ("戦闘不能の味方" if skill.get("target_rule") == "friendly_knocked_out" else ("味方 / 不死の敵" if skill.get("target_rule") == "friendly_or_undead_hostile" else ("敵" if skill.get("target_rule") == "hostile" else "味方")))
+	var target_name := "自分" if skill.get("target_rule") == "self_only" else ("戦闘不能の味方" if skill.get("target_rule") == "friendly_knocked_out" else ("味方 / 不死の敵" if skill.get("target_rule") == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if skill.get("target_rule") == "friendly_or_demon_or_undead_hostile" else ("敵" if skill.get("target_rule") == "hostile" else "味方"))))
 	var rank_parameters := _rank_parameters(skill, effective_rank)
 	var rank_display_name := str(rank_parameters.get("display_name", skill.get("display_name", skill.get("id", ""))))
 	if str(rank_parameters.get("execution_state", "implemented")) == "not_implemented":

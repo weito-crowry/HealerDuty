@@ -41,6 +41,13 @@
 - half-statはSTR/INT/DEXそれぞれで、該当stat値から`stat / 2`を引く整数計算。既存coreのCurseとStoneはPC対象でCurseを先に解除し、1状態だけ解除してstat buffを付けない規則を維持する。[status.cpp L6334-L6339](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/status.cpp#L6334-L6339) [status.cpp L6528-L6533](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/status.cpp#L6528-L6533) [status.cpp L6607-L6612](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/status.cpp#L6607-L6612) [status.cpp L10074-L10083](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/status.cpp#L10074-L10083)
 - half-statは負のsigned stat modifierで表現し、通常の加算Blessingと他のstatus/equipment bonusを同じeffective-stat計算へ合成する。`al_blessing`だけを除外した値から半減分を作るのでrank加算を二重適用しない。legacyの`custom_damage_blessing`は別skill/statusなので対象外。
 
+#### AL_BLESSINGのtarget eligibilityと実装差
+
+- 固定Pre-RE skill DBではAL_BLESSINGは`TargetType: Support`。同じrevisionのskill DB説明はSupportをfriendly castとして定義するため、rAthenaの通常eligibilityは味方対象である。[skill_db.yml L1662-L1674](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/db/pre-re/skill_db.yml#L1662-L1674) [skill_db.txt L36-L42](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/doc/skill_db.txt#L36-L42)
+- rAthenaのno-damage AL_BLESSING実装にあるdamage変換は、対象がPCで`SC_CHANGEUNDEAD`中の場合だけ`skill_attack`を呼ぶ特例である。NPC Demon/Undeadへ通常のAL_BLESSINGを敵向けdamageに変換する規則はない。[blessing.cpp L12-L25](https://github.com/rathena/rathena/blob/1c3305835acb7387463b9e1395c2b58082bc8a1b/src/map/skills/acolyte/blessing.cpp#L12-L25)
+- HealerDutyでは#974の確定要件に合わせて`FriendlyOrDemonOrUndeadHostile`を追加した。通常friendは既存どおりrank加算、hostileのDemon Raceまたは既定`ElementOnly`検知でUndeadとなる対象は通常のAL_BLESSING statusを受けてSTR/INT/DEXが半減する。他のhostileは`InvalidTarget`で拒否される。このhostile eligibilityはrAthenaのSupport targetをそのまま写したものではなく、half-stat分岐をCombatRequestから使えるようにするHealerDuty側の限定拡張である。damage化せずHP/threat/reportは通常のstatus経路を維持する。
+- PC Curse/Stoneの優先解除、rank/MP/range/LOS/recovery検査、friendly partyへの通常buff、`custom_damage_blessing`はそれぞれ既存経路を維持する。
+
 ## Content/runtime正本
 
 - `Race`, `Element`, `element_level`はcore contentの型付き情報。Monsterはmonster definition、PartyMemberはNPC role definitionを正本とし、runtime actorは現在のmonster definition IDまたはNPC assignment roleから参照する。Saveへruntime分類値を複製しない。
@@ -70,7 +77,7 @@
 
 ## Projectionと互換
 
-- Lua routine contextとGodot bridgeは`friendly_or_undead_hostile`を投影する。Godotのskill tree/slot、HUD validatorはAL_HEALを「味方 / 不死の敵」と表示し、通常target ID選択を維持する。
+- Lua routine contextとGodot bridgeはAL_HEALの`friendly_or_undead_hostile`とAL_BLESSINGの`friendly_or_demon_or_undead_hostile`を投影する。Godotのskill tree/slot、HUD validatorはそれぞれ「味方 / 不死の敵」「味方 / 悪魔・不死の敵」と表示し、通常target ID選択を維持する。
 - target validityの最終決定はcore。routine adapterは双方のfaction候補を伝達できるようにするが、未適合targetを承認しない。
 - Save schemaは変更しない。Race/Elementはcontentのdefinitionから復元する。旧Monster/NPC role contentは互換defaultでロードする。既存`custom_damage_blessing`と通常Blessingを区別したままにする。
 
@@ -81,14 +88,17 @@
 
 ### 実施結果
 
-- `cargo fmt --all -- --check`: PASS。
+- review #6551467053の指摘に対し、`al_blessing.target`を`friendly_or_demon_or_undead_hostile`へ変更し、Lua projection / GDExtension / Godot HUDとskill tooltipへ反映した。hostile eligibilityとhalf-statは同じ既定Undead検知を使い、target selectionは既存EntityId選択を使う。
+- `cargo test -p healer-duty-core --test phase4b3_undead_heal`: 12/12 PASS。通常CombatRequestのDemon/Element Undead/friendly/other hostile、rank、range、LOS、MP、feedbackを確認。
+- `cargo test -p healer-duty-core --test phase4c1_blessing`: 6/6 PASS。既存rank/duration、PC Curse→Stone優先解除、`custom_damage_blessing`分離を確認。
+- coreのsigned half-stat CombatRequest unit test: 1/1 PASS。DemonとElement Undeadはrequestからstatusを付けて半減し、既定検知外のRace Undeadは半減しないことを確認。
+- Lua target rule projection unit testと既存player Lua provider test: PASS。AL_BLESSING専用target文字列と既存routine動作を確認。
 - `cargo test --workspace`: PASS。core、routines、CLI、GDExtensionの全workspace test targetを実行。
-- `cargo test -p healer-duty-core --test phase4b3_undead_heal`: 8/8 PASS。
 - `cargo run -p healer-duty-cli -- --progression-scenario`: PASS。通常Heal、AGI全rank・既存request経路、成長/装備/薬/guardian/saveのCLI scenarioを確認。
-- x64 Visual Studio Native Tools環境で`./scripts/build-godot.ps1`: PASS。release GDExtensionをビルドして`godot/bin/healer_duty_gdextension.dll`へ配置。
-- `./scripts/verify-godot.ps1`: PASS。新しいAL_HEAL target ruleを含むbridge projectionを確認。
+- Visual Studio 2022 x64 Native Tools (`VsDevCmd` v17.14.47)環境で`./scripts/build-godot.ps1`: PASS。release GDExtensionをビルドして`godot/bin/healer_duty_gdextension.dll`へ配置。
+- `./scripts/verify-godot.ps1`: PASS。AL_HEALとAL_BLESSINGのtarget rule projectionを確認。
 - `./scripts/verify-hud.ps1`: PASS。EntityId選択、terrain occlusion、14枠UI、既存inputとmain sceneを確認。
-- `./scripts/verify-progression.ps1`: PASS。
+- `./scripts/verify-progression.ps1`: PASS。actual main scene上の成長/skill-tree/次戦使用を確認。
 - `./scripts/verify-save.ps1`: PASS。save/backup restore、失敗load時のworld保持、次戦継続を確認。
 - `git diff --check`: PASS。
 - Windows GUI目視とOS mouse: `NOT_RUN`。headless verifier結果から推定していない。

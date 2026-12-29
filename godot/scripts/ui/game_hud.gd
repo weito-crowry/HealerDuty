@@ -1344,7 +1344,7 @@ func _render_skill_node_details(node: Dictionary) -> void:
 				skill_rank_parameters = rank_values[grant_rank - 1]
 			var target_rule := str(skill.get("target_rule", ""))
 			if not target_rule.is_empty():
-				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("味方 / 不死の敵" if target_rule == "friendly_or_undead_hostile" else ("敵" if target_rule == "hostile" else "味方")))
+				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("味方 / 不死の敵" if target_rule == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if target_rule == "friendly_or_demon_or_undead_hostile" else ("敵" if target_rule == "hostile" else "味方"))))
 				lines.append("対象: " + target_name)
 			for pair in [["mana_cost", "MP", ""], ["range_m", "射程", "m"], ["cast_ticks", "詠唱", "秒"], ["cooldown_ticks", "再使用", "秒"], ["gcd_ticks", "共通CD", "秒"], ["recovery_ticks", "回復", "秒"], ["effect_duration_ticks", "効果時間", "秒"]]:
 				var key := str(pair[0])
@@ -1706,7 +1706,7 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 			return false
 		var skill_id := str(value.get("id", ""))
 		var target_rule := str(value.get("target_rule", ""))
-		if skill_id.is_empty() or by_id.has(skill_id) or target_rule not in ["self_only", "friendly", "friendly_or_undead_hostile", "friendly_knocked_out", "hostile"]:
+		if skill_id.is_empty() or by_id.has(skill_id) or target_rule not in ["self_only", "friendly", "friendly_or_undead_hostile", "friendly_or_demon_or_undead_hostile", "friendly_knocked_out", "hostile"]:
 			return false
 		var maximum_rank := int(value.get("max_rank", 0))
 		var learned_rank := int(value.get("learned_rank", -1))

@@ -98,8 +98,8 @@ func _init() -> void:
 			return
 	var blessing: Dictionary = presentations_by_id.get("al_blessing", {})
 	var blessing_ranks: Variant = blessing.get("rank_parameters", null)
-	if blessing.get("target_rule") != "friendly" or blessing.get("range_m") != 9 or not bool(blessing.get("requires_line_of_sight", false)) or not blessing_ranks is Array or blessing_ranks.size() != 10:
-		_fail("AL_BLESSING bridge should expose the friendly 9m LOS contract and ten ranks")
+	if blessing.get("target_rule") != "friendly_or_demon_or_undead_hostile" or blessing.get("range_m") != 9 or not bool(blessing.get("requires_line_of_sight", false)) or not blessing_ranks is Array or blessing_ranks.size() != 10:
+		_fail("AL_BLESSING bridge should expose friendly and Demon/Undead hostile targeting, 9m LOS, and ten ranks")
 		return
 	for rank in range(1, 11):
 		var parameters: Dictionary = blessing_ranks[rank - 1]

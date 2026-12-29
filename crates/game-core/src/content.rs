@@ -994,6 +994,7 @@ pub enum TargetRule {
     SelfOnly,
     Friendly,
     FriendlyOrUndeadHostile,
+    FriendlyOrDemonOrUndeadHostile,
     FriendlyKnockedOut,
     Hostile,
 }

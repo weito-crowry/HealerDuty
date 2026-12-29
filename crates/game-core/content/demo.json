@@ -1365,9 +1365,9 @@
         "healer"
       ],
       "display_name": "ブレッシング (AL_BLESSING)",
-      "description": "STR/INT/DEXを使用rank分だけ上げます。rank 1〜10、MPは24+4×rank、効果時間は40+20×rank秒です。既存damage bonus blessingとは別技能です。",
+      "description": "味方のSTR/INT/DEXを使用rank分だけ上げます。敵の悪魔種族または検知された不死には同じ能力値を半減します。rank 1〜10、MPは24+4×rank、効果時間は40+20×rank秒です。既存damage bonus blessingとは別技能です。",
       "execution_state": "implemented",
-      "target": "friendly",
+      "target": "friendly_or_demon_or_undead_hostile",
       "range_m": 9,
       "requires_line_of_sight": true,
       "mana_cost": 28,

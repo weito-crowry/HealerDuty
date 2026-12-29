@@ -795,8 +795,9 @@ mod tests {
     use crate::formulas::pre_renewal::NormalAttackKind;
     use crate::{
         CombatEvent, CombatFeedbackKind, CombatRequest, ContentPack, Element, EntityId, Faction,
-        FieldActorIdentity, FieldActorKind, Health, LineOfSightResults, Mana, NpcAssignment,
-        NpcRole, Race, SaveError, Simulation, SimulationEvent, UndeadDetectionType, WorldPosition,
+        FieldActorIdentity, FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana,
+        NpcAssignment, NpcRole, Race, SaveError, Simulation, SimulationEvent, UndeadDetectionType,
+        WorldPosition,
     };
     use serde_json::Value;
 
@@ -908,6 +909,7 @@ mod tests {
     fn blessing_monster_fixture(
         race: Race,
         element: Element,
+        cast_through_combat_request: bool,
     ) -> (ContentPack, Simulation, EntityId, EntityId) {
         let mut data: Value =
             serde_json::from_str(include_str!("../../content/demo.json")).unwrap();
@@ -932,6 +934,10 @@ mod tests {
                 "modifiers": [{"kind":"stat_bonus", "stat":"intelligence", "amount":6}]
             }));
         let content = ContentPack::load_json("blessing-monster.json", &data.to_string()).unwrap();
+        assert_eq!(
+            content.skill("al_blessing").unwrap().target(),
+            crate::TargetRule::FriendlyOrDemonOrUndeadHostile
+        );
         let mut simulation = Simulation::new();
         let player = simulation
             .spawn_entity_with_state(
@@ -965,21 +971,53 @@ mod tests {
                 Some(NpcAssignment::new(monster, NpcRole::Enemy, None)),
             )
             .unwrap();
+        assert_eq!(
+            simulation.actor_race_element(&content, monster),
+            (race, element, 1)
+        );
         let intelligence = content.status_definition("test_intelligence").unwrap();
         simulation
             .statuses
             .apply(intelligence, player, monster, 0, 1, None);
-        let blessing = content.status_definition("al_blessing").unwrap();
-        simulation
-            .statuses
-            .apply(blessing, player, monster, 0, 1, None);
+        if cast_through_combat_request {
+            simulation.set_practice_access(true, &content);
+            let mut line_of_sight = LineOfSightResults::new();
+            line_of_sight.set(player, monster, LineOfSight::Clear);
+            let applied = simulation
+                .advance_combat_tick(
+                    &content,
+                    &[CombatRequest::use_skill_at_rank(
+                        player,
+                        monster,
+                        "al_blessing",
+                        1,
+                    )],
+                    &line_of_sight,
+                )
+                .unwrap();
+            assert!(applied.combat_rejections().is_empty());
+            assert!(applied.internal_effects().iter().any(|effect| matches!(
+                effect,
+                crate::InternalEffectEvent::StatusApplied {
+                    target,
+                    skill_id: Some(skill_id),
+                    status_id,
+                    ..
+                } if *target == monster && skill_id == "al_blessing" && status_id == "al_blessing"
+            )));
+        } else {
+            let blessing = content.status_definition("al_blessing").unwrap();
+            simulation
+                .statuses
+                .apply(blessing, player, monster, 0, 1, None);
+        }
         (content, simulation, player, monster)
     }
 
     #[test]
     fn demon_blessing_uses_a_signed_half_stat_modifier_with_configured_undead_detection() {
         let (content, simulation, _player, demon) =
-            blessing_monster_fixture(Race::Demon, Element::Water);
+            blessing_monster_fixture(Race::Demon, Element::Water, true);
         assert_eq!(
             simulation
                 .actor_effective_stats(&content, demon)
@@ -988,7 +1026,7 @@ mod tests {
         );
 
         let (race_undead_content, race_undead_simulation, _, race_undead) =
-            blessing_monster_fixture(Race::Undead, Element::Water);
+            blessing_monster_fixture(Race::Undead, Element::Water, false);
         assert_eq!(
             race_undead_simulation
                 .actor_effective_stats(&race_undead_content, race_undead)
@@ -998,7 +1036,7 @@ mod tests {
         );
 
         let (element_undead_content, element_undead_simulation, _, element_undead) =
-            blessing_monster_fixture(Race::Brute, Element::Undead);
+            blessing_monster_fixture(Race::Brute, Element::Undead, true);
         assert_eq!(
             element_undead_simulation
                 .actor_effective_stats(&element_undead_content, element_undead)

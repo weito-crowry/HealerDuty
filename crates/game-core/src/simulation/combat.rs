@@ -125,6 +125,18 @@ impl Simulation {
                     friendly
                 }
             }
+            TargetRule::FriendlyOrDemonOrUndeadHostile => {
+                let friendly = actor_entity
+                    .faction()
+                    .is_friendly_to(target_entity.faction());
+                let hostile = actor_entity
+                    .faction()
+                    .is_hostile_to(target_entity.faction());
+                let (race, element, _) = self.actor_race_element(content, target);
+                let demon_or_undead =
+                    crate::is_undead_or_demon(race, element, crate::DEFAULT_UNDEAD_DETECTION);
+                friendly || (hostile && demon_or_undead)
+            }
             TargetRule::FriendlyKnockedOut => {
                 actor != target
                     && !target_entity.is_alive()
