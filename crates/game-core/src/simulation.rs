@@ -3076,7 +3076,7 @@ mod tests {
             .spawn_entity_with_state(
                 Health::new(50, 100),
                 Mana::default(),
-                Faction::Ally,
+                Faction::Enemy,
                 WorldPosition::try_new(3.0, 0.0, 0.0).unwrap(),
             )
             .unwrap();
@@ -3085,7 +3085,7 @@ mod tests {
         simulation
             .advance_combat_tick(
                 &content,
-                &[CombatRequest::use_skill(actor, target, "al_heal")],
+                &[CombatRequest::use_skill(actor, target, "magic_bolt")],
                 &line_of_sight,
             )
             .unwrap();
@@ -3111,7 +3111,7 @@ mod tests {
             simulation
                 .combat_status(actor)
                 .unwrap()
-                .cooldown_remaining_ticks("al_heal"),
+                .cooldown_remaining_ticks("magic_bolt"),
             0
         );
         assert_eq!(
@@ -3127,7 +3127,7 @@ mod tests {
                 .contains(&CombatEvent::CastCancelled {
                     actor,
                     target,
-                    skill_id: "al_heal".into(),
+                    skill_id: "magic_bolt".into(),
                     reason: CastCancelReason::InvalidAtCompletion(
                         CombatRejectionReason::NotEnoughMana
                     ),

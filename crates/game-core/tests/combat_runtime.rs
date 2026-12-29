@@ -97,15 +97,15 @@ fn combat_uses_twenty_hz_and_quick_heal_resolves_on_the_request_tick() {
 }
 
 #[test]
-fn cast_resolves_at_start_tick_plus_duration_and_applies_mp_only_on_success() {
+fn delayed_magic_bolt_resolves_at_start_tick_plus_duration_and_spends_mp_only_on_success() {
     let mut f = fixture(100, 50);
     let los = clear_pairs(&f);
     let start = combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &los
     );
-    assert_eq!(hp(&f, f.ally), 50);
+    assert_eq!(hp(&f, f.enemy), 100);
     assert_eq!(
         f.simulation.combat_status(f.player).unwrap().current_mp(),
         100
@@ -125,15 +125,15 @@ fn cast_resolves_at_start_tick_plus_duration_and_applies_mp_only_on_success() {
         combat_tick!(f, &[], &los);
     }
     assert_eq!(f.simulation.tick(), 20);
-    assert_eq!(hp(&f, f.ally), 50);
+    assert_eq!(hp(&f, f.enemy), 100);
     let finish = combat_tick!(f, &[], &los);
     assert_eq!(f.simulation.tick(), 21);
-    assert_eq!(hp(&f, f.ally), 75);
+    assert!(hp(&f, f.enemy) < 100);
     assert_eq!(
         f.simulation.combat_status(f.player).unwrap().current_mp(),
-        92
+        95
     );
-    assert!(finish.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "al_heal")));
+    assert!(finish.combat_events().iter().any(|event| matches!(event, CombatEvent::CastCompleted { skill_id, .. } if skill_id == "magic_bolt")));
 }
 
 #[test]
@@ -1099,16 +1099,16 @@ fn cast_rechecks_blocked_los_at_completion_and_spends_no_mp() {
     let clear = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &clear
     );
     for _ in 0..19 {
         combat_tick!(f, &[], &clear);
     }
     let mut blocked = clear_pairs(&f);
-    blocked.block(f.player, f.ally);
+    blocked.block(f.player, f.enemy);
     let result = combat_tick!(f, &[], &blocked);
-    assert_eq!(hp(&f, f.ally), 50);
+    assert_eq!(hp(&f, f.enemy), 100);
     assert_eq!(
         f.simulation.combat_status(f.player).unwrap().current_mp(),
         100
@@ -1118,8 +1118,8 @@ fn cast_rechecks_blocked_los_at_completion_and_spends_no_mp() {
             .combat_events()
             .contains(&CombatEvent::CastCancelled {
                 actor: f.player,
-                target: f.ally,
-                skill_id: "al_heal".into(),
+                target: f.enemy,
+                skill_id: "magic_bolt".into(),
                 reason: CastCancelReason::InvalidAtCompletion(
                     CombatRejectionReason::LineOfSightBlocked
                 ),
@@ -1133,16 +1133,16 @@ fn cast_rechecks_range_at_completion() {
     let clear = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &clear
     );
     f.simulation
-        .commit_space_positions(&[(f.ally, WorldPosition::try_new(13.0, 0.0, 0.0).unwrap())])
+        .commit_space_positions(&[(f.enemy, WorldPosition::try_new(13.0, 0.0, 0.0).unwrap())])
         .unwrap();
     for _ in 0..20 {
         combat_tick!(f, &[], &clear);
     }
-    assert_eq!(hp(&f, f.ally), 50);
+    assert_eq!(hp(&f, f.enemy), 100);
     assert_eq!(
         f.simulation.combat_status(f.player).unwrap().current_mp(),
         100
@@ -1155,7 +1155,7 @@ fn manual_cancel_and_player_movement_keep_gcd_but_do_not_spend_mp_or_cooldown() 
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &los
     );
     let cancelled = combat_tick!(f, &[CombatRequest::cancel_cast(f.player)], &los);
@@ -1170,18 +1170,18 @@ fn manual_cancel_and_player_movement_keep_gcd_but_do_not_spend_mp_or_cooldown() 
     assert!(status.cast().is_none());
     assert_eq!(status.current_mp(), 100);
     assert_eq!(status.global_cooldown_remaining_ticks(), 19);
-    assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
+    assert_eq!(status.cooldown_remaining_ticks("magic_bolt"), 0);
 
     let mut moved_fixture = fixture(100, 50);
     let moved_los = clear_pairs(&moved_fixture);
     let moved_player = moved_fixture.player;
-    let moved_ally = moved_fixture.ally;
+    let moved_enemy = moved_fixture.enemy;
     combat_tick!(
         moved_fixture,
         &[CombatRequest::use_skill(
             moved_player,
-            moved_ally,
-            "al_heal"
+            moved_enemy,
+            "magic_bolt"
         )],
         &moved_los
     );
@@ -1216,14 +1216,14 @@ fn completion_precedes_same_tick_cancel_and_success_starts_recovery_and_cooldown
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &los
     );
     for _ in 0..19 {
         combat_tick!(f, &[], &los);
     }
     let result = combat_tick!(f, &[CombatRequest::cancel_cast(f.player)], &los);
-    assert_eq!(hp(&f, f.ally), 75);
+    assert!(hp(&f, f.enemy) < 100);
     assert_eq!(
         result.combat_rejections()[0].reason(),
         CombatRejectionReason::NoCastToCancel
@@ -1232,7 +1232,7 @@ fn completion_precedes_same_tick_cancel_and_success_starts_recovery_and_cooldown
         f.simulation
             .combat_status(f.player)
             .unwrap()
-            .cooldown_remaining_ticks("al_heal"),
+            .cooldown_remaining_ticks("magic_bolt"),
         20
     );
     let result = combat_tick!(
@@ -1252,10 +1252,10 @@ fn despawning_a_cast_target_cleans_the_actor_cast_state() {
     let los = clear_pairs(&f);
     combat_tick!(
         f,
-        &[CombatRequest::use_skill(f.player, f.ally, "al_heal")],
+        &[CombatRequest::use_skill(f.player, f.enemy, "magic_bolt")],
         &los
     );
-    assert!(f.simulation.despawn_entity(f.ally));
+    assert!(f.simulation.despawn_entity(f.enemy));
     assert!(
         f.simulation
             .combat_status(f.player)

@@ -711,7 +711,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_submit_skill("quick_heal")
 				get_viewport().set_input_as_handled()
 			KEY_3:
-				_submit_skill("al_heal", 2)
+				_submit_skill("al_heal")
 				get_viewport().set_input_as_handled()
 			KEY_4:
 				_submit_skill("magic_bolt")

@@ -97,6 +97,22 @@ fn heal_and_highness_heal_keep_skill_levels_and_integer_order_separate() {
 }
 
 #[test]
+fn al_heal_covers_all_ten_ranks_and_accepts_effective_intelligence_bonuses() {
+    for rank in 1_u8..=10 {
+        let result = al_heal(50, 22, rank).expect("all AL_HEAL ranks are in range");
+        assert_eq!(result.amount, ((50 + 22) / 8) * (4 + 8 * u32::from(rank)));
+        assert_eq!(result.sp_cost, 10 + 3 * u16::from(rank));
+    }
+
+    assert_eq!(al_heal(1, 6, 1).unwrap().amount, 0);
+    assert_eq!(al_heal(1, 7, 1).unwrap().amount, 12);
+    assert_eq!(al_heal(99, 101, 10).unwrap().amount, 2_100);
+    assert_eq!(al_heal(99, 255, 10).unwrap().amount, 3_696);
+    assert_eq!(al_heal(99, u16::MAX, 10).unwrap().amount, 689_136);
+    assert_eq!(al_heal(1, 0, 1), None);
+}
+
+#[test]
 fn classic_aspd_interval_conversion_uses_the_reference_bounds() {
     assert_eq!(
         classic_aspd_interval_milliseconds(MAX_REFERENCE_ASPD),

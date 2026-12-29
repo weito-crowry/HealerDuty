@@ -15,15 +15,19 @@ pub struct HealCalculation {
 ///
 /// 固定sourceで`AL_HEAL`が使うのはdefault skill formula。
 /// 後段係数`(17 + 3 * level) / 10`は`AL_HEAL`でなく`AB_HIGHNESSHEAL`に属する。
-pub fn al_heal(base_level: u8, intelligence: u8, cast_level: u8) -> Option<HealCalculation> {
+pub fn al_heal(
+    base_level: u8,
+    effective_intelligence: u16,
+    cast_level: u8,
+) -> Option<HealCalculation> {
     if !is_classic_base_level(base_level)
-        || !is_classic_stat(intelligence)
+        || effective_intelligence == 0
         || !(1..=AL_HEAL_MAX_LEVEL).contains(&cast_level)
     {
         return None;
     }
 
-    let base = (u32::from(base_level) + u32::from(intelligence)) / 8;
+    let base = (u32::from(base_level) + u32::from(effective_intelligence)) / 8;
     let amount = base * (4 + 8 * u32::from(cast_level));
     Some(HealCalculation {
         amount,

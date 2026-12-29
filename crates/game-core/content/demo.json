@@ -73,6 +73,7 @@
     {"id": "heal_small", "kind": "heal", "amount": 25},
     {"id": "heal_quick", "kind": "heal", "amount": 15},
     {"id": "heal_greater", "kind": "heal", "amount": 60},
+    {"id": "heal_al_heal", "kind": "heal", "amount": 1},
     {"id": "damage_magic", "kind": "damage", "amount": 20},
     {"id": "damage_practice", "kind": "damage", "amount": 15},
     {"id": "damage_tank_strike", "kind": "damage", "amount": 4},
@@ -116,125 +117,119 @@
         "healer"
       ],
       "display_name": "ヒール (AL_HEAL)",
-      "description": "既存基本回復・大回復をrank 1/2の互換挙動として保持。rank 3以上のRO効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "回復量=floor((BaseLv+有効INT)/8)×(4+8×使用rank)。SPは本作のMPと共通です。RO 9cell射程は現行meterへ暫定1:1換算しています。",
+      "healing_formula": "pre_renewal_al_heal",
+      "effect_id": "heal_al_heal",
+      "execution_state": "implemented",
       "target": "friendly",
-      "range_m": 12,
+      "range_m": 9,
       "requires_line_of_sight": true,
-      "mana_cost": 0,
+      "mana_cost": 13,
       "cast_ticks": 0,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
-      "interrupt_on_movement": true,
+      "recovery_ticks": 20,
+      "interrupt_on_movement": false,
       "rank_parameters": [
         {
           "rank": 1,
-          "display_name": "基本回復",
-          "effect_ids": [
-            "heal_small"
-          ],
-          "execution_state": "legacy_compatible",
-          "mana_cost": 8,
-          "cast_ticks": 20,
-          "cooldown_ticks": 20,
-          "gcd_ticks": 20,
-          "recovery_ticks": 5,
-          "range_m": 12
+          "display_name": "ヒール Lv.1",
+          "mana_cost": 13,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 2,
-          "display_name": "大回復",
-          "effect_ids": [
-            "heal_greater"
-          ],
-          "execution_state": "legacy_compatible",
-          "mana_cost": 22,
-          "cast_ticks": 50,
-          "cooldown_ticks": 60,
-          "gcd_ticks": 20,
-          "recovery_ticks": 5,
-          "range_m": 12
+          "display_name": "ヒール Lv.2",
+          "mana_cost": 16,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.3",
+          "mana_cost": 19,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.4",
+          "mana_cost": 22,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.5",
+          "mana_cost": 25,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.6",
+          "mana_cost": 28,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.7",
+          "mana_cost": 31,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.8",
+          "mana_cost": 34,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.9",
+          "mana_cost": 37,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "display_name": "ヒール Lv.10",
+          "mana_cost": 40,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9
         }
       ]
     },

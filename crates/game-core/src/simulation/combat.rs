@@ -1,4 +1,4 @@
-use crate::content::{EffectDefinition, SkillDamageFormula, ThreatMode};
+use crate::content::{EffectDefinition, SkillDamageFormula, SkillHealingFormula, ThreatMode};
 use crate::formulas::pre_renewal::magic_defense_components;
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, EntityId,
@@ -323,6 +323,30 @@ impl Simulation {
         let effects = content
             .effects_for_skill_rank(skill_id, skill_rank)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
+        let pre_renewal_al_heal =
+            if skill.healing_formula() == Some(SkillHealingFormula::PreRenewalAlHeal) {
+                let (base_level, effective_intelligence) =
+                    self.progression_character(actor)
+                        .map_or((1, 1), |character| {
+                            (
+                                character.base_level(),
+                                character.base_stats().intelligence().saturating_add(
+                                    character.equipment_stat_bonuses().intelligence(),
+                                ),
+                            )
+                        });
+                Some(
+                    crate::formulas::pre_renewal::al_heal(
+                        base_level,
+                        effective_intelligence,
+                        skill_rank,
+                    )
+                    .expect("validated AL_HEAL rank and progression stats are in formula range")
+                    .amount,
+                )
+            } else {
+                None
+            };
         let pre_renewal_magic_damage =
             if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalMagic) {
                 let Some(EffectDefinition::Damage { amount }) = effects.first() else {
@@ -406,18 +430,30 @@ impl Simulation {
                     }
                 }
                 EffectDefinition::Heal { amount } => {
-                    self.apply_heal_effect(
-                        EffectAttribution {
-                            source: actor,
-                            skill_id: Some(skill_id),
-                            status_id: None,
-                        },
-                        target,
-                        amount,
-                        content,
-                        events,
-                        internal_effects,
-                    );
+                    let attribution = EffectAttribution {
+                        source: actor,
+                        skill_id: Some(skill_id),
+                        status_id: None,
+                    };
+                    if let Some(formula_amount) = pre_renewal_al_heal {
+                        self.apply_pre_scaled_heal_effect(
+                            attribution,
+                            target,
+                            formula_amount,
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    } else {
+                        self.apply_heal_effect(
+                            attribution,
+                            target,
+                            amount,
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    }
                 }
                 EffectDefinition::Revive {
                     hp_percent,
@@ -681,6 +717,50 @@ impl Simulation {
         events: &mut Vec<SimulationEvent>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) -> u32 {
+        self.apply_heal_effect_inner(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+            true,
+        )
+    }
+
+    /// Applies a formula result through the common healing status, threat, report and feedback
+    /// path without applying the separate progression healing-power multiplier a second time.
+    pub(super) fn apply_pre_scaled_heal_effect(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> u32 {
+        self.apply_heal_effect_inner(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_heal_effect_inner(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+        scale_progression: bool,
+    ) -> u32 {
         if self
             .world
             .entity(target)
@@ -688,7 +768,11 @@ impl Simulation {
         {
             return 0;
         }
-        let requested = self.scale_progression_effect(attribution.source, requested, content, true);
+        let requested = if scale_progression {
+            self.scale_progression_effect(attribution.source, requested, content, true)
+        } else {
+            requested
+        };
         let reduction = self
             .statuses
             .healing_reduction_basis_points(target, content)

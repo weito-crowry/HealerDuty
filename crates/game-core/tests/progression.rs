@@ -81,35 +81,13 @@ fn content_with_slime_reward(base_xp: u64, job_xp: u64) -> ContentPack {
 
 fn ranked_heal_content() -> ContentPack {
     let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
-    let heal = data["skills"]
+    let healer_class = data["progression"]["classes"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|skill| skill["id"] == "al_heal")
+        .find(|class| class["id"] == "healer")
         .unwrap();
-    heal["job_id"] = serde_json::json!("acolyte");
-    heal["rank_parameters"] = serde_json::Value::Array(
-        (1_u8..=10)
-            .map(|rank| match rank {
-                1 => serde_json::json!({
-                    "rank":rank,"effect_ids":["heal_small"],"execution_state":"implemented",
-                    "mana_cost":8,"cast_ticks":20,"cooldown_ticks":20,"gcd_ticks":20,
-                    "recovery_ticks":5,"range_m":12
-                }),
-                2 => serde_json::json!({
-                    "rank":rank,"effect_ids":["heal_greater"],"execution_state":"implemented",
-                    "mana_cost":13,"cast_ticks":30,"cooldown_ticks":40,"gcd_ticks":20,
-                    "recovery_ticks":5,"range_m":12,
-                    "effect":{"power_basis_points":12500,"flat_amount":2,"duration_ticks":0}
-                }),
-                _ => serde_json::json!({
-                    "rank":rank,"execution_state":"not_implemented","mana_cost":0,
-                    "cast_ticks":0,"cooldown_ticks":0,"gcd_ticks":0,"recovery_ticks":0,
-                    "range_m":1
-                }),
-            })
-            .collect(),
-    );
+    healer_class["initial_stats"]["int"] = serde_json::json!(15);
     data["monsters"]
         .as_array_mut()
         .unwrap()
@@ -125,14 +103,19 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
     let heal = content.skill("al_heal").unwrap();
     assert_eq!(heal.job_id(), Some(healer_duty_core::CharacterJob::Acolyte));
     assert_eq!(heal.max_rank(), 10);
-    assert_eq!(heal.rank_parameters(2).unwrap().mana_cost(), 13);
     assert_eq!(
-        heal.rank_parameters(2)
-            .unwrap()
-            .effect()
-            .power_basis_points(),
-        12_500
+        heal.healing_formula(),
+        Some(healer_duty_core::SkillHealingFormula::PreRenewalAlHeal)
     );
+    for rank in 1_u8..=10 {
+        let parameters = heal.rank_parameters(rank).unwrap();
+        assert_eq!(parameters.mana_cost(), 10_u32 + 3 * u32::from(rank));
+        assert_eq!(parameters.cast_ticks(), 0);
+        assert_eq!(parameters.cooldown_ticks(), 0);
+        assert_eq!(parameters.gcd_ticks(), 0);
+        assert_eq!(parameters.recovery_ticks(), 20);
+        assert_eq!(parameters.range_m(), 9);
+    }
 
     let (mut simulation, player, tank, slime, los) =
         setup_slime_battle(&content, Health::new(100, 100), 4);
@@ -209,34 +192,155 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
     );
     assert_eq!(
         simulation.combat_status(player).unwrap().current_mp(),
-        mp_before
+        mp_before - 16
     );
-    assert_eq!(
-        simulation
-            .combat_status(player)
-            .unwrap()
-            .cast()
-            .unwrap()
-            .skill_rank(),
-        2
-    );
-    assert!(result.combat_events().iter().any(|event| matches!(
-        event,
-        healer_duty_core::CombatEvent::CastStarted {
-            actor,
-            skill_id,
-            skill_rank: 2,
+    let status = simulation.combat_status(player).unwrap();
+    assert_eq!(status.cast(), None);
+    assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
+    assert_eq!(status.global_cooldown_remaining_ticks(), 0);
+    assert_eq!(status.recovery_remaining_ticks(), 20);
+    assert!(result.internal_effects().iter().any(|effect| matches!(
+        effect,
+        healer_duty_core::InternalEffectEvent::Heal {
+            source,
+            skill_id: Some(skill_id),
+            requested: 40,
             ..
-        } if *actor == player && skill_id == "al_heal"
+        } if *source == player && skill_id == "al_heal"
     )));
-    for _ in 0..30 {
+}
+
+#[test]
+fn al_heal_all_ranks_use_the_pre_renewal_formula_and_common_combat_paths() {
+    let content = ranked_heal_content();
+
+    for rank in 1_u8..=10 {
+        let (mut simulation, player, tank, slime, los) =
+            setup_slime_battle(&content, Health::new(20, 100), 100);
+        simulation.set_practice_access(true, &content);
         simulation
-            .advance_combat_tick(&content, &[], &next_los)
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(slime, player, "slime_slam")],
+                &los,
+            )
             .unwrap();
+        let before_mp = simulation.combat_status(player).unwrap().current_mp();
+        let expected_requested = ((1_u32 + 15) / 8) * (4 + 8 * u32::from(rank));
+        let expected_effective = expected_requested.min(87);
+
+        let result = simulation
+            .advance_combat_tick(
+                &content,
+                &[
+                    CombatRequest::use_skill_at_rank(player, player, "al_heal", rank),
+                    CombatRequest::use_skill(player, player, "quick_heal"),
+                ],
+                &los,
+            )
+            .unwrap();
+
+        assert_eq!(result.combat_rejections().len(), 1, "rank {rank}");
+        assert_eq!(
+            result.combat_rejections()[0].reason(),
+            CombatRejectionReason::Recovery,
+            "rank {rank} must apply actor-wide ACD"
+        );
+        assert!(
+            result.internal_effects().iter().any(|effect| matches!(
+                effect,
+                healer_duty_core::InternalEffectEvent::Heal {
+                    source,
+                    skill_id: Some(skill_id),
+                    requested,
+                    effective,
+                    ..
+                } if *source == player && skill_id == "al_heal"
+                    && *requested == expected_requested && *effective == expected_effective
+            )),
+            "rank {rank} should resolve through the common Heal effect path"
+        );
+
+        let status = simulation.combat_status(player).unwrap();
+        assert_eq!(status.current_mp(), before_mp - (10 + 3 * u32::from(rank)));
+        assert_eq!(status.cast(), None);
+        assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
+        assert_eq!(status.cooldown_remaining_ticks("quick_heal"), 0);
+        assert_eq!(status.global_cooldown_remaining_ticks(), 0);
+        assert_eq!(status.recovery_remaining_ticks(), 20);
+        assert_eq!(
+            simulation.world().entity(player).unwrap().current_hp(),
+            13 + expected_effective
+        );
+        assert!(simulation.threat_for_internal(slime, player) > 1);
+
+        let feedback = simulation
+            .project_combat_feedback(player, &result, &content)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind() == healer_duty_core::CombatFeedbackKind::Heal)
+            .expect("AL_HEAL should use normal healing feedback");
+        assert_eq!(feedback.effective_hp_amount(), Some(expected_effective));
+
+        simulation
+            .advance_combat_tick_with_training(
+                &content,
+                &[],
+                &[],
+                &[healer_duty_core::TrainingCommand::Damage {
+                    source: tank,
+                    target: slime,
+                    amount: 100,
+                }],
+                &los,
+            )
+            .unwrap();
+        let report = simulation.combat_report().unwrap();
+        assert_eq!(
+            report.actor_report(player).unwrap().healing_effective(),
+            u64::from(expected_effective),
+            "rank {rank} should contribute to the immutable report"
+        );
     }
+}
+
+#[test]
+fn al_heal_keeps_los_validation_and_quick_heal_timing_contract() {
+    let content = ranked_heal_content();
+    let quick_heal = content.skill("quick_heal").unwrap();
+    let quick_heal_rank = quick_heal.rank_parameters(1).unwrap();
+    assert_eq!(quick_heal_rank.mana_cost(), 12);
+    assert_eq!(quick_heal_rank.cast_ticks(), 0);
+    assert_eq!(quick_heal_rank.cooldown_ticks(), 40);
+    assert_eq!(quick_heal_rank.gcd_ticks(), 20);
+    assert_eq!(quick_heal_rank.recovery_ticks(), 5);
+
+    let (mut simulation, player, tank, _slime, mut los) =
+        setup_slime_battle(&content, Health::new(100, 100), 100);
+    simulation.set_practice_access(true, &content);
+    los.set(player, tank, LineOfSight::Blocked);
+    let before_mp = simulation.combat_status(player).unwrap().current_mp();
+    let before_hp = simulation.world().entity(tank).unwrap().current_hp();
+    let result = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill_at_rank(player, tank, "al_heal", 1)],
+            &los,
+        )
+        .unwrap();
+
+    assert_eq!(result.combat_rejections().len(), 1);
     assert_eq!(
-        simulation.combat_status(player).unwrap().current_mp(),
-        mp_before - 13
+        result.combat_rejections()[0].reason(),
+        CombatRejectionReason::LineOfSightBlocked
+    );
+    let status = simulation.combat_status(player).unwrap();
+    assert_eq!(status.current_mp(), before_mp);
+    assert_eq!(status.recovery_remaining_ticks(), 0);
+    assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
+    assert_eq!(
+        simulation.world().entity(tank).unwrap().current_hp(),
+        before_hp
     );
 }
 
@@ -930,7 +1034,9 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
             .advance_combat_tick(&content, &requests, &los)
             .unwrap();
     }
-    assert_eq!(simulation.world().entity(patient).unwrap().current_hp(), 76);
+    // AL_HEAL's formula already includes effective INT and does not receive the
+    // separate progression healing-power multiplier a second time.
+    assert_eq!(simulation.world().entity(patient).unwrap().current_hp(), 62);
 
     // HoT pulses use source power at pulse time, so an existing status benefits
     // from later allocation instead of freezing the earlier coefficient.
@@ -952,7 +1058,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
     }
     assert_eq!(
         simulation.world().entity(patient).unwrap().current_hp(),
-        82,
+        68,
         "the live HoT pulse should use the newly allocated INT power"
     );
 

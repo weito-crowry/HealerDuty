@@ -93,6 +93,10 @@ func _verify_progression() -> void:
 		_fail("initial growth must leave 48 points unspent and maintain normal player resources")
 		_finish(1)
 		return
+	if not core.call("allocate_progression_stat", "int", 7):
+		_fail("normal field acceptance could not spend available starting points on INT before the first encounter")
+		_finish(1)
+		return
 	var first_target := _alive_monsters(core, "slime")[0]
 	var first_report := await _fight_target(main, first_target, 1, true)
 	if not failures.is_empty():
@@ -161,7 +165,7 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	var second_growth: Dictionary = core.call("player_progression")
-	if int(second_growth.get("base_xp", 0)) <= xp_before_second or int(second_growth.get("base_level", 1)) < 2 or int(second_growth.get("job_level", 1)) < 2 or int(second_growth.get("unspent_stat_points", 0)) < 51 or int(second_growth.get("unspent_skill_points", 0)) < 1:
+	if int(second_growth.get("base_xp", 0)) <= xp_before_second or int(second_growth.get("base_level", 1)) < 2 or int(second_growth.get("job_level", 1)) < 2 or int(second_growth.get("unspent_stat_points", 0)) < 37 or int(second_growth.get("unspent_skill_points", 0)) < 1:
 		_fail("two field victories did not reach the first Base/Job level and their separate point pools")
 		_finish(1)
 		return
@@ -244,7 +248,7 @@ func _verify_progression() -> void:
 	var int_quote: Dictionary = second_growth.get("stat_allocations", {}).get("int", {})
 	var int_costs: PackedInt32Array = int_quote.get("affordable_costs", PackedInt32Array())
 	count.value = 11
-	if int(count.max_value) != int_costs.size() or not allocation_status.text.contains("必要 23 点") or not allocation_status.text.contains("配分可能 +%d" % int_costs.size()):
+	if int(count.max_value) != int_costs.size() or not allocation_status.text.contains("必要 30 点") or not allocation_status.text.contains("配分可能 +%d" % int_costs.size()):
 		_fail("unexpected cumulative INT price: count=%d maximum=%d label=%s quote=%s" % [
 			int(count.value), int(count.max_value), allocation_status.text, str(int_quote),
 		])
@@ -727,7 +731,7 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 			if can_use.call("quick_heal", 12):
 				core.call("queue_skill", player_id, player_id, "quick_heal")
 				return
-			if can_use.call("al_heal", 8):
+			if can_use.call("al_heal", 13):
 				core.call("queue_skill", player_id, player_id, "al_heal")
 				return
 	var lowest_actor_id := -1
@@ -741,7 +745,7 @@ func _queue_supported_player_action(core: Object, player_id: int, target_id: int
 	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("quick_heal", 12):
 		core.call("queue_skill", player_id, lowest_actor_id, "quick_heal")
 		return
-	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("al_heal", 8):
+	if lowest_actor_id >= 0 and lowest_percent <= 85 and can_use.call("al_heal", 13):
 		core.call("queue_skill", player_id, lowest_actor_id, "al_heal")
 		return
 	var tank_id := int(ids_by_role.get("tank", -1))

@@ -115,15 +115,10 @@ fn player_slot_runs_on_four_tick_cadence_and_manual_request_wins() {
             &los,
         )
         .unwrap();
-    assert_eq!(
-        simulation
-            .combat_status(player)
-            .unwrap()
-            .cast()
-            .unwrap()
-            .skill_id(),
-        "al_heal"
-    );
+    let status = simulation.combat_status(player).unwrap();
+    assert!(status.cast().is_none());
+    assert_eq!(status.cooldown_remaining_ticks("al_heal"), 0);
+    assert_eq!(status.recovery_remaining_ticks(), 20);
 }
 
 #[test]

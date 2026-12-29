@@ -46,7 +46,7 @@ const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
 const SkillTreeGraph = preload("res://scripts/ui/skill_tree_graph.gd")
 const HealthBarStyle = preload("res://scripts/ui/health_bar_style.gd")
 const NUMBERED_SKILLS := [
-	["1", "al_heal", 1], ["2", "quick_heal"], ["3", "al_heal", 2], ["4", "magic_bolt"],
+	["1", "al_heal", 1], ["2", "quick_heal"], ["3", "al_heal"], ["4", "magic_bolt"],
 	["5", "regen"], ["6", "barrier"], ["7", "custom_damage_blessing"], ["8", "protection"],
 	["9", "poison"], ["0", "cleanse"],
 ]
@@ -613,7 +613,7 @@ func _create_help_controls() -> void:
 	guide.name = "HelpText"
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。自己と仲間は頭上に公開HP/MP bar、足元に固定サイズの名前を表示します。field上のホイールはcamera zoom、開いたdock/modal上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にpause menuまたは下部「育成」から中央modalを開きます。初期表示のskill treeで取得可能nodeをクリックすると習得し、能力配分・所持品/装備・shopはtabで切り替えます。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。画面下の「操作」「メッセージ」「戦闘ログ」tabを切り替え、右端のbuttonで折り畳めます。通常fieldに練習・診断導線はありません。"
+	guide.text = "4人パーティーで森林を探索します。味方のHP・状態・敵の予兆を見て、回復・防護・浄化を使い、仲間の戦いを支えましょう。\\n\\n移動と対象: WASDで移動、敵を左クリックして選択。地形越しには選べません。F1〜F4で味方、E/Tabで敵を順に選びます。左上の対象情報から選択中の公開情報を開けます。自己と仲間は頭上に公開HP/MP bar、足元に固定サイズの名前を表示します。field上のホイールはcamera zoom、開いたdock/modal上では内容をscrollします。\\n\\n戦闘と仲間: F5で選択中の敵へ交戦、F6で撤退。J Follow / K Wait / G Gather / B Rest、Hで自律狩り、Cで定点Camp / Pでプレイヤー追従へ切替。自律狩りは仲間が行い、プレイヤーの移動やskillは自動操作しません。\\n\\nskill: 上部中央に14枠を表示します。1〜0の10枠とU/M/T/Rの補助4枠を使います。Qも回復skillのaliasです。ヒールは「1」でLv.1、「3」で選択中rankを使い、「3」枠を右クリックすると習得済みrankを循環します。skillの説明にある対象・射程を確認し、CD・MP不足・射程外は画面の理由を見てください。Xで詠唱中断を要求します。Escapeでpause menuを開きます。\\n\\n成長と感知: 勝利後にpause menuまたは下部「育成」から中央modalを開きます。初期表示のskill treeで取得可能nodeをクリックすると習得し、能力配分・所持品/装備・shopはtabで切り替えます。HP感知が未習得の間は味方の状態は定性的に見えます。感知を習得するとMP・状態・敵意・予兆も段階的に詳しく分かります。\\n\\n所持品とshop: Escapeの「所持品・装備」で薬や装備を使います。購入と素材売却は中央の安全なcamp shopの範囲内で行います。\\n\\nsave/load: Escapeの「保存」は非戦闘中に行えます。読込・backup復元・新規開始は現在の未保存進捗を置き換える前に確認し、save slotは新規開始で消えません。壊れたprimaryは「backup復元」を明示してください。pause中はgame tickとworldの時間が止まります。\\n\\n戦闘外はBの休憩で回復できます。画面下の「操作」「メッセージ」「戦闘ログ」tabを切り替え、右端のbuttonで折り畳めます。通常fieldに練習・診断導線はありません。"
 	_help_scroll.add_child(guide)
 	var close_button := Button.new()
 	close_button.name = "CloseButton"
@@ -1336,23 +1336,31 @@ func _render_skill_node_details(node: Dictionary) -> void:
 	if grant_kind == "skill":
 		var skill: Dictionary = _skills_by_id.get(grant_id, {})
 		if not skill.is_empty():
+			var grant_rank := int(node.get("grant_rank", 1))
+			var skill_rank_parameters: Dictionary = {}
+			var rank_values: Variant = skill.get("rank_parameters", [])
+			if rank_values is Array and grant_rank > 0 and grant_rank <= rank_values.size() and rank_values[grant_rank - 1] is Dictionary:
+				skill_rank_parameters = rank_values[grant_rank - 1]
 			var target_rule := str(skill.get("target_rule", ""))
 			if not target_rule.is_empty():
 				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("敵" if target_rule == "hostile" else "味方"))
 				lines.append("対象: " + target_name)
 			for pair in [["mana_cost", "MP", ""], ["range_m", "射程", "m"], ["cast_ticks", "詠唱", "秒"], ["cooldown_ticks", "再使用", "秒"], ["gcd_ticks", "共通CD", "秒"], ["recovery_ticks", "回復", "秒"]]:
 				var key := str(pair[0])
-				if not skill.has(key):
+				if not skill_rank_parameters.has(key) and not skill.has(key):
 					continue
-				var value := int(skill[key])
+				var value := int(skill_rank_parameters.get(key, skill.get(key, 0)))
 				if key.ends_with("_ticks"):
 					lines.append("%s: %.1f%s" % [str(pair[1]), float(value) / 20.0, str(pair[2])])
 				else:
-					lines.append("%s: %d%s" % [str(pair[1]), value, str(pair[2])])
+					var detail_name := "SP/MP" if key == "mana_cost" and grant_id == "al_heal" else str(pair[1])
+					lines.append("%s: %d%s" % [detail_name, value, str(pair[2])])
 	elif grant_kind == "perception":
 		var axis := grant_id
 		var current_tier := str(_skill_tree_tiers.get(axis, "untrained" if axis == "hp" else "none"))
 		lines.append("感知: %s → %s" % [_perception_tier_name(axis, current_tier), _perception_tier_name(axis, str(node.get("tier", "none")))])
+	if str(node.get("execution_state", "implemented")) == "not_implemented" and int(node.get("cost", 0)) > 0:
+		lines.append("注意: 効果未実装です。取得するとポイントを消費し、現状は払い戻し機能がありません。")
 	_skill_detail_body.text = "\n".join(lines)
 
 

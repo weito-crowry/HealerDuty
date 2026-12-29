@@ -165,7 +165,7 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 		str(skill.get("description", "")),
 		"習得ランク: %d / %d　使用ランク: %d（右クリックで変更）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1)), int(skill.get("selected_rank", 1))],
 		"対象: %s" % target_name,
-		"MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0))),
+		("SP/MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))) if skill_id == "al_heal" else ("MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))),
 		"詠唱: %s" % _seconds(int(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0)))),
 		"再使用: %s" % _seconds(int(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0)))),
 		"共通CD: %s" % _seconds(int(rank_parameters.get("gcd_ticks", skill.get("gcd_ticks", 0)))),

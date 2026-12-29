@@ -1,7 +1,8 @@
 use healer_duty_core::{
-    CombatRejectionReason, CombatRequest, ContentPack, Faction, FieldActorIdentity, FieldActorKind,
-    Health, InventoryError, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
-    ObservationTier, PerceptionAxis, Simulation, WorldPosition,
+    BaseStat, CombatRejectionReason, CombatRequest, ContentPack, Faction, FieldActorIdentity,
+    FieldActorKind, Health, InventoryError, LineOfSight, LineOfSightResults, Mana, NpcAssignment,
+    NpcRole, ObservationTier, PerceptionAxis, Simulation, WorldPosition,
+    formulas::pre_renewal::al_heal,
 };
 
 const DEMO: &str = include_str!("../content/demo.json");
@@ -248,23 +249,34 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
     assert_eq!(entity.mana().maximum_mp(), 116);
     assert_eq!(entity.mana().current_mp(), 20);
 
-    let mut result = simulation
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Intelligence, 7)
+        .unwrap();
+    let progression = simulation.progression_character(player).unwrap();
+    let heal_formula = al_heal(
+        progression.base_level(),
+        progression
+            .base_stats()
+            .intelligence()
+            .saturating_add(progression.equipment_stat_bonuses().intelligence()),
+        1,
+    )
+    .unwrap();
+    let result = simulation
         .advance_combat_tick(
             &content,
-            &[CombatRequest::use_skill(player, player, "al_heal")],
+            &[CombatRequest::use_skill_at_rank(
+                player, player, "al_heal", 1,
+            )],
             &LineOfSightResults::new(),
         )
         .unwrap();
-    for _ in 0..20 {
-        result = simulation
-            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
-            .unwrap();
-    }
     assert!(result.events().iter().any(|event| matches!(
         event,
         healer_duty_core::SimulationEvent::Healed { target, requested, .. }
-            if *target == player && *requested > 25
+            if *target == player && *requested == heal_formula.amount && *requested > 0
     )));
+    wait_ticks(&mut simulation, &content, 20);
     wait_ticks(&mut simulation, &content, 5);
 
     let hp_before_potion = simulation.world().entity(player).unwrap().current_hp();
@@ -312,7 +324,7 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
             .unwrap()
             .mana()
             .current_mp(),
-        42
+        37
     );
     let global_cd = simulation
         .advance_combat_tick(
@@ -353,7 +365,7 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
             .unwrap()
             .mana()
             .current_mp(),
-        72
+        67
     );
     wait_ticks(&mut simulation, &content, 19);
     let full_hp_use = simulation
@@ -402,7 +414,7 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
             .unwrap()
             .mana()
             .maximum_mp(),
-        100
+        156
     );
     assert_eq!(
         simulation
@@ -411,7 +423,7 @@ fn real_victory_funds_shop_inventory_consumables_and_equipment() {
             .unwrap()
             .mana()
             .current_mp(),
-        72
+        67
     );
     simulation
         .sell_equipment_instance(&content, player, "safe_camp", "healing_staff", staff)

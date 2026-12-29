@@ -1,6 +1,7 @@
 extends SceneTree
 
 var verification_finished := false
+var selected_rank_signal_payload := -1
 
 const MAX_VERIFICATION_FRAMES := 1800
 const REQUIRED_HUD_PATHS := [
@@ -213,6 +214,28 @@ func _verify_main_scene() -> void:
 			_fail("numbered slot %d should match its content definition and remain requestable" % (index + 1))
 			_finish(1)
 			return
+	if int(skill_slots.get_child(0).get("request_rank")) != 1 or int(skill_slots.get_child(2).get("request_rank")) != 0:
+		_fail("the basic Heal slot should stay at rank 1 and the alternate Heal slot should use the selected rank")
+		_finish(1)
+		return
+	var rank_slot := skill_slots.get_child(2) as Button
+	var rank_presentation: Dictionary = rank_slot.get("presentation").duplicate(true)
+	rank_presentation["learned_rank"] = 10
+	rank_presentation["selected_rank"] = 1
+	rank_slot.call("sync_access", rank_presentation)
+	rank_slot.skill_rank_selection_requested.connect(_capture_selected_rank)
+	for expected_rank in range(2, 11):
+		var rank_click := InputEventMouseButton.new()
+		rank_click.button_index = MOUSE_BUTTON_RIGHT
+		rank_click.pressed = true
+		rank_slot.call("_gui_input", rank_click)
+		if selected_rank_signal_payload != expected_rank:
+			_fail("the alternate Heal slot should cycle every learned rank through the core selection signal")
+			_finish(1)
+			return
+		rank_presentation["selected_rank"] = expected_rank
+		rank_slot.call("sync_access", rank_presentation)
+	rank_slot.call("sync_access", hud.skill_presentation("al_heal"))
 	for index in range(EXPECTED_AUXILIARY_SKILLS.size()):
 		var slot := skill_slots.get_child(EXPECTED_SKILLS.size() + index) as Button
 		var presentation: Dictionary = slot.get("presentation")
@@ -404,6 +427,9 @@ func _verify_main_scene() -> void:
 		var skill_id := str(skill.get("id", ""))
 		var target_rule := str(skill.get("target_rule", ""))
 		main.call("_reset_training")
+		var selected_heal_rank := 0
+		if skill_id == "al_heal" and str(slot.get("slot_key")) == "3":
+			selected_heal_rank = 1
 		var target_id := player_id
 		match target_rule:
 			"self_only":
@@ -439,39 +465,20 @@ func _verify_main_scene() -> void:
 			_fail("slot %s should request %s against EntityId %d through the player path" % [slot.get("slot_key"), skill_id, target_id])
 			_finish(1)
 			return
-		if skill_id == "al_heal" and int(slot.get("request_rank")) == 2:
-			main.call("_refresh_hud")
-			var cast_status := hud.get_node("Layout/HotbarPanel/Content/CastRow/CastStatus") as Label
-			var cast_progress := hud.get_node("Layout/HotbarPanel/Content/CastRow/CastProgress") as ProgressBar
-			if not cast_status.text.contains("大回復") or not cast_status.text.contains("Tank") or not cast_progress.visible:
-				_fail("self cast projection should show skill, target, and a progress bar")
-				_finish(1)
-				return
-			for _tick in range(10):
-				if int(main.call("_advance_core_combat_tick")) < 0:
-					_fail("player cast progress should use the main scene combat tick")
-					_finish(1)
-					return
-				main.call("_refresh_hud")
-			if cast_progress.value <= 0.0 or not bool(slot.get_node("CooldownFill").visible):
-				_fail("cast progress and per-skill cooldown overlay should update from CombatStatus")
-				_finish(1)
-				return
-			var cancel_event := InputEventKey.new()
-			cancel_event.pressed = true
-			cancel_event.keycode = KEY_X
-			main.call("_unhandled_input", cancel_event)
-			if int(main.call("_advance_core_combat_tick")) < 0:
-				_fail("X cancellation should flow through the core")
-				_finish(1)
-				return
-			main.call("_refresh_hud")
-			var cancelled_event: Dictionary = {}
+		if selected_heal_rank > 0:
+			var completed_event: Dictionary = {}
 			for event in core.call("combat_events"):
-				if event is Dictionary and int(event.get("actor", -1)) == player_id and event.get("kind") == "cast_cancelled":
-					cancelled_event = event
-			if cancelled_event.is_empty() or cancelled_event.has("completes_at_tick") or cast_progress.visible:
-				_fail("player cancellation should update the cast bar without exposing exact completion ticks")
+				if event is Dictionary and int(event.get("actor", -1)) == player_id and event.get("kind") == "cast_completed" and event.get("skill_id") == "al_heal":
+					completed_event = event
+			var heal_status: Dictionary = core.call("combat_status", player_id)
+			var heal_cooldowns: Dictionary = heal_status.get("cooldowns", {})
+			if completed_event.is_empty() or int(completed_event.get("skill_rank", 0)) != selected_heal_rank:
+				_fail("the selected AL_HEAL rank should execute immediately through the hotbar")
+				_finish(1)
+				return
+			var heal_cast: Dictionary = heal_status.get("cast", {})
+			if int(heal_status.get("recovery_remaining_ticks", 0)) != 20 or int(heal_cooldowns.get("al_heal", 0)) != 0 or not heal_cast.is_empty():
+				_fail("AL_HEAL should use one-second actor recovery without a skill cooldown or active cast")
 				_finish(1)
 				return
 		main.call("_refresh_hud")
@@ -497,7 +504,7 @@ func _verify_main_scene() -> void:
 		_fail("Q should remain an alias for slot 1 basic heal")
 		_finish(1)
 		return
-	print("HUD_VERIFY_HOTBAR_OK skills=14 buttons=14 self_target=true cast_cd=true q_alias=true request_gate=false")
+	print("HUD_VERIFY_HOTBAR_OK skills=14 buttons=14 ui_rank_cycle=1-10 instant=true acd=20 skill_cd=0 q_alias=true request_gate=false")
 
 	for keycode in [KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_E]:
 		var key_event := InputEventKey.new()
@@ -1211,6 +1218,10 @@ func _entity_by_id(view: Dictionary, entity_id: int) -> Dictionary:
 		if entity is Dictionary and int(entity.get("id", -1)) == entity_id:
 			return entity
 	return {}
+
+
+func _capture_selected_rank(_skill_id: String, rank: int) -> void:
+	selected_rank_signal_payload = rank
 
 
 func _message_history_contains(hud: CanvasLayer, fragment: String) -> bool:

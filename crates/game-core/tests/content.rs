@@ -455,11 +455,11 @@ fn demo_player_hotbar_skills_have_japanese_presentation_metadata() {
     let al_heal = content.skill("al_heal").unwrap();
     assert_eq!(
         al_heal.rank_parameters(1).unwrap().display_name(),
-        Some("基本回復")
+        Some("ヒール Lv.1")
     );
     assert_eq!(
         al_heal.rank_parameters(2).unwrap().display_name(),
-        Some("大回復")
+        Some("ヒール Lv.2")
     );
 }
 
@@ -534,12 +534,12 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
             let parameters = skill.rank_parameters(rank).unwrap();
             assert_eq!(
                 parameters.execution_state(),
-                if skill_id == "al_heal" && rank <= 2 {
-                    SkillExecutionState::LegacyCompatible
+                if skill_id == "al_heal" {
+                    SkillExecutionState::Implemented
                 } else {
                     SkillExecutionState::NotImplemented
                 },
-                "{skill_id} rank {rank} must not advertise a missing effect as usable"
+                "{skill_id} rank {rank} has the expected implementation state"
             );
         }
     }

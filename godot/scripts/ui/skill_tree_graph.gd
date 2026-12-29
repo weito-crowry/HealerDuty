@@ -207,21 +207,28 @@ func _tooltip(node: Dictionary) -> String:
 		if not bool(_tree.get("allocation_available", true)):
 			reasons.append("戦闘終了後に取得可能")
 		lines.append("取得不可: " + ("、".join(reasons) if not reasons.is_empty() else "現在は取得できません"))
+	if str(node.get("execution_state", "implemented")) == "not_implemented" and int(node.get("cost", 0)) > 0:
+		lines.append("注意: 効果未実装です。取得するとポイントを消費し、現状は払い戻し機能がありません。")
 	var grant_kind := str(node.get("grant_kind", ""))
 	var grant_id := str(node.get("grant_id", ""))
 	if grant_kind == "skill" and _skills_by_id.has(grant_id):
 		var skill: Dictionary = _skills_by_id[grant_id]
-		if skill.has("mana_cost"):
-			lines.append("MP: %d" % int(skill["mana_cost"]))
+		var grant_rank := int(node.get("grant_rank", 1))
+		var rank_parameters: Dictionary = {}
+		var rank_values: Variant = skill.get("rank_parameters", [])
+		if rank_values is Array and grant_rank > 0 and grant_rank <= rank_values.size() and rank_values[grant_rank - 1] is Dictionary:
+			rank_parameters = rank_values[grant_rank - 1]
+		var mana_cost := int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))
+		if mana_cost > 0:
+			lines.append("SP/MP: %d" % mana_cost if grant_id == "al_heal" else "MP: %d" % mana_cost)
 		if skill.has("target_rule"):
 			var target_rule := str(skill["target_rule"])
 			lines.append("対象: " + ("自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("敵" if target_rule == "hostile" else "味方"))))
-		if skill.has("range_m"):
-			lines.append("射程: %dm" % int(skill["range_m"]))
-		if skill.has("cast_ticks"):
-			lines.append("詠唱: %.1f秒" % (float(skill["cast_ticks"]) / 20.0))
-		if skill.has("cooldown_ticks"):
-			lines.append("CD: %.1f秒" % (float(skill["cooldown_ticks"]) / 20.0))
+		var range_m := int(rank_parameters.get("range_m", skill.get("range_m", 0)))
+		if range_m > 0:
+			lines.append("射程: %dm" % range_m)
+		lines.append("詠唱: %.1f秒" % (float(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))) / 20.0))
+		lines.append("CD: %.1f秒" % (float(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0))) / 20.0))
 	var execution_state := str(node.get("execution_state", "implemented"))
 	if execution_state == "not_implemented":
 		lines.append("効果は後続段階で実装します。習得しても現時点では使用できません。")

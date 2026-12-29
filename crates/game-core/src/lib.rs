@@ -24,10 +24,10 @@ pub use content::{
     MonsterDefinition, MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill,
     NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole, NpcRoleDefinition, ShopDefinition,
     ShopListing, SkillDamageFormula, SkillDefinition, SkillEffect, SkillExecutionState,
-    SkillRankEffectParameters, SkillRankParameters, SkillRankPrerequisite, SkillTreeAcquisition,
-    SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant, SkillTreeNode, SkillTreeNodeDomain,
-    SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition, StatusModifier,
-    StatusStacking, TargetRule, ThreatMode, WeaponDefinition, WeaponType,
+    SkillHealingFormula, SkillRankEffectParameters, SkillRankParameters, SkillRankPrerequisite,
+    SkillTreeAcquisition, SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant, SkillTreeNode,
+    SkillTreeNodeDomain, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
+    StatusModifier, StatusStacking, TargetRule, ThreatMode, WeaponDefinition, WeaponType,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{

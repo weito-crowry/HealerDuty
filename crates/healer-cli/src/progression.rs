@@ -1540,9 +1540,10 @@ fn run_field_cycle_with_balance_path(
         FieldFightPlan {
             enemy: slimes[0],
             enemy_skill: Some(("slime_slam", tank)),
-            open_with_heal: true,
+            open_with_heal: false,
             followup_player_skill: None,
             opening_player_skill: None,
+            player_skill_after_opening: Some(("quick_heal", tank)),
             player_item: None,
             allied_strikes: true,
         },
@@ -1569,9 +1570,10 @@ fn run_field_cycle_with_balance_path(
         FieldFightPlan {
             enemy: slimes[1],
             enemy_skill: Some(("slime_slam", player)),
-            open_with_heal: true,
+            open_with_heal: false,
             followup_player_skill: Some("magic_bolt"),
             opening_player_skill: None,
+            player_skill_after_opening: Some(("quick_heal", player)),
             player_item: None,
             allied_strikes: false,
         },
@@ -1625,6 +1627,7 @@ fn run_field_cycle_with_balance_path(
             open_with_heal: true,
             followup_player_skill: Some("magic_bolt"),
             opening_player_skill: Some(("barrier", tank)),
+            player_skill_after_opening: None,
             player_item: None,
             allied_strikes: false,
         },
@@ -1657,6 +1660,7 @@ fn run_field_cycle_with_balance_path(
                 open_with_heal: true,
                 followup_player_skill: Some("magic_bolt"),
                 opening_player_skill: None,
+                player_skill_after_opening: None,
                 player_item: None,
                 allied_strikes: true,
             },
@@ -1676,6 +1680,7 @@ fn run_field_cycle_with_balance_path(
             open_with_heal: true,
             followup_player_skill: Some("magic_bolt"),
             opening_player_skill: None,
+            player_skill_after_opening: None,
             player_item: None,
             allied_strikes: true,
         },
@@ -1728,6 +1733,7 @@ fn run_field_cycle_with_balance_path(
             open_with_heal: false,
             followup_player_skill: Some("magic_bolt"),
             opening_player_skill: None,
+            player_skill_after_opening: None,
             player_item: Some("minor_healing_potion"),
             allied_strikes: true,
         },
@@ -1754,6 +1760,7 @@ fn run_field_cycle_with_balance_path(
                 open_with_heal: true,
                 followup_player_skill: Some("magic_bolt"),
                 opening_player_skill: None,
+                player_skill_after_opening: None,
                 player_item: None,
                 allied_strikes: true,
             },
@@ -2370,6 +2377,7 @@ fn verify_save_roundtrip(
             open_with_heal: false,
             followup_player_skill: Some("magic_bolt"),
             opening_player_skill: Some(("barrier", party[1])),
+            player_skill_after_opening: None,
             player_item: None,
             allied_strikes: true,
         },
@@ -2457,6 +2465,7 @@ struct FieldFightPlan<'a> {
     open_with_heal: bool,
     followup_player_skill: Option<&'a str>,
     opening_player_skill: Option<(&'a str, EntityId)>,
+    player_skill_after_opening: Option<(&'a str, EntityId)>,
     player_item: Option<&'a str>,
     allied_strikes: bool,
 }
@@ -2473,6 +2482,7 @@ fn fight_field_enemy(
         open_with_heal,
         followup_player_skill,
         opening_player_skill,
+        player_skill_after_opening,
         player_item,
         allied_strikes,
     } = plan;
@@ -2503,6 +2513,10 @@ fn fight_field_enemy(
             requests.push(CombatRequest::use_item(player, item_id));
         } else if tick == 0
             && let Some((skill, target)) = opening_player_skill
+        {
+            requests.push(CombatRequest::use_skill(player, target, skill));
+        } else if tick == 1
+            && let Some((skill, target)) = player_skill_after_opening
         {
             requests.push(CombatRequest::use_skill(player, target, skill));
         } else if open_with_heal && tick < 20 {
@@ -2840,7 +2854,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP deficit at end/healer MP spent=243/154"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=299/199"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }

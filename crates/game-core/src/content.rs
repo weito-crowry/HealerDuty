@@ -914,6 +914,13 @@ pub enum SkillDamageFormula {
     PreRenewalMagic,
 }
 
+/// Explicit skill-level healing formula selection.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillHealingFormula {
+    PreRenewalAlHeal,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinition {
     display_name: String,
@@ -922,6 +929,7 @@ pub struct SkillDefinition {
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
     damage_formula: Option<SkillDamageFormula>,
+    healing_formula: Option<SkillHealingFormula>,
     target: TargetRule,
     range_m: u16,
     requires_line_of_sight: bool,
@@ -1101,6 +1109,10 @@ impl SkillDefinition {
     }
     pub const fn damage_formula(&self) -> Option<SkillDamageFormula> {
         self.damage_formula
+    }
+
+    pub const fn healing_formula(&self) -> Option<SkillHealingFormula> {
+        self.healing_formula
     }
     pub const fn target(&self) -> TargetRule {
         self.target
@@ -1731,6 +1743,8 @@ struct RawSkill {
     execution_state: SkillExecutionState,
     #[serde(default)]
     damage_formula: Option<SkillDamageFormula>,
+    #[serde(default)]
+    healing_formula: Option<SkillHealingFormula>,
     target: TargetRule,
     range_m: NonZeroU16,
     requires_line_of_sight: bool,
@@ -3314,6 +3328,27 @@ impl ContentPack {
                 rows.into_values().collect()
             };
 
+            if raw_skill.healing_formula == Some(SkillHealingFormula::PreRenewalAlHeal)
+                && (raw_skill.target != TargetRule::Friendly
+                    || area_targeting.is_some()
+                    || rank_parameters.iter().any(|rank| {
+                        rank.effect_ids().len() != 1
+                            || !rank.effect_ids().first().is_some_and(|effect_id| {
+                                matches!(
+                                    effects.get(effect_id),
+                                    Some(EffectDefinition::Heal { .. })
+                                )
+                            })
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.healing_formula"),
+                    "pre_renewal_al_heal requires one direct friendly Heal effect on every rank"
+                        .to_owned(),
+                ));
+            }
+
             let id = raw_skill.id;
             let display_name = presentation_text(
                 &file,
@@ -3331,6 +3366,7 @@ impl ContentPack {
                 rank_parameters,
                 effect_ids,
                 damage_formula: raw_skill.damage_formula,
+                healing_formula: raw_skill.healing_formula,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
                 requires_line_of_sight: raw_skill.requires_line_of_sight,

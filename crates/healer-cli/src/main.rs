@@ -1,11 +1,11 @@
 use std::{fmt::Write as _, process};
 
 use healer_duty_core::{
-    CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction, Health,
-    HealthCondition, HealthObservation, LineOfSightResults, Mana, NpcAiState, NpcAssignment,
-    NpcMovementKind, NpcRole, PartyHuntingMode, PartyOrder, PerceivedEvent, PerceivedEventKind,
-    PerceptionView, SenseLevel, Simulation, SimulationEvent, TickResult, TrainingCommand,
-    WorldPosition,
+    BaseStat, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId, Faction,
+    FieldActorIdentity, FieldActorKind, Health, HealthCondition, HealthObservation,
+    LineOfSightResults, Mana, NpcAiState, NpcAssignment, NpcMovementKind, NpcRole,
+    PartyHuntingMode, PartyOrder, PerceivedEvent, PerceivedEventKind, PerceptionView, SenseLevel,
+    Simulation, SimulationEvent, TickResult, TrainingCommand, WorldPosition,
 };
 use healer_duty_routines::RoutineManager;
 
@@ -301,6 +301,17 @@ fn run_combat_scenario_with_internal(internal: bool) -> Result<String, String> {
             Faction::Ally,
             WorldPosition::ZERO,
         )
+        .map_err(|error| error.to_string())?;
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "プレイヤー"),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    simulation
+        .allocate_base_stat(&content, player, BaseStat::Intelligence, 7)
         .map_err(|error| error.to_string())?;
     let ally = simulation
         .spawn_entity_with_state(
@@ -1655,17 +1666,19 @@ mod tests {
         let second = run_combat_scenario_with_internal(false).unwrap();
         assert_eq!(first, second);
         assert!(
-            first.contains("cast_started actor=1 target=2 skill=al_heal rank=1 completes_at=21")
+            first.contains(
+                "tick=1 cast_started actor=1 target=2 skill=al_heal rank=1 completes_at=1"
+            )
         );
-        assert!(first.contains("tick=21 cast_completed actor=1 target=2 skill=al_heal rank=1"));
+        assert!(first.contains("tick=1 cast_completed actor=1 target=2 skill=al_heal rank=1"));
         assert!(
-            first.contains("effect=heal target=2 hp=35->60 requested=25 effective=25 overheal=0")
+            first.contains("effect=heal target=2 hp=40->52 requested=12 effective=12 overheal=0")
         );
-        assert!(first.contains("effect=damage target=4 requested=20 effective=20"));
+        assert!(first.contains("effect=damage target=4 requested=28 effective=28"));
         assert!(first.contains("enemy_target enemy=4 target=Some(2)"));
         assert!(first.contains("enemy_target enemy=5 target=Some(3)"));
         assert!(first.contains(
-            "final tick=46 player_mp=87/100 ally_hp=60/100 enemy_one_hp=80/100 enemy_two_hp=100/100"
+            "final tick=46 player_mp=82/156 ally_hp=47/100 enemy_one_hp=72/100 enemy_two_hp=100/100"
         ));
         assert!(!first.contains("internal_threat"));
     }
@@ -1675,7 +1688,7 @@ mod tests {
         let first = run_combat_scenario_with_internal(true).unwrap();
         let second = run_combat_scenario_with_internal(true).unwrap();
         assert_eq!(first, second);
-        assert!(first.contains("internal_threat enemy=4 table=[1:32,2:62]"));
+        assert!(first.contains("internal_threat enemy=4 table=[1:29,2:51]"));
         assert!(first.contains("internal_threat enemy=5 table=[3:1]"));
     }
 
