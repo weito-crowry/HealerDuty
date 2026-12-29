@@ -16,6 +16,7 @@ mod feedback;
 mod field;
 mod hazards;
 mod inventory;
+mod magic;
 mod normal_attack;
 mod party;
 mod report;
@@ -365,6 +366,7 @@ pub enum CombatRejectionReason {
     Recovery,
     Cooldown,
     NoCastToCancel,
+    CombatFormulaOutOfRange,
 }
 
 impl std::fmt::Display for CombatRejectionReason {
@@ -394,6 +396,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::Recovery => "recovery",
             Self::Cooldown => "cooldown",
             Self::NoCastToCancel => "no_cast_to_cancel",
+            Self::CombatFormulaOutOfRange => "combat_formula_out_of_range",
         })
     }
 }

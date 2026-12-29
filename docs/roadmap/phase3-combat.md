@@ -231,3 +231,22 @@ PRは[#8](https://github.com/weito-crowry/HealerDuty/pull/8)、baseは`main`（`
 | Godot headless extension / field / HUD / balance / boss / progression / save / field-roster / camp-recovery / pause / Phase 8G/H/I-A/I-B/I-C/K/L/L-live/M/8N-C/D/E/F/G/H | PASS、全25対象verifier |
 | Windows GUI目視 / OS mouse | NOT_RUN |
 | `git diff --check` | PASS、CRLF正規化warningのみ |
+
+### 3-E: Pre-Renewal魔法攻撃/MDEFの実戦接続（TaskHub #962）
+
+- [確定契約](../design/phase3e-prerenewal-magic-connection.md)、[受入証跡](phase3e-prerenewal-magic-acceptance.md)に従い、Phase 3-A MATK/MDEF pure APIを通常CombatRequest/cast経路へ接続した。contentの`damage_formula`指定により`magic_bolt`/`caster_bolt`だけを対象にし、friendly heal/support、未指定skill、practice/physical attack、area skillのfixed effect behaviorを保つ。
+- Existing `EffectDefinition::Damage { amount }`を変更せず、magic skillのamountをMATKへ加算する。rank power/flatを適用し、exclusive MATK roll、hard MDEF percentage→soft MDEF減算→minimum 1、checked conversionの順で解決する。formula errorは`CombatFormulaOutOfRange`へ統一し、cast completion時は既存`InvalidAtCompletion` cancelへ流す。
+- Fixed rAthena Pre-RE source commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`との照合では、hard MDEF 101の負signed intermediateをsoft stageまで保ち、その後minimum damageを適用する。rAthena default hard MDEF capとの違いもpure numeric API boundaryとして記録し、stock actorで101が可能とは主張しない。
+- 現contentにweapon/equipment MATK・hard MDEF fieldがないため、実戦入力は0。effective INT/VITからstatus MATKとsoft MDEFを得る。決定的rollはtick/actor/target/skill/rankでkeyし、global RNGやsave stateを加えない。save schema v6、Godot/Lua projection、既存physical attack pathは変更しない。
+- Golden coverageはhard MDEF >100、minimum placement、exclusive range、weapon/equipment加算、checked u64/i128 overflow、RNG width 2^32、final u32 boundary、通常Damage/report統合、overflow cast completionでのMP/HP無変更を含む。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` / `cargo check --workspace` / `cargo test --workspace --quiet` | PASS |
+| CLI `--autonomous-combat` / `--progression-scenario` / `--balance-scenario` / `--boss-scenario` | PASS。INT+3後のmagic_bolt requested damageは20→23、balance fixture replay一致 |
+| Windows x64 release GDExtension build | PASS。Visual Studio 2022 x64 DevCmdを使用 |
+| Godot headless verifier suite | PASS、25/25。通常field magic bolt feedbackを含む |
+| `git diff --check` | PASS。CRLF normalization noticeのみ |
+| Windows GUI目視 / OS mouse / render FPS | NOT_RUN |
+
+TaskHub #962の設計・受入添付を実装前に登録した。main向けPR作成後、TaskHubを`review_pending`へ移行する。

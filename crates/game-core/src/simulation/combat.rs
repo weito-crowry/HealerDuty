@@ -1,10 +1,15 @@
-use crate::content::{EffectDefinition, ThreatMode};
+use crate::content::{EffectDefinition, SkillDamageFormula, ThreatMode};
+use crate::formulas::pre_renewal::magic_defense_components;
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, EntityId,
     InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent, TargetRule,
 };
 
-use super::{CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, status::ShieldAbsorption};
+use super::{
+    CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, magic::deterministic_matk_offset,
+    magic::magic_attack_components_for_stats, magic::resolve_pre_renewal_magic_damage,
+    status::ShieldAbsorption,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct EffectAttribution<'a> {
@@ -315,6 +320,39 @@ impl Simulation {
         let effects = content
             .effects_for_skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
+        let pre_renewal_magic_damage =
+            if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalMagic) {
+                let Some(EffectDefinition::Damage { amount }) = effects.first() else {
+                    return Err(CombatRejectionReason::UnknownSkill);
+                };
+                let attacker_stats = self.normal_attack_stats(actor);
+                let target_stats = self.normal_attack_stats(target);
+                let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
+                    .map_err(CombatRejectionReason::from)?;
+                let offset = deterministic_matk_offset(
+                    self.tick,
+                    actor,
+                    target,
+                    skill_id,
+                    skill_rank,
+                    attack.total_range,
+                )
+                .map_err(CombatRejectionReason::from)?;
+                let rank_effect = rank_parameters.effect();
+                Some(
+                    resolve_pre_renewal_magic_damage(
+                        attack,
+                        magic_defense_components(target_stats, 0),
+                        *amount,
+                        rank_effect.power_basis_points(),
+                        rank_effect.flat_amount(),
+                        offset,
+                    )
+                    .map_err(CombatRejectionReason::from)?,
+                )
+            } else {
+                None
+            };
         if !self
             .world
             .mana_mut(actor)
@@ -339,18 +377,30 @@ impl Simulation {
             }
             match effect {
                 EffectDefinition::Damage { amount } => {
-                    self.apply_damage_effect(
-                        EffectAttribution {
-                            source: actor,
-                            skill_id: Some(skill_id),
-                            status_id: None,
-                        },
-                        target,
-                        amount,
-                        content,
-                        events,
-                        internal_effects,
-                    );
+                    let attribution = EffectAttribution {
+                        source: actor,
+                        skill_id: Some(skill_id),
+                        status_id: None,
+                    };
+                    if let Some(damage) = pre_renewal_magic_damage {
+                        self.apply_pre_scaled_damage_effect(
+                            attribution,
+                            target,
+                            damage,
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    } else {
+                        self.apply_damage_effect(
+                            attribution,
+                            target,
+                            amount,
+                            content,
+                            events,
+                            internal_effects,
+                        );
+                    }
                 }
                 EffectDefinition::Heal { amount } => {
                     self.apply_heal_effect(

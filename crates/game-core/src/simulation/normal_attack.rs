@@ -20,7 +20,7 @@ use crate::{
 use super::{EffectAttribution, InternalEffectEvent, RejectedCombatRequest};
 
 const MAX_RANDOM_VALUES_PER_ATTACK: usize = 8;
-const RNG_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+pub(super) const RNG_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
 const NORMAL_ATTACK_RANGE_METRES: f64 = 1.0;
 
 /// Persisted timing and RNG state for one ordinary-attack order.
@@ -454,7 +454,7 @@ impl Simulation {
         }
     }
 
-    fn normal_attack_stats(&self, actor: EntityId) -> EffectiveCombatStats {
+    pub(super) fn normal_attack_stats(&self, actor: EntityId) -> EffectiveCombatStats {
         self.progression
             .get(&actor)
             .and_then(|progression| {
@@ -687,7 +687,7 @@ fn job_weapon_base_motion_milliseconds(job: CharacterJob, weapon: WeaponType) ->
     }
 }
 
-fn mix64(mut value: u64) -> u64 {
+pub(super) fn mix64(mut value: u64) -> u64 {
     value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     value ^ (value >> 31)

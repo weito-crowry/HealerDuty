@@ -89,9 +89,9 @@ pub fn run_scenario() -> Result<String, String> {
     if first.first_player_damage != 0 || first.first_heal_effective == 0 {
         return Err("the healer did not qualify through an effective support action".to_owned());
     }
-    if first.baseline_bolt != 20 || first.improved_bolt != 21 {
+    if first.baseline_bolt != 20 || first.improved_bolt != 23 {
         return Err(format!(
-            "allocated INT did not change normal magic damage: before={}, after={}",
+            "allocated INT changed magic damage unexpectedly: before={}, after={}",
             first.baseline_bolt, first.improved_bolt
         ));
     }
@@ -257,7 +257,7 @@ pub fn run_save_scenario() -> Result<String, String> {
     )
     .unwrap();
     writeln!(output, "field cycle: 8 initial monsters, XP/reward→stat allocation→Barrier/HP sensing→shop/equipment/potion/material sale→continued fight").unwrap();
-    writeln!(output, "snapshot: tick={} schema v5/content demo-v3/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
+    writeln!(output, "snapshot: tick={} schema v6/content demo-v3/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
     writeln!(output, "reward idempotence: previous report session {} unchanged on load; next victory granted as session {}", save.previous_reward_session_id, save.continued_reward_session_id).unwrap();
     writeln!(output, "new-process JSON read smoke: PASS").unwrap();
     Ok(output)
@@ -384,7 +384,7 @@ pub fn run_balance_scenario() -> Result<String, String> {
     }
     writeln!(
         output,
-        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v5 roundtrip=PASS",
+        "normal progression guardian: {:?}, ticks={}, phases={:?}, summons={}/{} retired, area casts cone/circle={}/{}, player dodges cone/circle={}/{}, party HP deficit at end/healer MP spent={}/{}, heal/overheal/shield/cleanse={}/{}/{}/{}, KO/revive={}/{}, reward recipients={}, boss reward XP/jobXP/currency={}/{}/{}, final Base/Job={}/{}, wallet={}, gear=healing_staff, potion requests={}, save schema v6 roundtrip=PASS",
         boss.outcome,
         boss.ticks,
         boss.phases,
@@ -2835,7 +2835,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP deficit at end/healer MP spent=236/187"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=243/154"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }

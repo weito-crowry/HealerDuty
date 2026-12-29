@@ -289,7 +289,7 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - **CLI `--field-scenario`**: 初期8体/4種、2体参加sessionと未参加敵保持、休憩後の別敵session、KO→despawn→新ID respawnを同じcore経路で確認します。
 - **CLI `--hunting-scenario`**: 自律狩りで異なる敵と2回戦い、間の休憩、各report、通常player Barrier支援を確認します。fixture内のtank初期damageは回復ループ検証用です。
 - **CLI `--boss-scenario`**: forest guardianを同条件で2回ずつ実行し、phase/毒/浄化/増援/円形と扇形/回避/盾/回復/MP/threat/reportを比較します。手動支援ON fixtureは通常skill requestだけを送信し、勝利用のHP直書きやkill操作を行いません。初回の実測は支援OFFが473 tickでDefeat、支援ONが1065 tickでVictoryでした。
-- **CLI `--progression-scenario`**: 既存10 modeを保ったまま通常森林field 8体の報酬でBarrierとHP感知を習得し、Barrierを次戦で使用、safe-campで杖/薬/護符を購入、薬の戦闘使用、感知の装備補助と解除、INT配分、magic bolt 20→21、同条件drop再現、boss本体/召喚報酬境界を検証します。
+- **CLI `--progression-scenario`**: 既存10 modeを保ったまま通常森林field 8体の報酬でBarrierとHP感知を習得し、Barrierを次戦で使用、safe-campで杖/薬/護符を購入、薬の戦闘使用、感知の装備補助と解除、INT配分、magic bolt 20→23、同条件drop再現、boss本体/召喚報酬境界を検証します。
 - **CLI `--save-scenario`**: 通常報酬→成長/技能/装備/薬→保存→別Simulation/新process読込→次戦・新報酬/IDを実行し、過去reportの報酬再付与がないことを確認します。
 - **CLI `--balance-scenario`**: 通常fresh stateから4種各単独/複数敵を支援なし/初期支援で比較し、通常報酬で育成・装備後の自然respawn毒蜘蛛soloも比較してからguardianへ進みます。seed/replay、結果と集計境界は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）

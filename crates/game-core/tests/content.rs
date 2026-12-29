@@ -1,4 +1,6 @@
-use healer_duty_core::{AreaTargetShape, ContentPack, DiagnosticCommand, EntityId, TargetRule};
+use healer_duty_core::{
+    AreaTargetShape, ContentPack, DiagnosticCommand, EntityId, SkillDamageFormula, TargetRule,
+};
 
 const DEMO_CONTENT: &str = include_str!("../content/demo.json");
 
@@ -309,6 +311,53 @@ fn typed_content_exposes_skill_timing_and_keeps_diagnostics_separate() {
         DiagnosticCommand::Damage { target, amount: 15 }
     );
     assert!(ContentPack::embedded_demo().is_ok());
+}
+
+#[test]
+fn pre_renewal_magic_formula_is_explicit_and_rejects_non_direct_hostile_damage() {
+    let content = ContentPack::embedded_demo().unwrap();
+    assert_eq!(
+        content.skill("magic_bolt").unwrap().damage_formula(),
+        Some(SkillDamageFormula::PreRenewalMagic)
+    );
+    assert_eq!(
+        content.skill("caster_bolt").unwrap().damage_formula(),
+        Some(SkillDamageFormula::PreRenewalMagic)
+    );
+    for skill_id in [
+        "basic_heal",
+        "greater_heal",
+        "barrier",
+        "poison",
+        "practice_strike",
+        "caster_staff",
+        "guardian_quake",
+    ] {
+        assert_eq!(
+            content.skill(skill_id).unwrap().damage_formula(),
+            None,
+            "{skill_id} keeps its existing formula"
+        );
+    }
+
+    let mut friendly: serde_json::Value = serde_json::from_str(DEMO_CONTENT).unwrap();
+    let skill = friendly["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "basic_heal")
+        .unwrap();
+    skill["damage_formula"] = serde_json::json!("pre_renewal_magic");
+    let error =
+        ContentPack::load_json("invalid-magic-heal.json", &friendly.to_string()).unwrap_err();
+    assert!(error.to_string().contains("damage_formula"), "{error}");
+
+    let area = AREA_CONTENT.replace(
+        "\"area\":{",
+        "\"damage_formula\":\"pre_renewal_magic\", \"area\":{",
+    );
+    let error = ContentPack::load_json("invalid-magic-area.json", &area).unwrap_err();
+    assert!(error.to_string().contains("damage_formula"), "{error}");
 }
 
 #[test]

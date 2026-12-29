@@ -894,6 +894,13 @@ pub enum TargetRule {
     Hostile,
 }
 
+/// Explicit skill-level damage formula selection. Unspecified skills keep their existing effect semantics.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillDamageFormula {
+    PreRenewalMagic,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinition {
     display_name: String,
@@ -901,6 +908,7 @@ pub struct SkillDefinition {
     job_id: Option<CharacterJob>,
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
+    damage_formula: Option<SkillDamageFormula>,
     target: TargetRule,
     range_m: u16,
     requires_line_of_sight: bool,
@@ -1040,6 +1048,9 @@ impl SkillDefinition {
 
     pub fn effect_ids(&self) -> &[String] {
         &self.effect_ids
+    }
+    pub const fn damage_formula(&self) -> Option<SkillDamageFormula> {
+        self.damage_formula
     }
     pub const fn target(&self) -> TargetRule {
         self.target
@@ -1664,6 +1675,8 @@ struct RawSkill {
     effect_id: Option<String>,
     #[serde(default)]
     effect_ids: Option<Vec<String>>,
+    #[serde(default)]
+    damage_formula: Option<SkillDamageFormula>,
     target: TargetRule,
     range_m: NonZeroU16,
     requires_line_of_sight: bool,
@@ -3082,6 +3095,24 @@ impl ContentPack {
                 None
             };
 
+            if raw_skill.damage_formula == Some(SkillDamageFormula::PreRenewalMagic)
+                && (raw_skill.target != TargetRule::Hostile
+                    || area_targeting.is_some()
+                    || effect_ids.len() != 1
+                    || !effect_ids.first().is_some_and(|effect_id| {
+                        matches!(
+                            effects.get(effect_id),
+                            Some(EffectDefinition::Damage { .. })
+                        )
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.damage_formula"),
+                    "pre_renewal_magic requires one direct hostile Damage effect and no area targeting".to_owned(),
+                ));
+            }
+
             let rank_parameters = if raw_skill.rank_parameters.is_empty() {
                 vec![SkillRankParameters {
                     rank: 1,
@@ -3180,6 +3211,7 @@ impl ContentPack {
                 job_id: raw_skill.job_id,
                 rank_parameters,
                 effect_ids,
+                damage_formula: raw_skill.damage_formula,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
                 requires_line_of_sight: raw_skill.requires_line_of_sight,

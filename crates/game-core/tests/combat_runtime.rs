@@ -1,7 +1,8 @@
 use healer_duty_core::{
     CastCancelReason, CombatEvent, CombatRejectionReason, CombatRequest, ContentPack,
-    DiagnosticCommand, EntityId, Faction, Health, LineOfSight, LineOfSightResults, Mana,
-    Simulation, SimulationEvent, WorldPosition,
+    DiagnosticCommand, EntityId, Faction, FieldActorIdentity, FieldActorKind, Health, LineOfSight,
+    LineOfSightResults, Mana, Simulation, SimulationEvent, WorldPosition,
+    formulas::pre_renewal::{effective_combat_stats, effective_matk_status_range},
 };
 
 struct Fixture {
@@ -835,6 +836,159 @@ fn hostile_skill_requires_an_enemy_and_resolves_damage_after_cast() {
         requested: 20,
         effective: 20
     }));
+}
+
+#[test]
+fn explicitly_tagged_magic_uses_effective_matk_and_keeps_the_common_damage_report_path() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new_practice();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Healer"),
+            None,
+        )
+        .unwrap();
+    let player_progression = simulation.progression_character(player).unwrap();
+    let player_stats = effective_combat_stats(
+        player_progression.base_stats(),
+        player_progression.equipment_stat_bonuses(),
+    )
+    .unwrap();
+    let matk = effective_matk_status_range(player_stats);
+    let expected = u32::try_from(matk.minimum() + 20 - 1).unwrap();
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(expected, expected),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::try_new(6.0, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session(&[player], &[enemy])
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    los.clear(player, enemy);
+
+    simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, enemy, "magic_bolt")],
+            &los,
+        )
+        .unwrap();
+    for _ in 0..19 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    let completed = simulation.advance_combat_tick(&content, &[], &los).unwrap();
+
+    assert!(completed.events().contains(&SimulationEvent::Damaged {
+        target: enemy,
+        requested: expected,
+        effective: expected,
+    }));
+    let report = simulation.combat_report().unwrap();
+    assert_eq!(
+        report.actor_report(player).unwrap().damage_dealt(),
+        u64::from(expected)
+    );
+    assert_eq!(report.outcome(), healer_duty_core::CombatOutcome::Victory);
+}
+
+#[test]
+fn out_of_range_magic_formula_cancels_at_cast_completion_without_partial_effects() {
+    let mut raw: serde_json::Value =
+        serde_json::from_str(include_str!("../content/demo.json")).unwrap();
+    let damage = raw["effects"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|effect| effect["id"] == "damage_magic")
+        .unwrap();
+    damage["amount"] = serde_json::json!(u32::MAX);
+    let skill = raw["skills"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|skill| skill["id"] == "magic_bolt")
+        .unwrap();
+    skill["rank_parameters"] = serde_json::json!([{
+        "rank": 1,
+        "mana_cost": 5,
+        "cast_ticks": 20,
+        "cooldown_ticks": 20,
+        "gcd_ticks": 20,
+        "recovery_ticks": 5,
+        "range_m": 12,
+        "effect": { "power_basis_points": 100_000 }
+    }]);
+    let content = ContentPack::load_json("magic-overflow.json", &raw.to_string()).unwrap();
+    let mut simulation = Simulation::new_practice();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    let enemy = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(0, 0),
+            Faction::Enemy,
+            WorldPosition::try_new(6.0, 0.0, 0.0).unwrap(),
+        )
+        .unwrap();
+    simulation
+        .start_combat_session(&[player], &[enemy])
+        .unwrap();
+    let mut los = LineOfSightResults::new();
+    los.clear(player, enemy);
+
+    let started = simulation
+        .advance_combat_tick(
+            &content,
+            &[CombatRequest::use_skill(player, enemy, "magic_bolt")],
+            &los,
+        )
+        .unwrap();
+    assert!(started.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastStarted { actor, skill_id, .. }
+            if *actor == player && skill_id == "magic_bolt"
+    )));
+    for _ in 0..19 {
+        simulation.advance_combat_tick(&content, &[], &los).unwrap();
+    }
+    let completed = simulation.advance_combat_tick(&content, &[], &los).unwrap();
+
+    assert!(completed.combat_events().iter().any(|event| matches!(
+        event,
+        CombatEvent::CastCancelled {
+            actor,
+            reason: CastCancelReason::InvalidAtCompletion(
+                CombatRejectionReason::CombatFormulaOutOfRange
+            ),
+            ..
+        } if *actor == player
+    )));
+    assert_eq!(simulation.combat_status(player).unwrap().current_mp(), 100);
+    assert_eq!(simulation.world().entity(enemy).unwrap().current_hp(), 100);
+    assert!(!completed.events().iter().any(|event| matches!(
+        event,
+        SimulationEvent::Damaged { target, .. } if *target == enemy
+    )));
 }
 
 #[test]
