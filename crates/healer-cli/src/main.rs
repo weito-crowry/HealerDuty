@@ -11,6 +11,7 @@ use healer_duty_routines::RoutineManager;
 
 mod boss;
 mod field;
+mod phase3f;
 mod phase4ef;
 mod progression;
 mod routines;
@@ -84,10 +85,11 @@ fn main() {
         [flag] if flag == "--progression-scenario" => "progression_scenario",
         [flag] if flag == "--balance-scenario" => "balance_scenario",
         [flag] if flag == "--save-scenario" => "save_scenario",
+        [flag] if flag == "--phase3f-integration-scenario" => "phase3f_integration_scenario",
         [combat, internal] if combat == "--combat" && internal == "--internal" => "combat_internal",
         _ => {
             eprintln!(
-                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--routines-validate <root>|--monster-routines-scenario <root>|--party-routines-scenario <root>]"
+                "使い方: healer-duty-cli [--internal|--combat [--internal]|--combat-report|--autonomous-combat|--field-scenario|--hunting-scenario|--boss-scenario|--progression-scenario|--balance-scenario|--save-scenario|--phase3f-integration-scenario|--routines-validate <root>|--monster-routines-scenario <root>|--party-routines-scenario <root>]"
             );
             process::exit(2);
         }
@@ -158,6 +160,16 @@ fn main() {
             Ok(output) => print!("{output}"),
             Err(error) => {
                 eprintln!("Phase 7E/F save scenario error: {error}");
+                process::exit(1);
+            }
+        }
+        return;
+    }
+    if mode == "phase3f_integration_scenario" {
+        match phase3f::run_scenario() {
+            Ok(output) => print!("{output}"),
+            Err(error) => {
+                eprintln!("Phase 3-F integration scenario error: {error}");
                 process::exit(1);
             }
         }

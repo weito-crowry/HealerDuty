@@ -14,10 +14,11 @@ const RUNS: usize = 3;
 const MAX_FIELD_TICKS: usize = 480;
 const MAX_BOSS_TICKS: usize = 4_000;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct BehaviorSignature {
     skills_requested: Vec<String>,
     skills_started: Vec<String>,
+    normal_attack_resolutions: usize,
     rejected_requests: usize,
     target_hp_after: u32,
     tracked_actor_hp_after: u32,
@@ -45,6 +46,7 @@ impl BehaviorSignature {
     fn same_behavior(&self, other: &Self) -> bool {
         self.skills_requested == other.skills_requested
             && self.skills_started == other.skills_started
+            && self.normal_attack_resolutions == other.normal_attack_resolutions
             && self.rejected_requests == other.rejected_requests
             && self.target_hp_after == other.target_hp_after
             && self.tracked_actor_hp_after == other.tracked_actor_hp_after
@@ -59,6 +61,10 @@ impl BehaviorSignature {
             && self.support_healing == other.support_healing
             && self.support_rejections == other.support_rejections
             && self.actor_reason == other.actor_reason
+    }
+
+    fn has_combat_action(&self) -> bool {
+        !self.skills_requested.is_empty() || self.normal_attack_resolutions > 0
     }
 }
 
@@ -99,9 +105,10 @@ pub fn run_scenario(root: &str) -> Result<String, String> {
                 lua.provider_failures, lua.rejected_requests
             ));
         }
-        if lua.skills_requested.is_empty() {
+        if !lua.has_combat_action() {
             return Err(format!(
-                "{definition_id} Lua routine did not request an in-range skill"
+                "{definition_id} Lua routine produced neither a skill request nor a normal attack (reason={})",
+                lua.actor_reason
             ));
         }
         write_comparison(&mut output, "field", definition_id, &builtin, &lua);
@@ -126,7 +133,7 @@ pub fn run_scenario(root: &str) -> Result<String, String> {
         || lua_boss.peak_routed_instances == 0
         || lua_boss.provider_failures != 0
         || lua_boss.rejected_requests != 0
-        || lua_boss.skills_requested.is_empty()
+        || !lua_boss.has_combat_action()
     {
         return Err("guardian Lua route did not produce a legal normal combat request".to_owned());
     }
@@ -958,6 +965,7 @@ fn sample_trial(
     let mut ticks = Vec::with_capacity(configuration.max_ticks);
     let mut requested = BTreeSet::new();
     let mut started = BTreeSet::new();
+    let mut normal_attack_resolutions = 0_usize;
     let mut rejected_requests = 0;
     let mut provider_failures = 0;
     let mut support_requests = 0;
@@ -1057,6 +1065,9 @@ fn sample_trial(
                 } if *actor == tracked_actor => {
                     started.insert(skill_id.clone());
                 }
+                CombatEvent::NormalAttackResolved { actor, .. } if *actor == tracked_actor => {
+                    normal_attack_resolutions = normal_attack_resolutions.saturating_add(1);
+                }
                 CombatEvent::KnockedOut { .. }
                 | CombatEvent::NormalAttackResolved { .. }
                 | CombatEvent::Revived { .. }
@@ -1098,6 +1109,7 @@ fn sample_trial(
     Ok(BehaviorSignature {
         skills_requested: requested.into_iter().collect(),
         skills_started: started.into_iter().collect(),
+        normal_attack_resolutions,
         rejected_requests,
         target_hp_after,
         tracked_actor_hp_after,
@@ -1160,12 +1172,13 @@ fn write_comparison(
     let lua_ticks = percentiles(&lua.tick_samples);
     let _ = writeln!(
         output,
-        "fixture={fixture} definition={definition_id} lua_calls={} routed_instances_peak={} builtin_skills={:?} lua_skills={:?} lua_skill_events={:?} target_hp_after_builtin/lua={}/{} actor_hp_after_builtin/lua={}/{} boss_phase_builtin/lua={:?}/{:?} boss_summons_builtin/lua={}/{} fixture_support_requests/healing/rejections={}/{}/{} core_rejections_builtin/lua={}/{} lua_reason={} builtin_candidates_per_run_rows/positions={}/{} lua_candidates_per_run_rows/positions={}/{} core_tick_p50/p95/p99/max_ms={:.3}/{:.3}/{:.3}/{:.3} lua={:.3}/{:.3}/{:.3}/{:.3}",
+        "fixture={fixture} definition={definition_id} lua_calls={} routed_instances_peak={} builtin_skills={:?} lua_skills={:?} lua_skill_events={:?} lua_normal_attacks={} target_hp_after_builtin/lua={}/{} actor_hp_after_builtin/lua={}/{} boss_phase_builtin/lua={:?}/{:?} boss_summons_builtin/lua={}/{} fixture_support_requests/healing/rejections={}/{}/{} core_rejections_builtin/lua={}/{} lua_reason={} builtin_candidates_per_run_rows/positions={}/{} lua_candidates_per_run_rows/positions={}/{} core_tick_p50/p95/p99/max_ms={:.3}/{:.3}/{:.3}/{:.3} lua={:.3}/{:.3}/{:.3}/{:.3}",
         lua.calls,
         lua.peak_routed_instances,
         builtin.skills_requested,
         lua.skills_requested,
         lua.skills_started,
+        lua.normal_attack_resolutions,
         builtin.target_hp_after,
         lua.target_hp_after,
         builtin.tracked_actor_hp_after,
@@ -1193,6 +1206,20 @@ fn write_comparison(
         lua_ticks.2,
         lua_ticks.3,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BehaviorSignature;
+
+    #[test]
+    fn normal_attacks_count_as_monster_routine_combat_output() {
+        let mut signature = BehaviorSignature::default();
+        assert!(!signature.has_combat_action());
+
+        signature.normal_attack_resolutions = 1;
+        assert!(signature.has_combat_action());
+    }
 }
 
 fn percentiles(samples: &[u64]) -> (f64, f64, f64, f64) {

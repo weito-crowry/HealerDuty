@@ -250,3 +250,50 @@ PRは[#8](https://github.com/weito-crowry/HealerDuty/pull/8)、baseは`main`（`
 | Windows GUI目視 / OS mouse / render FPS | NOT_RUN |
 
 TaskHub #962の設計・受入添付を実装前に登録した。main向けPR作成後、TaskHubを`review_pending`へ移行する。
+
+### 3-F: Pre-Renewal戦闘基盤の統合受入（TaskHub #967、2026-12-29）
+
+開始基準はmain `f3b2d6a94b4f54b5e2a0e1bccf2a4a2e061ef3d8`。設計と受入境界は[Phase 3-F文書](../design/phase3f-prerenewal-integration-acceptance.md)、前段レビューと共有資料の判断はTaskHub #967設計添付#75・verification evidence添付とreport commentに記録した。
+
+- プレイヤーはヒーラー手動操作のまま。複合受入は`--balance-scenario`、`--save-scenario`、新設`--phase3f-integration-scenario`と通常攻撃専用core regressionで構成する。balance/save fixtureの正本や戦闘規則は複製しない。
+- 新規core regression `multi_enemy_normal_attack_orders_retarget_and_replay_without_duplicate_attempts` は、同じ複数敵sessionでplayer requestなしの攻撃なし、同tick重複orderの1 attempt化、死亡tick/死亡後のdead target除外、NPC target切替、actor単位1 attempt/tick、20tick以上のcadence、同一trace replayを確認する。dead target生成のDiagnosticCommandはテストfixtureの死亡境界を固定するためだけに使う。
+- balanceの通常狩り/育成支援fixtureはpoison spiderを通常field報酬・習得/装備後に撃破し、Victory、heal/overheal/shield/cleanse `17/0/65/1`、KO/revive `3/0`、reward XP/jobXP/currency `120/80/21`で2回一致。自律狩りはRetreat後の帰還・Rest・再索敵と報酬なしを確認。guardianはVictory、phase通知、summon 2/2、cone/circle cast `2/1`、player dodge `2/1`、heal/shield/cleanse `62/97/5`、4 recipient reward `500/400/100`、save schema v6 roundtripを確認した。save runnerはreport再読込時の重複grantなし、new Simulation/new process read、次session Victoryと報酬までPASS。
+- 8N-C CLI受入runnerはcombat出力をUseSkillだけで判定していた。Phase 3-D以降の合法normal attackで戦闘するslime/wolfをfalse failureにしていたため、通常攻撃eventをdeterministic signatureに加えてSkillまたはnormal attackのどちらかを認めるよう修正し、`normal_attacks_count_as_monster_routine_combat_output`を追加した。core/Godotのゲーム挙動は変更していない。
+
+| 確認 | 結果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS、exit 0、3.2秒 |
+| `cargo check --workspace` | PASS、exit 0、2.5秒 |
+| `cargo test --workspace --quiet` | PASS、37 test targets、439 passed、0 failed、24.3秒 |
+| CLI全entry path | PASS、16/16: default、internal、combat、combat+internal、combat-report、autonomous-combat、field、hunting、boss、progression、balance、save、Phase3F、routines-validate、monster-routines、party-routines |
+| Windows x64 Release GDExtension build/copy | PASS。Visual Studio 2022 Community `vcvars64.bat`でx64環境を初期化。 |
+| Godot headless `scripts/verify*.ps1` | PASS、25/25、0 failed。balance/boss/field/roster/camp recovery/HUD/pause/progression/save/8G/H/I-A/B/C/K/L/L-live/M/8N-C/D/E/F/G/Hを含む。 |
+| source main scene / exported EXE headless smoke | PASS、各`--quit-after 8`、exit 0。isolated APPDATA/LOCALAPPDATAを使用。 |
+| Windows GUI目視 / OS mouse / render FPS | NOT_RUN。GUI起動をComputer Useで試したところauto-reviewに拒否され、`Computer Use was not approved to use healerduty`。headless成功から人手受入を推定しない。 |
+| `git diff --check` | 追跡変更確定後にPASSを確認する。 |
+
+既存export手順でcandidateを`D:\weito\Documents\src\codexapp\HealerDuty\godot\export`へ出力した。起動はworkspace rootのPowerShellで次を実行する。PCKとDLLはEXE横の同directoryに置く。
+
+```powershell
+Start-Process -FilePath (Resolve-Path .\godot\export\HealerDuty.exe) -WorkingDirectory (Resolve-Path .\godot\export)
+```
+
+| 成果物 | bytes | SHA-256 |
+| --- | ---: | --- |
+| `godot/export/HealerDuty.exe` | 109127680 | `4A9EADED8955EF789AB02651ED9D2DDE80328FBB342BD2A6DB4DB33E86305668` |
+| `godot/export/HealerDuty.pck` | 412844 | `E7F31D2B1108E2B9AA8D573DD8FDEFCF1CB2C48E370B26D641C43D02A8EBED23` |
+| `godot/export/healer_duty_gdextension.dll` | 9953792 | `23268DB9F5A2DC4FD268538F45E51AAC5DC2B6D1FCE58CFE06E2566573B8EE16` |
+
+P2留保の扱い:
+
+- #2520: effective physical status ATKの極値積算はPhase 3-Dでu128へ移し、component合算はchecked。hard MDEF >100はPhase 3-Eどおりraw pure numeric API境界で、現stock contentから設定できず、今回の不具合ではない。
+- #2529: CRI/roll境界は3-B/Cのpure API・回帰で固定。非MOBの将来actor分類や未導入bonusは後続。
+- #2539: cadence burst catch-up、range total整合、u32 random widthとu8 count saturationは3-Dで対処済み。multi-attack/arrow/ammo/special statusは未導入。
+- #2555: schedule数とrAthena `unit_counttargeted`は完全同義でない。今回の死亡/多敵/cadence fixtureはcore観察結果を固定したが、全対象count意味論をsourceと一致すると主張しない。progressionのないnon-PC全stat=1 fallback、hard DEF=0、代表PC weapon/job値、RNG分布性質の未評価は引継ぎ。
+- #2566: weapon/equipment MATKとhard MDEF content fieldがないため現実戦入力は0。非PC stat fallback、skill固有の完全rank/modifier、status/element/card/属性互換、同key deterministic RNGの重複可能性は後続/既知境界。
+
+共有資料#63 rev.3は固定rAthena source照合用、#62 rev.2は参考調査、#61 rev.3と#60 rev.1は検討/分割案として扱い、確定仕様に置き換えなかった。#67のskill-tree契約を含め、既存Phase 3-A〜E文書を優先した。
+
+Phase 4の開始可否: Phase 4A-Fは`docs/roadmap/phase4-npc-ai.md`で実装・自動受入済み。新たなPhase 4開始や追加ゲートは不要で、既存closeoutを維持する。Phase 3-FはPhase 4を再開/やり直す条件を作らない。
+
+TaskHub #967はmain向けPR作成後に`review_pending`へ移行し、自己mergeしない。CodexBridge Thread IDはTaskHub task/activity応答に含まれず、この実行では未確定のため、別IDで代用せず`UNAVAILABLE`として報告する。

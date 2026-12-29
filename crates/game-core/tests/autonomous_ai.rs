@@ -137,6 +137,233 @@ fn clear_los(fixture: &Fixture) -> LineOfSightResults {
     los
 }
 
+struct MultiEnemyFixture {
+    content: ContentPack,
+    simulation: Simulation,
+    player: EntityId,
+    melee: EntityId,
+    first_enemy: EntityId,
+    second_enemy: EntityId,
+    actors: Vec<EntityId>,
+}
+
+fn multi_enemy_fixture() -> MultiEnemyFixture {
+    let content = ContentPack::embedded_demo().unwrap();
+    let mut simulation = Simulation::new();
+    let mut spawn = |faction, health, mana, position| {
+        simulation
+            .spawn_entity_with_state(health, mana, faction, position)
+            .unwrap()
+    };
+    let player = spawn(
+        Faction::Ally,
+        Health::new(100, 100),
+        Mana::new(100, 100),
+        WorldPosition::ZERO,
+    );
+    let tank = spawn(
+        Faction::Ally,
+        Health::new(180, 180),
+        Mana::new(100, 100),
+        WorldPosition::ZERO,
+    );
+    let melee = spawn(
+        Faction::Ally,
+        Health::new(110, 110),
+        Mana::new(0, 0),
+        WorldPosition::try_new(1.0, 0.0, 1.0).unwrap(),
+    );
+    let mage = spawn(
+        Faction::Ally,
+        Health::new(120, 120),
+        Mana::new(100, 100),
+        WorldPosition::try_new(7.0, 0.0, 0.0).unwrap(),
+    );
+    let first_enemy = spawn(
+        Faction::Enemy,
+        Health::new(100, 100),
+        Mana::new(100, 100),
+        WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+    );
+    let second_enemy = spawn(
+        Faction::Enemy,
+        Health::new(1_000, 1_000),
+        Mana::new(100, 100),
+        WorldPosition::try_new(1.5, 0.0, 0.5).unwrap(),
+    );
+    let actors = vec![player, tank, melee, mage, first_enemy, second_enemy];
+    let assignments = [
+        NpcAssignment::new(tank, NpcRole::Tank, Some(player)),
+        NpcAssignment::new(melee, NpcRole::Melee, Some(player)),
+        NpcAssignment::new(mage, NpcRole::Mage, Some(player)),
+        NpcAssignment::new(first_enemy, NpcRole::Enemy, None),
+        NpcAssignment::new(second_enemy, NpcRole::Enemy, None),
+    ];
+    simulation
+        .start_autonomous_combat_session(
+            &content,
+            &[player, tank, melee, mage],
+            &[first_enemy, second_enemy],
+            &assignments,
+        )
+        .unwrap();
+    MultiEnemyFixture {
+        content,
+        simulation,
+        player,
+        melee,
+        first_enemy,
+        second_enemy,
+        actors,
+    }
+}
+
+fn multi_enemy_normal_attack_trace() -> Vec<(u64, EntityId, EntityId, String)> {
+    let mut fixture = multi_enemy_fixture();
+    let mut los = LineOfSightResults::new();
+    for source in &fixture.actors {
+        for target in &fixture.actors {
+            if source != target {
+                los.clear(*source, *target);
+            }
+        }
+    }
+    let mut trace = Vec::new();
+
+    let first = fixture
+        .simulation
+        .advance_autonomous_combat_tick(&fixture.content, &[], &los)
+        .unwrap();
+    assert!(!first.combat_events().iter().any(|event| {
+        matches!(event, CombatEvent::NormalAttackResolved { actor, .. } if *actor == fixture.player)
+    }));
+
+    let duplicate_order = fixture
+        .simulation
+        .advance_autonomous_combat_tick(
+            &fixture.content,
+            &[
+                CombatRequest::normal_attack(fixture.player, fixture.first_enemy),
+                CombatRequest::normal_attack(fixture.player, fixture.first_enemy),
+            ],
+            &los,
+        )
+        .unwrap();
+    let player_attempts = duplicate_order
+        .combat_events()
+        .iter()
+        .filter(|event| {
+            matches!(event, CombatEvent::NormalAttackResolved { actor, .. } if *actor == fixture.player)
+        })
+        .count();
+    assert_eq!(
+        player_attempts, 1,
+        "same-tick duplicate order made multiple attempts"
+    );
+
+    for event in duplicate_order.combat_events() {
+        if let CombatEvent::NormalAttackResolved {
+            actor,
+            target,
+            kind,
+            ..
+        } = event
+        {
+            trace.push((
+                fixture.simulation.tick(),
+                *actor,
+                *target,
+                format!("{kind:?}"),
+            ));
+        }
+    }
+
+    let death_tick = fixture
+        .simulation
+        .advance_autonomous_combat_tick_with_training(
+            &fixture.content,
+            &[],
+            &[DiagnosticCommand::Damage {
+                target: fixture.first_enemy,
+                amount: 1_000,
+            }],
+            &[],
+            &los,
+        )
+        .unwrap();
+    assert!(
+        !fixture
+            .simulation
+            .world()
+            .entity(fixture.first_enemy)
+            .unwrap()
+            .is_alive()
+    );
+    assert!(!death_tick.combat_events().iter().any(|event| {
+        matches!(event, CombatEvent::NormalAttackResolved { target, .. } if *target == fixture.first_enemy)
+    }));
+
+    let mut second_enemy_attacks = Vec::new();
+    let mut target_switched = false;
+    for _ in 0..60 {
+        let result = fixture
+            .simulation
+            .advance_autonomous_combat_tick(&fixture.content, &[], &los)
+            .unwrap();
+        let mut actors_this_tick = Vec::new();
+        for event in result.combat_events() {
+            if let CombatEvent::NormalAttackResolved {
+                actor,
+                target,
+                kind,
+                ..
+            } = event
+            {
+                assert_ne!(
+                    *target, fixture.first_enemy,
+                    "a dead target received a later attack"
+                );
+                assert!(
+                    !actors_this_tick.contains(actor),
+                    "actor {} made more than one normal attack in tick {}",
+                    actor.as_u64(),
+                    fixture.simulation.tick()
+                );
+                actors_this_tick.push(*actor);
+                trace.push((
+                    fixture.simulation.tick(),
+                    *actor,
+                    *target,
+                    format!("{kind:?}"),
+                ));
+                if *actor == fixture.melee && *target == fixture.second_enemy {
+                    second_enemy_attacks.push(fixture.simulation.tick());
+                }
+            }
+        }
+        target_switched |= action_for(&fixture.simulation.npc_actions(), fixture.melee).target()
+            == Some(fixture.second_enemy);
+        if second_enemy_attacks.len() >= 2 {
+            break;
+        }
+    }
+    assert!(
+        target_switched,
+        "melee did not retarget the surviving enemy"
+    );
+    assert!(
+        second_enemy_attacks.len() >= 2,
+        "melee did not continue attacking the surviving enemy"
+    );
+    assert!(
+        second_enemy_attacks
+            .windows(2)
+            .all(|ticks| ticks[1] - ticks[0] >= 20),
+        "normal attacks exceeded the configured repeat cadence: {second_enemy_attacks:?}"
+    );
+    trace
+}
+
 fn action_for(actions: &[NpcAction], actor: EntityId) -> &NpcAction {
     actions
         .iter()
@@ -276,6 +503,14 @@ fn npc_and_enemy_normal_attacks_run_in_the_session_damage_hp_and_emit_attack_kin
             .current_hp()
             < starting_tank_hp
     );
+}
+
+#[test]
+fn multi_enemy_normal_attack_orders_retarget_and_replay_without_duplicate_attempts() {
+    let first = multi_enemy_normal_attack_trace();
+    let replay = multi_enemy_normal_attack_trace();
+
+    assert_eq!(first, replay);
 }
 
 #[test]
