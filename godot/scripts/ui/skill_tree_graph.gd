@@ -3,6 +3,7 @@ extends Control
 signal node_hovered(node: Dictionary)
 signal node_unhovered(node_id: String)
 signal node_pressed(node_id: String)
+signal node_use_requested(skill_id: String, rank: int)
 
 const IconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
 const BRANCH_WIDTH := 164.0
@@ -113,6 +114,14 @@ func can_learn(node_id: String) -> bool:
 	return is_instance_valid(button) and bool(button.get_meta("available", false)) and not _busy
 
 
+func can_use(node_id: String) -> bool:
+	var button := node_buttons_by_id.get(node_id) as Button
+	if not is_instance_valid(button) or not bool(button.get_meta("learned", false)) or _busy:
+		return false
+	var node: Dictionary = button.get_meta("node_data", {})
+	return str(node.get("grant_kind", "")) == "skill" and str(node.get("execution_state", "implemented")) != "not_implemented"
+
+
 func _build_node_button(node: Dictionary) -> Button:
 	var node_id := str(node.get("id", ""))
 	var grant_kind := str(node.get("grant_kind", ""))
@@ -128,7 +137,8 @@ func _build_node_button(node: Dictionary) -> Button:
 	button.set_meta("node_data", node.duplicate(true))
 	button.flat = false
 	button.focus_mode = Control.FOCUS_NONE
-	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if available else Control.CURSOR_ARROW
+	var usable := learned and grant_kind == "skill" and str(node.get("execution_state", "implemented")) != "not_implemented"
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if available or usable else Control.CURSOR_ARROW
 	button.text = ""
 	button.tooltip_text = _tooltip(node)
 	var icon := TextureRect.new()
@@ -167,12 +177,17 @@ func _build_node_button(node: Dictionary) -> Button:
 	button.add_theme_stylebox_override("disabled", _card_style(learned, available, false))
 	button.mouse_entered.connect(func(): node_hovered.emit(node.duplicate(true)))
 	button.mouse_exited.connect(func(): node_unhovered.emit(node_id))
-	button.pressed.connect(_on_node_pressed.bind(node_id))
+	button.pressed.connect(_on_node_pressed.bind(node_id, button))
 	return button
 
 
-func _on_node_pressed(node_id: String) -> void:
-	if can_learn(node_id):
+func _on_node_pressed(node_id: String, pressed_button: Button) -> void:
+	if node_buttons_by_id.get(node_id) != pressed_button:
+		return
+	if can_use(node_id):
+		var node: Dictionary = pressed_button.get_meta("node_data", {})
+		node_use_requested.emit(str(node.get("grant_id", "")), int(node.get("grant_rank", 0)))
+	elif can_learn(node_id):
 		node_pressed.emit(node_id)
 
 
@@ -189,7 +204,10 @@ func _tooltip(node: Dictionary) -> String:
 		prerequisite_names.append(str(prerequisite_node.get("display_name", prerequisite)))
 	lines.append("前提: " + ("、".join(prerequisite_names) if not prerequisite_names.is_empty() else "なし"))
 	if bool(node.get("learned", false)):
-		lines.append("習得済み")
+		if str(node.get("grant_kind", "")) == "skill":
+			lines.append("習得済み。クリックでLv.%dを使用" % int(node.get("grant_rank", 1)))
+		else:
+			lines.append("習得済み")
 	elif bool(_tree.get("practice_fixture", false)):
 		lines.append("練習fixtureでは全skillが利用可能です。習得は行いません。")
 	elif bool(node.get("available", false)):

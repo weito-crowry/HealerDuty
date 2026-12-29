@@ -52,8 +52,9 @@ use crate::{
     EntityIdOverflow, EntitySnapshot, Faction, Health, ItemKind, LineOfSight, LineOfSightResults,
     Mana, NpcRole, NpcSpatialSnapshot, ObservationTier, PerceivedEntity, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionError, PerceptionSettings, PerceptionView,
-    PositionCommitError, ProgressionError, ProgressionRole, SenseLevel, SpaceQuery,
-    SpatialQueryError, SpatialQueryResult, StatusClassification, WorldPosition, WorldState,
+    PositionCommitError, ProgressionError, ProgressionRole, ProgressionRules, SenseLevel,
+    SpaceQuery, SpatialQueryError, SpatialQueryResult, StatusClassification, WorldPosition,
+    WorldState,
 };
 
 pub const COMBAT_TICK_HZ: u32 = 20;
@@ -785,6 +786,8 @@ pub struct Simulation {
     npc_actors: BTreeMap<EntityId, NpcRuntime>,
     field_actors: BTreeMap<EntityId, FieldActorRegistration>,
     progression: BTreeMap<EntityId, CharacterProgression>,
+    #[serde(skip)]
+    progression_rules: Option<ProgressionRules>,
     active_npc_session_actors: BTreeSet<EntityId>,
     party_roster: BTreeSet<EntityId>,
     field_spawns: BTreeMap<String, FieldSpawnRuntime>,
@@ -821,6 +824,7 @@ impl Simulation {
             npc_actors: BTreeMap::new(),
             field_actors: BTreeMap::new(),
             progression: BTreeMap::new(),
+            progression_rules: None,
             active_npc_session_actors: BTreeSet::new(),
             party_roster: BTreeSet::new(),
             field_spawns: BTreeMap::new(),
@@ -893,6 +897,7 @@ impl Simulation {
         identity: FieldActorIdentity,
         assignment: Option<NpcAssignment>,
     ) -> Result<(), FieldActorRegistrationError> {
+        self.progression_rules = content.progression().cloned();
         let entity = self
             .world
             .entity(actor)
@@ -1257,8 +1262,7 @@ impl Simulation {
             .get_mut(&actor)
             .ok_or(ProgressionError::UnknownCharacter)?;
         record.allocate_base_stat(rules, stat, count)?;
-        self.world
-            .set_maximum_resources(actor, record.maximum_hp(rules), record.maximum_mp(rules));
+        self.refresh_effective_resources(content, actor);
         Ok(())
     }
 
@@ -1441,7 +1445,9 @@ impl Simulation {
         let Some(class) = rules.class_for_role(character.role()) else {
             return amount;
         };
-        let multiplier = character.power_multiplier_basis_points(class, rules, healing);
+        let status_bonus = self.statuses.stat_bonuses(source);
+        let multiplier =
+            character.power_multiplier_basis_points(class, rules, healing, status_bonus);
         (u128::from(amount)
             .saturating_mul(multiplier)
             .saturating_add(5_000)

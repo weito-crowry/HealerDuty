@@ -107,7 +107,7 @@ func _verify_progression() -> void:
 		_finish(1)
 		return
 	if not _validate_reward_report(first_report, first_target, player_id):
-		_fail("first real field report did not include the selected slime and four granted party rewards: %s" % str(first_report.get("rewards", {})))
+		_fail("first real field report did not include the selected slime and four granted party rewards: report=%s party=%s events=%s rejections=%s npcs=%s" % [str(first_report), str(core.call("party_state")), str(core.call("combat_events")), str(core.call("combat_rejections")), str(core.call("npc_actions"))])
 		_finish(1)
 		return
 	var first_growth: Dictionary = core.call("player_progression")
@@ -180,6 +180,11 @@ func _verify_progression() -> void:
 	hud.call("_set_open_dock", "progression")
 	main.call("_refresh_hud")
 	var tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillTreeGraphScroll/SkillTreeGraph") as Control
+	var skill_graph := hud.get("_skill_tree_graph") as Node
+	if skill_graph == null or not skill_graph.is_connected("node_use_requested", Callable(hud, "_on_skill_graph_node_use_requested")):
+		_fail("the skill tree graph should forward a learned skill rank to the normal HUD combat request path")
+		_finish(1)
+		return
 	var barrier_button: Button
 	var barrier_node_debug: Dictionary = {}
 	var tree_debug: Dictionary = core.call("player_skill_tree")
@@ -230,7 +235,7 @@ func _verify_progression() -> void:
 	var allocate_button := hud.find_child("AllocateButton", true, false) as Button
 	var earned_level_text := "Base Lv.%d / Job Lv.%d" % [int(second_growth.get("base_level", 1)), int(second_growth.get("job_level", 1))]
 	if not progression_panel.visible or report_panel.visible or not class_label.text.contains(earned_level_text) or not points_label.text.contains("能力") or allocate_button.disabled:
-		_fail("growth panel did not display the earned levels/points or enable out-of-combat allocation")
+		_fail("growth panel did not display the earned levels/points or enable out-of-combat allocation: progression=%s report=%s class=%s points=%s allocate_disabled=%s" % [str(progression_panel.visible), str(report_panel.visible), class_label.text, points_label.text, str(allocate_button.disabled)])
 		_finish(1)
 		return
 	var int_option := -1

@@ -1161,13 +1161,17 @@ impl StatusClassification {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum StatusStacking {
     Refresh,
-    Stack { maximum_stacks: u8 },
+    /// Keep one status instance per target, replacing the previous source as well as its value.
+    Replace,
+    Stack {
+        maximum_stacks: u8,
+    },
 }
 
 impl StatusStacking {
     pub const fn maximum_stacks(self) -> u8 {
         match self {
-            Self::Refresh => 1,
+            Self::Refresh | Self::Replace => 1,
             Self::Stack { maximum_stacks } => maximum_stacks,
         }
     }
@@ -1181,6 +1185,7 @@ pub enum StatusModifier {
     DamageBonus { basis_points: u32 },
     DamageReduction { basis_points: u32 },
     HealingReceivedReduction { basis_points: u32 },
+    StatBonus { stat: BaseStat, amount: u16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1837,6 +1842,8 @@ struct RawStatusModifier {
     amount: Option<NonZeroU32>,
     #[serde(default)]
     basis_points: Option<u32>,
+    #[serde(default)]
+    stat: Option<BaseStat>,
 }
 
 #[derive(Deserialize)]
@@ -4495,6 +4502,7 @@ fn parse_status(
     };
     let stacking = match raw.stacking.as_str() {
         "refresh" if raw.maximum_stacks.is_none() => StatusStacking::Refresh,
+        "replace" if raw.maximum_stacks.is_none() => StatusStacking::Replace,
         "stack" => {
             let Some(maximum_stacks @ 1..=10) = raw.maximum_stacks else {
                 return Err(ContentError::semantic(
@@ -4510,6 +4518,13 @@ fn parse_status(
                 file,
                 format!("{base}.maximum_stacks"),
                 "refresh does not accept maximum_stacks".to_owned(),
+            ));
+        }
+        "replace" => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.maximum_stacks"),
+                "replace does not accept maximum_stacks".to_owned(),
             ));
         }
         _ => {
@@ -4532,9 +4547,12 @@ fn parse_status(
     let mut modifiers = Vec::with_capacity(raw.modifiers.len());
     for (modifier_index, modifier) in raw.modifiers.into_iter().enumerate() {
         let modifier_path = format!("{base}.modifiers[{modifier_index}]");
-        let (allow_amount, allow_basis_points) = match modifier.kind.as_str() {
-            "hot" | "dot" | "shield" => (true, false),
-            "damage_bonus" | "damage_reduction" | "healing_received_reduction" => (false, true),
+        let (allow_amount, allow_basis_points, allow_stat) = match modifier.kind.as_str() {
+            "hot" | "dot" | "shield" => (true, false, false),
+            "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
+                (false, true, false)
+            }
+            "stat_bonus" => (true, false, true),
             _ => {
                 return Err(ContentError::semantic(
                     file,
@@ -4555,6 +4573,31 @@ fn parse_status(
                 file,
                 format!("{modifier_path}.basis_points"),
                 "basis_points is not valid for this status modifier".to_owned(),
+            ));
+        }
+        if modifier.stat.is_some() && !allow_stat {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.stat"),
+                "stat is only valid for a stat_bonus modifier".to_owned(),
+            ));
+        }
+        if allow_stat && modifier.stat.is_none() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.stat"),
+                "stat_bonus requires a stat".to_owned(),
+            ));
+        }
+        if allow_stat
+            && modifier
+                .amount
+                .is_some_and(|amount| amount.get() > u32::from(u16::MAX))
+        {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.amount"),
+                "stat bonus amount must not exceed 65535".to_owned(),
             ));
         }
         let amount = || {
@@ -4604,6 +4647,10 @@ fn parse_status(
             },
             "healing_received_reduction" => StatusModifier::HealingReceivedReduction {
                 basis_points: basis_points(100_000)?,
+            },
+            "stat_bonus" => StatusModifier::StatBonus {
+                stat: modifier.stat.expect("stat_bonus requires stat"),
+                amount: amount()? as u16,
             },
             _ => unreachable!("modifier kind validated above"),
         });

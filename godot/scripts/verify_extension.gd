@@ -1,5 +1,8 @@
 extends SceneTree
 
+const SkillTreeGraph = preload("res://scripts/ui/skill_tree_graph.gd")
+const SkillIconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
+
 
 func _init() -> void:
 	print("GODOT_EXTENSION_VERIFY_BEGIN")
@@ -93,6 +96,53 @@ func _init() -> void:
 		if not presentations_by_id.has(catalogued_id):
 			_fail("player skill catalog is missing %s" % catalogued_id)
 			return
+	var blessing: Dictionary = presentations_by_id.get("al_blessing", {})
+	var blessing_ranks: Variant = blessing.get("rank_parameters", null)
+	if blessing.get("target_rule") != "friendly" or blessing.get("range_m") != 9 or not bool(blessing.get("requires_line_of_sight", false)) or not blessing_ranks is Array or blessing_ranks.size() != 10:
+		_fail("AL_BLESSING bridge should expose the friendly 9m LOS contract and ten ranks")
+		return
+	for rank in range(1, 11):
+		var parameters: Dictionary = blessing_ranks[rank - 1]
+		if int(parameters.get("rank", 0)) != rank or parameters.get("execution_state") != "implemented" or int(parameters.get("mana_cost", -1)) != 24 + 4 * rank or int(parameters.get("cast_ticks", -1)) != 0 or int(parameters.get("cooldown_ticks", -1)) != 0 or int(parameters.get("gcd_ticks", -1)) != 0 or int(parameters.get("recovery_ticks", -1)) != 0 or int(parameters.get("effect_duration_ticks", 0)) != (40 + 20 * rank) * 20:
+			_fail("AL_BLESSING rank %d bridge values do not match the content formula" % rank)
+			return
+	var graph := SkillTreeGraph.new()
+	root.add_child(graph)
+	var node_id := "al_blessing_rank_3_verify"
+	var learned_blessing_node := {
+		"id": node_id, "display_name": "ブレッシング Lv.3", "description": "",
+		"grant_kind": "skill", "grant_id": "al_blessing", "grant_rank": 3,
+		"cost": 1, "required_job_level": 1, "prerequisites": [],
+		"learned": true, "available": false, "execution_state": "implemented",
+	}
+	var available_blessing_node: Dictionary = learned_blessing_node.duplicate(true)
+	available_blessing_node["learned"] = false
+	available_blessing_node["available"] = true
+	graph.configure({"practice_fixture": false, "branches": [{"id": "enhancement", "display_name": "強化", "nodes": [available_blessing_node]}]}, {"al_blessing": blessing})
+	var stale_button := graph.node_buttons_by_id.get(node_id) as Button
+	graph.configure({"practice_fixture": false, "branches": [{"id": "enhancement", "display_name": "強化", "nodes": [learned_blessing_node]}]}, {"al_blessing": blessing})
+	var learned_button := graph.node_buttons_by_id.get(node_id) as Button
+	var learned_rank_use: Array = []
+	graph.node_use_requested.connect(func(skill_id: String, rank: int): learned_rank_use.append([skill_id, rank]))
+	graph.node_pressed.connect(func(_pressed_id: String): _fail("learned blessing card requested another purchase"))
+	if not graph.can_use(node_id) or graph.can_learn(node_id) or stale_button == learned_button:
+		_fail("a learned skill card should use its rank without becoming learnable again")
+		graph.queue_free()
+		return
+	stale_button.emit_signal("pressed")
+	if not learned_rank_use.is_empty():
+		_fail("a stale pre-learning button event must not use the newly learned skill")
+		graph.queue_free()
+		return
+	learned_button.emit_signal("pressed")
+	if learned_rank_use != [["al_blessing", 3]]:
+		_fail("clicking the learned Blessing Lv.3 node should send that exact skill rank")
+		graph.queue_free()
+		return
+	graph.queue_free()
+	if SkillIconRegistry.status_icon_key("al_blessing", "beneficial") != "skill:al_blessing" or not SkillIconRegistry.status_tooltip({"id": "al_blessing", "display_name": "ブレッシング", "classification": "beneficial", "remaining_ticks": 600}, "precise").contains("30.00秒"):
+		_fail("Blessing status should use its skill icon and expose the projected remaining time")
+		return
 	if core.call("select_skill_rank", "al_heal", 2):
 		_fail("the Godot bridge must reject a selected rank that is not learned")
 		return

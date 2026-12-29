@@ -173,6 +173,9 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 		"射程: %dm" % int(rank_parameters.get("range_m", skill.get("range_m", 0))),
 		"視線: %s" % ("必要" if skill.get("requires_line_of_sight", false) else "不要"),
 	])
+	if skill_id == "al_blessing":
+		lines.append("STR/INT/DEX: +%d" % effective_rank)
+		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
 	if str(rank_parameters.get("execution_state", "implemented")) == "legacy_compatible":
 		lines.append("既存効果互換。RO準拠のrank effectは後続段階で実装します。")
 	return "\n".join(lines)

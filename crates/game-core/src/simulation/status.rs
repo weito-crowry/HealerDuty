@@ -3,7 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::combat::EffectAttribution;
-use crate::{ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
+use crate::{BaseStats, ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
 use crate::{EntityId, StatusClassification, StatusDefinition, StatusModifier, StatusStacking};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +65,10 @@ struct StatusInstance {
     next_period_tick: Option<u64>,
     stacks: u8,
     remaining_shield: Option<u64>,
+    #[serde(default = "default_status_rank")]
+    effect_rank: u8,
+    #[serde(default)]
+    stat_bonus_per_rank: Option<BaseStats>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -162,6 +166,7 @@ impl StatusStore {
                 || instance.description.as_deref() != definition.description()
                 || instance.stacks == 0
                 || instance.stacks > definition.stacking().maximum_stacks()
+                || instance.effect_rank == 0
                 || instance.expires_at_tick <= tick
             {
                 return false;
@@ -193,6 +198,8 @@ impl StatusStore {
         source: EntityId,
         target: EntityId,
         tick: u64,
+        effect_rank: u8,
+        duration_ticks: Option<u32>,
     ) -> u8 {
         let status_id = definition.id();
         let key = StatusKey {
@@ -200,11 +207,16 @@ impl StatusStore {
             status_id: status_id.to_owned(),
             source,
         };
-        let expires_at_tick = expiration_tick(tick, definition.duration_ticks());
+        let expires_at_tick = expiration_tick(
+            tick,
+            duration_ticks.unwrap_or_else(|| definition.duration_ticks()),
+        );
         let next_period_tick = definition
             .period_ticks()
             .map(|period| tick.saturating_add(u64::from(period)));
         let shield = shield_amount_per_stack(definition.modifiers());
+        let effect_rank = effect_rank.max(1);
+        let stat_bonus_per_rank = Some(stat_bonus_per_rank(definition.modifiers()));
 
         if let Some(existing) = self.entries.get_mut(&key) {
             existing.display_name = definition.short_name().to_owned();
@@ -212,6 +224,10 @@ impl StatusStore {
             existing.classification = definition.classification();
             match definition.stacking() {
                 StatusStacking::Refresh => {
+                    existing.stacks = 1;
+                    existing.remaining_shield = shield;
+                }
+                StatusStacking::Replace => {
                     existing.stacks = 1;
                     existing.remaining_shield = shield;
                 }
@@ -228,6 +244,8 @@ impl StatusStore {
             }
             existing.expires_at_tick = expires_at_tick;
             existing.next_period_tick = next_period_tick;
+            existing.effect_rank = effect_rank;
+            existing.stat_bonus_per_rank = stat_bonus_per_rank;
             existing.stacks
         } else {
             self.entries.insert(
@@ -240,9 +258,65 @@ impl StatusStore {
                     next_period_tick,
                     stacks: 1,
                     remaining_shield: shield,
+                    effect_rank,
+                    stat_bonus_per_rank,
                 },
             );
             1
+        }
+    }
+
+    pub fn has(&self, target: EntityId, status_id: &str) -> bool {
+        self.entries
+            .keys()
+            .any(|key| key.target == target && key.status_id == status_id)
+    }
+
+    pub fn remove_all(&mut self, target: EntityId, status_id: &str) -> Vec<(EntityId, String)> {
+        let keys = self
+            .entries
+            .keys()
+            .filter(|key| key.target == target && key.status_id == status_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.into_iter()
+            .filter_map(|key| {
+                self.entries
+                    .remove(&key)
+                    .map(|_| (key.source, key.status_id))
+            })
+            .collect()
+    }
+
+    pub fn stat_bonuses(&self, target: EntityId) -> BaseStats {
+        let mut bonuses = [0_u64; 6];
+        for instance in self
+            .entries
+            .iter()
+            .filter(|(key, _)| key.target == target)
+            .map(|(_, instance)| instance)
+        {
+            let Some(per_rank) = instance.stat_bonus_per_rank else {
+                continue;
+            };
+            let multiplier =
+                u64::from(instance.effect_rank).saturating_mul(u64::from(instance.stacks));
+            for (index, stat) in crate::BaseStat::ALL.into_iter().enumerate() {
+                bonuses[index] = bonuses[index]
+                    .saturating_add(u64::from(per_rank.get(stat)).saturating_mul(multiplier));
+            }
+        }
+        let stat = |index: usize| bonuses[index].min(u64::from(u16::MAX)) as u16;
+        BaseStats::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
+    }
+
+    pub fn restore_stat_bonus_cache(&mut self, content: &ContentPack) {
+        for (key, instance) in &mut self.entries {
+            if instance.stat_bonus_per_rank.is_none() {
+                instance.stat_bonus_per_rank = content
+                    .status_definition(&key.status_id)
+                    .map(|definition| stat_bonus_per_rank(definition.modifiers()));
+            }
         }
     }
 
@@ -504,7 +578,12 @@ impl Simulation {
                 .copied()
                 .collect::<BTreeSet<_>>()
         });
-        for (target, source, status_id) in self.statuses.expire(self.tick) {
+        let expired = self.statuses.expire(self.tick);
+        let expired_targets = expired
+            .iter()
+            .map(|(target, _, _)| *target)
+            .collect::<BTreeSet<_>>();
+        for (target, source, status_id) in expired {
             internal_effects.push(InternalEffectEvent::StatusRemoved {
                 source,
                 status_source: Some(source),
@@ -512,6 +591,9 @@ impl Simulation {
                 skill_id: None,
                 status_id,
             });
+        }
+        for target in expired_targets {
+            self.refresh_effective_resources(content, target);
         }
 
         let pulses = self.statuses.take_due_pulses(self.tick, content);
@@ -582,7 +664,8 @@ impl Simulation {
                     StatusModifier::Shield { .. }
                     | StatusModifier::DamageBonus { .. }
                     | StatusModifier::DamageReduction { .. }
-                    | StatusModifier::HealingReceivedReduction { .. } => {}
+                    | StatusModifier::HealingReceivedReduction { .. }
+                    | StatusModifier::StatBonus { .. } => {}
                 }
             }
         }
@@ -595,6 +678,29 @@ impl Simulation {
         target: EntityId,
         status_id: &str,
         skill_id: Option<&str>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> bool {
+        self.apply_status_by_id_with_rank(
+            content,
+            source,
+            target,
+            status_id,
+            skill_id,
+            1,
+            None,
+            internal_effects,
+        )
+    }
+
+    pub(super) fn apply_status_by_id_with_rank(
+        &mut self,
+        content: &ContentPack,
+        source: EntityId,
+        target: EntityId,
+        status_id: &str,
+        skill_id: Option<&str>,
+        effect_rank: u8,
+        duration_ticks: Option<u32>,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) -> bool {
         if self
@@ -611,7 +717,28 @@ impl Simulation {
         let Some(definition) = content.status_definition(status_id) else {
             return false;
         };
-        let stacks = self.statuses.apply(definition, source, target, self.tick);
+        let replaced = if definition.stacking() == StatusStacking::Replace {
+            self.statuses.remove_all(target, status_id)
+        } else {
+            Vec::new()
+        };
+        let stacks = self.statuses.apply(
+            definition,
+            source,
+            target,
+            self.tick,
+            effect_rank,
+            duration_ticks,
+        );
+        for (status_source, replaced_id) in replaced {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source,
+                status_source: Some(status_source),
+                target,
+                skill_id: skill_id.map(str::to_owned),
+                status_id: replaced_id,
+            });
+        }
         internal_effects.push(InternalEffectEvent::StatusApplied {
             source,
             target,
@@ -620,7 +747,54 @@ impl Simulation {
             classification: definition.classification(),
             stacks,
         });
+        self.refresh_effective_resources(content, target);
         true
+    }
+
+    pub(super) fn remove_status_by_id(
+        &mut self,
+        content: &ContentPack,
+        source: EntityId,
+        target: EntityId,
+        status_id: &str,
+        skill_id: Option<&str>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> bool {
+        let removed = self.statuses.remove_all(target, status_id);
+        if removed.is_empty() {
+            return false;
+        }
+        for (status_source, removed_id) in removed {
+            internal_effects.push(InternalEffectEvent::StatusRemoved {
+                source,
+                status_source: Some(status_source),
+                target,
+                skill_id: skill_id.map(str::to_owned),
+                status_id: removed_id,
+            });
+        }
+        self.refresh_effective_resources(content, target);
+        true
+    }
+
+    pub(super) fn refresh_effective_resources(&mut self, content: &ContentPack, actor: EntityId) {
+        self.progression_rules = content.progression().cloned();
+        self.refresh_effective_resources_from_cache(actor);
+    }
+
+    pub(super) fn refresh_effective_resources_from_cache(&mut self, actor: EntityId) {
+        let (Some(character), Some(rules)) = (
+            self.progression.get(&actor),
+            self.progression_rules.as_ref(),
+        ) else {
+            return;
+        };
+        let status_bonuses = self.statuses.stat_bonuses(actor);
+        self.world.set_maximum_resources(
+            actor,
+            character.maximum_hp_with_status_bonus(rules, status_bonuses.vitality()),
+            character.maximum_mp_with_status_bonus(rules, status_bonuses.intelligence()),
+        );
     }
 
     pub(super) fn remove_status_effect(
@@ -643,6 +817,7 @@ impl Simulation {
                 status_id,
             });
         }
+        self.refresh_effective_resources(content, target);
     }
 
     pub(super) fn cleanse_statuses(
@@ -669,6 +844,7 @@ impl Simulation {
                 status_id,
             });
         }
+        self.refresh_effective_resources(content, target);
     }
 
     pub(super) fn cleanup_actor_state(
@@ -676,7 +852,12 @@ impl Simulation {
         actor: EntityId,
         internal_effects: &mut Vec<InternalEffectEvent>,
     ) {
-        for (target, source, status_id) in self.statuses.clear_actor(actor) {
+        let removed = self.statuses.clear_actor(actor);
+        let affected_targets = removed
+            .iter()
+            .map(|(target, _, _)| *target)
+            .collect::<BTreeSet<_>>();
+        for (target, source, status_id) in removed {
             internal_effects.push(InternalEffectEvent::StatusRemoved {
                 source: actor,
                 status_source: Some(source),
@@ -685,6 +866,33 @@ impl Simulation {
                 status_id,
             });
         }
+        for target in affected_targets {
+            self.refresh_effective_resources_from_cache(target);
+        }
         self.threats.clear_actor(actor);
     }
+}
+
+fn default_status_rank() -> u8 {
+    1
+}
+
+fn stat_bonus_per_rank(modifiers: &[StatusModifier]) -> BaseStats {
+    let mut bonuses = [0_u32; 6];
+    for modifier in modifiers {
+        let StatusModifier::StatBonus { stat, amount } = modifier else {
+            continue;
+        };
+        let index = match stat {
+            crate::BaseStat::Strength => 0,
+            crate::BaseStat::Vitality => 1,
+            crate::BaseStat::Agility => 2,
+            crate::BaseStat::Intelligence => 3,
+            crate::BaseStat::Dexterity => 4,
+            crate::BaseStat::Luck => 5,
+        };
+        bonuses[index] = bonuses[index].saturating_add(u32::from(*amount));
+    }
+    let stat = |index: usize| bonuses[index].min(u32::from(u16::MAX)) as u16;
+    BaseStats::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
 }

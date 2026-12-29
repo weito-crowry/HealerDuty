@@ -8,9 +8,9 @@ use crate::formulas::pre_renewal::{
     CombatValueRange, CombatantKind, EffectiveCombatStats, NormalAttackInput, NormalAttackKind,
     PhysicalAttackSource, StatAttackKind, default_critical_rate_per_thousand,
     default_perfect_dodge_rate_per_thousand, effective_base_flee, effective_base_hit,
-    effective_combat_stats, non_player_attack_timing, physical_attack_components,
-    physical_defense_components, physical_defense_roll_bounds, player_attack_timing,
-    player_normal_weapon_attack_range, resolve_normal_attack,
+    non_player_attack_timing, physical_attack_components, physical_defense_components,
+    physical_defense_roll_bounds, player_attack_timing, player_normal_weapon_attack_range,
+    resolve_normal_attack,
 };
 use crate::{
     CharacterJob, CombatEvent, CombatRejectionReason, ContentPack, EntityId, FieldActorKind,
@@ -354,7 +354,7 @@ impl Simulation {
             let mut resolution = provisional;
             let mut consumed = provisional.random_values_consumed;
             if provisional.kind == NormalAttackKind::Hit {
-                let target_stats = self.normal_attack_stats(target);
+                let target_stats = self.actor_effective_stats(target);
                 let target_kind = self.normal_attack_kind(target);
                 let bounds = physical_defense_roll_bounds(target_kind, target_stats.vitality());
                 let needs_roll = bounds.maximum_roll > 0;
@@ -454,14 +454,11 @@ impl Simulation {
         }
     }
 
-    pub(super) fn normal_attack_stats(&self, actor: EntityId) -> EffectiveCombatStats {
+    pub(super) fn actor_effective_stats(&self, actor: EntityId) -> EffectiveCombatStats {
         self.progression
             .get(&actor)
-            .and_then(|progression| {
-                effective_combat_stats(
-                    progression.base_stats(),
-                    progression.equipment_stat_bonuses(),
-                )
+            .map(|progression| {
+                progression.effective_combat_stats_with_status(self.statuses.stat_bonuses(actor))
             })
             .unwrap_or_else(|| EffectiveCombatStats::new(1, 1, 1, 1, 1, 1))
     }
@@ -560,7 +557,7 @@ impl Simulation {
         if self.actor_is_player(actor)
             && let Some(progression) = self.progression.get(&actor)
         {
-            let stats = self.normal_attack_stats(actor);
+            let stats = self.actor_effective_stats(actor);
             let (_, _, weapon_type, _) = self.normal_attack_weapon(content, actor);
             let base_motion = job_weapon_base_motion_milliseconds(progression.job(), weapon_type);
             let timing = player_attack_timing(base_motion, stats.agility(), stats.dexterity());
@@ -594,8 +591,8 @@ impl Simulation {
         target: EntityId,
         target_attacker_count: u8,
     ) -> Option<NormalAttackInput> {
-        let attacker_stats = self.normal_attack_stats(actor);
-        let target_stats = self.normal_attack_stats(target);
+        let attacker_stats = self.actor_effective_stats(actor);
+        let target_stats = self.actor_effective_stats(target);
         let attacker_kind = self.normal_attack_kind(actor);
         let target_kind = self.normal_attack_kind(target);
         let attacker_level = self
@@ -656,7 +653,7 @@ impl Simulation {
         })
     }
 
-    fn actor_is_player(&self, actor: EntityId) -> bool {
+    pub(super) fn actor_is_player(&self, actor: EntityId) -> bool {
         self.field_actors
             .get(&actor)
             .is_some_and(|registration| registration.identity().kind() == FieldActorKind::Player)
@@ -764,6 +761,48 @@ mod tests {
         assert_eq!(saturating_attacker_count(255), u8::MAX);
         assert_eq!(saturating_attacker_count(256), u8::MAX);
         assert_eq!(saturating_attacker_count(10_000), u8::MAX);
+    }
+
+    #[test]
+    fn effective_stats_combine_base_equipment_and_ranked_status_once_for_all_six_stats() {
+        let (content, mut simulation, player, _, _) = combat_fixture(1);
+        let equipment = crate::BaseStats::new(2, 3, 4, 5, 6, 7);
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .set_equipment_stat_bonuses(equipment);
+        let blessing = content.status_definition("al_blessing").unwrap();
+        simulation
+            .statuses
+            .apply(blessing, player, player, 0, 3, None);
+
+        let base = simulation.progression.get(&player).unwrap().base_stats();
+        let effective = simulation.actor_effective_stats(player);
+        assert_eq!(
+            effective.strength(),
+            u32::from(base.strength()) + u32::from(equipment.strength()) + 3
+        );
+        assert_eq!(
+            effective.vitality(),
+            u32::from(base.vitality()) + u32::from(equipment.vitality())
+        );
+        assert_eq!(
+            effective.agility(),
+            u32::from(base.agility()) + u32::from(equipment.agility())
+        );
+        assert_eq!(
+            effective.intelligence(),
+            u32::from(base.intelligence()) + u32::from(equipment.intelligence()) + 3
+        );
+        assert_eq!(
+            effective.dexterity(),
+            u32::from(base.dexterity()) + u32::from(equipment.dexterity()) + 3
+        );
+        assert_eq!(
+            effective.luck(),
+            u32::from(base.luck()) + u32::from(equipment.luck())
+        );
     }
 
     #[test]

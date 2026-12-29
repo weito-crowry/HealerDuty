@@ -9,6 +9,7 @@ const SKILL_ICON_PATHS := {
 	"regen": "res://assets/ui/skills/regen.svg",
 	"barrier": "res://assets/ui/skills/barrier.svg",
 	"custom_damage_blessing": "res://assets/ui/skills/blessing.svg",
+	"al_blessing": "res://assets/ui/skills/blessing.svg",
 	"protection": "res://assets/ui/skills/protection.svg",
 	"poison": "res://assets/ui/skills/poison.svg",
 	"cleanse": "res://assets/ui/skills/cleanse.svg",
@@ -34,7 +35,8 @@ const PERCEPTION_ICON_PATHS := {
 const STATUS_SKILL_ICONS := {
 	"regeneration": "regen",
 	"barrier": "barrier",
-	"blessing": "blessing",
+	"blessing": "custom_damage_blessing",
+	"al_blessing": "al_blessing",
 	"protection": "protection",
 }
 

@@ -548,8 +548,11 @@ impl Simulation {
             let Some(rules) = content.progression() else {
                 return Err(invalid(SaveValidationError::InvalidProgression));
             };
-            if entity.current_hp() > derived.maximum_hp(rules)
-                || entity.mana().current_mp() > derived.maximum_mp(rules)
+            let status_bonuses = self.statuses.stat_bonuses(*actor);
+            if entity.current_hp()
+                > derived.maximum_hp_with_status_bonus(rules, status_bonuses.vitality())
+                || entity.mana().current_mp()
+                    > derived.maximum_mp_with_status_bonus(rules, status_bonuses.intelligence())
             {
                 return Err(invalid(SaveValidationError::InvalidProgression));
             }
@@ -692,6 +695,8 @@ impl Simulation {
     }
 
     fn rebuild_derived_state(&mut self, content: &ContentPack) {
+        self.progression_rules = content.progression().cloned();
+        self.statuses.restore_stat_bonus_cache(content);
         self.perception_settings.clear();
         for entity in self.world.entities() {
             let mut settings = crate::PerceptionSettings::default();
@@ -709,20 +714,14 @@ impl Simulation {
             }
             self.perception_settings.insert(entity.id(), settings);
         }
-        for (&actor, record) in &mut self.progression {
-            if let Some(bonuses) = record.computed_equipment_bonuses(content) {
-                record.set_equipment_stat_bonuses(bonuses);
-            }
-            if let Some(rules) = content.progression() {
-                self.world.set_maximum_resources(
-                    actor,
-                    record.maximum_hp(rules),
-                    record.maximum_mp(rules),
-                );
-            }
-        }
         let actors: Vec<_> = self.progression.keys().copied().collect();
         for actor in actors {
+            if let Some(record) = self.progression.get_mut(&actor)
+                && let Some(bonuses) = record.computed_equipment_bonuses(content)
+            {
+                record.set_equipment_stat_bonuses(bonuses);
+            }
+            self.refresh_effective_resources(content, actor);
             self.refresh_learned_perception(content, actor);
         }
         for runtime in self.npc_actors.values_mut() {

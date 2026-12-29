@@ -325,16 +325,16 @@ impl Simulation {
             .ok_or(CombatRejectionReason::UnknownSkill)?;
         let pre_renewal_al_heal =
             if skill.healing_formula() == Some(SkillHealingFormula::PreRenewalAlHeal) {
-                let (base_level, effective_intelligence) =
-                    self.progression_character(actor)
-                        .map_or((1, 1), |character| {
-                            (
-                                character.base_level(),
-                                character.base_stats().intelligence().saturating_add(
-                                    character.equipment_stat_bonuses().intelligence(),
-                                ),
-                            )
-                        });
+                let (base_level, effective_intelligence) = self
+                    .progression_character(actor)
+                    .map_or((1, 1), |character| {
+                        (
+                            character.base_level(),
+                            self.actor_effective_stats(actor)
+                                .intelligence()
+                                .min(u32::from(u16::MAX)) as u16,
+                        )
+                    });
                 Some(
                     crate::formulas::pre_renewal::al_heal(
                         base_level,
@@ -352,8 +352,8 @@ impl Simulation {
                 let Some(EffectDefinition::Damage { amount }) = effects.first() else {
                     return Err(CombatRejectionReason::UnknownSkill);
                 };
-                let attacker_stats = self.normal_attack_stats(actor);
-                let target_stats = self.normal_attack_stats(target);
+                let attacker_stats = self.actor_effective_stats(actor);
+                let target_stats = self.actor_effective_stats(target);
                 let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
                     .map_err(CombatRejectionReason::from)?;
                 let offset = deterministic_matk_offset(
@@ -467,14 +467,46 @@ impl Simulation {
                     internal_effects,
                 )?,
                 EffectDefinition::ApplyStatus { status_id } => {
-                    self.apply_status_by_id(
-                        content,
-                        actor,
-                        target,
-                        &status_id,
-                        Some(skill_id),
-                        internal_effects,
-                    );
+                    let cleared_player_status = if status_id == "al_blessing"
+                        && self.actor_is_player(target)
+                        && self.statuses.has(target, "curse")
+                    {
+                        self.remove_status_by_id(
+                            content,
+                            actor,
+                            target,
+                            "curse",
+                            Some(skill_id),
+                            internal_effects,
+                        )
+                    } else if status_id == "al_blessing"
+                        && self.actor_is_player(target)
+                        && self.statuses.has(target, "stone")
+                    {
+                        self.remove_status_by_id(
+                            content,
+                            actor,
+                            target,
+                            "stone",
+                            Some(skill_id),
+                            internal_effects,
+                        )
+                    } else {
+                        false
+                    };
+                    if !cleared_player_status {
+                        let duration = rank_parameters.effect().duration_ticks();
+                        self.apply_status_by_id_with_rank(
+                            content,
+                            actor,
+                            target,
+                            &status_id,
+                            Some(skill_id),
+                            skill_rank,
+                            (duration > 0).then_some(duration),
+                            internal_effects,
+                        );
+                    }
                 }
                 EffectDefinition::RemoveStatus { status_id } => self.remove_status_effect(
                     content,

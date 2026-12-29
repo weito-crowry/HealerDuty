@@ -1029,6 +1029,7 @@ func _create_progression_extra_views() -> void:
 	_skill_tree_graph.node_hovered.connect(_on_skill_node_hovered)
 	_skill_tree_graph.node_unhovered.connect(_on_skill_node_unhovered)
 	_skill_tree_graph.node_pressed.connect(_on_skill_graph_node_pressed)
+	_skill_tree_graph.node_use_requested.connect(_on_skill_graph_node_use_requested)
 	var detail_panel := PanelContainer.new()
 	detail_panel.name = "SkillNodeDetails"
 	detail_panel.custom_minimum_size = Vector2(220.0, 0.0)
@@ -1345,7 +1346,7 @@ func _render_skill_node_details(node: Dictionary) -> void:
 			if not target_rule.is_empty():
 				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("敵" if target_rule == "hostile" else "味方"))
 				lines.append("対象: " + target_name)
-			for pair in [["mana_cost", "MP", ""], ["range_m", "射程", "m"], ["cast_ticks", "詠唱", "秒"], ["cooldown_ticks", "再使用", "秒"], ["gcd_ticks", "共通CD", "秒"], ["recovery_ticks", "回復", "秒"]]:
+			for pair in [["mana_cost", "MP", ""], ["range_m", "射程", "m"], ["cast_ticks", "詠唱", "秒"], ["cooldown_ticks", "再使用", "秒"], ["gcd_ticks", "共通CD", "秒"], ["recovery_ticks", "回復", "秒"], ["effect_duration_ticks", "効果時間", "秒"]]:
 				var key := str(pair[0])
 				if not skill_rank_parameters.has(key) and not skill.has(key):
 					continue
@@ -1355,6 +1356,8 @@ func _render_skill_node_details(node: Dictionary) -> void:
 				else:
 					var detail_name := "SP/MP" if key == "mana_cost" and grant_id == "al_heal" else str(pair[1])
 					lines.append("%s: %d%s" % [detail_name, value, str(pair[2])])
+			if grant_id == "al_blessing":
+				lines.append("STR/INT/DEX: +%d" % grant_rank)
 	elif grant_kind == "perception":
 		var axis := grant_id
 		var current_tier := str(_skill_tree_tiers.get(axis, "untrained" if axis == "hp" else "none"))
@@ -1375,6 +1378,13 @@ func _on_skill_graph_node_pressed(node_id: String) -> void:
 		_render_skill_node_details(button.get_meta("node_data", {}))
 	skill_node_learn_requested.emit(node_id)
 	call_deferred("_clear_skill_learn_pending", node_id)
+
+
+func _on_skill_graph_node_use_requested(skill_id: String, rank: int) -> void:
+	if skill_id.is_empty() or rank < 1:
+		return
+	skill_rank_use_requested.emit(skill_id, rank)
+	close_open_dock()
 
 
 func _clear_skill_learn_pending(node_id: String) -> void:

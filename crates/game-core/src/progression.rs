@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::content::{ContentPack, EquipmentSlot, ItemKind, SkillTreeGrant};
 use crate::formulas::pre_renewal::{
-    CLASSIC_INITIAL_STAT_POINTS, base_level_stat_points_to_gain, stat_point_cost_to_raise,
-    total_base_stat_points_at_level,
+    CLASSIC_INITIAL_STAT_POINTS, EffectiveCombatStats, base_level_stat_points_to_gain,
+    effective_combat_stats, stat_point_cost_to_raise, total_base_stat_points_at_level,
 };
 use serde::{Deserialize, Serialize};
 
@@ -570,6 +570,26 @@ impl CharacterProgression {
     }
     pub const fn equipment_stat_bonuses(&self) -> BaseStats {
         self.equipment_stat_bonuses
+    }
+    pub(crate) fn effective_combat_stats_with_status(
+        &self,
+        status_bonus: BaseStats,
+    ) -> EffectiveCombatStats {
+        let equipment = self.equipment_stat_bonuses;
+        let bonus = BaseStats::new(
+            equipment.strength().saturating_add(status_bonus.strength()),
+            equipment.vitality().saturating_add(status_bonus.vitality()),
+            equipment.agility().saturating_add(status_bonus.agility()),
+            equipment
+                .intelligence()
+                .saturating_add(status_bonus.intelligence()),
+            equipment
+                .dexterity()
+                .saturating_add(status_bonus.dexterity()),
+            equipment.luck().saturating_add(status_bonus.luck()),
+        );
+        effective_combat_stats(self.base_stats, bonus)
+            .expect("validated character base stats remain within the classic range")
     }
     pub fn equipment_instances(&self) -> impl Iterator<Item = &EquipmentInstance> {
         self.equipment_items.values()
@@ -1152,23 +1172,52 @@ impl CharacterProgression {
     }
 
     pub fn maximum_hp(&self, rules: &ProgressionRules) -> u32 {
-        let vitality_gain = u64::from(
-            self.base_stats
-                .vitality()
-                .saturating_sub(self.baseline_stats.vitality())
-                .saturating_add(self.equipment_stat_bonuses.vitality()),
-        );
+        self.maximum_hp_with_status_bonus(rules, 0)
+    }
+
+    pub(crate) fn maximum_hp_with_status_bonus(
+        &self,
+        rules: &ProgressionRules,
+        status_vitality_bonus: u16,
+    ) -> u32 {
+        let effective_vitality = self
+            .effective_combat_stats_with_status(BaseStats::new(
+                0,
+                status_vitality_bonus,
+                0,
+                0,
+                0,
+                0,
+            ))
+            .vitality();
+        let vitality_gain =
+            u64::from(effective_vitality.saturating_sub(u32::from(self.baseline_stats.vitality())));
         (u64::from(self.baseline_max_hp)
             .saturating_add(vitality_gain.saturating_mul(u64::from(rules.hp_per_vitality))))
         .min(u64::from(u32::MAX)) as u32
     }
 
     pub fn maximum_mp(&self, rules: &ProgressionRules) -> u32 {
+        self.maximum_mp_with_status_bonus(rules, 0)
+    }
+
+    pub(crate) fn maximum_mp_with_status_bonus(
+        &self,
+        rules: &ProgressionRules,
+        status_intelligence_bonus: u16,
+    ) -> u32 {
+        let effective_intelligence = self
+            .effective_combat_stats_with_status(BaseStats::new(
+                0,
+                0,
+                0,
+                status_intelligence_bonus,
+                0,
+                0,
+            ))
+            .intelligence();
         let intelligence_gain = u64::from(
-            self.base_stats
-                .intelligence()
-                .saturating_sub(self.baseline_stats.intelligence())
-                .saturating_add(self.equipment_stat_bonuses.intelligence()),
+            effective_intelligence.saturating_sub(u32::from(self.baseline_stats.intelligence())),
         );
         let bonus = intelligence_gain.saturating_mul(u64::from(rules.mp_per_intelligence));
         (u64::from(self.baseline_max_mp).saturating_add(bonus)).min(u64::from(u32::MAX)) as u32
@@ -1179,6 +1228,7 @@ impl CharacterProgression {
         class: &ProgressionClass,
         rules: &ProgressionRules,
         healing: bool,
+        status_bonus: BaseStats,
     ) -> u128 {
         let stat = if healing {
             class.healing_stat()
@@ -1186,10 +1236,9 @@ impl CharacterProgression {
             class.damage_stat()
         };
         let gain = self
-            .base_stats
+            .effective_combat_stats_with_status(status_bonus)
             .get(stat)
-            .saturating_sub(self.baseline_stats.get(stat))
-            .saturating_add(self.equipment_stat_bonuses.get(stat));
+            .saturating_sub(u32::from(self.baseline_stats.get(stat)));
         10_000_u128.saturating_add(
             u128::from(gain).saturating_mul(u128::from(rules.power_basis_points_per_point)),
         )

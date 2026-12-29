@@ -293,13 +293,7 @@ impl Simulation {
             return;
         };
         character.set_equipment_stat_bonuses(bonuses);
-        if let Some(rules) = content.progression() {
-            self.world.set_maximum_resources(
-                actor,
-                character.maximum_hp(rules),
-                character.maximum_mp(rules),
-            );
-        }
+        self.refresh_effective_resources(content, actor);
         self.refresh_learned_perception(content, actor);
     }
 
