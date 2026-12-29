@@ -270,7 +270,7 @@ TaskHub #962の設計・受入添付を実装前に登録した。main向けPR�
 | Godot headless `scripts/verify*.ps1` | PASS、25/25、0 failed。balance/boss/field/roster/camp recovery/HUD/pause/progression/save/8G/H/I-A/B/C/K/L/L-live/M/8N-C/D/E/F/G/Hを含む。 |
 | source main scene / exported EXE headless smoke | PASS、各`--quit-after 8`、exit 0。isolated APPDATA/LOCALAPPDATAを使用。 |
 | Windows GUI目視 / OS mouse / render FPS | NOT_RUN。GUI起動をComputer Useで試したところauto-reviewに拒否され、`Computer Use was not approved to use healerduty`。headless成功から人手受入を推定しない。 |
-| `git diff --check` | 追跡変更確定後にPASSを確認する。 |
+| `git diff --check` / `git diff --cached --check` | PASS、exit 0。CRLF normalization warningのみ。 |
 
 既存export手順でcandidateを`D:\weito\Documents\src\codexapp\HealerDuty\godot\export`へ出力した。起動はworkspace rootのPowerShellで次を実行する。PCKとDLLはEXE横の同directoryに置く。
 
@@ -296,4 +296,4 @@ P2留保の扱い:
 
 Phase 4の開始可否: Phase 4A-Fは`docs/roadmap/phase4-npc-ai.md`で実装・自動受入済み。新たなPhase 4開始や追加ゲートは不要で、既存closeoutを維持する。Phase 3-FはPhase 4を再開/やり直す条件を作らない。
 
-TaskHub #967はmain向けPR作成後に`review_pending`へ移行し、自己mergeしない。CodexBridge Thread IDはTaskHub task/activity応答に含まれず、この実行では未確定のため、別IDで代用せず`UNAVAILABLE`として報告する。
+PRは[#11](https://github.com/weito-crowry/HealerDuty/pull/11)、base `main`=`f3b2d6a94b4f54b5e2a0e1bccf2a4a2e061ef3d8`、head `1f966c04a5b47a55dbea09f3ff176b95fd9ce050`。OPEN、review待ち、未merge。TaskHub #967はdesign #75 rev.2とverification evidence/reportを記録して`review_pending`にする。CodexBridge Thread ID `01a2c083-d250-79e3-a2a9-685f5ac28ce2`。
