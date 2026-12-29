@@ -3,6 +3,7 @@
 //! 関数が返すのは明記した基礎成分だけで、完全なキャラクターステータスや
 //! 戦闘結果を計算するものではない。
 
+mod agi;
 mod attack;
 mod attributes;
 mod combat;
@@ -11,6 +12,10 @@ mod healing;
 mod stats;
 mod timing;
 
+pub use agi::{
+    al_agi_status_delta, al_decagi_rate_basis_points, dex_scaled_cast_ticks,
+    movement_speed_milli_mps,
+};
 pub use attack::{
     NormalAttackError, NormalAttackInput, NormalAttackKind, NormalAttackResolution,
     non_player_normal_weapon_attack_range, player_normal_weapon_attack_range,

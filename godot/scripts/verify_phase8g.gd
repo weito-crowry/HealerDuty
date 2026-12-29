@@ -56,8 +56,8 @@ func _verify_main_scene() -> void:
 	var overlay_layer := hud.get_node("Layout/WorldOverlayLayer") as Control
 	var party_panel := hud.get_node("Layout/PartyPanel") as Control
 	var party_rows := hud.get_node("Layout/PartyPanel/Content/PartyRows") as VBoxContainer
-	if skills.columns != 5 or skills.get_child_count() != SKILL_IDS.size():
-		_fail("the centered skill region should size its initial five learned slots as one compact row")
+	if skills.columns != 6 or skills.get_child_count() != SKILL_IDS.size():
+		_fail("the centered skill region should fit six visible starter slots in one compact row")
 		_finish(1)
 		return
 	if skills.get_child_count() != 14 or party_rows.get_child_count() != 3 or party_panel.size.y > 220.0 or (hud.get_node("Layout/HotbarPanel/Content/PerceptionSummary") as Label).visible:
@@ -100,8 +100,9 @@ func _verify_main_scene() -> void:
 			_fail("hotbar slot %d should preserve its fixed skill ID, key, and content presentation" % index)
 			_finish(1)
 			return
-		if icon_path.is_empty() or icon_source.is_empty() or icon_sources.has(icon_source) or Registry.skill_icon(skill_id, skill_rank) == null:
-			_fail("each of the 14 skills should have a distinct readable self-created SVG icon: %s" % skill_id)
+		var icon_is_new_for_skill := not icon_sources.values().has(skill_id)
+		if icon_path.is_empty() or icon_source.is_empty() or (icon_sources.has(icon_source) and icon_sources[icon_source] != skill_id) or Registry.skill_icon(skill_id, skill_rank) == null:
+			_fail("each distinct skill should have a readable self-created SVG icon: %s" % skill_id)
 			_finish(1)
 			return
 		var color_match := color_regex.search(icon_source)
@@ -110,20 +111,22 @@ func _verify_main_scene() -> void:
 		for shape_match in shape_matches:
 			shape_signature_parts.append(shape_match.get_string(1))
 		var shape_signature := "|".join(shape_signature_parts)
-		if color_match == null or shape_matches.is_empty() or icon_colors.has(color_match.get_string(1)) or icon_shapes.has(shape_signature):
+		if color_match == null or shape_matches.is_empty() or (icon_is_new_for_skill and (icon_colors.has(color_match.get_string(1)) or icon_shapes.has(shape_signature))):
 			_fail("each skill icon should use a distinct base color and silhouette: %s" % skill_id)
 			_finish(1)
 			return
 		icon_sources[icon_source] = skill_id
-		icon_colors[color_match.get_string(1)] = skill_id
-		icon_shapes[shape_signature] = skill_id
+		if icon_is_new_for_skill:
+			icon_colors[color_match.get_string(1)] = skill_id
+			icon_shapes[shape_signature] = skill_id
 		if slot.visible != should_show:
 			_fail("normal play should hide locked skills while keeping learned skills visible: %s" % skill_id)
 			_finish(1)
 			return
 		if should_show:
 			visible_skill_count += 1
-			if icon.texture == null or not slot.tooltip_text.contains(str(presentation.get("description", ""))) or not slot.tooltip_text.contains("対象:") or not slot.tooltip_text.contains("MP:") or not slot.tooltip_text.contains("詠唱:") or not slot.tooltip_text.contains("再使用:") or not slot.tooltip_text.contains("共通CD:") or not slot.tooltip_text.contains("回復:") or not slot.tooltip_text.contains("射程:"):
+			var has_resource_cost := slot.tooltip_text.contains("MP:") or slot.tooltip_text.contains("SP:")
+			if icon.texture == null or not slot.tooltip_text.contains(str(presentation.get("description", ""))) or not slot.tooltip_text.contains("対象:") or not has_resource_cost or not slot.tooltip_text.contains("詠唱:") or not slot.tooltip_text.contains("再使用:") or not slot.tooltip_text.contains("共通CD:") or not slot.tooltip_text.contains("回復:") or not slot.tooltip_text.contains("射程:"):
 				_fail("learned skill tooltip should use content presentation for target, costs, timing, and range: %s" % skill_id)
 				_finish(1)
 				return
@@ -179,7 +182,7 @@ func _verify_main_scene() -> void:
 			return
 	var first_slot := skills.get_child(0) as Button
 	var first_slot_id := str(first_slot.get("skill_id"))
-	first_slot.call("apply_status", {"cooldowns": {first_slot_id: 10}, "gcd_remaining_ticks": 5, "recovery_remaining_ticks": 0}, 0)
+	first_slot.call("apply_status", {"cooldowns": {first_slot_id: 10}, "gcd_remaining_ticks": 5, "recovery_remaining_ticks": 0}, 0, 100)
 	if first_slot.disabled or not first_slot.get_node("IconShade").visible or not str(first_slot.get_node("CooldownLabel").text).contains("CD") or not first_slot.get_node("HintLabel").visible:
 		_fail("MP shortage, cooldown, and GCD state should be visible while the request control remains enabled")
 		_finish(1)

@@ -9,7 +9,6 @@ const PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const DEMO_ROLES := ["player", "tank", "melee_dps", "magic_dps", "training_enemy"]
 const FIELD_REGION_ID := "forest"
 const SAVE_SLOT_URI := "user://HealerDuty/save.json"
-const PLAYER_SPEED := FieldBuilder.PLAYER_NAVIGATION_SPEED
 const GRAVITY := 24.0
 const CAMERA_ZOOM_STEP := 2.0
 const CAMERA_ZOOM_MIN := 12.0
@@ -807,6 +806,7 @@ func _movement_input_direction() -> Vector3:
 
 
 func _move_player(delta: float) -> void:
+	_sync_actor_navigation_speed(int(player.get_meta("entity_id", entity_ids_by_role.get("player", -1))), player)
 	var movement := Vector3.ZERO
 	if not knocked_out_roles.get("player", false):
 		movement = _movement_input_direction()
@@ -878,14 +878,6 @@ func _clear_player_routine_movement() -> void:
 
 
 func _move_followers(delta: float) -> void:
-	var party_navigation_speed := FieldBuilder.PARTY_COMBAT_NAVIGATION_SPEED if _movement_cadence_combat_active else FieldBuilder.PARTY_NAVIGATION_SPEED
-	for role in PARTY_ROLES:
-		if role == "player":
-			continue
-		var party_body := party_nodes.get(role) as CharacterBody3D
-		var party_agent := party_body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D if is_instance_valid(party_body) else null
-		if party_agent != null and not is_equal_approx(party_agent.max_speed, party_navigation_speed):
-			party_agent.max_speed = party_navigation_speed
 	var actions_by_id: Dictionary = {}
 	for action in core.call("npc_actions"):
 		if action is Dictionary:
@@ -898,6 +890,7 @@ func _move_followers(delta: float) -> void:
 		if role == "player":
 			continue
 		var body := actor_nodes_by_id[actor_id] as CharacterBody3D
+		_sync_actor_navigation_speed(actor_id, body)
 		var action_key: Variant = actor_id if actor_id >= 0 else -1
 		if knocked_out_roles.get(actor_id, false):
 			last_movement_signatures.erase(actor_id)
@@ -910,6 +903,19 @@ func _move_followers(delta: float) -> void:
 			continue
 		follower_status[_actor_navigation_key(actor_id, role)] = "idle" if role in ["enemy", "training_enemy"] else "no_core_action"
 		_move_follower_body(body, Vector3.ZERO, delta)
+
+
+func _sync_actor_navigation_speed(actor_id: int, body: CharacterBody3D) -> void:
+	if core == null or not is_instance_valid(body) or not core.has_method("actor_movement_speed_milli_mps"):
+		return
+	var speed_milli := int(core.call("actor_movement_speed_milli_mps", actor_id))
+	if speed_milli <= 0:
+		return
+	var agent := body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+	if agent != null:
+		var core_speed := float(speed_milli) / 1000.0
+		if not is_equal_approx(agent.max_speed, core_speed):
+			agent.max_speed = core_speed
 
 
 func _move_npc_action(actor_id: int, role: String, body: CharacterBody3D, action: Dictionary, delta: float) -> void:

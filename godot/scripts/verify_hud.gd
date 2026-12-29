@@ -483,7 +483,7 @@ func _verify_main_scene() -> void:
 				return
 		main.call("_refresh_hud")
 	var basic_slot := skill_slots.get_child(0) as Button
-	basic_slot.call("apply_status", {"cooldowns": {"al_heal": 5}, "gcd_remaining_ticks": 4, "recovery_remaining_ticks": 2}, 0)
+	basic_slot.call("apply_status", {"cooldowns": {"al_heal": 5}, "gcd_remaining_ticks": 4, "recovery_remaining_ticks": 2}, 0, 100)
 	if basic_slot.disabled or not str(basic_slot.get_node("HintLabel").text).contains("MP不足") or not bool(basic_slot.get_node("CooldownFill").visible):
 		_fail("MP/CD hints should not disable skill requests")
 		_finish(1)

@@ -549,10 +549,9 @@ impl Simulation {
                 return Err(invalid(SaveValidationError::InvalidProgression));
             };
             let status_bonuses = self.statuses.stat_bonuses(*actor);
-            if entity.current_hp()
-                > derived.maximum_hp_with_status_bonus(rules, status_bonuses.vitality())
+            if entity.current_hp() > derived.maximum_hp_with_status_bonus(rules, status_bonuses)
                 || entity.mana().current_mp()
-                    > derived.maximum_mp_with_status_bonus(rules, status_bonuses.intelligence())
+                    > derived.maximum_mp_with_status_bonus(rules, status_bonuses)
             {
                 return Err(invalid(SaveValidationError::InvalidProgression));
             }

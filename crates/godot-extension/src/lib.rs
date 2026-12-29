@@ -626,6 +626,13 @@ impl HealerCore {
                 "position",
                 Vector3::new(position.x(), position.y(), position.z()),
             );
+            if let Some(content) = self.content.as_ref()
+                && let Some(speed) = self
+                    .simulation
+                    .actor_movement_speed_milli_mps(content, actor)
+            {
+                dictionary.set("movement_speed", f64::from(speed) / 1000.0);
+            }
             if registration.identity().kind() == FieldActorKind::Monster
                 && let Some(monster) = self
                     .content
@@ -633,10 +640,6 @@ impl HealerCore {
                     .and_then(|content| content.monster(registration.identity().definition_id()))
             {
                 dictionary.set("appearance_key", monster.appearance_key());
-                dictionary.set(
-                    "movement_speed",
-                    f64::from(monster.movement_speed_milli_mps()) / 1000.0,
-                );
             }
             actors.push(&dictionary);
         }
@@ -1383,8 +1386,10 @@ impl HealerCore {
             dictionary.set("learned_rank", i64::from(learned_rank));
             dictionary.set("selected_rank", i64::from(selected_rank));
             dictionary.set("execution_state", rank_parameters.execution_state().key());
+            dictionary.set("dex_cast_reduction", skill.dex_cast_reduction());
             if rank_parameters.execution_state().is_usable() {
                 dictionary.set("mana_cost", i64::from(rank_parameters.mana_cost()));
+                dictionary.set("hp_cost", i64::from(rank_parameters.hp_cost()));
                 dictionary.set("cast_ticks", i64::from(rank_parameters.cast_ticks()));
                 dictionary.set(
                     "cooldown_ticks",
@@ -1408,6 +1413,7 @@ impl HealerCore {
                 rank_view.set("execution_state", parameters.execution_state().key());
                 if parameters.execution_state().is_usable() {
                     rank_view.set("mana_cost", i64::from(parameters.mana_cost()));
+                    rank_view.set("hp_cost", i64::from(parameters.hp_cost()));
                     rank_view.set("cast_ticks", i64::from(parameters.cast_ticks()));
                     rank_view.set("cooldown_ticks", i64::from(parameters.cooldown_ticks()));
                     rank_view.set("gcd_ticks", i64::from(parameters.gcd_ticks()));
@@ -2404,10 +2410,12 @@ impl HealerCore {
                 dictionary.set("appearance_key", monster.appearance_key());
                 dictionary.set("max_hp", i64::from(monster.max_hp()));
                 dictionary.set("max_mp", i64::from(monster.max_mp()));
-                dictionary.set(
-                    "movement_speed",
-                    f64::from(monster.movement_speed_milli_mps()) / 1000.0,
-                );
+                if let Some(speed) = self.simulation.actor_movement_speed_milli_mps(
+                    self.content.as_ref().expect("content exists"),
+                    actor,
+                ) {
+                    dictionary.set("movement_speed", f64::from(speed) / 1000.0);
+                }
             }
             events.push(&dictionary);
         }
@@ -2431,6 +2439,19 @@ impl HealerCore {
             FieldActorKind::Monster => "monster",
             FieldActorKind::TrainingFixture => "training_fixture",
         })
+    }
+
+    #[func]
+    fn actor_movement_speed_milli_mps(&self, actor_raw: i64) -> i64 {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            return 0;
+        };
+        let Some(content) = self.content.as_ref() else {
+            return 0;
+        };
+        self.simulation
+            .actor_movement_speed_milli_mps(content, EntityId::from_raw(actor))
+            .map_or(0, i64::from)
     }
 
     #[func]

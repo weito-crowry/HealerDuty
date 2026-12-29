@@ -1,5 +1,6 @@
-use crate::content::{EffectDefinition, SkillDamageFormula, SkillHealingFormula, ThreatMode};
-use crate::formulas::pre_renewal::magic_defense_components;
+use crate::content::{
+    EffectDefinition, SkillDamageFormula, SkillHealingFormula, SkillSuccessFormula, ThreatMode,
+};
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, EntityId,
     InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent, TargetRule,
@@ -10,6 +11,7 @@ use super::{
     magic::magic_attack_components_for_stats, magic::resolve_pre_renewal_magic_damage,
     status::ShieldAbsorption,
 };
+use crate::formulas::pre_renewal::{al_decagi_rate_basis_points, magic_defense_components};
 
 #[derive(Clone, Copy)]
 pub(super) struct EffectAttribution<'a> {
@@ -143,6 +145,9 @@ impl Simulation {
         }
         if actor_entity.mana().current_mp() < rank_parameters.mana_cost() {
             return Err(CombatRejectionReason::NotEnoughMana);
+        }
+        if rank_parameters.hp_cost() > 0 && actor_entity.current_hp() <= rank_parameters.hp_cost() {
+            return Err(CombatRejectionReason::NotEnoughHealth);
         }
         if check_readiness {
             let state = self
@@ -380,6 +385,14 @@ impl Simulation {
             } else {
                 None
             };
+        if rank_parameters.hp_cost() > 0
+            && self
+                .world
+                .entity(actor)
+                .is_none_or(|entity| entity.current_hp() <= rank_parameters.hp_cost())
+        {
+            return Err(CombatRejectionReason::NotEnoughHealth);
+        }
         if !self
             .world
             .mana_mut(actor)
@@ -392,6 +405,11 @@ impl Simulation {
             actor,
             amount: rank_parameters.mana_cost(),
         });
+        if rank_parameters.hp_cost() > 0 {
+            let health = self.world.health_mut(actor).expect("live actor has health");
+            let spent = health.apply_damage(rank_parameters.hp_cost());
+            debug_assert_eq!(spent, rank_parameters.hp_cost());
+        }
 
         for effect in effects {
             if !matches!(effect, EffectDefinition::Revive { .. })
@@ -467,6 +485,14 @@ impl Simulation {
                     internal_effects,
                 )?,
                 EffectDefinition::ApplyStatus { status_id } => {
+                    if !self.status_application_succeeds(
+                        skill.success_formula(),
+                        actor,
+                        target,
+                        skill_rank,
+                    ) {
+                        continue;
+                    }
                     let cleared_player_status = if status_id == "al_blessing"
                         && self.actor_is_player(target)
                         && self.statuses.has(target, "curse")
@@ -495,7 +521,10 @@ impl Simulation {
                         false
                     };
                     if !cleared_player_status {
-                        let duration = rank_parameters.effect().duration_ticks();
+                        let mut duration = rank_parameters.effect().duration_ticks();
+                        if status_id == "decrease_agi" && self.actor_is_player(target) {
+                            duration /= 2;
+                        }
                         self.apply_status_by_id_with_rank(
                             content,
                             actor,
@@ -555,6 +584,35 @@ impl Simulation {
             .tick
             .saturating_add(u64::from(rank_parameters.recovery_ticks()));
         Ok(())
+    }
+
+    fn status_application_succeeds(
+        &self,
+        formula: Option<SkillSuccessFormula>,
+        actor: EntityId,
+        target: EntityId,
+        rank: u8,
+    ) -> bool {
+        match formula {
+            None => true,
+            Some(SkillSuccessFormula::PreRenewalDecreaseAgi) => {
+                let caster_base_level = self
+                    .progression_character(actor)
+                    .map_or(1, |caster| caster.base_level());
+                let target_mdef = magic_defense_components(self.actor_effective_stats(target), 0)
+                    .hard
+                    .min(u64::from(u32::MAX)) as u32;
+                let Some(rate) = al_decagi_rate_basis_points(
+                    rank,
+                    u16::from(caster_base_level),
+                    self.actor_effective_stats(actor).intelligence(),
+                    target_mdef,
+                ) else {
+                    return false;
+                };
+                rate >= 10_000 || deterministic_status_roll(self.tick, actor, target, rank) < rate
+            }
+        }
     }
 
     pub(super) fn apply_damage_effect(
@@ -873,6 +931,19 @@ impl Simulation {
             }
         }
     }
+}
+
+fn deterministic_status_roll(tick: u64, actor: EntityId, target: EntityId, rank: u8) -> u32 {
+    let mut value = tick
+        ^ actor.as_u64().rotate_left(17)
+        ^ target.as_u64().rotate_left(39)
+        ^ u64::from(rank).rotate_left(53);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^= value >> 31;
+    (value % 10_000) as u32
 }
 
 fn scale_up(amount: u32, bonus_basis_points: u128) -> u32 {

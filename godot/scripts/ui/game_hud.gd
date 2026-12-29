@@ -1774,8 +1774,9 @@ func _update_player_combat_status(status: Dictionary, entities: Array, current_t
 			player = entity
 			break
 	var current_mp := int(player.get("current_mp", 0))
+	var current_hp := int(player.get("current_hp", 0))
 	for slot in _skill_slots:
-		slot.call("apply_status", status, current_mp)
+		slot.call("apply_status", status, current_mp, current_hp)
 	_update_combat_status_summary(status, entities, current_tick)
 
 

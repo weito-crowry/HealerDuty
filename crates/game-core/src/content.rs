@@ -930,6 +930,8 @@ pub struct SkillDefinition {
     effect_ids: Vec<String>,
     damage_formula: Option<SkillDamageFormula>,
     healing_formula: Option<SkillHealingFormula>,
+    dex_cast_reduction: bool,
+    success_formula: Option<SkillSuccessFormula>,
     target: TargetRule,
     range_m: u16,
     requires_line_of_sight: bool,
@@ -950,6 +952,7 @@ pub struct SkillRankParameters {
     rank: u8,
     display_name: Option<String>,
     mana_cost: u32,
+    hp_cost: u32,
     cast_ticks: u32,
     cooldown_ticks: u32,
     gcd_ticks: u32,
@@ -969,6 +972,9 @@ impl SkillRankParameters {
     }
     pub const fn mana_cost(&self) -> u32 {
         self.mana_cost
+    }
+    pub const fn hp_cost(&self) -> u32 {
+        self.hp_cost
     }
     pub const fn cast_ticks(&self) -> u32 {
         self.cast_ticks
@@ -996,6 +1002,12 @@ impl SkillRankParameters {
     pub fn effect_ids(&self) -> &[String] {
         &self.effect_ids
     }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillSuccessFormula {
+    PreRenewalDecreaseAgi,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -1114,6 +1126,12 @@ impl SkillDefinition {
     pub const fn healing_formula(&self) -> Option<SkillHealingFormula> {
         self.healing_formula
     }
+    pub const fn dex_cast_reduction(&self) -> bool {
+        self.dex_cast_reduction
+    }
+    pub const fn success_formula(&self) -> Option<SkillSuccessFormula> {
+        self.success_formula
+    }
     pub const fn target(&self) -> TargetRule {
         self.target
     }
@@ -1185,7 +1203,9 @@ pub enum StatusModifier {
     DamageBonus { basis_points: u32 },
     DamageReduction { basis_points: u32 },
     HealingReceivedReduction { basis_points: u32 },
-    StatBonus { stat: BaseStat, amount: u16 },
+    StatBonus { stat: BaseStat, amount: i32 },
+    StatBonusFlat { stat: BaseStat, amount: i32 },
+    MovementSpeedRate { amount: i16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1750,6 +1770,10 @@ struct RawSkill {
     damage_formula: Option<SkillDamageFormula>,
     #[serde(default)]
     healing_formula: Option<SkillHealingFormula>,
+    #[serde(default)]
+    dex_cast_reduction: bool,
+    #[serde(default)]
+    success_formula: Option<SkillSuccessFormula>,
     target: TargetRule,
     range_m: NonZeroU16,
     requires_line_of_sight: bool,
@@ -1773,6 +1797,8 @@ struct RawSkillRankParameters {
     display_name: Option<String>,
     #[serde(default)]
     mana_cost: Option<u32>,
+    #[serde(default)]
+    hp_cost: Option<u32>,
     #[serde(default)]
     cast_ticks: Option<u32>,
     #[serde(default)]
@@ -1839,7 +1865,7 @@ struct RawStatus {
 struct RawStatusModifier {
     kind: String,
     #[serde(default)]
-    amount: Option<NonZeroU32>,
+    amount: Option<i32>,
     #[serde(default)]
     basis_points: Option<u32>,
     #[serde(default)]
@@ -3226,6 +3252,7 @@ impl ContentPack {
                     rank: 1,
                     display_name: None,
                     mana_cost: raw_skill.mana_cost,
+                    hp_cost: 0,
                     cast_ticks: raw_skill.cast_ticks,
                     cooldown_ticks: raw_skill.cooldown_ticks,
                     gcd_ticks: raw_skill.gcd_ticks,
@@ -3308,6 +3335,7 @@ impl ContentPack {
                             rank: raw_rank.rank.get(),
                             display_name,
                             mana_cost: raw_rank.mana_cost.unwrap_or(raw_skill.mana_cost),
+                            hp_cost: raw_rank.hp_cost.unwrap_or(0),
                             cast_ticks: raw_rank.cast_ticks.unwrap_or(raw_skill.cast_ticks),
                             cooldown_ticks: raw_rank
                                 .cooldown_ticks
@@ -3334,6 +3362,36 @@ impl ContentPack {
                 }
                 rows.into_values().collect()
             };
+
+            if raw_skill.dex_cast_reduction
+                && rank_parameters.iter().any(|rank| rank.cast_ticks() == 0)
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.dex_cast_reduction"),
+                    "DEX cast reduction requires a positive base cast time on every rank"
+                        .to_owned(),
+                ));
+            }
+            if raw_skill.success_formula == Some(SkillSuccessFormula::PreRenewalDecreaseAgi)
+                && (raw_skill.target != TargetRule::Hostile
+                    || rank_parameters.iter().any(|rank| {
+                        rank.effect_ids().len() != 1
+                            || !rank.effect_ids().first().is_some_and(|effect_id| {
+                                matches!(
+                                    effects.get(effect_id),
+                                    Some(EffectDefinition::ApplyStatus { status_id })
+                                        if status_id == "decrease_agi"
+                                )
+                            })
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.success_formula"),
+                    "Pre-RE Decrease AGI success requires one hostile decrease_agi status effect on every rank".to_owned(),
+                ));
+            }
 
             if raw_skill.healing_formula == Some(SkillHealingFormula::PreRenewalAlHeal)
                 && (raw_skill.target != TargetRule::Friendly
@@ -3374,6 +3432,8 @@ impl ContentPack {
                 effect_ids,
                 damage_formula: raw_skill.damage_formula,
                 healing_formula: raw_skill.healing_formula,
+                dex_cast_reduction: raw_skill.dex_cast_reduction,
+                success_formula: raw_skill.success_formula,
                 target: raw_skill.target,
                 range_m: raw_skill.range_m.get(),
                 requires_line_of_sight: raw_skill.requires_line_of_sight,
@@ -4132,6 +4192,24 @@ impl ContentPack {
         self.statuses.get(status_id)
     }
 
+    pub(crate) fn maximum_status_effect_rank(&self, status_id: &str) -> u8 {
+        self.skills
+            .values()
+            .flat_map(SkillDefinition::rank_parameters_all)
+            .filter(|rank| {
+                rank.effect_ids().iter().any(|effect_id| {
+                    matches!(
+                        self.effects.get(effect_id),
+                        Some(EffectDefinition::ApplyStatus { status_id: applied })
+                            if applied == status_id
+                    )
+                })
+            })
+            .map(SkillRankParameters::rank)
+            .max()
+            .unwrap_or(1)
+    }
+
     pub fn npc_role(&self, role: NpcRole) -> Option<&NpcRoleDefinition> {
         self.npc_roles.get(&role)
     }
@@ -4547,21 +4625,23 @@ fn parse_status(
     let mut modifiers = Vec::with_capacity(raw.modifiers.len());
     for (modifier_index, modifier) in raw.modifiers.into_iter().enumerate() {
         let modifier_path = format!("{base}.modifiers[{modifier_index}]");
-        let (allow_amount, allow_basis_points, allow_stat) = match modifier.kind.as_str() {
-            "hot" | "dot" | "shield" => (true, false, false),
-            "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
-                (false, true, false)
-            }
-            "stat_bonus" => (true, false, true),
-            _ => {
-                return Err(ContentError::semantic(
-                    file,
-                    format!("{modifier_path}.kind"),
-                    format!("unknown status modifier kind '{}'", modifier.kind),
-                ));
-            }
-        };
-        if modifier.amount.is_some() && !allow_amount {
+        let (allow_positive_amount, allow_signed_amount, allow_basis_points, allow_stat) =
+            match modifier.kind.as_str() {
+                "hot" | "dot" | "shield" => (true, false, false, false),
+                "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
+                    (false, false, true, false)
+                }
+                "stat_bonus" | "stat_bonus_flat" => (false, true, false, true),
+                "movement_speed_rate" => (false, true, false, false),
+                _ => {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.kind"),
+                        format!("unknown status modifier kind '{}'", modifier.kind),
+                    ));
+                }
+            };
+        if modifier.amount.is_some() && !allow_positive_amount && !allow_signed_amount {
             return Err(ContentError::semantic(
                 file,
                 format!("{modifier_path}.amount"),
@@ -4589,28 +4669,44 @@ fn parse_status(
                 "stat_bonus requires a stat".to_owned(),
             ));
         }
-        if allow_stat
-            && modifier
-                .amount
-                .is_some_and(|amount| amount.get() > u32::from(u16::MAX))
-        {
+        if allow_signed_amount && modifier.amount.is_none_or(|amount| amount == 0) {
             return Err(ContentError::semantic(
                 file,
                 format!("{modifier_path}.amount"),
-                "stat bonus amount must not exceed 65535".to_owned(),
+                "signed modifier requires a nonzero amount".to_owned(),
             ));
         }
-        let amount = || {
-            modifier
-                .amount
-                .ok_or_else(|| {
-                    ContentError::semantic(
-                        file,
-                        format!("{modifier_path}.amount"),
-                        "missing required positive amount".to_owned(),
-                    )
-                })
-                .map(NonZeroU32::get)
+        if allow_positive_amount && modifier.amount.is_some_and(|amount| amount <= 0) {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.amount"),
+                "amount must be positive".to_owned(),
+            ));
+        }
+        let amount = || -> Result<u32, ContentError> {
+            let Some(value) = modifier.amount.filter(|value| *value > 0) else {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.amount"),
+                    "missing required positive amount".to_owned(),
+                ));
+            };
+            u32::try_from(value).map_err(|_| {
+                ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.amount"),
+                    "positive amount exceeds u32".to_owned(),
+                )
+            })
+        };
+        let signed_amount = || -> Result<i32, ContentError> {
+            modifier.amount.filter(|value| *value != 0).ok_or_else(|| {
+                ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.amount"),
+                    "missing required nonzero signed amount".to_owned(),
+                )
+            })
         };
         let basis_points = |maximum: u32| -> Result<u32, ContentError> {
             let value = modifier.basis_points.ok_or_else(|| {
@@ -4650,7 +4746,20 @@ fn parse_status(
             },
             "stat_bonus" => StatusModifier::StatBonus {
                 stat: modifier.stat.expect("stat_bonus requires stat"),
-                amount: amount()? as u16,
+                amount: signed_amount()?,
+            },
+            "stat_bonus_flat" => StatusModifier::StatBonusFlat {
+                stat: modifier.stat.expect("stat_bonus_flat requires stat"),
+                amount: signed_amount()?,
+            },
+            "movement_speed_rate" => StatusModifier::MovementSpeedRate {
+                amount: i16::try_from(signed_amount()?).map_err(|_| {
+                    ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.amount"),
+                        "movement speed rate adjustment must fit i16".to_owned(),
+                    )
+                })?,
             },
             _ => unreachable!("modifier kind validated above"),
         });

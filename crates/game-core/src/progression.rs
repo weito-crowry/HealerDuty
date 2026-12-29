@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::content::{ContentPack, EquipmentSlot, ItemKind, SkillTreeGrant};
 use crate::formulas::pre_renewal::{
     CLASSIC_INITIAL_STAT_POINTS, EffectiveCombatStats, base_level_stat_points_to_gain,
-    effective_combat_stats, stat_point_cost_to_raise, total_base_stat_points_at_level,
+    stat_point_cost_to_raise, total_base_stat_points_at_level,
 };
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +161,49 @@ impl BaseStats {
             BaseStat::Intelligence => self.intelligence = value,
             BaseStat::Dexterity => self.dexterity = value,
             BaseStat::Luck => self.luck = value,
+        }
+    }
+}
+
+/// Signed, temporary status modifiers. This shares one stat vector across buffs and debuffs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SignedStatModifiers {
+    strength: i32,
+    vitality: i32,
+    agility: i32,
+    intelligence: i32,
+    dexterity: i32,
+    luck: i32,
+}
+
+impl SignedStatModifiers {
+    pub(crate) const fn new(
+        strength: i32,
+        vitality: i32,
+        agility: i32,
+        intelligence: i32,
+        dexterity: i32,
+        luck: i32,
+    ) -> Self {
+        Self {
+            strength,
+            vitality,
+            agility,
+            intelligence,
+            dexterity,
+            luck,
+        }
+    }
+
+    pub(crate) const fn get(self, stat: BaseStat) -> i32 {
+        match stat {
+            BaseStat::Strength => self.strength,
+            BaseStat::Vitality => self.vitality,
+            BaseStat::Agility => self.agility,
+            BaseStat::Intelligence => self.intelligence,
+            BaseStat::Dexterity => self.dexterity,
+            BaseStat::Luck => self.luck,
         }
     }
 }
@@ -573,23 +616,23 @@ impl CharacterProgression {
     }
     pub(crate) fn effective_combat_stats_with_status(
         &self,
-        status_bonus: BaseStats,
+        status_bonus: SignedStatModifiers,
     ) -> EffectiveCombatStats {
         let equipment = self.equipment_stat_bonuses;
-        let bonus = BaseStats::new(
-            equipment.strength().saturating_add(status_bonus.strength()),
-            equipment.vitality().saturating_add(status_bonus.vitality()),
-            equipment.agility().saturating_add(status_bonus.agility()),
-            equipment
-                .intelligence()
-                .saturating_add(status_bonus.intelligence()),
-            equipment
-                .dexterity()
-                .saturating_add(status_bonus.dexterity()),
-            equipment.luck().saturating_add(status_bonus.luck()),
-        );
-        effective_combat_stats(self.base_stats, bonus)
-            .expect("validated character base stats remain within the classic range")
+        let effective = |stat: BaseStat| {
+            (i128::from(self.base_stats.get(stat))
+                + i128::from(equipment.get(stat))
+                + i128::from(status_bonus.get(stat)))
+            .clamp(0, i128::from(u16::MAX)) as u32
+        };
+        EffectiveCombatStats::new(
+            effective(BaseStat::Strength),
+            effective(BaseStat::Vitality),
+            effective(BaseStat::Agility),
+            effective(BaseStat::Intelligence),
+            effective(BaseStat::Dexterity),
+            effective(BaseStat::Luck),
+        )
     }
     pub fn equipment_instances(&self) -> impl Iterator<Item = &EquipmentInstance> {
         self.equipment_items.values()
@@ -1172,55 +1215,40 @@ impl CharacterProgression {
     }
 
     pub fn maximum_hp(&self, rules: &ProgressionRules) -> u32 {
-        self.maximum_hp_with_status_bonus(rules, 0)
+        self.maximum_hp_with_status_bonus(rules, SignedStatModifiers::default())
     }
 
     pub(crate) fn maximum_hp_with_status_bonus(
         &self,
         rules: &ProgressionRules,
-        status_vitality_bonus: u16,
+        status_bonus: SignedStatModifiers,
     ) -> u32 {
         let effective_vitality = self
-            .effective_combat_stats_with_status(BaseStats::new(
-                0,
-                status_vitality_bonus,
-                0,
-                0,
-                0,
-                0,
-            ))
+            .effective_combat_stats_with_status(status_bonus)
             .vitality();
-        let vitality_gain =
-            u64::from(effective_vitality.saturating_sub(u32::from(self.baseline_stats.vitality())));
-        (u64::from(self.baseline_max_hp)
-            .saturating_add(vitality_gain.saturating_mul(u64::from(rules.hp_per_vitality))))
-        .min(u64::from(u32::MAX)) as u32
+        let vitality_delta =
+            i128::from(effective_vitality) - i128::from(self.baseline_stats.vitality());
+        (i128::from(self.baseline_max_hp) + vitality_delta * i128::from(rules.hp_per_vitality))
+            .clamp(1, i128::from(u32::MAX)) as u32
     }
 
     pub fn maximum_mp(&self, rules: &ProgressionRules) -> u32 {
-        self.maximum_mp_with_status_bonus(rules, 0)
+        self.maximum_mp_with_status_bonus(rules, SignedStatModifiers::default())
     }
 
     pub(crate) fn maximum_mp_with_status_bonus(
         &self,
         rules: &ProgressionRules,
-        status_intelligence_bonus: u16,
+        status_bonus: SignedStatModifiers,
     ) -> u32 {
         let effective_intelligence = self
-            .effective_combat_stats_with_status(BaseStats::new(
-                0,
-                0,
-                0,
-                status_intelligence_bonus,
-                0,
-                0,
-            ))
+            .effective_combat_stats_with_status(status_bonus)
             .intelligence();
-        let intelligence_gain = u64::from(
-            effective_intelligence.saturating_sub(u32::from(self.baseline_stats.intelligence())),
-        );
-        let bonus = intelligence_gain.saturating_mul(u64::from(rules.mp_per_intelligence));
-        (u64::from(self.baseline_max_mp).saturating_add(bonus)).min(u64::from(u32::MAX)) as u32
+        let intelligence_delta =
+            i128::from(effective_intelligence) - i128::from(self.baseline_stats.intelligence());
+        (i128::from(self.baseline_max_mp)
+            + intelligence_delta * i128::from(rules.mp_per_intelligence))
+        .clamp(0, i128::from(u32::MAX)) as u32
     }
 
     pub(crate) fn power_multiplier_basis_points(
@@ -1228,20 +1256,18 @@ impl CharacterProgression {
         class: &ProgressionClass,
         rules: &ProgressionRules,
         healing: bool,
-        status_bonus: BaseStats,
+        status_bonus: SignedStatModifiers,
     ) -> u128 {
         let stat = if healing {
             class.healing_stat()
         } else {
             class.damage_stat()
         };
-        let gain = self
-            .effective_combat_stats_with_status(status_bonus)
-            .get(stat)
-            .saturating_sub(u32::from(self.baseline_stats.get(stat)));
-        10_000_u128.saturating_add(
-            u128::from(gain).saturating_mul(u128::from(rules.power_basis_points_per_point)),
-        )
+        let gain = i128::from(
+            self.effective_combat_stats_with_status(status_bonus)
+                .get(stat),
+        ) - i128::from(self.baseline_stats.get(stat));
+        (10_000_i128 + gain * i128::from(rules.power_basis_points_per_point)).max(0) as u128
     }
 
     pub fn stat_allocation_quote(

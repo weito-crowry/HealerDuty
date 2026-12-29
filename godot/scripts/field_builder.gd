@@ -9,9 +9,6 @@ const FieldEnvironmentVisuals = preload("res://scripts/field_environment_visuals
 
 const WORLD_SIZE := 64.0
 const NAVIGATION_SOURCE_GROUP := &"navigation_mesh_source_group"
-const PLAYER_NAVIGATION_SPEED := 6.0
-const PARTY_NAVIGATION_SPEED := 7.0
-const PARTY_COMBAT_NAVIGATION_SPEED := 5.5
 
 
 static func build(root: Node3D) -> NavigationRegion3D:
@@ -85,7 +82,6 @@ static func create_party_member(root: Node3D, role: String, spawn_position: Vect
 	navigation_agent.name = "NavigationAgent3D"
 	navigation_agent.radius = 0.52
 	navigation_agent.height = 1.7
-	navigation_agent.max_speed = PLAYER_NAVIGATION_SPEED if role == "player" else (PARTY_COMBAT_NAVIGATION_SPEED if role == "training_enemy" else PARTY_NAVIGATION_SPEED)
 	navigation_agent.path_desired_distance = 0.35
 	navigation_agent.path_max_distance = 4.0
 	navigation_agent.target_desired_distance = 1.0

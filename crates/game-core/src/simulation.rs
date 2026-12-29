@@ -57,6 +57,8 @@ use crate::{
     WorldState,
 };
 
+use crate::formulas::pre_renewal::movement_speed_milli_mps as apply_movement_speed_rate;
+
 pub const COMBAT_TICK_HZ: u32 = 20;
 pub const COMBAT_TICK_MILLISECONDS: u32 = 1000 / COMBAT_TICK_HZ;
 pub const CAST_MOVEMENT_INTERRUPT_DISTANCE_M: f64 = 0.1;
@@ -363,6 +365,7 @@ pub enum CombatRejectionReason {
     LineOfSightUnavailable,
     LineOfSightBlocked,
     NotEnoughMana,
+    NotEnoughHealth,
     AlreadyCasting,
     GlobalCooldown,
     Recovery,
@@ -394,6 +397,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
             Self::NotEnoughMana => "not_enough_mana",
+            Self::NotEnoughHealth => "not_enough_health",
             Self::AlreadyCasting => "already_casting",
             Self::GlobalCooldown => "global_cooldown",
             Self::Recovery => "recovery",
@@ -1010,6 +1014,32 @@ impl Simulation {
         self.field_actors
             .iter()
             .map(|(&actor, registration)| (actor, registration))
+    }
+
+    /// Core-authoritative field movement speed after active status effects.
+    pub fn actor_movement_speed_milli_mps(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> Option<u32> {
+        let registration = self.field_actors.get(&actor)?;
+        let base_milli_mps = match registration.identity().kind() {
+            FieldActorKind::Player => 6_000,
+            FieldActorKind::PartyMember => {
+                if self.combat_active() {
+                    5_500
+                } else {
+                    7_000
+                }
+            }
+            FieldActorKind::TrainingFixture => 5_500,
+            FieldActorKind::Monster => content
+                .monster(registration.identity().definition_id())?
+                .movement_speed_milli_mps() as u32,
+        };
+        let speed_rate =
+            100_i64.saturating_add(self.statuses.movement_speed_rate_adjustment(actor, content));
+        Some(apply_movement_speed_rate(base_milli_mps, speed_rate))
     }
 
     pub fn progression_character(&self, actor: EntityId) -> Option<&CharacterProgression> {
@@ -2539,9 +2569,15 @@ impl Simulation {
                     let rank_parameters = skill
                         .rank_parameters(skill_rank)
                         .expect("skill rank was validated");
-                    let completes_at_tick = self
-                        .tick
-                        .saturating_add(u64::from(rank_parameters.cast_ticks()));
+                    let cast_ticks = if skill.dex_cast_reduction() {
+                        crate::formulas::pre_renewal::dex_scaled_cast_ticks(
+                            rank_parameters.cast_ticks(),
+                            self.actor_effective_stats(*actor).dexterity(),
+                        )
+                    } else {
+                        rank_parameters.cast_ticks()
+                    };
+                    let completes_at_tick = self.tick.saturating_add(u64::from(cast_ticks));
                     let actor_position = self
                         .world
                         .entity(*actor)
@@ -2560,7 +2596,7 @@ impl Simulation {
                         skill_rank,
                         completes_at_tick,
                     });
-                    if rank_parameters.cast_ticks() == 0 {
+                    if cast_ticks == 0 {
                         if let Err(reason) = self.resolve_skill(
                             *actor,
                             *target,
@@ -3251,6 +3287,7 @@ mod growth_routine_tests {
                 None,
             )
             .unwrap();
+        simulation.allocate_character_id(actor).unwrap();
         let rules = content.progression().unwrap();
         simulation.progression.get_mut(&actor).unwrap().apply_xp(
             rules,
@@ -3258,6 +3295,487 @@ mod growth_routine_tests {
             rules.job_xp_thresholds()[1],
         );
         (content, simulation, actor)
+    }
+
+    fn add_save_party(content: &ContentPack, simulation: &mut Simulation, player: EntityId) {
+        for (role, definition_id, hp, mp) in [
+            (crate::NpcRole::Tank, "tank", 180, 100),
+            (crate::NpcRole::Melee, "melee", 110, 0),
+            (crate::NpcRole::Mage, "mage", 120, 100),
+        ] {
+            let actor = simulation
+                .spawn_entity_with_state(
+                    Health::new(hp, hp),
+                    Mana::new(mp, mp),
+                    Faction::Ally,
+                    WorldPosition::try_new(f32::from(role as u8 + 1), 0.0, 0.0).unwrap(),
+                )
+                .unwrap();
+            simulation
+                .register_field_actor(
+                    content,
+                    actor,
+                    FieldActorIdentity::new(
+                        FieldActorKind::PartyMember,
+                        definition_id,
+                        definition_id,
+                    ),
+                    Some(crate::NpcAssignment::new(actor, role, Some(player))),
+                )
+                .unwrap();
+            simulation.allocate_character_id(actor).unwrap();
+            simulation.party_roster.insert(actor);
+        }
+    }
+
+    fn learn_agi_rank_fixture(content: &ContentPack, simulation: &mut Simulation, actor: EntityId) {
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&actor).unwrap().apply_xp(
+            rules,
+            0,
+            rules.job_xp_thresholds()[6],
+        );
+        for node_id in [
+            "acolyte_al_heal_rank_2",
+            "acolyte_al_heal_rank_3",
+            "acolyte_al_incagi_rank_1",
+            "acolyte_al_incagi_rank_2",
+            "acolyte_al_incagi_rank_3",
+            "acolyte_al_decagi_rank_1",
+        ] {
+            simulation
+                .learn_skill_node(content, actor, node_id)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn learned_agi_rank_uses_normal_skill_path_and_roundtrips_active_status() {
+        let (content, mut simulation, player) = player_with_points(100);
+        learn_agi_rank_fixture(&content, &mut simulation, player);
+        add_save_party(&content, &mut simulation, player);
+        simulation
+            .select_skill_rank(&content, player, "al_incagi", 3)
+            .unwrap();
+        let los = LineOfSightResults::new();
+        let tick = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(player, player, "al_incagi")],
+                &los,
+            )
+            .unwrap();
+        assert!(tick.combat_rejections().is_empty());
+        assert!(tick.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted { skill_id, skill_rank: 3, completes_at_tick: 21, .. }
+                if skill_id == "al_incagi"
+        )));
+        for _ in 0..20 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 85);
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            76
+        );
+        assert!(simulation.statuses.has(player, "increase_agi"));
+        assert_eq!(simulation.actor_effective_stats(player).agility(), 6);
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, player),
+            Some(8_000)
+        );
+
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let loaded = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+        assert!(loaded.statuses.has(player, "increase_agi"));
+        assert_eq!(loaded.actor_effective_stats(player).agility(), 6);
+        assert_eq!(
+            loaded.actor_movement_speed_milli_mps(&content, player),
+            Some(8_000)
+        );
+    }
+
+    #[test]
+    fn dex_shortens_opted_in_agi_cast_on_core_tick_grid() {
+        let (content, mut simulation, player) = player_with_points(100);
+        learn_agi_rank_fixture(&content, &mut simulation, player);
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .set_equipment_stat_bonuses(crate::BaseStats::new(0, 0, 0, 0, 74, 0));
+        assert_eq!(simulation.actor_effective_stats(player).dexterity(), 75);
+        let tick = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_incagi",
+                    1,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(tick.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted { skill_id, skill_rank: 1, completes_at_tick: 11, .. }
+                if skill_id == "al_incagi"
+        )));
+    }
+
+    #[test]
+    fn incagi_rejects_hp_cost_boundary_without_spending_mp() {
+        let (content, mut simulation, player) = player_with_points(15);
+        learn_agi_rank_fixture(&content, &mut simulation, player);
+        let mp_before = simulation
+            .world()
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp();
+        let tick = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_incagi",
+                    1,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(
+            tick.combat_rejections()
+                .iter()
+                .any(|rejection| { rejection.reason() == CombatRejectionReason::NotEnoughHealth })
+        );
+        assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 15);
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            mp_before
+        );
+
+        let (content, mut simulation, player) = player_with_points(16);
+        learn_agi_rank_fixture(&content, &mut simulation, player);
+        let los = LineOfSightResults::new();
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_incagi",
+                    1,
+                )],
+                &los,
+            )
+            .unwrap();
+        for _ in 0..20 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        assert!(simulation.statuses.has(player, "increase_agi"));
+        assert_eq!(simulation.world().entity(player).unwrap().current_hp(), 1);
+    }
+
+    #[test]
+    fn decagi_uses_fixed_success_formula_and_affects_unprogressed_enemy_stats() {
+        let (content, mut simulation, player) = player_with_points(100);
+        learn_agi_rank_fixture(&content, &mut simulation, player);
+        let target = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::default(),
+                Faction::Enemy,
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        simulation.tick = 2;
+        let mut los = LineOfSightResults::new();
+        los.clear(player, target);
+        let first_tick = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    target,
+                    "al_decagi",
+                    1,
+                )],
+                &los,
+            )
+            .unwrap();
+        assert!(first_tick.combat_rejections().is_empty());
+        for _ in 0..20 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        assert!(simulation.statuses.has(target, "decrease_agi"));
+        assert_eq!(simulation.actor_effective_stats(target).agility(), 0);
+    }
+
+    #[test]
+    fn inc_dec_mutually_replace_and_keep_pc_and_npc_speed_core_authoritative() {
+        let (content, mut simulation, player) = player_with_points(100);
+        let npc = simulation
+            .spawn_entity_with_state(
+                Health::new(110, 110),
+                Mana::default(),
+                Faction::Ally,
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                npc,
+                FieldActorIdentity::new(FieldActorKind::PartyMember, "tank", "試験tank"),
+                Some(crate::NpcAssignment::new(
+                    npc,
+                    crate::NpcRole::Tank,
+                    Some(player),
+                )),
+            )
+            .unwrap();
+        let mut effects = Vec::new();
+        for target in [player, npc] {
+            assert!(simulation.apply_status_by_id_with_rank(
+                &content,
+                player,
+                target,
+                "increase_agi",
+                Some("al_incagi"),
+                10,
+                Some(1_000),
+                &mut effects,
+            ));
+        }
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, player),
+            Some(8_000)
+        );
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, npc),
+            Some(9_333)
+        );
+        assert_eq!(simulation.actor_effective_stats(player).agility(), 13);
+        assert_eq!(simulation.actor_effective_stats(npc).agility(), 13);
+
+        for target in [player, npc] {
+            assert!(simulation.apply_status_by_id_with_rank(
+                &content,
+                player,
+                target,
+                "decrease_agi",
+                Some("al_decagi"),
+                10,
+                Some(1_000),
+                &mut effects,
+            ));
+            assert!(!simulation.statuses.has(target, "increase_agi"));
+            assert!(simulation.statuses.has(target, "decrease_agi"));
+        }
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, player),
+            Some(4_800)
+        );
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, npc),
+            Some(5_600)
+        );
+        assert_eq!(simulation.actor_effective_stats(player).agility(), 0);
+        assert_eq!(simulation.actor_effective_stats(npc).agility(), 0);
+        for target in [player, npc] {
+            assert!(simulation.remove_status_by_id(
+                &content,
+                player,
+                target,
+                "decrease_agi",
+                Some("al_decagi"),
+                &mut effects,
+            ));
+        }
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, player),
+            Some(6_000)
+        );
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, npc),
+            Some(7_000)
+        );
+    }
+
+    #[test]
+    fn decagi_halves_duration_only_for_player_targets() {
+        let content = ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new_practice();
+        let caster = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Enemy,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        simulation.tick = 1;
+        let mut los = LineOfSightResults::new();
+        los.clear(caster, player);
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    caster,
+                    player,
+                    "al_decagi",
+                    10,
+                )],
+                &los,
+            )
+            .unwrap();
+        for _ in 0..20 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        let remaining = simulation
+            .statuses
+            .observations(player, simulation.tick())
+            .into_iter()
+            .find(|status| status.id() == "decrease_agi")
+            .map(|status| status.remaining_ticks());
+        assert_eq!(remaining, Some(1_300));
+        assert_eq!(
+            simulation.actor_movement_speed_milli_mps(&content, player),
+            Some(4_800)
+        );
+    }
+
+    #[test]
+    fn temporary_blessing_and_stat_change_clamp_hp_mp_back_to_current_maximums() {
+        let (content, mut simulation, player) = player_with_points(100);
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .set_equipment_stat_bonuses(crate::BaseStats::new(0, 1, 0, 0, 0, 0));
+        simulation.refresh_effective_resources(&content, player);
+        assert_eq!(simulation.world().entity(player).unwrap().maximum_hp(), 112);
+        let restored = simulation.world.health_mut(player).unwrap().heal(12);
+        assert_eq!(restored, 12);
+
+        let mut effects = Vec::new();
+        assert!(simulation.apply_status_by_id_with_rank(
+            &content,
+            player,
+            player,
+            "al_blessing",
+            Some("al_blessing"),
+            10,
+            Some(200),
+            &mut effects,
+        ));
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .maximum_mp(),
+            180
+        );
+        let restored_mp = simulation.world.mana_mut(player).unwrap().restore(80);
+        assert_eq!(restored_mp, 80);
+
+        assert!(simulation.remove_status_by_id(
+            &content,
+            player,
+            player,
+            "al_blessing",
+            Some("al_blessing"),
+            &mut effects,
+        ));
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .set_equipment_stat_bonuses(crate::BaseStats::new(0, 0, 0, 0, 0, 0));
+        simulation.refresh_effective_resources(&content, player);
+        let entity = simulation.world().entity(player).unwrap();
+        assert_eq!(entity.maximum_hp(), 100);
+        assert_eq!(entity.current_hp(), 100);
+        assert_eq!(entity.mana().maximum_mp(), 100);
+        assert_eq!(entity.mana().current_mp(), 100);
+    }
+
+    #[test]
+    fn replace_status_save_rejects_rank_cache_mismatch_and_duplicate_sources() {
+        let (content, mut simulation, player) = player_with_points(100);
+        add_save_party(&content, &mut simulation, player);
+        let other_source = *simulation.party_roster.iter().next().unwrap();
+        let mut effects = Vec::new();
+        assert!(simulation.apply_status_by_id_with_rank(
+            &content,
+            player,
+            player,
+            "increase_agi",
+            Some("al_incagi"),
+            3,
+            Some(200),
+            &mut effects,
+        ));
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let mut invalid_rank: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        invalid_rank["simulation"]["statuses"]["entries"][0]["instance"]["effect_rank"] =
+            serde_json::Value::from(11);
+        assert!(matches!(
+            Simulation::from_save_json(&content, "forest", &invalid_rank.to_string()),
+            Err(crate::SaveError::InvalidSnapshot(_))
+        ));
+
+        let mut invalid_cache: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        invalid_cache["simulation"]["statuses"]["entries"][0]["instance"]["stat_bonus_flat"]["agility"] =
+            serde_json::Value::from(3);
+        assert!(matches!(
+            Simulation::from_save_json(&content, "forest", &invalid_cache.to_string()),
+            Err(crate::SaveError::InvalidSnapshot(_))
+        ));
+
+        let mut duplicate: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        let entries = duplicate["simulation"]["statuses"]["entries"]
+            .as_array_mut()
+            .unwrap();
+        let mut second_entry = entries[0].clone();
+        second_entry["key"]["source"] = serde_json::to_value(other_source).unwrap();
+        entries.push(second_entry);
+        assert!(matches!(
+            Simulation::from_save_json(&content, "forest", &duplicate.to_string()),
+            Err(crate::SaveError::InvalidSnapshot(_))
+        ));
     }
 
     #[test]

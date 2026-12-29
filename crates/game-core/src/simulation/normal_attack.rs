@@ -460,7 +460,20 @@ impl Simulation {
             .map(|progression| {
                 progression.effective_combat_stats_with_status(self.statuses.stat_bonuses(actor))
             })
-            .unwrap_or_else(|| EffectiveCombatStats::new(1, 1, 1, 1, 1, 1))
+            .unwrap_or_else(|| {
+                let bonuses = self.statuses.stat_bonuses(actor);
+                let effective = |stat| {
+                    (1_i128 + i128::from(bonuses.get(stat))).clamp(0, i128::from(u16::MAX)) as u32
+                };
+                EffectiveCombatStats::new(
+                    effective(crate::BaseStat::Strength),
+                    effective(crate::BaseStat::Vitality),
+                    effective(crate::BaseStat::Agility),
+                    effective(crate::BaseStat::Intelligence),
+                    effective(crate::BaseStat::Dexterity),
+                    effective(crate::BaseStat::Luck),
+                )
+            })
     }
 
     fn normal_attack_skill_id<'a>(

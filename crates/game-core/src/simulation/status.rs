@@ -3,7 +3,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::combat::EffectAttribution;
-use crate::{BaseStats, ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
+use crate::progression::SignedStatModifiers;
+use crate::{BaseStat, ContentPack, InternalEffectEvent, Simulation, SimulationEvent};
 use crate::{EntityId, StatusClassification, StatusDefinition, StatusModifier, StatusStacking};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -68,7 +69,9 @@ struct StatusInstance {
     #[serde(default = "default_status_rank")]
     effect_rank: u8,
     #[serde(default)]
-    stat_bonus_per_rank: Option<BaseStats>,
+    stat_bonus_per_rank: Option<SignedStatModifiers>,
+    #[serde(default)]
+    stat_bonus_flat: Option<SignedStatModifiers>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -155,10 +158,13 @@ impl StatusStore {
         tick: u64,
         content: &crate::ContentPack,
     ) -> bool {
+        let mut unique_replace_statuses = BTreeSet::new();
         self.entries.iter().all(|(key, instance)| {
             let Some(definition) = content.status(key.status_id.as_str()) else {
                 return false;
             };
+            let expected_per_rank = stat_bonus_per_rank(definition.modifiers());
+            let expected_flat = stat_bonus_flat(definition.modifiers());
             if world.entity(key.target).is_none()
                 || world.entity(key.source).is_none()
                 || instance.classification != definition.classification()
@@ -167,7 +173,19 @@ impl StatusStore {
                 || instance.stacks == 0
                 || instance.stacks > definition.stacking().maximum_stacks()
                 || instance.effect_rank == 0
+                || instance.effect_rank > content.maximum_status_effect_rank(&key.status_id)
+                || instance
+                    .stat_bonus_per_rank
+                    .is_some_and(|cached| cached != expected_per_rank)
+                || instance
+                    .stat_bonus_flat
+                    .is_some_and(|cached| cached != expected_flat)
                 || instance.expires_at_tick <= tick
+            {
+                return false;
+            }
+            if definition.stacking() == StatusStacking::Replace
+                && !unique_replace_statuses.insert((key.target, key.status_id.as_str()))
             {
                 return false;
             }
@@ -202,6 +220,13 @@ impl StatusStore {
         duration_ticks: Option<u32>,
     ) -> u8 {
         let status_id = definition.id();
+        if definition.stacking() == StatusStacking::Replace {
+            self.entries.retain(|existing_key, _| {
+                existing_key.target != target
+                    || existing_key.status_id != status_id
+                    || existing_key.source == source
+            });
+        }
         let key = StatusKey {
             target,
             status_id: status_id.to_owned(),
@@ -217,6 +242,7 @@ impl StatusStore {
         let shield = shield_amount_per_stack(definition.modifiers());
         let effect_rank = effect_rank.max(1);
         let stat_bonus_per_rank = Some(stat_bonus_per_rank(definition.modifiers()));
+        let stat_bonus_flat = Some(stat_bonus_flat(definition.modifiers()));
 
         if let Some(existing) = self.entries.get_mut(&key) {
             existing.display_name = definition.short_name().to_owned();
@@ -246,6 +272,7 @@ impl StatusStore {
             existing.next_period_tick = next_period_tick;
             existing.effect_rank = effect_rank;
             existing.stat_bonus_per_rank = stat_bonus_per_rank;
+            existing.stat_bonus_flat = stat_bonus_flat;
             existing.stacks
         } else {
             self.entries.insert(
@@ -260,6 +287,7 @@ impl StatusStore {
                     remaining_shield: shield,
                     effect_rank,
                     stat_bonus_per_rank,
+                    stat_bonus_flat,
                 },
             );
             1
@@ -288,34 +316,57 @@ impl StatusStore {
             .collect()
     }
 
-    pub fn stat_bonuses(&self, target: EntityId) -> BaseStats {
-        let mut bonuses = [0_u64; 6];
+    pub fn stat_bonuses(&self, target: EntityId) -> SignedStatModifiers {
+        let mut bonuses = [0_i128; 6];
         for instance in self
             .entries
             .iter()
             .filter(|(key, _)| key.target == target)
             .map(|(_, instance)| instance)
         {
-            let Some(per_rank) = instance.stat_bonus_per_rank else {
-                continue;
-            };
-            let multiplier =
-                u64::from(instance.effect_rank).saturating_mul(u64::from(instance.stacks));
+            let per_rank = instance.stat_bonus_per_rank.unwrap_or_default();
+            let flat = instance.stat_bonus_flat.unwrap_or_default();
+            let multiplier = i128::from(instance.effect_rank) * i128::from(instance.stacks);
+            let flat_multiplier = i128::from(instance.stacks);
             for (index, stat) in crate::BaseStat::ALL.into_iter().enumerate() {
-                bonuses[index] = bonuses[index]
-                    .saturating_add(u64::from(per_rank.get(stat)).saturating_mul(multiplier));
+                bonuses[index] += i128::from(per_rank.get(stat)) * multiplier
+                    + i128::from(flat.get(stat)) * flat_multiplier;
             }
         }
-        let stat = |index: usize| bonuses[index].min(u64::from(u16::MAX)) as u16;
-        BaseStats::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
+        let stat =
+            |index: usize| bonuses[index].clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
+        SignedStatModifiers::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
+    }
+
+    pub fn movement_speed_rate_adjustment(&self, target: EntityId, content: &ContentPack) -> i64 {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.target == target)
+            .filter_map(|(key, instance)| {
+                let definition = content.status_definition(&key.status_id)?;
+                let adjustment = definition
+                    .modifiers()
+                    .iter()
+                    .filter_map(|modifier| match modifier {
+                        StatusModifier::MovementSpeedRate { amount } => Some(i64::from(*amount)),
+                        _ => None,
+                    })
+                    .fold(0_i64, i64::saturating_add);
+                Some(adjustment.saturating_mul(i64::from(instance.stacks)))
+            })
+            .fold(0_i64, i64::saturating_add)
     }
 
     pub fn restore_stat_bonus_cache(&mut self, content: &ContentPack) {
         for (key, instance) in &mut self.entries {
+            let Some(definition) = content.status_definition(&key.status_id) else {
+                continue;
+            };
             if instance.stat_bonus_per_rank.is_none() {
-                instance.stat_bonus_per_rank = content
-                    .status_definition(&key.status_id)
-                    .map(|definition| stat_bonus_per_rank(definition.modifiers()));
+                instance.stat_bonus_per_rank = Some(stat_bonus_per_rank(definition.modifiers()));
+            }
+            if instance.stat_bonus_flat.is_none() {
+                instance.stat_bonus_flat = Some(stat_bonus_flat(definition.modifiers()));
             }
         }
     }
@@ -665,7 +716,9 @@ impl Simulation {
                     | StatusModifier::DamageBonus { .. }
                     | StatusModifier::DamageReduction { .. }
                     | StatusModifier::HealingReceivedReduction { .. }
-                    | StatusModifier::StatBonus { .. } => {}
+                    | StatusModifier::StatBonus { .. }
+                    | StatusModifier::StatBonusFlat { .. }
+                    | StatusModifier::MovementSpeedRate { .. } => {}
                 }
             }
         }
@@ -717,6 +770,21 @@ impl Simulation {
         let Some(definition) = content.status_definition(status_id) else {
             return false;
         };
+        let opposite_status_id = match status_id {
+            "increase_agi" => Some("decrease_agi"),
+            "decrease_agi" => Some("increase_agi"),
+            _ => None,
+        };
+        if let Some(opposite_status_id) = opposite_status_id {
+            self.remove_status_by_id(
+                content,
+                source,
+                target,
+                opposite_status_id,
+                skill_id,
+                internal_effects,
+            );
+        }
         let replaced = if definition.stacking() == StatusStacking::Replace {
             self.statuses.remove_all(target, status_id)
         } else {
@@ -792,8 +860,8 @@ impl Simulation {
         let status_bonuses = self.statuses.stat_bonuses(actor);
         self.world.set_maximum_resources(
             actor,
-            character.maximum_hp_with_status_bonus(rules, status_bonuses.vitality()),
-            character.maximum_mp_with_status_bonus(rules, status_bonuses.intelligence()),
+            character.maximum_hp_with_status_bonus(rules, status_bonuses),
+            character.maximum_mp_with_status_bonus(rules, status_bonuses),
         );
     }
 
@@ -877,22 +945,41 @@ fn default_status_rank() -> u8 {
     1
 }
 
-fn stat_bonus_per_rank(modifiers: &[StatusModifier]) -> BaseStats {
-    let mut bonuses = [0_u32; 6];
+fn stat_bonus_per_rank(modifiers: &[StatusModifier]) -> SignedStatModifiers {
+    let mut bonuses = [0_i128; 6];
     for modifier in modifiers {
         let StatusModifier::StatBonus { stat, amount } = modifier else {
             continue;
         };
-        let index = match stat {
-            crate::BaseStat::Strength => 0,
-            crate::BaseStat::Vitality => 1,
-            crate::BaseStat::Agility => 2,
-            crate::BaseStat::Intelligence => 3,
-            crate::BaseStat::Dexterity => 4,
-            crate::BaseStat::Luck => 5,
-        };
-        bonuses[index] = bonuses[index].saturating_add(u32::from(*amount));
+        bonuses[stat_index(*stat)] += i128::from(*amount);
     }
-    let stat = |index: usize| bonuses[index].min(u32::from(u16::MAX)) as u16;
-    BaseStats::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
+    signed_stats_from_array(bonuses)
+}
+
+fn stat_bonus_flat(modifiers: &[StatusModifier]) -> SignedStatModifiers {
+    let mut bonuses = [0_i128; 6];
+    for modifier in modifiers {
+        let StatusModifier::StatBonusFlat { stat, amount } = modifier else {
+            continue;
+        };
+        bonuses[stat_index(*stat)] += i128::from(*amount);
+    }
+    signed_stats_from_array(bonuses)
+}
+
+fn stat_index(stat: BaseStat) -> usize {
+    match stat {
+        BaseStat::Strength => 0,
+        BaseStat::Vitality => 1,
+        BaseStat::Agility => 2,
+        BaseStat::Intelligence => 3,
+        BaseStat::Dexterity => 4,
+        BaseStat::Luck => 5,
+    }
+}
+
+fn signed_stats_from_array(bonuses: [i128; 6]) -> SignedStatModifiers {
+    let stat =
+        |index: usize| bonuses[index].clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
+    SignedStatModifiers::new(stat(0), stat(1), stat(2), stat(3), stat(4), stat(5))
 }

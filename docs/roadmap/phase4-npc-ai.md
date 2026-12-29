@@ -112,3 +112,23 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 | Windows GUI目視 | `NOT_RUN`。main sceneの自動/headless受入とは区別 |
 
 既存操作は変更なし。F5でAttack開始、F6で撤退、J/K/G/BでFollow/Wait/Gather/Rest、C/PでCamp/MoveWithPlayer。全profile式、暫定値、比較理由、結果は[4E/F設計契約](../design/phase4ef-npc-personality-integration.md)を参照する。Phase 5本格UI/report、Phase 6敵種/spawn/複数群/ボス/world roster、Phase 7成長/装備/永続ID、Phase 9の持続的NPC社会は後続課題。数値は引き続きPhase 4の暫定値とする。
+
+## Phase 4-C2: Increase AGI / Decrease AGI（2026-12-30）
+
+確定契約・固定rAthena Pre-RE source照合・未整備依存は[Phase 4-C2設計](../design/phase4c2-increase-decrease-agi.md)に記録する。
+
+- `al_incagi` / `al_decagi` の全10rank、rank別SP・HP・時間・cast/recovery・9m暫定を通常core request経路へ追加。DECAGIはcaster BaseLv/effective INT、target hard MDEF resistance、source rounding/capを反映し、player相手durationを半分にする。相互解除、Replace再付与、rank-aware skill tree/HUD表示を追加した。
+- Signed status stat modifiersでlower bound/overflowを処理し、VIT/INT変更に伴う最大HP/MPを再計算してcurrent値をclampする。status save cache・content rank・Replace重複を検証する。save schemaは変更していない。
+- Coreがauthoritativeな速度projectionを返し、Godotのplayer/NPC NavigationAgentとCharacterBody実移動を同期する。Pre-RE ASPDは既存effective AGI経路を使うため、Renewal専用のrank bonusを重ねない。DEX cast reductionは明示opt-inの新しいAGI skillだけに適用した。
+
+|確認|結果|
+|---|---|
+|Rust format / `cargo check --workspace` / `cargo test --workspace`|PASS、467 passed / 0 failed|
+|Clippy全workspace/all-targets|既存4 lint categoryを個別allowした再実行PASS。strict `-D warnings`の既存警告箇所は設計記録へ記録し、今回taskで変更していない。|
+|CLI `--progression-scenario`|PASS、rank/cost/HP boundary/DECAGI chance/core speed/request integration。非Victory再発なし。|
+|Windows `scripts/build-godot.ps1` + `scripts/verify-godot.ps1`|PASS、release GDExtension build/deployとGodot 4.7.2 headless bridge。|
+|`scripts/verify-field.ps1` / `scripts/verify-progression.ps1`|PASS、実main sceneでPC/NPCの実移動、status表示、reset速度復帰、progression regressionを確認。|
+|`scripts/verify-hud.ps1` / `scripts/verify-phase8g.ps1`|PASS、14 slot HUDと既存表示境界、icon/rank、status/perception、roster/overlayを確認。|
+|GUI目視/OS mouse|`NOT_RUN`。headless受入と分離。|
+
+9-cellからmeterへのscale、hard MDEFのactor/equipment/monster content入力、Item resistance/BossResist/status DB min-rate、関連する他statusは未整備依存のまま。9mは暫定値。GUI人手受入は未実施。

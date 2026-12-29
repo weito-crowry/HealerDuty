@@ -93,6 +93,8 @@
     {"id": "apply_regeneration", "kind": "apply_status", "status_id": "regeneration"},
     {"id": "apply_barrier", "kind": "apply_status", "status_id": "barrier"},
     {"id": "apply_blessing", "kind": "apply_status", "status_id": "blessing"},
+    {"id": "apply_increase_agi", "kind": "apply_status", "status_id": "increase_agi"},
+    {"id": "apply_decrease_agi", "kind": "apply_status", "status_id": "decrease_agi"},
     {"id": "apply_al_blessing", "kind": "apply_status", "status_id": "al_blessing"},
     {"id": "apply_protection", "kind": "apply_status", "status_id": "protection"},
     {"id": "apply_poison", "kind": "apply_status", "status_id": "poison"},
@@ -107,6 +109,8 @@
     {"id": "regeneration", "short_name": "再生", "description": "一定間隔でHPを回復します。", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
     {"id": "barrier", "short_name": "障壁", "description": "被ダメージを盾で吸収します。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "shield", "amount": 60}]},
     {"id": "blessing", "short_name": "祝福", "description": "与えるダメージを高めます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_bonus", "basis_points": 1500}]},
+    {"id": "increase_agi", "short_name": "速度増加", "description": "AGIと移動速度が上がります。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "agility", "amount": 1}, {"kind": "stat_bonus_flat", "stat": "agility", "amount": 2}, {"kind": "movement_speed_rate", "amount": -25}]},
+    {"id": "decrease_agi", "short_name": "速度減少", "description": "AGIと移動速度が下がります。", "classification": "harmful", "duration_ticks": 800, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "agility", "amount": -1}, {"kind": "stat_bonus_flat", "stat": "agility", "amount": -2}, {"kind": "movement_speed_rate", "amount": 25}]},
     {"id": "al_blessing", "short_name": "ブレッシング", "description": "STR/INT/DEXが使用rank分上昇します。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "strength", "amount": 1}, {"kind": "stat_bonus", "stat": "intelligence", "amount": 1}, {"kind": "stat_bonus", "stat": "dexterity", "amount": 1}]},
     {"id": "protection", "short_name": "守護", "description": "受けるダメージを抑えます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
     {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]}
@@ -766,247 +770,332 @@
         }
       ]
     },
-    {
+        {
       "id": "al_incagi",
       "job_id": "acolyte",
       "player_classes": [
         "healer"
       ],
       "display_name": "速度増加 (AL_INCAGI)",
-      "description": "AGI・移動速度・ASPD status効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "味方1人のAGIと移動速度を上げます。rankに応じてHP15とSPを消費します。",
+      "execution_state": "implemented",
       "target": "friendly",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 18,
+      "cast_ticks": 20,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
+      "recovery_ticks": 20,
       "interrupt_on_movement": false,
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 18,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 1200
+          }
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 21,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 1600
+          }
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 24,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 2000
+          }
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 27,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 2400
+          }
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 30,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 2800
+          }
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 33,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 3200
+          }
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 36,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 3600
+          }
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 39,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 4000
+          }
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 42,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 4400
+          }
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 45,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 15,
+          "effect": {
+            "duration_ticks": 4800
+          }
         }
-      ]
+      ],
+      "effect_id": "apply_increase_agi",
+      "dex_cast_reduction": true
     },
-    {
+        {
       "id": "al_decagi",
       "job_id": "acolyte",
       "player_classes": [
         "healer"
       ],
       "display_name": "速度減少 (AL_DECAGI)",
-      "description": "AGI・移動速度status効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "敵1体のAGIと移動速度を下げます。対象のMDEFで抵抗されます。",
+      "execution_state": "implemented",
       "target": "hostile",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 15,
+      "cast_ticks": 20,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
+      "recovery_ticks": 20,
       "interrupt_on_movement": false,
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 15,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 800
+          }
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 17,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 1000
+          }
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 19,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 1200
+          }
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 21,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 1400
+          }
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 23,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 1600
+          }
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 25,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 1800
+          }
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 27,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 2000
+          }
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 29,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 2200
+          }
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 31,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 2400
+          }
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 33,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "hp_cost": 0,
+          "effect": {
+            "duration_ticks": 2600
+          }
         }
-      ]
+      ],
+      "effect_id": "apply_decrease_agi",
+      "dex_cast_reduction": true,
+      "success_formula": "pre_renewal_decrease_agi"
     },
     {
       "id": "al_holywater",

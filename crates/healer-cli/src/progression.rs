@@ -7,12 +7,13 @@ use std::{
 };
 
 use healer_duty_core::{
-    AreaTargetShape, AutonomousHuntingState, BaseStat, CombatEvent, CombatOutcome, CombatRequest,
-    CombatRewardSummary, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
-    FieldActorKind, FieldLifecycleEvent, Health, HealthCondition, HealthObservation,
-    InternalEffectEvent, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
-    NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
-    PerceptionAxis, Simulation, SimulationEvent, TelegraphId, TelegraphVisual, WorldPosition,
+    AreaTargetShape, AutonomousHuntingState, BaseStat, CombatEvent, CombatOutcome,
+    CombatRejectionReason, CombatRequest, CombatRewardSummary, ContentPack, EntityId,
+    EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent, Health,
+    HealthCondition, HealthObservation, InternalEffectEvent, LineOfSight, LineOfSightResults, Mana,
+    NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialSnapshot, ObservationTier,
+    PartyHuntingMode, PartyOrder, PerceptionAxis, Simulation, SimulationEvent, TelegraphId,
+    TelegraphVisual, WorldPosition,
 };
 
 const MAX_FIELD_FIGHT_TICKS: usize = 400;
@@ -79,6 +80,7 @@ struct SaveRoundtrip {
 
 pub fn run_scenario() -> Result<String, String> {
     let content = ContentPack::embedded_demo().map_err(|error| error.to_string())?;
+    verify_agi_skills(&content)?;
     let first = run_field_cycle(&content)?;
     let repeat = run_field_cycle(&content)?;
     if first != repeat {
@@ -203,6 +205,11 @@ pub fn run_scenario() -> Result<String, String> {
     .unwrap();
     writeln!(
         output,
+        "AGI skills: all ranks, HP 15/16 boundary, fixed DEC chance, core speed and normal CombatRequest path PASS"
+    )
+    .unwrap();
+    writeln!(
+        output,
         "perception: hp none→basic→precise; removing sensing_charm retained the learned Precise tier"
     )
     .unwrap();
@@ -239,6 +246,195 @@ pub fn run_scenario() -> Result<String, String> {
     )
     .unwrap();
     Ok(output)
+}
+
+fn verify_agi_skills(content: &ContentPack) -> Result<(), String> {
+    let increase = content
+        .skill("al_incagi")
+        .ok_or_else(|| "AL_INCAGI content is missing".to_owned())?;
+    let decrease = content
+        .skill("al_decagi")
+        .ok_or_else(|| "AL_DECAGI content is missing".to_owned())?;
+    if increase.max_rank() != 10
+        || decrease.max_rank() != 10
+        || !increase.dex_cast_reduction()
+        || !decrease.dex_cast_reduction()
+        || content
+            .skill("magic_bolt")
+            .is_none_or(|skill| skill.dex_cast_reduction())
+    {
+        return Err("AL_INCAGI/AL_DECAGI rank or DEX opt-in contract is invalid".to_owned());
+    }
+    for rank in 1..=10 {
+        let inc = increase
+            .rank_parameters(rank)
+            .ok_or_else(|| format!("AL_INCAGI rank {rank} is missing"))?;
+        let dec = decrease
+            .rank_parameters(rank)
+            .ok_or_else(|| format!("AL_DECAGI rank {rank} is missing"))?;
+        if inc.hp_cost() != 15
+            || inc.mana_cost() != 15 + 3 * u32::from(rank)
+            || inc.effect().duration_ticks() != 20 * (40 + 20 * u32::from(rank))
+            || inc.cast_ticks() != 20
+            || inc.recovery_ticks() != 20
+            || inc.range_m() != 9
+            || dec.hp_cost() != 0
+            || dec.mana_cost() != 13 + 2 * u32::from(rank)
+            || dec.effect().duration_ticks() != 20 * (30 + 10 * u32::from(rank))
+            || dec.cast_ticks() != 20
+            || dec.recovery_ticks() != 20
+            || dec.range_m() != 9
+        {
+            return Err(format!("Pre-RE rank values differ at AGI rank {rank}"));
+        }
+    }
+
+    let mut accepted = Simulation::new_practice();
+    let player = accepted
+        .spawn_entity_with_state(
+            Health::new(16, 16),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    accepted
+        .register_field_actor(
+            content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "AGI probe"),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    let empty_los = LineOfSightResults::new();
+    accepted
+        .advance_combat_tick(
+            content,
+            &[CombatRequest::use_skill_at_rank(
+                player,
+                player,
+                "al_incagi",
+                1,
+            )],
+            &empty_los,
+        )
+        .map_err(|error| error.to_string())?;
+    for _ in 0..20 {
+        accepted
+            .advance_combat_tick(content, &[], &empty_los)
+            .map_err(|error| error.to_string())?;
+    }
+    let player_state = accepted
+        .world()
+        .entity(player)
+        .ok_or_else(|| "player disappeared during Increase AGI probe".to_owned())?;
+    if player_state.current_hp() != 1
+        || player_state.mana().current_mp() != 82
+        || accepted
+            .perception_view(player)
+            .map_err(|error| error.to_string())?
+            .self_statuses()
+            .iter()
+            .all(|status| status.id() != "increase_agi")
+        || accepted.actor_movement_speed_milli_mps(content, player) != Some(8_000)
+    {
+        return Err(
+            "Increase AGI rank 1 did not preserve 1 HP and apply its movement status".to_owned(),
+        );
+    }
+
+    let mut rejected = Simulation::new_practice();
+    let low_hp_player = rejected
+        .spawn_entity_with_state(
+            Health::new(15, 15),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    rejected
+        .register_field_actor(
+            content,
+            low_hp_player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "AGI low HP probe"),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+    let rejected_tick = rejected
+        .advance_combat_tick(
+            content,
+            &[CombatRequest::use_skill_at_rank(
+                low_hp_player,
+                low_hp_player,
+                "al_incagi",
+                1,
+            )],
+            &empty_los,
+        )
+        .map_err(|error| error.to_string())?;
+    if !rejected_tick
+        .combat_rejections()
+        .iter()
+        .any(|request| request.reason() == CombatRejectionReason::NotEnoughHealth)
+        || rejected
+            .world()
+            .entity(low_hp_player)
+            .is_none_or(|entity| entity.mana().current_mp() != 100)
+    {
+        return Err("Increase AGI HP 15 boundary did not reject atomically".to_owned());
+    }
+
+    let mut decagi = Simulation::new_practice();
+    let caster = decagi
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .map_err(|error| error.to_string())?;
+    let target = decagi
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::default(),
+            Faction::Enemy,
+            WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+        )
+        .map_err(|error| error.to_string())?;
+    for _ in 0..2 {
+        decagi
+            .advance_combat_tick(content, &[], &empty_los)
+            .map_err(|error| error.to_string())?;
+    }
+    let mut los = LineOfSightResults::new();
+    los.clear(caster, target);
+    decagi
+        .advance_combat_tick(
+            content,
+            &[CombatRequest::use_skill_at_rank(
+                caster,
+                target,
+                "al_decagi",
+                1,
+            )],
+            &los,
+        )
+        .map_err(|error| error.to_string())?;
+    for _ in 0..20 {
+        decagi
+            .advance_combat_tick(content, &[], &los)
+            .map_err(|error| error.to_string())?;
+    }
+    if decagi
+        .perception_view(target)
+        .map_err(|error| error.to_string())?
+        .self_statuses()
+        .iter()
+        .all(|status| status.id() != "decrease_agi")
+    {
+        return Err("fixed-tick DEC AGI chance probe did not apply its status".to_owned());
+    }
+    Ok(())
 }
 
 pub fn run_save_scenario() -> Result<String, String> {

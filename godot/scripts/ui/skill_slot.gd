@@ -82,7 +82,7 @@ func sync_access(skill: Dictionary) -> void:
 	_apply_slot_style()
 
 
-func apply_status(status: Dictionary, current_mp: int) -> void:
+func apply_status(status: Dictionary, current_mp: int, current_hp: int) -> void:
 	if not visible or presentation.is_empty():
 		return
 	var cooldowns: Dictionary = status.get("cooldowns", {})
@@ -107,9 +107,11 @@ func apply_status(status: Dictionary, current_mp: int) -> void:
 		icon_texture.modulate = Color(0.5, 0.54, 0.58, 1.0)
 		return
 	var mana_cost := int(rank_parameters.get("mana_cost", 0))
+	var hp_cost := int(rank_parameters.get("hp_cost", 0))
 	var mana_short := current_mp < mana_cost
-	hint_label.text = "MP不足" if mana_short else ""
-	hint_label.visible = mana_short
+	var health_short := hp_cost > 0 and current_hp <= hp_cost
+	hint_label.text = "HP不足" if health_short else ("MP不足" if mana_short else "")
+	hint_label.visible = health_short or mana_short
 	if not cast.is_empty():
 		cooldown_label.text = "詠唱中" if cast_skill_id == skill_id else "詠唱待ち"
 		cooldown_label.show()
@@ -125,7 +127,7 @@ func apply_status(status: Dictionary, current_mp: int) -> void:
 	else:
 		cooldown_label.text = ""
 		cooldown_label.hide()
-	icon_shade.visible = remaining > 0 or recovery_remaining > 0 or not cast.is_empty() or mana_short
+	icon_shade.visible = remaining > 0 or recovery_remaining > 0 or not cast.is_empty() or mana_short or health_short
 	icon_texture.modulate = Color(0.5, 0.54, 0.58, 1.0) if icon_shade.visible else Color.WHITE
 
 
@@ -160,19 +162,24 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 			"習得ランク: %d / %d　要求ランク: %d" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1)), effective_rank],
 			"効果は後続段階で実装します。現時点では使用できません。",
 		]))
+	var cast_label := "詠唱: %s" % _seconds(int(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))))
+	if bool(skill.get("dex_cast_reduction", false)):
+		cast_label = "基準詠唱: %s（DEX短縮）" % _seconds(int(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))))
 	var lines := PackedStringArray([
 		rank_display_name,
 		str(skill.get("description", "")),
 		"習得ランク: %d / %d　使用ランク: %d（右クリックで変更）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1)), int(skill.get("selected_rank", 1))],
 		"対象: %s" % target_name,
-		("SP/MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))) if skill_id == "al_heal" else ("MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))),
-		"詠唱: %s" % _seconds(int(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0)))),
+		("SP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))) if skill_id in ["al_heal", "al_incagi", "al_decagi"] else ("MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))),
+		cast_label,
 		"再使用: %s" % _seconds(int(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0)))),
 		"共通CD: %s" % _seconds(int(rank_parameters.get("gcd_ticks", skill.get("gcd_ticks", 0)))),
 		"回復: %s" % _seconds(int(rank_parameters.get("recovery_ticks", skill.get("recovery_ticks", 0)))),
 		"射程: %dm" % int(rank_parameters.get("range_m", skill.get("range_m", 0))),
 		"視線: %s" % ("必要" if skill.get("requires_line_of_sight", false) else "不要"),
 	])
+	if int(rank_parameters.get("hp_cost", 0)) > 0:
+		lines.append("HP: %d" % int(rank_parameters.get("hp_cost", 0)))
 	if skill_id == "al_blessing":
 		lines.append("STR/INT/DEX: +%d" % effective_rank)
 		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))

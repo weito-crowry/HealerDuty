@@ -2,6 +2,7 @@ extends SceneTree
 
 var failures: Array[String] = []
 var verification_finished := false
+const SkillIconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
 
 const MAX_VERIFICATION_FRAMES := 1800
 
@@ -59,8 +60,14 @@ func _verify_main_scene() -> void:
 			_finish(1)
 			return
 	var training_enemy_agent := training_enemy.get_node("NavigationAgent3D") as NavigationAgent3D
-	if not is_equal_approx(training_enemy_agent.max_speed, FieldBuilder.PARTY_COMBAT_NAVIGATION_SPEED):
-		_fail("the explicit training fixture enemy should retain its legacy 5.5m/s navigation speed")
+	var core: Object = main.get("core")
+	var training_speed := 0.0
+	for projection in core.call("field_actor_projections"):
+		if projection is Dictionary and str(projection.get("role", "")) == "training_enemy":
+			training_speed = float(projection.get("movement_speed", 0.0))
+			break
+	if training_speed <= 0.0 or not is_equal_approx(training_enemy_agent.max_speed, training_speed):
+		_fail("training fixture movement speed should match the core projection")
 		_finish(1)
 		return
 
@@ -100,7 +107,6 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 
-	var core: Object = main.get("core")
 	if core == null or core.call("party_entities").size() != 4:
 		_fail("main scene must bind all four Rust EntityIds")
 		_finish(1)
@@ -425,41 +431,35 @@ func _verify_main_scene() -> void:
 		_fail("training enemy exact HP should remain hidden before Precise")
 		_finish(1)
 		return
-	for _frame in range(18):
+	for _frame in range(66):
 		await physics_frame
 		if int(core.call("combat_status", player_id).get("recovery_remaining_ticks", 0)) == 0:
 			break
 
-	main.call("_choose_target", "tank")
-	main.call("_submit_skill", "al_heal")
-	var heal_cast_started := false
+	main.call("_choose_target", "training_enemy")
+	if not core.call("queue_skill_at_rank", player_id, player_id, "al_incagi", 1):
+		_fail("Increase AGI movement interruption should queue through the normal core request path")
+		_finish(1)
+		return
+	var movement_test_cast_started := false
 	for _frame in range(6):
 		await physics_frame
 		if not core.call("combat_status", player_id).get("cast", {}).is_empty():
-			heal_cast_started = true
+			movement_test_cast_started = true
 			break
-	if not heal_cast_started:
-		_fail("basic heal should begin through the same skill request path")
+	if not movement_test_cast_started:
+		_fail("Increase AGI cast should begin before the movement interruption check")
 		_finish(1)
 		return
 	var mana_before_move: int = int(core.call("combat_status", player_id).get("current_mp", -1))
+	var health_before_move: int = int(_role_observation(core.call("perception_view"), "player").get("current_hp", -1))
 	player.global_position.x += 0.2
-	var movement_cancelled := false
 	for _frame in range(6):
 		await physics_frame
-		var move_events: Array = core.call("diagnostic_combat_events")
-		for event in move_events:
-			if event is Dictionary and event.get("kind") == "cast_cancelled" and event.get("reason") == "movement":
-				movement_cancelled = true
-		if movement_cancelled:
-			break
 	var move_cancel_status: Dictionary = core.call("combat_status", player_id)
-	if not move_cancel_status.get("cast", {}).is_empty() or int(move_cancel_status.get("current_mp", -1)) != mana_before_move:
-		_fail("player movement should cancel cast without spending MP")
-		_finish(1)
-		return
-	if not movement_cancelled:
-		_fail("player movement interruption reason should be visible")
+	var health_after_move: int = int(_role_observation(core.call("perception_view"), "player").get("current_hp", -1))
+	if move_cancel_status.get("cast", {}).is_empty() or int(move_cancel_status.get("current_mp", -1)) != mana_before_move or health_after_move != health_before_move:
+		_fail("movement during a non-interrupting Increase AGI cast should preserve cast and HP/MP until resolve")
 		_finish(1)
 		return
 
@@ -843,8 +843,79 @@ func _verify_main_scene() -> void:
 		_finish(1)
 		return
 	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
+	await _wait_physics_frames(3)
+	if not core.call("queue_skill_at_rank", player_id, player_id, "al_incagi", 1):
+		_fail("practice request should queue Increase AGI on the player for field movement verification")
+		_finish(1)
+		return
+	for _tick in range(21):
+		if main.call("_advance_core_combat_tick") < 0:
+			_fail("Increase AGI player cast should advance through the main scene adapter")
+			_finish(1)
+			return
+	await _wait_physics_frames(2)
+	var player_status := _status_by_id(core.call("perception_view").get("self_statuses", []), "increase_agi")
+	var player_agent := player.get_node("NavigationAgent3D") as NavigationAgent3D
+	var player_projected_speed := _movement_speed_for_actor(core, player_id)
+	if player_status.is_empty() or int(player_status.get("remaining_ticks", 0)) <= 0:
+		_fail("player self status should expose the active Increase AGI and its remaining time")
+		_finish(1)
+		return
+	if player_projected_speed <= 0.0 or not is_equal_approx(player_agent.max_speed, player_projected_speed) or not is_equal_approx(player_agent.max_speed, 8.0):
+		_fail("player NavigationAgent should use core's active Increase AGI speed projection")
+		_finish(1)
+		return
+	var player_position_before_buff_move := player.global_position
+	main.call("_move_follower_body", player, Vector3.RIGHT, 0.05)
+	var player_actual_speed := Vector2(player.velocity.x, player.velocity.z).length()
+	var player_horizontal_travel := Vector2(player.global_position.x - player_position_before_buff_move.x, player.global_position.z - player_position_before_buff_move.z).length()
+	if not is_equal_approx(player_actual_speed, player_projected_speed) or player_horizontal_travel <= 0.1:
+		_fail("player CharacterBody movement should use the core projected Increase AGI speed")
+		_finish(1)
+		return
+	var status_icon := SkillIconRegistry.status_icon("increase_agi", "beneficial")
+	var status_tooltip := SkillIconRegistry.status_tooltip(player_status, "precise")
+	if status_icon == null or not status_tooltip.contains("残り"):
+		_fail("Increase AGI should use its named status icon and display precise remaining time")
+		_finish(1)
+		return
+	for _tick in range(20):
+		if main.call("_advance_core_combat_tick") < 0:
+			_fail("party recovery should advance before the NPC Increase AGI cast")
+			_finish(1)
+			return
+	if not core.call("queue_skill_at_rank", player_id, tank_id, "al_incagi", 1):
+		_fail("practice request should queue Increase AGI on a party NPC")
+		_finish(1)
+		return
+	var tank_base_projected_speed := tank_agent.max_speed
+	for _tick in range(21):
+		if main.call("_advance_core_combat_tick") < 0:
+			_fail("Increase AGI NPC cast should advance through the main scene adapter")
+			_finish(1)
+			return
+	await _wait_physics_frames(2)
+	var tank_projected_speed := _movement_speed_for_actor(core, tank_id)
+	if tank_projected_speed <= 0.0 or not is_equal_approx(tank_agent.max_speed, tank_projected_speed) or absf(tank_projected_speed - tank_base_projected_speed * 100.0 / 75.0) > 0.001:
+		_fail("party NPC NavigationAgent should use core's active Increase AGI speed projection (base=%0.3f projected=%0.3f agent=%0.3f)" % [tank_base_projected_speed, tank_projected_speed, tank_agent.max_speed])
+		_finish(1)
+		return
+	var tank_position_before_buff_move := tank.global_position
+	main.call("_move_follower_body", tank, Vector3.RIGHT, 0.05)
+	var tank_actual_speed := Vector2(tank.velocity.x, tank.velocity.z).length()
+	var tank_horizontal_travel := Vector2(tank.global_position.x - tank_position_before_buff_move.x, tank.global_position.z - tank_position_before_buff_move.z).length()
+	if not is_equal_approx(tank_actual_speed, tank_projected_speed) or tank_horizontal_travel <= 0.1:
+		_fail("party NPC CharacterBody movement should use the core projected Increase AGI speed")
+		_finish(1)
+		return
+	main.get_node("HUD/Layout/PracticePanel/Content/Items/ResetButton").pressed.emit()
+	await _wait_physics_frames(2)
+	if not is_equal_approx(player_agent.max_speed, 6.0) or not is_equal_approx(tank_agent.max_speed, tank_base_projected_speed):
+		_fail("practice reset should clear temporary AGI movement modifiers on player and party NPC")
+		_finish(1)
+		return
 
-	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning profile-reaction=delayed-and-compared AoE=evader-avoids/exposed-hit orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true min_party_separation=%0.2fm" % minimum_party_separation)
+	print("FIELD_VERIFY_OK scene=main party=4+enemy combat=20Hz nav=LOS+reposition+evade+cone-warning profile-reaction=delayed-and-compared AoE=evader-avoids/exposed-hit orders=follow/wait/gather/attack/retreat/rest hunting=camp/mobile KO-stop+revive+report+reset+rebattle=true collision=true camera=orthographic core_sync=true agi_status=icon+remaining+player+npc_actual_movement+reset min_party_separation=%0.2fm" % minimum_party_separation)
 	_finish(0)
 
 
@@ -947,6 +1018,20 @@ func _demo_spawn_positions_match(main: Node) -> bool:
 		if not nodes[index].global_position.is_equal_approx(expected[index]):
 			return false
 	return true
+
+
+func _movement_speed_for_actor(core: Object, actor_id: int) -> float:
+	for projection in core.call("field_actor_projections"):
+		if projection is Dictionary and int(projection.get("id", -1)) == actor_id:
+			return float(projection.get("movement_speed", 0.0))
+	return 0.0
+
+
+func _status_by_id(statuses: Array, status_id: String) -> Dictionary:
+	for status in statuses:
+		if status is Dictionary and str(status.get("id", "")) == status_id:
+			return status
+	return {}
 
 
 func _fail(message: String) -> void:

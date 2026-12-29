@@ -9,6 +9,7 @@ var mana_potion_used := false
 const MAX_VERIFICATION_FRAMES := 9600
 const MAX_FIGHT_TICKS := 1500
 const REQUIRED_PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
+const SkillIconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
 
 
 func _init() -> void:
@@ -188,6 +189,30 @@ func _verify_progression() -> void:
 	var barrier_button: Button
 	var barrier_node_debug: Dictionary = {}
 	var tree_debug: Dictionary = core.call("player_skill_tree")
+	for skill_id in ["al_incagi", "al_decagi"]:
+		var agi_skill: Dictionary = hud.call("skill_presentation", skill_id)
+		var rank_values: Array = agi_skill.get("rank_parameters", [])
+		if int(agi_skill.get("max_rank", 0)) != 10 or rank_values.size() != 10:
+			_fail("%s should expose all ten content ranks to the progression HUD" % skill_id)
+			_finish(1)
+			return
+	for status_pair in [["increase_agi", "beneficial"], ["decrease_agi", "harmful"]]:
+		if SkillIconRegistry.status_icon(str(status_pair[0]), str(status_pair[1])) == null:
+			_fail("%s should have a dedicated status icon in the progression HUD" % str(status_pair[0]))
+			_finish(1)
+			return
+	var agi_rank_ten_button := _find_button_meta(tree_rows, "skill_node_id", "acolyte_al_incagi_rank_10")
+	var decagi_rank_ten_button := _find_button_meta(tree_rows, "skill_node_id", "acolyte_al_decagi_rank_10")
+	if agi_rank_ten_button == null or decagi_rank_ten_button == null:
+		_fail("both AGI skills should expose their rank-ten learned nodes in the skill tree")
+		_finish(1)
+		return
+	var agi_rank_ten_data: Dictionary = agi_rank_ten_button.get_meta("node_data", {})
+	var decagi_rank_ten_data: Dictionary = decagi_rank_ten_button.get_meta("node_data", {})
+	if str(agi_rank_ten_data.get("grant_id", "")) != "al_incagi" or int(agi_rank_ten_data.get("grant_rank", 0)) != 10 or str(decagi_rank_ten_data.get("grant_id", "")) != "al_decagi" or int(decagi_rank_ten_data.get("grant_rank", 0)) != 10:
+		_fail("AGI rank nodes should retain their exact skill IDs and rank for HUD use")
+		_finish(1)
+		return
 	for branch in tree_debug.get("branches", []):
 		if branch is Dictionary:
 			for node in branch.get("nodes", []):

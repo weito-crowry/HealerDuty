@@ -534,7 +534,10 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
             let parameters = skill.rank_parameters(rank).unwrap();
             assert_eq!(
                 parameters.execution_state(),
-                if matches!(skill_id, "al_heal" | "al_blessing") {
+                if matches!(
+                    skill_id,
+                    "al_heal" | "al_blessing" | "al_incagi" | "al_decagi"
+                ) {
                     SkillExecutionState::Implemented
                 } else {
                     SkillExecutionState::NotImplemented

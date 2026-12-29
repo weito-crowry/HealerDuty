@@ -10,6 +10,8 @@ const SKILL_ICON_PATHS := {
 	"barrier": "res://assets/ui/skills/barrier.svg",
 	"custom_damage_blessing": "res://assets/ui/skills/blessing.svg",
 	"al_blessing": "res://assets/ui/skills/blessing.svg",
+	"al_incagi": "res://assets/ui/skills/increase_agi.svg",
+	"al_decagi": "res://assets/ui/skills/decrease_agi.svg",
 	"protection": "res://assets/ui/skills/protection.svg",
 	"poison": "res://assets/ui/skills/poison.svg",
 	"cleanse": "res://assets/ui/skills/cleanse.svg",
@@ -37,6 +39,8 @@ const STATUS_SKILL_ICONS := {
 	"barrier": "barrier",
 	"blessing": "custom_damage_blessing",
 	"al_blessing": "al_blessing",
+	"increase_agi": "al_incagi",
+	"decrease_agi": "al_decagi",
 	"protection": "protection",
 }
 
