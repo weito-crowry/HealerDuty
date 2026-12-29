@@ -317,11 +317,27 @@ impl StatusStore {
     }
 
     pub fn stat_bonuses(&self, target: EntityId) -> SignedStatModifiers {
+        self.stat_bonuses_where(target, |_| true)
+    }
+
+    pub fn stat_bonuses_excluding(
+        &self,
+        target: EntityId,
+        excluded_status_id: &str,
+    ) -> SignedStatModifiers {
+        self.stat_bonuses_where(target, |status_id| status_id != excluded_status_id)
+    }
+
+    fn stat_bonuses_where(
+        &self,
+        target: EntityId,
+        include_status: impl Fn(&str) -> bool,
+    ) -> SignedStatModifiers {
         let mut bonuses = [0_i128; 6];
         for instance in self
             .entries
             .iter()
-            .filter(|(key, _)| key.target == target)
+            .filter(|(key, _)| key.target == target && include_status(&key.status_id))
             .map(|(_, instance)| instance)
         {
             let per_rank = instance.stat_bonus_per_rank.unwrap_or_default();

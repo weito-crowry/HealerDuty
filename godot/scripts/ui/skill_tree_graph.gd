@@ -241,7 +241,7 @@ func _tooltip(node: Dictionary) -> String:
 			lines.append("SP/MP: %d" % mana_cost if grant_id == "al_heal" else "MP: %d" % mana_cost)
 		if skill.has("target_rule"):
 			var target_rule := str(skill["target_rule"])
-			lines.append("対象: " + ("自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("敵" if target_rule == "hostile" else "味方"))))
+			lines.append("対象: " + ("自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("味方 / 不死の敵" if target_rule == "friendly_or_undead_hostile" else ("敵" if target_rule == "hostile" else "味方")))))
 		var range_m := int(rank_parameters.get("range_m", skill.get("range_m", 0)))
 		if range_m > 0:
 			lines.append("射程: %dm" % range_m)

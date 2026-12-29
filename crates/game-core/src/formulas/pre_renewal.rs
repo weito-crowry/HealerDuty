@@ -8,6 +8,7 @@ mod attack;
 mod attributes;
 mod combat;
 mod defense;
+mod element;
 mod healing;
 mod stats;
 mod timing;
@@ -40,6 +41,7 @@ pub use defense::{
     apply_magic_defense, apply_physical_defense, magic_defense_components,
     physical_defense_components, physical_defense_range, physical_defense_roll_bounds,
 };
+pub use element::{holy_attribute_damage, holy_attribute_multiplier_basis_points};
 pub use healing::{
     AL_HEAL_MAX_LEVEL, HIGHNESS_HEAL_MAX_LEVEL, HealCalculation, al_heal, highness_heal,
 };

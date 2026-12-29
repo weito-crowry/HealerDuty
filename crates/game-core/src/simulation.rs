@@ -2572,7 +2572,7 @@ impl Simulation {
                     let cast_ticks = if skill.dex_cast_reduction() {
                         crate::formulas::pre_renewal::dex_scaled_cast_ticks(
                             rank_parameters.cast_ticks(),
-                            self.actor_effective_stats(*actor).dexterity(),
+                            self.actor_effective_stats(content, *actor).dexterity(),
                         )
                     } else {
                         rank_parameters.cast_ticks()
@@ -3385,7 +3385,10 @@ mod growth_routine_tests {
             76
         );
         assert!(simulation.statuses.has(player, "increase_agi"));
-        assert_eq!(simulation.actor_effective_stats(player).agility(), 6);
+        assert_eq!(
+            simulation.actor_effective_stats(&content, player).agility(),
+            6
+        );
         assert_eq!(
             simulation.actor_movement_speed_milli_mps(&content, player),
             Some(8_000)
@@ -3394,7 +3397,7 @@ mod growth_routine_tests {
         let snapshot = simulation.save_json(&content, "forest").unwrap();
         let loaded = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
         assert!(loaded.statuses.has(player, "increase_agi"));
-        assert_eq!(loaded.actor_effective_stats(player).agility(), 6);
+        assert_eq!(loaded.actor_effective_stats(&content, player).agility(), 6);
         assert_eq!(
             loaded.actor_movement_speed_milli_mps(&content, player),
             Some(8_000)
@@ -3410,7 +3413,12 @@ mod growth_routine_tests {
             .get_mut(&player)
             .unwrap()
             .set_equipment_stat_bonuses(crate::BaseStats::new(0, 0, 0, 0, 74, 0));
-        assert_eq!(simulation.actor_effective_stats(player).dexterity(), 75);
+        assert_eq!(
+            simulation
+                .actor_effective_stats(&content, player)
+                .dexterity(),
+            75
+        );
         let tick = simulation
             .advance_combat_tick(
                 &content,
@@ -3522,7 +3530,10 @@ mod growth_routine_tests {
             simulation.advance_combat_tick(&content, &[], &los).unwrap();
         }
         assert!(simulation.statuses.has(target, "decrease_agi"));
-        assert_eq!(simulation.actor_effective_stats(target).agility(), 0);
+        assert_eq!(
+            simulation.actor_effective_stats(&content, target).agility(),
+            0
+        );
     }
 
     #[test]
@@ -3569,8 +3580,14 @@ mod growth_routine_tests {
             simulation.actor_movement_speed_milli_mps(&content, npc),
             Some(9_333)
         );
-        assert_eq!(simulation.actor_effective_stats(player).agility(), 13);
-        assert_eq!(simulation.actor_effective_stats(npc).agility(), 13);
+        assert_eq!(
+            simulation.actor_effective_stats(&content, player).agility(),
+            13
+        );
+        assert_eq!(
+            simulation.actor_effective_stats(&content, npc).agility(),
+            13
+        );
 
         for target in [player, npc] {
             assert!(simulation.apply_status_by_id_with_rank(
@@ -3594,8 +3611,11 @@ mod growth_routine_tests {
             simulation.actor_movement_speed_milli_mps(&content, npc),
             Some(5_600)
         );
-        assert_eq!(simulation.actor_effective_stats(player).agility(), 0);
-        assert_eq!(simulation.actor_effective_stats(npc).agility(), 0);
+        assert_eq!(
+            simulation.actor_effective_stats(&content, player).agility(),
+            0
+        );
+        assert_eq!(simulation.actor_effective_stats(&content, npc).agility(), 0);
         for target in [player, npc] {
             assert!(simulation.remove_status_by_id(
                 &content,

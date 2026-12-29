@@ -110,6 +110,21 @@ impl Simulation {
             TargetRule::Friendly => actor_entity
                 .faction()
                 .is_friendly_to(target_entity.faction()),
+            TargetRule::FriendlyOrUndeadHostile => {
+                let friendly = actor_entity
+                    .faction()
+                    .is_friendly_to(target_entity.faction());
+                let hostile = actor_entity
+                    .faction()
+                    .is_hostile_to(target_entity.faction());
+                if self.actor_is_player(actor) {
+                    let undead =
+                        self.actor_is_undead(content, target, crate::DEFAULT_UNDEAD_DETECTION);
+                    (friendly && !undead) || (hostile && undead)
+                } else {
+                    friendly
+                }
+            }
             TargetRule::FriendlyKnockedOut => {
                 actor != target
                     && !target_entity.is_alive()
@@ -328,37 +343,47 @@ impl Simulation {
         let effects = content
             .effects_for_skill_rank(skill_id, skill_rank)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
-        let pre_renewal_al_heal =
-            if skill.healing_formula() == Some(SkillHealingFormula::PreRenewalAlHeal) {
-                let (base_level, effective_intelligence) = self
-                    .progression_character(actor)
-                    .map_or((1, 1), |character| {
+        let pre_renewal_al_heal = if skill.healing_formula()
+            == Some(SkillHealingFormula::PreRenewalAlHeal)
+        {
+            let (base_level, effective_intelligence) =
+                self.progression_character(actor).map_or_else(
+                    || {
                         (
-                            character.base_level(),
-                            self.actor_effective_stats(actor)
+                            1,
+                            self.actor_effective_stats(content, actor)
                                 .intelligence()
                                 .min(u32::from(u16::MAX)) as u16,
                         )
-                    });
-                Some(
-                    crate::formulas::pre_renewal::al_heal(
-                        base_level,
-                        effective_intelligence,
-                        skill_rank,
-                    )
-                    .expect("validated AL_HEAL rank and progression stats are in formula range")
-                    .amount,
+                    },
+                    |character| {
+                        (
+                            character.base_level(),
+                            self.actor_effective_stats(content, actor)
+                                .intelligence()
+                                .min(u32::from(u16::MAX)) as u16,
+                        )
+                    },
+                );
+            Some(
+                crate::formulas::pre_renewal::al_heal(
+                    base_level,
+                    effective_intelligence,
+                    skill_rank,
                 )
-            } else {
-                None
-            };
+                .expect("validated AL_HEAL rank and progression stats are in formula range")
+                .amount,
+            )
+        } else {
+            None
+        };
         let pre_renewal_magic_damage =
             if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalMagic) {
                 let Some(EffectDefinition::Damage { amount }) = effects.first() else {
                     return Err(CombatRejectionReason::UnknownSkill);
                 };
-                let attacker_stats = self.actor_effective_stats(actor);
-                let target_stats = self.actor_effective_stats(target);
+                let attacker_stats = self.actor_effective_stats(content, actor);
+                let target_stats = self.actor_effective_stats(content, target);
                 let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
                     .map_err(CombatRejectionReason::from)?;
                 let offset = deterministic_matk_offset(
@@ -454,14 +479,42 @@ impl Simulation {
                         status_id: None,
                     };
                     if let Some(formula_amount) = pre_renewal_al_heal {
-                        self.apply_pre_scaled_heal_effect(
-                            attribution,
-                            target,
-                            formula_amount,
-                            content,
-                            events,
-                            internal_effects,
-                        );
+                        if skill.target() == TargetRule::FriendlyOrUndeadHostile
+                            && self.actor_is_player(actor)
+                            && self
+                                .world
+                                .entity(actor)
+                                .zip(self.world.entity(target))
+                                .is_some_and(|(source, victim)| {
+                                    source.faction().is_hostile_to(victim.faction())
+                                })
+                        {
+                            let (_, element, element_level) =
+                                self.actor_race_element(content, target);
+                            let damage = crate::formulas::pre_renewal::holy_attribute_damage(
+                                formula_amount,
+                                element,
+                                element_level,
+                            )
+                            .expect("monster element level is validated by content");
+                            self.apply_pre_scaled_damage_effect(
+                                attribution,
+                                target,
+                                damage,
+                                content,
+                                events,
+                                internal_effects,
+                            );
+                        } else {
+                            self.apply_pre_scaled_heal_effect(
+                                attribution,
+                                target,
+                                formula_amount,
+                                content,
+                                events,
+                                internal_effects,
+                            );
+                        }
                     } else {
                         self.apply_heal_effect(
                             attribution,
@@ -486,6 +539,7 @@ impl Simulation {
                 )?,
                 EffectDefinition::ApplyStatus { status_id } => {
                     if !self.status_application_succeeds(
+                        content,
                         skill.success_formula(),
                         actor,
                         target,
@@ -588,6 +642,7 @@ impl Simulation {
 
     fn status_application_succeeds(
         &self,
+        content: &ContentPack,
         formula: Option<SkillSuccessFormula>,
         actor: EntityId,
         target: EntityId,
@@ -599,13 +654,14 @@ impl Simulation {
                 let caster_base_level = self
                     .progression_character(actor)
                     .map_or(1, |caster| caster.base_level());
-                let target_mdef = magic_defense_components(self.actor_effective_stats(target), 0)
-                    .hard
-                    .min(u64::from(u32::MAX)) as u32;
+                let target_mdef =
+                    magic_defense_components(self.actor_effective_stats(content, target), 0)
+                        .hard
+                        .min(u64::from(u32::MAX)) as u32;
                 let Some(rate) = al_decagi_rate_basis_points(
                     rank,
                     u16::from(caster_base_level),
-                    self.actor_effective_stats(actor).intelligence(),
+                    self.actor_effective_stats(content, actor).intelligence(),
                     target_mdef,
                 ) else {
                     return false;

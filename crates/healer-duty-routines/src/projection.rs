@@ -724,6 +724,7 @@ fn target_rule(target: TargetRule) -> &'static str {
     match target {
         TargetRule::SelfOnly => "self",
         TargetRule::Friendly => "friendly",
+        TargetRule::FriendlyOrUndeadHostile => "friendly_or_undead_hostile",
         TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
         TargetRule::Hostile => "hostile",
     }

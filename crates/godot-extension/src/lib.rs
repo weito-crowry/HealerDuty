@@ -5044,6 +5044,7 @@ const fn target_rule_name(target: TargetRule) -> &'static str {
     match target {
         TargetRule::SelfOnly => "self_only",
         TargetRule::Friendly => "friendly",
+        TargetRule::FriendlyOrUndeadHostile => "friendly_or_undead_hostile",
         TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
         TargetRule::Hostile => "hostile",
     }

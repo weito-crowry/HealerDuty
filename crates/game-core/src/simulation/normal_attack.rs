@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::is_plain_damage_attack;
-use crate::content::{EffectDefinition, EquipmentSlot, ItemKind, WeaponType};
+use crate::content::{
+    EffectDefinition, Element, EquipmentSlot, ItemKind, Race, UndeadDetectionType, WeaponType,
+    is_undead, is_undead_or_demon,
+};
 use crate::formulas::pre_renewal::{
     CombatValueRange, CombatantKind, EffectiveCombatStats, NormalAttackInput, NormalAttackKind,
     PhysicalAttackSource, StatAttackKind, default_critical_rate_per_thousand,
@@ -12,6 +15,7 @@ use crate::formulas::pre_renewal::{
     physical_defense_roll_bounds, player_attack_timing, player_normal_weapon_attack_range,
     resolve_normal_attack,
 };
+use crate::progression::SignedStatModifiers;
 use crate::{
     CharacterJob, CombatEvent, CombatRejectionReason, ContentPack, EntityId, FieldActorKind,
     LineOfSight, LineOfSightResults, NpcAiState, Simulation, SimulationEvent,
@@ -354,7 +358,7 @@ impl Simulation {
             let mut resolution = provisional;
             let mut consumed = provisional.random_values_consumed;
             if provisional.kind == NormalAttackKind::Hit {
-                let target_stats = self.actor_effective_stats(target);
+                let target_stats = self.actor_effective_stats(content, target);
                 let target_kind = self.normal_attack_kind(target);
                 let bounds = physical_defense_roll_bounds(target_kind, target_stats.vitality());
                 let needs_roll = bounds.maximum_roll > 0;
@@ -454,14 +458,44 @@ impl Simulation {
         }
     }
 
-    pub(super) fn actor_effective_stats(&self, actor: EntityId) -> EffectiveCombatStats {
+    pub(super) fn actor_effective_stats(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> EffectiveCombatStats {
+        let bonuses = self.statuses.stat_bonuses(actor);
+        let (race, element, _) = self.actor_race_element(content, actor);
+        if !self.actor_is_player(actor)
+            && self.statuses.has(actor, "al_blessing")
+            && is_undead_or_demon(race, element, crate::DEFAULT_UNDEAD_DETECTION)
+        {
+            let without_blessing = self.statuses.stat_bonuses_excluding(actor, "al_blessing");
+            let current = self.effective_stats_with_status(actor, without_blessing);
+            let blessing_debuff = SignedStatModifiers::new(
+                half_stat_penalty(current.strength()),
+                0,
+                0,
+                half_stat_penalty(current.intelligence()),
+                half_stat_penalty(current.dexterity()),
+                0,
+            );
+            return self.effective_stats_with_status(
+                actor,
+                add_signed_modifiers(without_blessing, blessing_debuff),
+            );
+        }
+        self.effective_stats_with_status(actor, bonuses)
+    }
+
+    fn effective_stats_with_status(
+        &self,
+        actor: EntityId,
+        bonuses: SignedStatModifiers,
+    ) -> EffectiveCombatStats {
         self.progression
             .get(&actor)
-            .map(|progression| {
-                progression.effective_combat_stats_with_status(self.statuses.stat_bonuses(actor))
-            })
+            .map(|progression| progression.effective_combat_stats_with_status(bonuses))
             .unwrap_or_else(|| {
-                let bonuses = self.statuses.stat_bonuses(actor);
                 let effective = |stat| {
                     (1_i128 + i128::from(bonuses.get(stat))).clamp(0, i128::from(u16::MAX)) as u32
                 };
@@ -474,6 +508,36 @@ impl Simulation {
                     effective(crate::BaseStat::Luck),
                 )
             })
+    }
+
+    pub(super) fn actor_race_element(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> (Race, Element, u8) {
+        self.field_actors
+            .get(&actor)
+            .and_then(|registration| match registration.identity().kind() {
+                FieldActorKind::Monster => content
+                    .monster(registration.identity().definition_id())
+                    .map(|monster| (monster.race(), monster.element(), monster.element_level())),
+                FieldActorKind::PartyMember => registration
+                    .assignment()
+                    .and_then(|assignment| content.npc_role(assignment.role()))
+                    .map(|role| (role.race(), role.element(), role.element_level())),
+                FieldActorKind::Player | FieldActorKind::TrainingFixture => None,
+            })
+            .unwrap_or((Race::DemiHuman, Element::Neutral, 1))
+    }
+
+    pub(super) fn actor_is_undead(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+        detection: UndeadDetectionType,
+    ) -> bool {
+        let (race, element, _) = self.actor_race_element(content, actor);
+        is_undead(race, element, detection)
     }
 
     fn normal_attack_skill_id<'a>(
@@ -570,7 +634,7 @@ impl Simulation {
         if self.actor_is_player(actor)
             && let Some(progression) = self.progression.get(&actor)
         {
-            let stats = self.actor_effective_stats(actor);
+            let stats = self.actor_effective_stats(content, actor);
             let (_, _, weapon_type, _) = self.normal_attack_weapon(content, actor);
             let base_motion = job_weapon_base_motion_milliseconds(progression.job(), weapon_type);
             let timing = player_attack_timing(base_motion, stats.agility(), stats.dexterity());
@@ -604,8 +668,8 @@ impl Simulation {
         target: EntityId,
         target_attacker_count: u8,
     ) -> Option<NormalAttackInput> {
-        let attacker_stats = self.actor_effective_stats(actor);
-        let target_stats = self.actor_effective_stats(target);
+        let attacker_stats = self.actor_effective_stats(content, actor);
+        let target_stats = self.actor_effective_stats(content, target);
         let attacker_kind = self.normal_attack_kind(actor);
         let target_kind = self.normal_attack_kind(target);
         let attacker_level = self
@@ -677,6 +741,28 @@ fn saturating_attacker_count(count: usize) -> u8 {
     count.min(usize::from(u8::MAX)) as u8
 }
 
+fn half_stat_penalty(value: u32) -> i32 {
+    -((value / 2).min(i32::MAX as u32) as i32)
+}
+
+fn add_signed_modifiers(
+    left: SignedStatModifiers,
+    right: SignedStatModifiers,
+) -> SignedStatModifiers {
+    let add = |stat| {
+        (i64::from(left.get(stat)) + i64::from(right.get(stat)))
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
+    SignedStatModifiers::new(
+        add(crate::BaseStat::Strength),
+        add(crate::BaseStat::Vitality),
+        add(crate::BaseStat::Agility),
+        add(crate::BaseStat::Intelligence),
+        add(crate::BaseStat::Dexterity),
+        add(crate::BaseStat::Luck),
+    )
+}
+
 fn job_weapon_base_motion_milliseconds(job: CharacterJob, weapon: WeaponType) -> u32 {
     match (job, weapon) {
         (CharacterJob::Acolyte | CharacterJob::Priest, WeaponType::Staff) => 600,
@@ -708,10 +794,11 @@ mod tests {
     use super::{NormalAttackSchedule, saturating_attacker_count};
     use crate::formulas::pre_renewal::NormalAttackKind;
     use crate::{
-        CombatEvent, CombatFeedbackKind, CombatRequest, ContentPack, EntityId, Faction,
-        FieldActorIdentity, FieldActorKind, Health, LineOfSightResults, Mana, SaveError,
-        Simulation, SimulationEvent, WorldPosition,
+        CombatEvent, CombatFeedbackKind, CombatRequest, ContentPack, Element, EntityId, Faction,
+        FieldActorIdentity, FieldActorKind, Health, LineOfSightResults, Mana, NpcAssignment,
+        NpcRole, Race, SaveError, Simulation, SimulationEvent, UndeadDetectionType, WorldPosition,
     };
+    use serde_json::Value;
 
     fn combat_fixture(enemy_hp: u32) -> (ContentPack, Simulation, EntityId, EntityId, EntityId) {
         let content = ContentPack::embedded_demo().unwrap();
@@ -791,7 +878,7 @@ mod tests {
             .apply(blessing, player, player, 0, 3, None);
 
         let base = simulation.progression.get(&player).unwrap().base_stats();
-        let effective = simulation.actor_effective_stats(player);
+        let effective = simulation.actor_effective_stats(&content, player);
         assert_eq!(
             effective.strength(),
             u32::from(base.strength()) + u32::from(equipment.strength()) + 3
@@ -816,6 +903,128 @@ mod tests {
             effective.luck(),
             u32::from(base.luck()) + u32::from(equipment.luck())
         );
+    }
+
+    fn blessing_monster_fixture(
+        race: Race,
+        element: Element,
+    ) -> (ContentPack, Simulation, EntityId, EntityId) {
+        let mut data: Value =
+            serde_json::from_str(include_str!("../../content/demo.json")).unwrap();
+        let slime = data["monsters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|monster| monster["id"] == "slime")
+            .unwrap();
+        slime["race"] = serde_json::to_value(race).unwrap();
+        slime["element"] = serde_json::to_value(element).unwrap();
+        data["statuses"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "test_intelligence",
+                "short_name": "試験INT",
+                "classification": "beneficial",
+                "duration_ticks": 100,
+                "dispellable": true,
+                "stacking": "refresh",
+                "modifiers": [{"kind":"stat_bonus", "stat":"intelligence", "amount":6}]
+            }));
+        let content = ContentPack::load_json("blessing-monster.json", &data.to_string()).unwrap();
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        let monster = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::default(),
+                Faction::Enemy,
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                monster,
+                FieldActorIdentity::new(FieldActorKind::Monster, "slime", "試験monster"),
+                Some(NpcAssignment::new(monster, NpcRole::Enemy, None)),
+            )
+            .unwrap();
+        let intelligence = content.status_definition("test_intelligence").unwrap();
+        simulation
+            .statuses
+            .apply(intelligence, player, monster, 0, 1, None);
+        let blessing = content.status_definition("al_blessing").unwrap();
+        simulation
+            .statuses
+            .apply(blessing, player, monster, 0, 1, None);
+        (content, simulation, player, monster)
+    }
+
+    #[test]
+    fn demon_blessing_uses_a_signed_half_stat_modifier_with_configured_undead_detection() {
+        let (content, simulation, _player, demon) =
+            blessing_monster_fixture(Race::Demon, Element::Water);
+        assert_eq!(
+            simulation
+                .actor_effective_stats(&content, demon)
+                .intelligence(),
+            4
+        );
+
+        let (race_undead_content, race_undead_simulation, _, race_undead) =
+            blessing_monster_fixture(Race::Undead, Element::Water);
+        assert_eq!(
+            race_undead_simulation
+                .actor_effective_stats(&race_undead_content, race_undead)
+                .intelligence(),
+            8,
+            "default undead detection is element-only, so Undead race with Water element gets the regular Blessing bonus"
+        );
+
+        let (element_undead_content, element_undead_simulation, _, element_undead) =
+            blessing_monster_fixture(Race::Brute, Element::Undead);
+        assert_eq!(
+            element_undead_simulation
+                .actor_effective_stats(&element_undead_content, element_undead)
+                .intelligence(),
+            4,
+            "Element Undead receives the NPC Blessing half-stat effect"
+        );
+    }
+
+    #[test]
+    fn undead_or_demon_predicate_reuses_configured_undead_detection() {
+        assert!(crate::is_undead_or_demon(
+            Race::Demon,
+            Element::Neutral,
+            UndeadDetectionType::ElementOnly,
+        ));
+        assert!(crate::is_undead_or_demon(
+            Race::Undead,
+            Element::Water,
+            UndeadDetectionType::RaceOnly,
+        ));
+        assert!(!crate::is_undead_or_demon(
+            Race::Undead,
+            Element::Water,
+            UndeadDetectionType::ElementOnly,
+        ));
     }
 
     #[test]

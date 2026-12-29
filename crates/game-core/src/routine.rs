@@ -1946,6 +1946,13 @@ pub(crate) fn resolve_player_behavior_decision(
                     && context.party_targets().contains(&target)
                     && actor_view.faction().is_friendly_to(target_view.faction())
             }
+            TargetRule::FriendlyOrUndeadHostile => {
+                target_view.is_alive()
+                    && ((context.party_targets().contains(&target)
+                        && actor_view.faction().is_friendly_to(target_view.faction()))
+                        || (context.hostile_session_targets().contains(&target)
+                            && actor_view.faction().is_hostile_to(target_view.faction())))
+            }
             TargetRule::FriendlyKnockedOut => {
                 target != actor
                     && !target_view.is_alive()

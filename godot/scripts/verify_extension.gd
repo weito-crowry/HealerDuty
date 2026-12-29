@@ -85,7 +85,7 @@ func _init() -> void:
 		if presentation is Dictionary:
 			presentations_by_id[presentation.get("id", "")] = presentation
 	var al_heal: Dictionary = presentations_by_id.get("al_heal", {})
-	if presentations_by_id.size() < 14 or al_heal.get("display_name", "").is_empty() or al_heal.get("description", "").is_empty() or al_heal.get("target_rule") != "friendly" or al_heal.get("mana_cost") != 13 or al_heal.get("cast_ticks") != 0 or al_heal.get("cooldown_ticks") != 0 or al_heal.get("gcd_ticks") != 0 or al_heal.get("recovery_ticks") != 20 or al_heal.get("range_m") != 9:
+	if presentations_by_id.size() < 14 or al_heal.get("display_name", "").is_empty() or al_heal.get("description", "").is_empty() or al_heal.get("target_rule") != "friendly_or_undead_hostile" or al_heal.get("mana_cost") != 13 or al_heal.get("cast_ticks") != 0 or al_heal.get("cooldown_ticks") != 0 or al_heal.get("gcd_ticks") != 0 or al_heal.get("recovery_ticks") != 20 or al_heal.get("range_m") != 9:
 		_fail("skill presentation bridge should expose player-known Japanese names and content-defined combat values")
 		return
 	var heal_ranks: Variant = al_heal.get("rank_parameters", null)

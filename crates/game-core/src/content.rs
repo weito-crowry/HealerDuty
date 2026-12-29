@@ -42,6 +42,9 @@ pub enum NpcRole {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NpcRoleDefinition {
     role: NpcRole,
+    race: Race,
+    element: Element,
+    element_level: u8,
     attack_skill: String,
     taunt_skill: Option<String>,
     defense_skill: Option<String>,
@@ -61,6 +64,9 @@ pub struct MonsterDefinition {
     display_name: String,
     max_hp: u32,
     max_mp: u32,
+    race: Race,
+    element: Element,
+    element_level: u8,
     role: NpcRole,
     personality_profile_id: String,
     appearance_key: String,
@@ -69,6 +75,72 @@ pub struct MonsterDefinition {
     behavior: Option<MonsterBehavior>,
     reward: Option<MonsterReward>,
 }
+
+/// Monster race used by content and combat rules that distinguish races.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Race {
+    Formless,
+    Undead,
+    Brute,
+    Plant,
+    Insect,
+    Fish,
+    Demon,
+    DemiHuman,
+    Angel,
+    Dragon,
+    Player,
+}
+
+/// Defensive element used by monster content and Pre-Renewal attribute rules.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Element {
+    Neutral,
+    Water,
+    Earth,
+    Fire,
+    Wind,
+    Poison,
+    Holy,
+    Dark,
+    Ghost,
+    Undead,
+}
+
+/// `battle_check_undead` selection from the pinned Pre-Renewal configuration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UndeadDetectionType {
+    ElementOnly,
+    RaceOnly,
+    RaceOrElement,
+}
+
+/// Returns whether the race or defensive element qualifies as undead.
+pub const fn is_undead(race: Race, element: Element, detection: UndeadDetectionType) -> bool {
+    match detection {
+        UndeadDetectionType::ElementOnly => matches!(element, Element::Undead),
+        UndeadDetectionType::RaceOnly => matches!(race, Race::Undead),
+        UndeadDetectionType::RaceOrElement => {
+            matches!(race, Race::Undead) || matches!(element, Element::Undead)
+        }
+    }
+}
+
+/// Returns whether a target is undead by the selected detection rule, or has Demon race.
+///
+/// This shared predicate is suitable for content-backed effects such as Demon Bane,
+/// Signum Crucis, and Blessing's NPC exception.
+pub const fn is_undead_or_demon(
+    race: Race,
+    element: Element,
+    detection: UndeadDetectionType,
+) -> bool {
+    matches!(race, Race::Demon) || is_undead(race, element, detection)
+}
+
+pub const DEFAULT_UNDEAD_DETECTION: UndeadDetectionType = UndeadDetectionType::ElementOnly;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonsterReward {
@@ -561,6 +633,15 @@ impl MonsterDefinition {
     pub const fn max_mp(&self) -> u32 {
         self.max_mp
     }
+    pub const fn race(&self) -> Race {
+        self.race
+    }
+    pub const fn element(&self) -> Element {
+        self.element
+    }
+    pub const fn element_level(&self) -> u8 {
+        self.element_level
+    }
     pub const fn role(&self) -> NpcRole {
         self.role
     }
@@ -863,6 +944,15 @@ impl NpcRoleDefinition {
     pub const fn role(&self) -> NpcRole {
         self.role
     }
+    pub const fn race(&self) -> Race {
+        self.race
+    }
+    pub const fn element(&self) -> Element {
+        self.element
+    }
+    pub const fn element_level(&self) -> u8 {
+        self.element_level
+    }
     pub fn attack_skill(&self) -> &str {
         &self.attack_skill
     }
@@ -903,6 +993,7 @@ impl NpcRoleDefinition {
 pub enum TargetRule {
     SelfOnly,
     Friendly,
+    FriendlyOrUndeadHostile,
     FriendlyKnockedOut,
     Hostile,
 }
@@ -1586,6 +1677,12 @@ struct RawNpcPersonalityProfile {
 #[serde(deny_unknown_fields)]
 struct RawNpcRole {
     role: NpcRole,
+    #[serde(default = "default_npc_race")]
+    race: Race,
+    #[serde(default = "default_npc_element")]
+    element: Element,
+    #[serde(default = "default_monster_element_level")]
+    element_level: u8,
     attack_skill: String,
     #[serde(default)]
     taunt_skill: Option<String>,
@@ -1608,6 +1705,14 @@ struct RawNpcRole {
     maximum_range_m: Option<NonZeroU16>,
 }
 
+fn default_npc_race() -> Race {
+    Race::DemiHuman
+}
+
+fn default_npc_element() -> Element {
+    Element::Neutral
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawMonsterDefinition {
@@ -1615,6 +1720,12 @@ struct RawMonsterDefinition {
     display_name: String,
     max_hp: NonZeroU32,
     max_mp: u32,
+    #[serde(default = "default_monster_race")]
+    race: Race,
+    #[serde(default = "default_monster_element")]
+    element: Element,
+    #[serde(default = "default_monster_element_level")]
+    element_level: u8,
     role: NpcRole,
     personality_profile_id: String,
     appearance_key: String,
@@ -1625,6 +1736,18 @@ struct RawMonsterDefinition {
     behavior: Option<RawMonsterBehavior>,
     #[serde(default)]
     reward: Option<RawMonsterReward>,
+}
+
+fn default_monster_race() -> Race {
+    Race::Formless
+}
+
+fn default_monster_element() -> Element {
+    Element::Neutral
+}
+
+fn default_monster_element_level() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -3394,8 +3517,9 @@ impl ContentPack {
             }
 
             if raw_skill.healing_formula == Some(SkillHealingFormula::PreRenewalAlHeal)
-                && (raw_skill.target != TargetRule::Friendly
+                && (raw_skill.target != TargetRule::FriendlyOrUndeadHostile
                     || area_targeting.is_some()
+                    || rank_parameters.len() != 10
                     || rank_parameters.iter().any(|rank| {
                         rank.effect_ids().len() != 1
                             || !rank.effect_ids().first().is_some_and(|effect_id| {
@@ -3409,7 +3533,7 @@ impl ContentPack {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.healing_formula"),
-                    "pre_renewal_al_heal requires one direct friendly Heal effect on every rank"
+                    "pre_renewal_al_heal requires ranks 1 through 10, one direct Heal effect on every rank, and friendly-or-undead-hostile targeting"
                         .to_owned(),
                 ));
             }
@@ -3494,6 +3618,13 @@ impl ContentPack {
         let mut npc_roles = BTreeMap::new();
         for (index, raw_role) in raw.npc_roles.into_iter().enumerate() {
             let path = format!("$.npc_roles[{index}]");
+            if !(1..=4).contains(&raw_role.element_level) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.element_level"),
+                    "NPC element level must be between 1 and 4".to_owned(),
+                ));
+            }
             let skill_reference = |field: &str,
                                    skill_id: &str,
                                    expected_target: Option<TargetRule>,
@@ -3651,6 +3782,9 @@ impl ContentPack {
             }
             let definition = NpcRoleDefinition {
                 role: raw_role.role,
+                race: raw_role.race,
+                element: raw_role.element,
+                element_level: raw_role.element_level,
                 attack_skill: raw_role.attack_skill,
                 taunt_skill: raw_role.taunt_skill,
                 defense_skill: raw_role.defense_skill,
@@ -3686,6 +3820,13 @@ impl ContentPack {
                     &file,
                     format!("{path}.display_name"),
                     "display name must not be blank".to_owned(),
+                ));
+            }
+            if !(1..=4).contains(&raw_monster.element_level) {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.element_level"),
+                    "monster element level must be between 1 and 4".to_owned(),
                 ));
             }
             if raw_monster.role != NpcRole::Enemy || !npc_roles.contains_key(&raw_monster.role) {
@@ -3800,6 +3941,9 @@ impl ContentPack {
                 display_name: raw_monster.display_name,
                 max_hp: raw_monster.max_hp.get(),
                 max_mp: raw_monster.max_mp,
+                race: raw_monster.race,
+                element: raw_monster.element,
+                element_level: raw_monster.element_level,
                 role: raw_monster.role,
                 personality_profile_id: raw_monster.personality_profile_id,
                 appearance_key: raw_monster.appearance_key,

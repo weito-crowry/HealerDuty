@@ -437,6 +437,9 @@ func _verify_main_scene() -> void:
 			"friendly":
 				target_id = tank_id
 				main.call("_choose_target", "tank")
+			"friendly_or_undead_hostile":
+				target_id = tank_id
+				main.call("_choose_target", "tank")
 			"friendly_knocked_out":
 				for _hit in range(12):
 					if not core.call("queue_practice_damage") or int(main.call("_advance_core_combat_tick")) < 0:
