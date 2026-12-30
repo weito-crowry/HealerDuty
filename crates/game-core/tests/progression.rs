@@ -118,7 +118,7 @@ fn rank_learning_selection_and_combat_use_keep_rank_parameters_in_core() {
     }
 
     let (mut simulation, player, tank, slime, los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     let before = simulation.progression_character(player).unwrap().clone();
     assert_eq!(
         simulation.select_skill_rank(&content, player, "al_heal", 2),
@@ -357,7 +357,7 @@ fn a_catalogued_unimplemented_skill_is_rejected_before_resource_or_timing_change
     let content =
         ContentPack::load_json("unimplemented-quick-heal.json", &data.to_string()).unwrap();
     let (mut simulation, player, tank, _slime, los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     let before_mp = simulation.combat_status(player).unwrap().current_mp();
     let result = simulation
         .advance_combat_tick(
@@ -697,7 +697,7 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     node["point_cost"] = serde_json::json!(39);
     let content = ContentPack::load_json("job-change-fixture.json", &data.to_string()).unwrap();
     let (mut sim, player, tank, enemy, los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     assert_eq!(
         sim.change_character_job(&content, player, CharacterJob::Priest),
         Err(ProgressionError::CombatActive)
@@ -787,7 +787,7 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     );
     let next_enemy = restored
         .spawn_entity_with_state(
-            Health::new(4, 4),
+            Health::new(3, 3),
             Mana::default(),
             Faction::Enemy,
             WorldPosition::ZERO,
@@ -850,7 +850,7 @@ fn job_change_respects_level_39_and_50_boundaries() {
         let content =
             ContentPack::load_json("job-boundary-fixture.json", &data.to_string()).unwrap();
         let (mut sim, player, tank, enemy, los) =
-            setup_slime_battle(&content, Health::new(100, 100), 4);
+            setup_slime_battle(&content, Health::new(100, 100), 3);
         sim.advance_combat_tick(
             &content,
             &[CombatRequest::use_skill(tank, enemy, "tank_strike")],
@@ -944,7 +944,7 @@ fn quest_skill_nodes_are_catalogued_but_not_skill_point_learnable() {
 fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_skill_effects() {
     let content = content_with_slime_reward(500, 400);
     let (mut simulation, player, tank, slime, mut los) =
-        setup_slime_battle(&content, Health::new(65, 100), 4);
+        setup_slime_battle(&content, Health::new(65, 100), 3);
 
     // The tank alone damages the enemy; the healer still shares the roster reward.
     simulation
@@ -1083,7 +1083,7 @@ fn eligible_combatant_shares_victory_rewards_and_allocated_stats_change_common_s
 
     let next_slime = simulation
         .spawn_entity_with_state(
-            Health::new(4, 4),
+            Health::new(3, 3),
             Mana::default(),
             Faction::Enemy,
             WorldPosition::ZERO,
@@ -1151,7 +1151,7 @@ fn stat_cap_rejection_is_atomic_after_other_allocations_succeed() {
         );
     let content = ContentPack::load_json("progression-stat-cap.json", &source).unwrap();
     let (mut simulation, player, tank, slime, los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     simulation
         .advance_combat_tick(
             &content,
@@ -1196,7 +1196,7 @@ fn damage_over_time_uses_source_power_at_each_pulse() {
         );
     let content = ContentPack::load_json("progression-dot.json", &source).unwrap();
     let (mut simulation, player, tank, slime, mut los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     simulation
         .advance_combat_tick(
             &content,
@@ -1281,7 +1281,7 @@ fn retreat_debug_effects_and_training_fixtures_do_not_grant_progression_rewards(
     assert_eq!(retreat.progression_character(tank).unwrap().wallet(), 0);
 
     let (mut diagnostic, player, _tank, slime, los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     diagnostic
         .advance_combat_tick_with_diagnostics(
             &content,
@@ -1310,13 +1310,13 @@ fn retreat_debug_effects_and_training_fixtures_do_not_grant_progression_rewards(
     // A normal skill that defeats an explicitly registered training fixture still
     // does not create a monster reward candidate.
     let (mut training, player, tank, old_slime, mut los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     training.set_practice_access(true, &content);
     training.reset_training_state();
     assert!(training.despawn_entity(old_slime));
     let fixture = training
         .spawn_entity_with_state(
-            Health::new(4, 4),
+            Health::new(3, 3),
             Mana::default(),
             Faction::Enemy,
             WorldPosition::ZERO,
@@ -1492,7 +1492,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
             .unwrap()
             .clone()
     };
-    let mut first = setup_slime_battle(&content, Health::new(100, 100), 4);
+    let mut first = setup_slime_battle(&content, Health::new(100, 100), 3);
     // setup_slime_battle already opens the first session; its next normal tick
     // grants a deterministic summary.
     first
@@ -1510,7 +1510,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
         .reward_summary()
         .unwrap()
         .clone();
-    let mut second = setup_slime_battle(&content, Health::new(100, 100), 4);
+    let mut second = setup_slime_battle(&content, Health::new(100, 100), 3);
     second
         .0
         .advance_combat_tick(
@@ -1580,7 +1580,7 @@ fn capped_xp_and_reward_rolls_are_deterministic_without_regranting_level_points(
     let next_slime = first
         .0
         .spawn_entity_with_state(
-            Health::new(4, 4),
+            Health::new(3, 3),
             Mana::default(),
             Faction::Enemy,
             WorldPosition::ZERO,
@@ -1655,7 +1655,7 @@ fn item_stack_capacity_failure_rejects_the_whole_recipient_reward() {
         );
     let content = ContentPack::load_json("stack-cap-progression.json", &source).unwrap();
     let (mut simulation, player, tank, slime, mut los) =
-        setup_slime_battle(&content, Health::new(100, 100), 4);
+        setup_slime_battle(&content, Health::new(100, 100), 3);
     simulation
         .advance_combat_tick(
             &content,
@@ -1685,7 +1685,7 @@ fn item_stack_capacity_failure_rejects_the_whole_recipient_reward() {
     }
     let second_slime = simulation
         .spawn_entity_with_state(
-            Health::new(4, 4),
+            Health::new(3, 3),
             Mana::default(),
             Faction::Enemy,
             WorldPosition::ZERO,

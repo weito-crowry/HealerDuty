@@ -62,6 +62,7 @@ pub struct NpcRoleDefinition {
 pub struct MonsterDefinition {
     id: String,
     display_name: String,
+    base_level: u8,
     max_hp: u32,
     max_mp: u32,
     race: Race,
@@ -627,6 +628,10 @@ impl MonsterDefinition {
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
+
+    pub const fn base_level(&self) -> u8 {
+        self.base_level
+    }
     pub const fn max_hp(&self) -> u32 {
         self.max_hp
     }
@@ -999,11 +1004,29 @@ pub enum TargetRule {
     Hostile,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillActivationKind {
+    #[default]
+    Active,
+    Passive,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillEffectScope {
+    #[default]
+    SingleTarget,
+    PartyArea,
+    HostileArea,
+}
+
 /// Explicit skill-level damage formula selection. Unspecified skills keep their existing effect semantics.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillDamageFormula {
     PreRenewalMagic,
+    PreRenewalPhysical,
 }
 
 /// Explicit skill-level healing formula selection.
@@ -1017,6 +1040,8 @@ pub enum SkillHealingFormula {
 pub struct SkillDefinition {
     display_name: String,
     description: String,
+    activation: SkillActivationKind,
+    effect_scope: SkillEffectScope,
     job_id: Option<CharacterJob>,
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
@@ -1100,6 +1125,7 @@ impl SkillRankParameters {
 #[serde(rename_all = "snake_case")]
 pub enum SkillSuccessFormula {
     PreRenewalDecreaseAgi,
+    PreRenewalSignumCrucis,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -1173,6 +1199,14 @@ pub enum AreaTargetShape {
 }
 
 impl SkillDefinition {
+    pub const fn activation(&self) -> SkillActivationKind {
+        self.activation
+    }
+
+    pub const fn effect_scope(&self) -> SkillEffectScope {
+        self.effect_scope
+    }
+
     pub const fn job_id(&self) -> Option<CharacterJob> {
         self.job_id
     }
@@ -1289,15 +1323,40 @@ impl StatusStacking {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatusModifier {
-    HealOverTime { amount: u32 },
-    DamageOverTime { amount: u32 },
-    Shield { amount: u32 },
-    DamageBonus { basis_points: u32 },
-    DamageReduction { basis_points: u32 },
-    HealingReceivedReduction { basis_points: u32 },
-    StatBonus { stat: BaseStat, amount: i32 },
-    StatBonusFlat { stat: BaseStat, amount: i32 },
-    MovementSpeedRate { amount: i16 },
+    HealOverTime {
+        amount: u32,
+    },
+    DamageOverTime {
+        amount: u32,
+    },
+    Shield {
+        amount: u32,
+    },
+    DamageBonus {
+        basis_points: u32,
+    },
+    DamageReduction {
+        basis_points: u32,
+    },
+    HealingReceivedReduction {
+        basis_points: u32,
+    },
+    StatBonus {
+        stat: BaseStat,
+        amount: i32,
+    },
+    StatBonusFlat {
+        stat: BaseStat,
+        amount: i32,
+    },
+    MovementSpeedRate {
+        amount: i16,
+    },
+    PhysicalSoftDefensePercent {
+        base_percent: i16,
+        per_rank_percent: i16,
+        before_random_roll: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1307,6 +1366,7 @@ pub struct StatusDefinition {
     description: Option<String>,
     classification: StatusClassification,
     duration_ticks: u32,
+    permanent: bool,
     period_ticks: Option<u32>,
     dispellable: bool,
     stacking: StatusStacking,
@@ -1328,6 +1388,9 @@ impl StatusDefinition {
     }
     pub const fn duration_ticks(&self) -> u32 {
         self.duration_ticks
+    }
+    pub const fn permanent(&self) -> bool {
+        self.permanent
     }
     pub const fn period_ticks(&self) -> Option<u32> {
         self.period_ticks
@@ -1719,6 +1782,8 @@ fn default_npc_element() -> Element {
 struct RawMonsterDefinition {
     id: String,
     display_name: String,
+    #[serde(default = "default_monster_base_level")]
+    base_level: NonZeroU8,
     max_hp: NonZeroU32,
     max_mp: u32,
     #[serde(default = "default_monster_race")]
@@ -1741,6 +1806,10 @@ struct RawMonsterDefinition {
 
 fn default_monster_race() -> Race {
     Race::Formless
+}
+
+fn default_monster_base_level() -> NonZeroU8 {
+    NonZeroU8::new(1).expect("one is non-zero")
 }
 
 fn default_monster_element() -> Element {
@@ -1891,6 +1960,10 @@ struct RawSkill {
     #[serde(default)]
     execution_state: SkillExecutionState,
     #[serde(default)]
+    activation: SkillActivationKind,
+    #[serde(default)]
+    effect_scope: SkillEffectScope,
+    #[serde(default)]
     damage_formula: Option<SkillDamageFormula>,
     #[serde(default)]
     healing_formula: Option<SkillHealingFormula>,
@@ -1976,6 +2049,10 @@ struct RawStatus {
     classification: String,
     duration_ticks: NonZeroU32,
     #[serde(default)]
+    permanent: bool,
+    #[serde(default)]
+    identity_only: bool,
+    #[serde(default)]
     period_ticks: Option<NonZeroU32>,
     dispellable: bool,
     stacking: String,
@@ -1994,6 +2071,12 @@ struct RawStatusModifier {
     basis_points: Option<u32>,
     #[serde(default)]
     stat: Option<BaseStat>,
+    #[serde(default)]
+    base_percent: Option<i16>,
+    #[serde(default)]
+    per_rank_percent: Option<i16>,
+    #[serde(default)]
+    before_random_roll: bool,
 }
 
 #[derive(Deserialize)]
@@ -3214,7 +3297,8 @@ impl ContentPack {
                     ));
                 }
                 (None, None)
-                    if raw_skill.execution_state == SkillExecutionState::NotImplemented =>
+                    if raw_skill.execution_state == SkillExecutionState::NotImplemented
+                        || raw_skill.activation == SkillActivationKind::Passive =>
                 {
                     Vec::new()
                 }
@@ -3437,7 +3521,10 @@ impl ContentPack {
                         .execution_state
                         .unwrap_or(raw_skill.execution_state);
                     let rank_effect_ids = raw_rank.effect_ids.unwrap_or_else(|| effect_ids.clone());
-                    if execution_state.is_usable() && rank_effect_ids.is_empty() {
+                    if execution_state.is_usable()
+                        && rank_effect_ids.is_empty()
+                        && raw_skill.activation != SkillActivationKind::Passive
+                    {
                         return Err(ContentError::semantic(
                             &file,
                             format!("{rank_path}.effect_ids"),
@@ -3539,6 +3626,74 @@ impl ContentPack {
                 ));
             }
 
+            if raw_skill.damage_formula == Some(SkillDamageFormula::PreRenewalPhysical)
+                && (raw_skill.target != TargetRule::Hostile
+                    || rank_parameters.iter().any(|rank| {
+                        rank.effect_ids().len() != 1
+                            || !rank.effect_ids().first().is_some_and(|effect_id| {
+                                matches!(
+                                    effects.get(effect_id),
+                                    Some(EffectDefinition::Damage { .. })
+                                )
+                            })
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.damage_formula"),
+                    "pre_renewal_physical requires one hostile Damage effect on every rank"
+                        .to_owned(),
+                ));
+            }
+
+            if raw_skill.activation == SkillActivationKind::Passive
+                && (raw_skill.effect_scope != SkillEffectScope::SingleTarget
+                    || raw_skill.damage_formula.is_some()
+                    || raw_skill.healing_formula.is_some()
+                    || raw_skill.success_formula.is_some()
+                    || area_targeting.is_some()
+                    || !effect_ids.is_empty()
+                    || rank_parameters.iter().any(|rank| {
+                        rank.mana_cost() != 0
+                            || rank.hp_cost() != 0
+                            || rank.cast_ticks() != 0
+                            || rank.cooldown_ticks() != 0
+                            || rank.gcd_ticks() != 0
+                            || rank.recovery_ticks() != 0
+                            || !rank.effect_ids().is_empty()
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.activation"),
+                    "passive skills cannot have active effects, area targeting, or resource/timing costs"
+                        .to_owned(),
+                ));
+            }
+
+            if raw_skill.effect_scope != SkillEffectScope::SingleTarget {
+                let allowed_effects = rank_parameters.iter().all(|rank| {
+                    rank.effect_ids().len() == 1
+                        && rank.effect_ids().first().is_some_and(|effect_id| {
+                            matches!(
+                                effects.get(effect_id),
+                                Some(EffectDefinition::ApplyStatus { .. })
+                            )
+                        })
+                });
+                if raw_skill.target != TargetRule::SelfOnly
+                    || !allowed_effects
+                    || raw_skill.activation != SkillActivationKind::Active
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.effect_scope"),
+                        "area status skills require an active self-only skill with one ApplyStatus effect per rank"
+                            .to_owned(),
+                    ));
+                }
+            }
+
             let id = raw_skill.id;
             let display_name = presentation_text(
                 &file,
@@ -3552,6 +3707,8 @@ impl ContentPack {
             let definition = SkillDefinition {
                 display_name,
                 description,
+                activation: raw_skill.activation,
+                effect_scope: raw_skill.effect_scope,
                 job_id: raw_skill.job_id,
                 rank_parameters,
                 effect_ids,
@@ -3830,6 +3987,13 @@ impl ContentPack {
                     "monster element level must be between 1 and 4".to_owned(),
                 ));
             }
+            if raw_monster.base_level.get() > 99 {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.base_level"),
+                    "monster base level must not exceed 99".to_owned(),
+                ));
+            }
             if raw_monster.role != NpcRole::Enemy || !npc_roles.contains_key(&raw_monster.role) {
                 return Err(ContentError::semantic(
                     &file,
@@ -3940,6 +4104,7 @@ impl ContentPack {
             let definition = MonsterDefinition {
                 id: raw_monster.id.clone(),
                 display_name: raw_monster.display_name,
+                base_level: raw_monster.base_level.get(),
                 max_hp: raw_monster.max_hp.get(),
                 max_mp: raw_monster.max_mp,
                 race: raw_monster.race,
@@ -4758,11 +4923,18 @@ fn parse_status(
             ));
         }
     };
-    if raw.modifiers.is_empty() {
+    if raw.identity_only && !raw.modifiers.is_empty() {
         return Err(ContentError::semantic(
             file,
             format!("{base}.modifiers"),
-            "status must have at least one modifier".to_owned(),
+            "identity-only status cannot have modifiers".to_owned(),
+        ));
+    }
+    if raw.modifiers.is_empty() && !raw.identity_only {
+        return Err(ContentError::semantic(
+            file,
+            format!("{base}.modifiers"),
+            "status without modifiers must be marked identity_only".to_owned(),
         ));
     }
 
@@ -4770,22 +4942,28 @@ fn parse_status(
     let mut modifiers = Vec::with_capacity(raw.modifiers.len());
     for (modifier_index, modifier) in raw.modifiers.into_iter().enumerate() {
         let modifier_path = format!("{base}.modifiers[{modifier_index}]");
-        let (allow_positive_amount, allow_signed_amount, allow_basis_points, allow_stat) =
-            match modifier.kind.as_str() {
-                "hot" | "dot" | "shield" => (true, false, false, false),
-                "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
-                    (false, false, true, false)
-                }
-                "stat_bonus" | "stat_bonus_flat" => (false, true, false, true),
-                "movement_speed_rate" => (false, true, false, false),
-                _ => {
-                    return Err(ContentError::semantic(
-                        file,
-                        format!("{modifier_path}.kind"),
-                        format!("unknown status modifier kind '{}'", modifier.kind),
-                    ));
-                }
-            };
+        let (
+            allow_positive_amount,
+            allow_signed_amount,
+            allow_basis_points,
+            allow_stat,
+            allow_soft_defense,
+        ) = match modifier.kind.as_str() {
+            "hot" | "dot" | "shield" => (true, false, false, false, false),
+            "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
+                (false, false, true, false, false)
+            }
+            "stat_bonus" | "stat_bonus_flat" => (false, true, false, true, false),
+            "movement_speed_rate" => (false, true, false, false, false),
+            "physical_soft_defense_percent" => (false, false, false, false, true),
+            _ => {
+                return Err(ContentError::semantic(
+                    file,
+                    format!("{modifier_path}.kind"),
+                    format!("unknown status modifier kind '{}'", modifier.kind),
+                ));
+            }
+        };
         if modifier.amount.is_some() && !allow_positive_amount && !allow_signed_amount {
             return Err(ContentError::semantic(
                 file,
@@ -4805,6 +4983,17 @@ fn parse_status(
                 file,
                 format!("{modifier_path}.stat"),
                 "stat is only valid for a stat_bonus modifier".to_owned(),
+            ));
+        }
+        if ((modifier.base_percent.is_some() || modifier.per_rank_percent.is_some())
+            || modifier.before_random_roll)
+            && !allow_soft_defense
+        {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.base_percent"),
+                "soft-defense percentages are only valid for physical_soft_defense_percent"
+                    .to_owned(),
             ));
         }
         if allow_stat && modifier.stat.is_none() {
@@ -4906,11 +5095,48 @@ fn parse_status(
                     )
                 })?,
             },
+            "physical_soft_defense_percent" => {
+                let Some(base_percent) = modifier.base_percent else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.base_percent"),
+                        "physical_soft_defense_percent requires base_percent".to_owned(),
+                    ));
+                };
+                let Some(per_rank_percent) = modifier.per_rank_percent else {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.per_rank_percent"),
+                        "physical_soft_defense_percent requires per_rank_percent".to_owned(),
+                    ));
+                };
+                if !(-100..=100).contains(&base_percent)
+                    || !(-100..=100).contains(&per_rank_percent)
+                {
+                    return Err(ContentError::semantic(
+                        file,
+                        format!("{modifier_path}.base_percent"),
+                        "soft-defense percentages must be between -100 and 100".to_owned(),
+                    ));
+                }
+                StatusModifier::PhysicalSoftDefensePercent {
+                    base_percent,
+                    per_rank_percent,
+                    before_random_roll: modifier.before_random_roll,
+                }
+            }
             _ => unreachable!("modifier kind validated above"),
         });
     }
 
     let period_ticks = raw.period_ticks.map(NonZeroU32::get);
+    if raw.permanent && period_ticks.is_some() {
+        return Err(ContentError::semantic(
+            file,
+            format!("{base}.period_ticks"),
+            "permanent statuses cannot have periodic effects".to_owned(),
+        ));
+    }
     match (periodic, period_ticks) {
         (true, None) => {
             return Err(ContentError::semantic(
@@ -4947,6 +5173,7 @@ fn parse_status(
         description,
         classification,
         duration_ticks: raw.duration_ticks.get(),
+        permanent: raw.permanent,
         period_ticks,
         dispellable: raw.dispellable,
         stacking,

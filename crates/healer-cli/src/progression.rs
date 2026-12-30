@@ -3050,7 +3050,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP deficit at end/healer MP spent=299/199"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=289/346"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }

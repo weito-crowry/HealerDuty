@@ -53,8 +53,9 @@ func sync_access(skill: Dictionary) -> void:
 	var effective_rank := request_rank if request_rank > 0 else int(skill.get("selected_rank", 1))
 	var rank_parameters := _rank_parameters(skill, effective_rank)
 	var rank_state := str(rank_parameters.get("execution_state", "implemented"))
+	var passive := str(skill.get("activation_kind", "active")) == "passive"
 	locked = int(skill.get("learned_rank", 0)) < effective_rank
-	disabled = rank_state == "not_implemented"
+	disabled = rank_state == "not_implemented" or passive
 	var can_show := not locked or _practice_access
 	visible = can_show
 	if not can_show:
@@ -71,13 +72,13 @@ func sync_access(skill: Dictionary) -> void:
 		cooldown_fill.hide()
 		icon_shade.hide()
 		return
-	cost_label.text = "L%d/%d" % [effective_rank, int(skill.get("max_rank", 1))]
+	cost_label.text = "常時" if passive else "L%d/%d" % [effective_rank, int(skill.get("max_rank", 1))]
 	name_label.text = str(rank_parameters.get("display_name", skill.get("display_name", skill_id)))
 	icon_texture.texture = IconRegistry.skill_icon(skill_id, effective_rank)
 	icon_texture.tooltip_text = name_label.text
 	tooltip_text = _tooltip(skill, effective_rank) + ("\n練習fixture: 全skillを使用できます。" if _practice_access and not bool(skill.get("learned", false)) else "")
 	if disabled:
-		hint_label.text = "効果未実装"
+		hint_label.text = "常時効果" if passive else "効果未実装"
 		hint_label.show()
 	_apply_slot_style()
 
@@ -132,7 +133,7 @@ func apply_status(status: Dictionary, current_mp: int, current_hp: int) -> void:
 
 
 func _on_pressed() -> void:
-	if not skill_id.is_empty():
+	if not skill_id.is_empty() and str(presentation.get("activation_kind", "active")) != "passive":
 		if request_rank > 0:
 			skill_rank_use_requested.emit(skill_id, request_rank)
 		else:
@@ -143,7 +144,7 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_RIGHT:
 		return
 	var learned_rank := int(presentation.get("learned_rank", 0))
-	if request_rank > 0 or learned_rank < 2:
+	if request_rank > 0 or learned_rank < 2 or str(presentation.get("activation_kind", "active")) == "passive":
 		return
 	var selected_rank := int(presentation.get("selected_rank", 1))
 	var next_rank := selected_rank % learned_rank + 1
@@ -152,6 +153,14 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _tooltip(skill: Dictionary, effective_rank: int) -> String:
+	if str(skill.get("activation_kind", "active")) == "passive":
+		return "\n".join(PackedStringArray([
+			str(skill.get("display_name", skill.get("id", ""))),
+			str(skill.get("description", "")),
+			"常時効果・CombatRequestからの発動不可",
+			"習得rank: %d / %d" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1))],
+			"選択rank: %d（効果量に不使用）" % int(skill.get("selected_rank", 1)),
+		]))
 	var target_name := "自分" if skill.get("target_rule") == "self_only" else ("戦闘不能の味方" if skill.get("target_rule") == "friendly_knocked_out" else ("味方 / 不死の敵" if skill.get("target_rule") == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if skill.get("target_rule") == "friendly_or_demon_or_undead_hostile" else ("敵" if skill.get("target_rule") == "hostile" else "味方"))))
 	var rank_parameters := _rank_parameters(skill, effective_rank)
 	var rank_display_name := str(rank_parameters.get("display_name", skill.get("display_name", skill.get("id", ""))))

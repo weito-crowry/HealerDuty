@@ -7,6 +7,7 @@ use crate::content::{
     EffectDefinition, Element, EquipmentSlot, ItemKind, Race, UndeadDetectionType, WeaponType,
     is_undead, is_undead_or_demon,
 };
+use crate::formulas::pre_renewal::demon_bane_attack_bonus;
 use crate::formulas::pre_renewal::{
     CombatValueRange, CombatantKind, EffectiveCombatStats, NormalAttackInput, NormalAttackKind,
     PhysicalAttackSource, StatAttackKind, default_critical_rate_per_thousand,
@@ -368,9 +369,10 @@ impl Simulation {
                 } else {
                     0
                 };
-                let Some(defense) = physical_defense_components(
-                    target_kind,
-                    target_stats,
+                let Some(defense) = self.physical_defense_for_attack(
+                    content,
+                    actor,
+                    target,
                     input.defense.hard,
                     roll,
                 ) else {
@@ -672,14 +674,8 @@ impl Simulation {
         let target_stats = self.actor_effective_stats(content, target);
         let attacker_kind = self.normal_attack_kind(actor);
         let target_kind = self.normal_attack_kind(target);
-        let attacker_level = self
-            .progression
-            .get(&actor)
-            .map_or(1, |progression| progression.base_level());
-        let target_level = self
-            .progression
-            .get(&target)
-            .map_or(1, |progression| progression.base_level());
+        let attacker_level = self.actor_base_level(content, actor);
+        let target_level = self.actor_base_level(content, target);
         let attacker_hit = effective_base_hit(attacker_level, attacker_stats)?;
         let target_flee = effective_base_flee(target_level, target_stats)?;
         let attacker_critical =
@@ -713,7 +709,10 @@ impl Simulation {
                 0,
             )
         };
-        let attack = physical_attack_components(attack_source, 0)?;
+        let attack = physical_attack_components(
+            attack_source,
+            self.demon_bane_bonus(content, actor, target),
+        )?;
         let defense = physical_defense_components(target_kind, target_stats, hard_defense, 0)?;
         Some(NormalAttackInput {
             attacker_kind,
@@ -734,6 +733,90 @@ impl Simulation {
         self.field_actors
             .get(&actor)
             .is_some_and(|registration| registration.identity().kind() == FieldActorKind::Player)
+    }
+
+    pub(super) fn physical_defense_for_attack(
+        &self,
+        content: &ContentPack,
+        attacker: EntityId,
+        defender: EntityId,
+        hard_defense: u64,
+        random_roll: u64,
+    ) -> Option<crate::formulas::pre_renewal::DefenseComponents> {
+        let stats = self.actor_effective_stats(content, defender);
+        let kind = self.normal_attack_kind(defender);
+        let unmodified = physical_defense_components(kind, stats, hard_defense, random_roll)?;
+        let base = physical_defense_components(kind, stats, hard_defense, 0)?.soft;
+        let random_part = unmodified.soft.saturating_sub(base);
+        let angelus_base = self
+            .statuses
+            .adjust_physical_soft_defense_base(defender, base, content, true);
+        let before_signum = angelus_base.saturating_add(random_part);
+        let with_signum = self.statuses.adjust_physical_soft_defense_base(
+            defender,
+            before_signum,
+            content,
+            false,
+        );
+        let protection_rank = if self.actor_is_player(defender)
+            && self.actor_qualifies_as_demon_or_undead(content, attacker)
+        {
+            self.progression
+                .get(&defender)
+                .map_or(0, |character| character.learned_skill_rank("al_dp"))
+        } else {
+            0
+        };
+        let base_level = self.actor_base_level(content, defender);
+        let protection_bonus = crate::formulas::pre_renewal::divine_protection_soft_defense_bonus(
+            base_level,
+            protection_rank,
+        );
+        Some(crate::formulas::pre_renewal::DefenseComponents {
+            hard: unmodified.hard,
+            soft: with_signum.saturating_add(u64::from(protection_bonus)),
+        })
+    }
+
+    pub(super) fn demon_bane_bonus(
+        &self,
+        content: &ContentPack,
+        attacker: EntityId,
+        defender: EntityId,
+    ) -> u64 {
+        if !self.actor_is_player(attacker)
+            || self.actor_is_player(defender)
+            || !self.actor_qualifies_as_demon_or_undead(content, defender)
+        {
+            return 0;
+        }
+        let Some(character) = self.progression.get(&attacker) else {
+            return 0;
+        };
+        demon_bane_attack_bonus(
+            character.base_level(),
+            character.learned_skill_rank("al_demonbane"),
+        ) as u64
+    }
+
+    pub(super) fn actor_qualifies_as_demon_or_undead(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> bool {
+        let (race, element, _) = self.actor_race_element(content, actor);
+        crate::is_undead_or_demon(race, element, crate::DEFAULT_UNDEAD_DETECTION)
+    }
+
+    pub(super) fn actor_base_level(&self, content: &ContentPack, actor: EntityId) -> u8 {
+        if let Some(character) = self.progression.get(&actor) {
+            return character.base_level();
+        }
+        self.field_actors
+            .get(&actor)
+            .filter(|registration| registration.identity().kind() == FieldActorKind::Monster)
+            .and_then(|registration| content.monster(registration.identity().definition_id()))
+            .map_or(1, |monster| monster.base_level())
     }
 }
 

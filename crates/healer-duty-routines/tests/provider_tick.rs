@@ -134,7 +134,7 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
     );
     root.write(
         "player/heal.lua",
-        "return { decide = function(ctx, state) state = state or {}; local found = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found = true end end; if not found then error('learned skill missing') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
+        "return { decide = function(ctx, state) state = state or {}; local found_heal = false; local found_passive = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found_heal = skill.activation_kind == 'active' end; if skill.id == 'al_dp' then found_passive = skill.activation_kind == 'passive' and skill.learned_rank == 1 and skill.selected_rank == 1 and not skill.ready end end; if not found_heal or not found_passive then error('active/passive skill projection mismatch') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
     );
     root.write(
         "player/support.lua",
@@ -143,7 +143,23 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
     let mut manager = RoutineManager::new(root.path());
     manager.activate().unwrap();
 
-    let content = ContentPack::embedded_demo().unwrap();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(include_str!("../../game-core/content/demo.json")).unwrap();
+    let tree = raw["skill_trees"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|tree| tree["class_id"] == "healer")
+        .unwrap();
+    let passive_node = tree["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == "acolyte_al_dp_rank_1")
+        .unwrap();
+    passive_node["point_cost"] = serde_json::json!(0);
+    passive_node["initial"] = serde_json::json!(true);
+    let content = ContentPack::load_json("passive-routine-test.json", &raw.to_string()).unwrap();
     let mut simulation = Simulation::new();
     let player = simulation
         .spawn_entity_with_state(

@@ -1,4 +1,4 @@
-use crate::content::{AreaTargetShape, AreaTargeting, EffectDefinition};
+use crate::content::{AreaTargetShape, AreaTargeting, EffectDefinition, SkillDamageFormula};
 use crate::{
     CombatRejectionReason, EntityId, InternalEffectEvent, LineOfSight, LineOfSightResults,
     ObservationTier, PerceptionAxis, PerceptionError, SimulationEvent, WorldPosition,
@@ -245,18 +245,38 @@ impl Simulation {
             match effect {
                 EffectDefinition::Damage { amount } => {
                     for target in targets.iter().copied() {
-                        self.apply_damage_effect(
-                            EffectAttribution {
-                                source: caster,
-                                skill_id: Some(skill_id),
-                                status_id: None,
-                            },
-                            target,
-                            amount,
-                            content,
-                            &mut events,
-                            &mut internal_effects,
-                        );
+                        let attribution = EffectAttribution {
+                            source: caster,
+                            skill_id: Some(skill_id),
+                            status_id: None,
+                        };
+                        if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalPhysical) {
+                            let damage = self.resolve_pre_renewal_physical_damage(
+                                caster,
+                                target,
+                                skill_rank,
+                                amount,
+                                rank_parameters.effect(),
+                                content,
+                            )?;
+                            self.apply_pre_scaled_damage_effect(
+                                attribution,
+                                target,
+                                damage,
+                                content,
+                                &mut events,
+                                &mut internal_effects,
+                            );
+                        } else {
+                            self.apply_damage_effect(
+                                attribution,
+                                target,
+                                amount,
+                                content,
+                                &mut events,
+                                &mut internal_effects,
+                            );
+                        }
                     }
                 }
                 _ => {

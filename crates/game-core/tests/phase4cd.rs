@@ -278,10 +278,10 @@ fn hazard_area_cast_survives_original_target_ko_and_hits_other_clear_targets_onc
     )));
     assert!(impact.events().iter().any(|event| matches!(
         event,
-        SimulationEvent::Damaged { target, requested: 24, effective: 24 }
+        SimulationEvent::Damaged { target, requested: 23, effective: 23 }
             if *target == second
     )));
-    assert_eq!(simulation.world().entity(second).unwrap().current_hp(), 76);
+    assert_eq!(simulation.world().entity(second).unwrap().current_hp(), 77);
     assert_eq!(simulation.combat_status(enemy).unwrap().current_mp(), 90);
     assert!(simulation.telegraph_visuals().is_empty());
     assert_eq!(
@@ -308,7 +308,7 @@ fn hazard_area_cast_survives_original_target_ko_and_hits_other_clear_targets_onc
             .actor_report(enemy)
             .unwrap()
             .damage_dealt(),
-        24
+        23
     );
 }
 
@@ -373,7 +373,7 @@ fn hazard_area_cast_respects_impact_line_of_sight_for_each_target() {
     }
     let impact = impact.unwrap();
 
-    assert_eq!(simulation.world().entity(visible).unwrap().current_hp(), 76);
+    assert_eq!(simulation.world().entity(visible).unwrap().current_hp(), 77);
     assert_eq!(
         simulation.world().entity(occluded).unwrap().current_hp(),
         100
@@ -392,20 +392,20 @@ fn hazard_area_cast_respects_impact_line_of_sight_for_each_target() {
     )));
     assert!(impact.events().iter().any(|event| matches!(
         event,
-        SimulationEvent::Damaged { target, requested: 24, effective: 0 } if *target == other_clear
+        SimulationEvent::Damaged { target, requested: 23, effective: 0 } if *target == other_clear
     )));
     assert!(impact.internal_effects().iter().any(|event| matches!(
         event,
-        healer_duty_core::InternalEffectEvent::ShieldAbsorbed { target, amount: 24, .. }
+        healer_duty_core::InternalEffectEvent::ShieldAbsorbed { target, amount: 23, .. }
             if *target == other_clear
     )));
-    assert_eq!(simulation.threat_for_internal(visible, enemy), 25);
+    assert_eq!(simulation.threat_for_internal(visible, enemy), 24);
 
     assert!(simulation.request_combat_retreat());
     simulation.advance_combat_tick(&content, &[], &los).unwrap();
     let report = simulation.combat_report().unwrap();
     let enemy_report = report.actor_report(enemy).unwrap();
-    assert_eq!(enemy_report.damage_dealt(), 24);
+    assert_eq!(enemy_report.damage_dealt(), 23);
     assert_eq!(enemy_report.mana_spent(), 10);
 }
 
@@ -476,10 +476,10 @@ fn cone_includes_angle_and_range_edges_and_excludes_outside_targets() {
         event,
         SimulationEvent::Damaged { target: id, .. } if *id == boundary
     )));
-    assert_eq!(simulation.world().entity(target).unwrap().current_hp(), 76);
+    assert_eq!(simulation.world().entity(target).unwrap().current_hp(), 77);
     assert_eq!(
         simulation.world().entity(boundary).unwrap().current_hp(),
-        76
+        77
     );
     assert_eq!(
         simulation
@@ -593,7 +593,7 @@ fn telegraph_keeps_cast_start_direction_when_original_target_moves_out() {
             if *actor == enemy && skill_id == "enemy_sweep"
     )));
     assert_eq!(simulation.world().entity(first).unwrap().current_hp(), 100);
-    assert_eq!(simulation.world().entity(second).unwrap().current_hp(), 76);
+    assert_eq!(simulation.world().entity(second).unwrap().current_hp(), 77);
     assert!(simulation.telegraph_visuals().is_empty());
 }
 

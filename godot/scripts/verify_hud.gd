@@ -236,6 +236,30 @@ func _verify_main_scene() -> void:
 		rank_presentation["selected_rank"] = expected_rank
 		rank_slot.call("sync_access", rank_presentation)
 	rank_slot.call("sync_access", hud.skill_presentation("al_heal"))
+	var passive: Dictionary = hud.call("skill_presentation", "al_dp")
+	if str(passive.get("activation_kind", "")) != "passive" or int(passive.get("max_rank", 0)) != 10:
+		_fail("AL_DP should be projected as a ten-rank passive skill")
+		_finish(1)
+		return
+	var passive_slot := skill_slots.get_child(0) as Button
+	var passive_requests: Array[String] = []
+	passive_slot.connect("skill_requested", func(skill_id: String) -> void: passive_requests.append(skill_id))
+	var learned_passive := passive.duplicate(true)
+	learned_passive["learned_rank"] = 10
+	learned_passive["selected_rank"] = 1
+	learned_passive["learned"] = true
+	learned_passive["locked"] = false
+	passive_slot.call("sync_access", learned_passive)
+	if not passive_slot.disabled or not passive_slot.tooltip_text.contains("習得rank: 10 / 10") or not passive_slot.tooltip_text.contains("選択rank: 1") or not passive_slot.tooltip_text.contains("発動不可"):
+		_fail("learned passive presentation should show learned rank and remain unavailable as a hotbar request")
+		_finish(1)
+		return
+	passive_slot.call("_on_pressed")
+	if not passive_requests.is_empty():
+		_fail("passive hotbar input should not emit a skill request")
+		_finish(1)
+		return
+	passive_slot.call("sync_access", hud.skill_presentation("al_heal"))
 	for index in range(EXPECTED_AUXILIARY_SKILLS.size()):
 		var slot := skill_slots.get_child(EXPECTED_SKILLS.size() + index) as Button
 		var presentation: Dictionary = slot.get("presentation")

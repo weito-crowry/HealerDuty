@@ -237,7 +237,11 @@ func _tooltip(node: Dictionary) -> String:
 		if rank_values is Array and grant_rank > 0 and grant_rank <= rank_values.size() and rank_values[grant_rank - 1] is Dictionary:
 			rank_parameters = rank_values[grant_rank - 1]
 		var mana_cost := int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))
-		if mana_cost > 0:
+		var passive := str(skill.get("activation_kind", "active")) == "passive"
+		if passive:
+			lines.append("発動: 常時効果・CombatRequestからは使用不可")
+			lines.append("習得rank: %d / %d（選択rankではなく習得rankを適用）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1))])
+		elif mana_cost > 0:
 			lines.append("SP/MP: %d" % mana_cost if grant_id == "al_heal" else "MP: %d" % mana_cost)
 		if skill.has("target_rule"):
 			var target_rule := str(skill["target_rule"])
@@ -245,8 +249,9 @@ func _tooltip(node: Dictionary) -> String:
 		var range_m := int(rank_parameters.get("range_m", skill.get("range_m", 0)))
 		if range_m > 0:
 			lines.append("射程: %dm" % range_m)
-		lines.append("詠唱: %.1f秒" % (float(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))) / 20.0))
-		lines.append("CD: %.1f秒" % (float(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0))) / 20.0))
+		if not passive:
+			lines.append("詠唱: %.1f秒" % (float(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))) / 20.0))
+			lines.append("CD: %.1f秒" % (float(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0))) / 20.0))
 	var execution_state := str(node.get("execution_state", "implemented"))
 	if execution_state == "not_implemented":
 		lines.append("効果は後続段階で実装します。習得しても現時点では使用できません。")

@@ -18,7 +18,8 @@ use crate::{
     CombatStatus, EntityId, HealthObservation, LineOfSight, MonsterCombatLoadout,
     MonsterSecondaryCondition, NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole,
     PerceivedEntity, PerceptionSettings, PerceptionView, ProgressionRole, SenseLevel,
-    SkillTreeGrant, StatusObservation, TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
+    SkillActivationKind, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
+    TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -108,6 +109,7 @@ pub struct BehaviorSkill {
     id: String,
     display_name: String,
     description: String,
+    activation: SkillActivationKind,
     target: TargetRule,
     range_m: u16,
     requires_line_of_sight: bool,
@@ -169,6 +171,7 @@ impl BehaviorSkill {
             id,
             display_name: skill.display_name().to_owned(),
             description: skill.description().to_owned(),
+            activation: skill.activation(),
             target: skill.target(),
             range_m,
             requires_line_of_sight: skill.requires_line_of_sight(),
@@ -181,7 +184,8 @@ impl BehaviorSkill {
             learned_rank,
             selected_rank,
             rank_parameters: skill.rank_parameters_all().to_vec(),
-            ready: combat_status.cast().is_none()
+            ready: skill.activation() == SkillActivationKind::Active
+                && combat_status.cast().is_none()
                 && combat_status.current_mp() >= mana_cost
                 && cooldown_remaining_ticks == 0
                 && combat_status.global_cooldown_remaining_ticks() == 0
@@ -197,6 +201,9 @@ impl BehaviorSkill {
     }
     pub fn description(&self) -> &str {
         &self.description
+    }
+    pub const fn activation(&self) -> SkillActivationKind {
+        self.activation
     }
     pub const fn target(&self) -> TargetRule {
         self.target
@@ -1932,7 +1939,8 @@ pub(crate) fn resolve_player_behavior_decision(
         let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
             return Err(());
         };
-        if rank.is_some_and(|rank| rank == 0 || rank > skill.learned_rank())
+        if skill.activation() == SkillActivationKind::Passive
+            || rank.is_some_and(|rank| rank == 0 || rank > skill.learned_rank())
             || !authorized_target(target)
         {
             return Err(());
@@ -2654,7 +2662,7 @@ mod player_behavior_tests {
     };
     use crate::{
         ContentPack, Faction, FieldActorIdentity, FieldActorKind, Health, LineOfSight, Mana,
-        NpcAssignment, NpcRole, Simulation, WorldPosition,
+        NpcAssignment, NpcRole, Simulation, SkillActivationKind, WorldPosition,
     };
 
     #[test]
@@ -2767,5 +2775,62 @@ mod player_behavior_tests {
             target: living,
         });
         assert!(resolve_player_behavior_decision(&invalid_context, &invalid, false).is_err());
+    }
+
+    #[test]
+    fn passive_skill_is_projected_but_cannot_be_ready_or_requested_by_player_behavior() {
+        let content = ContentPack::embedded_demo().expect("demo content");
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .expect("player entity");
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+                None,
+            )
+            .expect("register player");
+        let passive_definition = content.skill("al_dp").expect("passive skill");
+        let status = simulation.combat_status(player).expect("combat status");
+        let passive = BehaviorSkill::from_content_ranked(
+            passive_definition,
+            "al_dp".to_owned(),
+            &status,
+            0,
+            10,
+            1,
+        );
+        assert_eq!(passive.activation(), SkillActivationKind::Passive);
+        assert_eq!(passive.learned_rank(), 10);
+        assert_eq!(passive.selected_rank(), 1);
+        assert!(!passive.ready());
+
+        let perception = simulation
+            .perception_view(player)
+            .expect("player perception");
+        let context = PlayerBehaviorContext::new(
+            player,
+            simulation.tick(),
+            &perception,
+            &status,
+            vec![passive],
+            Some(player),
+            None,
+            LineOfSight::NotQueried,
+            vec![player],
+            Vec::new(),
+        );
+        let decision = BehaviorDecision::default().with_combat(BehaviorCombatRequest::UseSkill {
+            skill_id: "al_dp".to_owned(),
+            target: player,
+        });
+        assert!(resolve_player_behavior_decision(&context, &decision, false).is_err());
     }
 }

@@ -103,7 +103,37 @@
     {"id": "taunt_effect", "kind": "modify_threat", "mode": "taunt", "margin": 50},
     {"id": "fade_effect", "kind": "modify_threat", "mode": "fade", "basis_points": 5000},
     {"id": "damage_training_strike", "kind": "damage", "amount": 5},
-    {"id": "resurrect", "kind": "revive", "hp_percent": 30, "mp_percent": 10}
+    {"id": "resurrect", "kind": "revive", "hp_percent": 30, "mp_percent": 10},
+    {
+      "id": "apply_al_angelus",
+      "kind": "apply_status",
+      "status_id": "al_angelus"
+    },
+    {
+      "id": "apply_signum_crucis",
+      "kind": "apply_status",
+      "status_id": "signum_crucis"
+    },
+    {
+      "id": "remove_cure_silence",
+      "kind": "remove_status",
+      "status_id": "silence"
+    },
+    {
+      "id": "remove_cure_blind",
+      "kind": "remove_status",
+      "status_id": "blind"
+    },
+    {
+      "id": "remove_cure_confusion",
+      "kind": "remove_status",
+      "status_id": "confusion"
+    },
+    {
+      "id": "remove_cure_bite_scar",
+      "kind": "remove_status",
+      "status_id": "bite_scar"
+    }
   ],
   "statuses": [
     {"id": "regeneration", "short_name": "再生", "description": "一定間隔でHPを回復します。", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
@@ -113,7 +143,85 @@
     {"id": "decrease_agi", "short_name": "速度減少", "description": "AGIと移動速度が下がります。", "classification": "harmful", "duration_ticks": 800, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "agility", "amount": -1}, {"kind": "stat_bonus_flat", "stat": "agility", "amount": -2}, {"kind": "movement_speed_rate", "amount": 25}]},
     {"id": "al_blessing", "short_name": "ブレッシング", "description": "STR/INT/DEXが使用rank分上昇します。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "strength", "amount": 1}, {"kind": "stat_bonus", "stat": "intelligence", "amount": 1}, {"kind": "stat_bonus", "stat": "dexterity", "amount": 1}]},
     {"id": "protection", "short_name": "守護", "description": "受けるダメージを抑えます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
-    {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]}
+    {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]},
+    {
+      "id": "al_angelus",
+      "short_name": "エンジェラス",
+      "description": "soft DEFを習得rankに応じて上昇します。",
+      "classification": "beneficial",
+      "duration_ticks": 600,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": [
+        {
+          "kind": "physical_soft_defense_percent",
+          "base_percent": 0,
+          "per_rank_percent": 5,
+          "before_random_roll": true
+        }
+      ]
+    },
+    {
+      "id": "signum_crucis",
+      "short_name": "シグナムクルシス",
+      "description": "Demon/検知Undeadのsoft DEFを習得rankに応じて低下させます。",
+      "classification": "harmful",
+      "duration_ticks": 1,
+      "permanent": true,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": [
+        {
+          "kind": "physical_soft_defense_percent",
+          "base_percent": -10,
+          "per_rank_percent": -4
+        }
+      ]
+    },
+    {
+      "id": "silence",
+      "short_name": "沈黙",
+      "description": "Silence状態。行動効果は後続段階で実装します。",
+      "classification": "harmful",
+      "duration_ticks": 1200,
+      "identity_only": true,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": []
+    },
+    {
+      "id": "blind",
+      "short_name": "暗闇",
+      "description": "Blind状態。行動効果は後続段階で実装します。",
+      "classification": "harmful",
+      "duration_ticks": 1200,
+      "identity_only": true,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": []
+    },
+    {
+      "id": "confusion",
+      "short_name": "混乱",
+      "description": "Confusion状態。行動効果は後続段階で実装します。",
+      "classification": "harmful",
+      "duration_ticks": 1200,
+      "identity_only": true,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": []
+    },
+    {
+      "id": "bite_scar",
+      "short_name": "噛み傷",
+      "description": "BiteScar状態。行動効果は後続段階で実装します。",
+      "classification": "harmful",
+      "duration_ticks": 1200,
+      "identity_only": true,
+      "dispellable": true,
+      "stacking": "replace",
+      "modifiers": []
+    }
   ],
   "skills": [
     {
@@ -395,8 +503,8 @@
         "healer"
       ],
       "display_name": "ディバインプロテクション (AL_DP)",
-      "description": "対undead/Demon防御passive。効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "習得ランクに応じて、プレイヤーへDemonまたは検知されたUndeadの攻撃に対するsoft DEFを加えます。常時効果で、選択ランクは効果量に影響しません。",
+      "execution_state": "implemented",
       "target": "self_only",
       "range_m": 1,
       "requires_line_of_sight": false,
@@ -409,7 +517,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -419,7 +527,7 @@
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -429,7 +537,7 @@
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -439,7 +547,7 @@
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -449,7 +557,7 @@
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -459,7 +567,7 @@
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -469,7 +577,7 @@
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -479,7 +587,7 @@
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -489,7 +597,7 @@
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -499,7 +607,7 @@
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -507,7 +615,8 @@
           "recovery_ticks": 0,
           "range_m": 1
         }
-      ]
+      ],
+      "activation": "passive"
     },
     {
       "id": "al_demonbane",
@@ -516,9 +625,9 @@
         "healer"
       ],
       "display_name": "デーモンベイン (AL_DEMONBANE)",
-      "description": "対undead/Demon攻撃bonus。効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
-      "target": "hostile",
+      "description": "習得ランクに応じて、プレイヤーの物理攻撃へDemonまたは検知されたUndeadへのATKを加えます。常時効果で、選択ランクは効果量に影響しません。",
+      "execution_state": "implemented",
+      "target": "self_only",
       "range_m": 1,
       "requires_line_of_sight": false,
       "mana_cost": 0,
@@ -530,7 +639,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -540,7 +649,7 @@
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -550,7 +659,7 @@
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -560,7 +669,7 @@
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -570,7 +679,7 @@
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -580,7 +689,7 @@
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -590,7 +699,7 @@
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -600,7 +709,7 @@
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -610,7 +719,7 @@
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -620,7 +729,7 @@
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
@@ -628,7 +737,8 @@
           "recovery_ticks": 0,
           "range_m": 1
         }
-      ]
+      ],
+      "activation": "passive"
     },
     {
       "id": "al_ruwach",
@@ -1123,119 +1233,123 @@
         "healer"
       ],
       "display_name": "シグナムクルシス (AL_CRUCIS)",
-      "description": "race・element・area依存の効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
-      "target": "hostile",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "description": "rank 1〜10。SP35、基準詠唱500ms（DEX短縮）、詠唱後ACD2000ms。自己中心の半径15m暫定で、Demon/検知Undeadへ25+4×rank+caster BaseLv-target BaseLv%でsoft DEF -(10+4×rank)%。",
+      "execution_state": "implemented",
+      "target": "self_only",
+      "range_m": 15,
+      "requires_line_of_sight": true,
+      "mana_cost": 35,
+      "cast_ticks": 10,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
+      "recovery_ticks": 40,
       "interrupt_on_movement": false,
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 40,
+          "range_m": 15
         }
-      ]
+      ],
+      "effect_id": "apply_signum_crucis",
+      "dex_cast_reduction": true,
+      "success_formula": "pre_renewal_signum_crucis",
+      "effect_scope": "hostile_area"
     },
     {
       "id": "al_angelus",
@@ -1244,119 +1358,152 @@
         "healer"
       ],
       "display_name": "エンジェラス (AL_ANGELUS)",
-      "description": "party area DEF status効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
-      "target": "friendly",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "description": "rank 1〜10。SP 20+3×rank、基準詠唱500ms（DEX短縮）、詠唱後ACD3500ms。casterと同一partyの生存者へ半径14m暫定でsoft DEF +5×rank%。重ね掛けは置換です。",
+      "execution_state": "implemented",
+      "target": "self_only",
+      "range_m": 14,
+      "requires_line_of_sight": true,
+      "mana_cost": 23,
+      "cast_ticks": 10,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
+      "recovery_ticks": 70,
       "interrupt_on_movement": false,
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 23,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 600
+          }
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 26,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 1200
+          }
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 29,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 1800
+          }
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 32,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 2400
+          }
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 3000
+          }
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 38,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 3600
+          }
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 41,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 4200
+          }
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 44,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 4800
+          }
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 47,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 5400
+          }
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 50,
+          "cast_ticks": 10,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
-          "recovery_ticks": 0,
-          "range_m": 1
+          "recovery_ticks": 70,
+          "range_m": 14,
+          "effect": {
+            "duration_ticks": 6000
+          }
         }
-      ]
+      ],
+      "effect_id": "apply_al_angelus",
+      "dex_cast_reduction": true,
+      "effect_scope": "party_area"
     },
     {
       "id": "al_blessing",
@@ -1527,17 +1674,41 @@
         "healer"
       ],
       "display_name": "キュアー (AL_CURE)",
-      "description": "指定状態だけを解除する効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "SP15、即時、詠唱後ACD1000ms、射程9m暫定。Silence/Blind/Confusion/BiteScarだけを解除し、他の状態は維持します。",
+      "execution_state": "implemented",
       "target": "friendly",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 15,
       "cast_ticks": 0,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
-      "interrupt_on_movement": false
+      "recovery_ticks": 20,
+      "interrupt_on_movement": false,
+      "effect_ids": [
+        "remove_cure_silence",
+        "remove_cure_blind",
+        "remove_cure_confusion",
+        "remove_cure_bite_scar"
+      ],
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "implemented",
+          "mana_cost": 15,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "effect_ids": [
+            "remove_cure_silence",
+            "remove_cure_blind",
+            "remove_cure_confusion",
+            "remove_cure_bite_scar"
+          ]
+        }
+      ]
     },
     {
       "id": "al_holylight",
@@ -1799,7 +1970,8 @@
       "cooldown_ticks": 20,
       "gcd_ticks": 20,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "melee_strike",
@@ -1812,7 +1984,8 @@
       "cooldown_ticks": 20,
       "gcd_ticks": 20,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "enemy_strike",
@@ -1825,7 +1998,8 @@
       "cooldown_ticks": 30,
       "gcd_ticks": 30,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "enemy_sweep",
@@ -1844,7 +2018,8 @@
         "range_m": 5,
         "half_angle_degrees": 40,
         "telegraph_ticks": 20
-      }
+      },
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "slime_slam",
@@ -1857,7 +2032,8 @@
       "cooldown_ticks": 40,
       "gcd_ticks": 30,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "wolf_bite",
@@ -1870,7 +2046,8 @@
       "cooldown_ticks": 16,
       "gcd_ticks": 16,
       "recovery_ticks": 4,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "spider_bite",
@@ -1883,7 +2060,8 @@
       "cooldown_ticks": 24,
       "gcd_ticks": 20,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "spider_venom",
@@ -1923,7 +2101,8 @@
       "cooldown_ticks": 20,
       "gcd_ticks": 20,
       "recovery_ticks": 4,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "guardian_strike",
@@ -1936,7 +2115,8 @@
       "cooldown_ticks": 20,
       "gcd_ticks": 20,
       "recovery_ticks": 5,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "guardian_frenzy_strike",
@@ -1949,7 +2129,8 @@
       "cooldown_ticks": 16,
       "gcd_ticks": 16,
       "recovery_ticks": 4,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "guardian_crush",
@@ -1968,7 +2149,8 @@
         "range_m": 6,
         "half_angle_degrees": 50,
         "telegraph_ticks": 40
-      }
+      },
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "guardian_quake",
@@ -1986,7 +2168,8 @@
         "kind": "circle",
         "radius_m": 5,
         "telegraph_ticks": 40
-      }
+      },
+      "damage_formula": "pre_renewal_physical"
     },
     {
       "id": "guardian_venom",

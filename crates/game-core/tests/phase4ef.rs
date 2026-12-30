@@ -536,7 +536,7 @@ fn reaction_speed_changes_real_warning_response_and_is_repeatable() {
     assert_eq!(fast_first.1, 110);
     assert!(fast_first.2);
     assert_eq!(slow.0, None);
-    assert_eq!(slow.1, 86);
+    assert_eq!(slow.1, 87);
     assert!(slow.2);
 }
 
@@ -614,10 +614,10 @@ fn warnings_ignore_friendly_casters_and_hostile_targets_blocked_by_los() {
     let blocked_hostile = warning_with_faction_and_los(true);
     assert!(!friendly.0);
     assert_eq!(friendly.1, 0);
-    assert_eq!(friendly.2, 24);
+    assert_eq!(friendly.2, 23);
     assert!(!blocked_hostile.0);
     assert_eq!(blocked_hostile.1, 0);
-    assert_eq!(blocked_hostile.2, 24);
+    assert_eq!(blocked_hostile.2, 23);
 }
 
 fn positioning_wait_reason(provide_empty_query: bool) -> String {

@@ -324,18 +324,18 @@ fn pre_renewal_magic_formula_is_explicit_and_rejects_non_direct_hostile_damage()
         content.skill("caster_bolt").unwrap().damage_formula(),
         Some(SkillDamageFormula::PreRenewalMagic)
     );
-    for skill_id in [
-        "al_heal",
-        "barrier",
-        "poison",
-        "practice_strike",
-        "caster_staff",
-        "guardian_quake",
-    ] {
+    for skill_id in ["al_heal", "barrier", "poison", "practice_strike"] {
         assert_eq!(
             content.skill(skill_id).unwrap().damage_formula(),
             None,
             "{skill_id} keeps its existing formula"
+        );
+    }
+    for skill_id in ["caster_staff", "guardian_quake"] {
+        assert_eq!(
+            content.skill(skill_id).unwrap().damage_formula(),
+            Some(SkillDamageFormula::PreRenewalPhysical),
+            "{skill_id} uses the shared physical defense path"
         );
     }
 
@@ -536,7 +536,15 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
                 parameters.execution_state(),
                 if matches!(
                     skill_id,
-                    "al_heal" | "al_blessing" | "al_incagi" | "al_decagi"
+                    "al_heal"
+                        | "al_blessing"
+                        | "al_incagi"
+                        | "al_decagi"
+                        | "al_dp"
+                        | "al_demonbane"
+                        | "al_angelus"
+                        | "al_crucis"
+                        | "al_cure"
                 ) {
                     SkillExecutionState::Implemented
                 } else {

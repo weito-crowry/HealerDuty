@@ -14,8 +14,8 @@ use healer_duty_core::{
     ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
     RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    SenseLevel, Simulation, SimulationError, SkillTreeAcquisition, SkillTreeGrant,
-    SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
+    SenseLevel, Simulation, SimulationError, SkillActivationKind, SkillTreeAcquisition,
+    SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
     TrainingCommand, WorldPosition,
 };
 
@@ -1382,6 +1382,13 @@ impl HealerCore {
             dictionary.set("display_name", skill.display_name());
             dictionary.set("description", skill.description());
             dictionary.set("target_rule", target_rule_name(skill.target()));
+            dictionary.set(
+                "activation_kind",
+                match skill.activation() {
+                    SkillActivationKind::Active => "active",
+                    SkillActivationKind::Passive => "passive",
+                },
+            );
             dictionary.set("max_rank", i64::from(skill.max_rank()));
             dictionary.set("learned_rank", i64::from(learned_rank));
             dictionary.set("selected_rank", i64::from(selected_rank));
@@ -3606,6 +3613,9 @@ impl HealerCore {
                         "classification",
                         status_classification_name(status.classification()),
                     );
+                    if let Some(permanent) = status.permanent() {
+                        status_dictionary.set("permanent", permanent);
+                    }
                     if let Some(description) = status.description() {
                         status_dictionary.set("description", description);
                     }
@@ -3663,6 +3673,7 @@ impl HealerCore {
                 "remaining_ticks",
                 i64::try_from(status.remaining_ticks()).unwrap_or(i64::MAX),
             );
+            dictionary.set("permanent", status.permanent());
             dictionary.set("stacks", i64::from(status.stacks()));
             if let Some(remaining_shield) = status.remaining_shield() {
                 dictionary.set(

@@ -14,6 +14,7 @@ pub struct StatusObservation {
     description: Option<String>,
     classification: StatusClassification,
     remaining_ticks: u64,
+    permanent: bool,
     stacks: u8,
     remaining_shield: Option<u64>,
 }
@@ -39,6 +40,10 @@ impl StatusObservation {
         self.remaining_ticks
     }
 
+    pub const fn permanent(&self) -> bool {
+        self.permanent
+    }
+
     pub const fn stacks(&self) -> u8 {
         self.stacks
     }
@@ -62,7 +67,7 @@ struct StatusInstance {
     display_name: String,
     description: Option<String>,
     classification: StatusClassification,
-    expires_at_tick: u64,
+    expires_at_tick: Option<u64>,
     next_period_tick: Option<u64>,
     stacks: u8,
     remaining_shield: Option<u64>,
@@ -180,7 +185,10 @@ impl StatusStore {
                 || instance
                     .stat_bonus_flat
                     .is_some_and(|cached| cached != expected_flat)
-                || instance.expires_at_tick <= tick
+                || definition.permanent() != instance.expires_at_tick.is_none()
+                || instance
+                    .expires_at_tick
+                    .is_some_and(|expires_at_tick| expires_at_tick <= tick)
             {
                 return false;
             }
@@ -232,10 +240,12 @@ impl StatusStore {
             status_id: status_id.to_owned(),
             source,
         };
-        let expires_at_tick = expiration_tick(
-            tick,
-            duration_ticks.unwrap_or_else(|| definition.duration_ticks()),
-        );
+        let expires_at_tick = (!definition.permanent()).then(|| {
+            expiration_tick(
+                tick,
+                duration_ticks.unwrap_or_else(|| definition.duration_ticks()),
+            )
+        });
         let next_period_tick = definition
             .period_ticks()
             .map(|period| tick.saturating_add(u64::from(period)));
@@ -373,6 +383,46 @@ impl StatusStore {
             .fold(0_i64, i64::saturating_add)
     }
 
+    pub fn adjust_physical_soft_defense_base(
+        &self,
+        target: EntityId,
+        base: u64,
+        content: &ContentPack,
+        before_random_roll: bool,
+    ) -> u64 {
+        let mut adjusted = u128::from(base);
+        for (key, instance) in self.entries.iter().filter(|(key, _)| key.target == target) {
+            let Some(definition) = content.status_definition(&key.status_id) else {
+                continue;
+            };
+            for modifier in definition.modifiers() {
+                let StatusModifier::PhysicalSoftDefensePercent {
+                    base_percent,
+                    per_rank_percent,
+                    before_random_roll: modifier_stage,
+                } = modifier
+                else {
+                    continue;
+                };
+                if *modifier_stage != before_random_roll {
+                    continue;
+                }
+                let percent = i128::from(*base_percent)
+                    + i128::from(*per_rank_percent) * i128::from(instance.effect_rank);
+                let percent = percent * i128::from(instance.stacks);
+                if percent >= 0 {
+                    adjusted =
+                        adjusted.saturating_add(adjusted.saturating_mul(percent as u128) / 100);
+                } else {
+                    let reduction_percent = percent.unsigned_abs() as u128;
+                    adjusted =
+                        adjusted.saturating_sub(adjusted.saturating_mul(reduction_percent) / 100);
+                }
+            }
+        }
+        adjusted.min(u128::from(u64::MAX)) as u64
+    }
+
     pub fn restore_stat_bonus_cache(&mut self, content: &ContentPack) {
         for (key, instance) in &mut self.entries {
             let Some(definition) = content.status_definition(&key.status_id) else {
@@ -391,11 +441,18 @@ impl StatusStore {
         let expired: Vec<_> = self
             .entries
             .iter()
-            .filter(|(_, instance)| instance.expires_at_tick <= tick)
+            .filter(|(_, instance)| {
+                instance
+                    .expires_at_tick
+                    .is_some_and(|expires_at_tick| expires_at_tick <= tick)
+            })
             .map(|(key, _)| (key.target, key.source, key.status_id.clone()))
             .collect();
-        self.entries
-            .retain(|_, instance| instance.expires_at_tick > tick);
+        self.entries.retain(|_, instance| {
+            instance
+                .expires_at_tick
+                .is_none_or(|expires_at_tick| expires_at_tick > tick)
+        });
         expired
     }
 
@@ -438,7 +495,10 @@ impl StatusStore {
                 classification: instance.classification,
                 remaining_ticks: instance
                     .expires_at_tick
-                    .saturating_sub(tick.saturating_add(1)),
+                    .map_or(u64::MAX, |expires_at_tick| {
+                        expires_at_tick.saturating_sub(tick.saturating_add(1))
+                    }),
+                permanent: instance.expires_at_tick.is_none(),
                 stacks: instance.stacks,
                 remaining_shield: instance.remaining_shield,
             })
@@ -734,7 +794,8 @@ impl Simulation {
                     | StatusModifier::HealingReceivedReduction { .. }
                     | StatusModifier::StatBonus { .. }
                     | StatusModifier::StatBonusFlat { .. }
-                    | StatusModifier::MovementSpeedRate { .. } => {}
+                    | StatusModifier::MovementSpeedRate { .. }
+                    | StatusModifier::PhysicalSoftDefensePercent { .. } => {}
                 }
             }
         }

@@ -136,7 +136,7 @@ fn circle_cast_uses_shared_snapshot_los_shield_threat_and_report_path() {
     )));
     assert!(impact.internal_effects().iter().any(|event| matches!(
         event,
-        InternalEffectEvent::ShieldAbsorbed { target, amount: 28, .. }
+        InternalEffectEvent::ShieldAbsorbed { target, amount: 27, .. }
             if *target == shielded_edge
     )));
     assert_eq!(
@@ -153,7 +153,7 @@ fn circle_cast_uses_shared_snapshot_los_shield_threat_and_report_path() {
             .entity(visible_inside)
             .unwrap()
             .current_hp(),
-        72
+        73
     );
     assert_eq!(
         simulation
@@ -190,13 +190,13 @@ fn circle_cast_uses_shared_snapshot_los_shield_threat_and_report_path() {
     simulation.advance_combat_tick(&content, &[], &los).unwrap();
     let report = simulation.combat_report().unwrap();
     assert_eq!(report.outcome(), CombatOutcome::Retreat);
-    assert_eq!(report.actor_report(boss).unwrap().damage_dealt(), 28);
+    assert_eq!(report.actor_report(boss).unwrap().damage_dealt(), 27);
     assert_eq!(
         report
             .actor_report(shielded_edge)
             .unwrap()
             .shield_absorbed(),
-        28
+        27
     );
 }
 

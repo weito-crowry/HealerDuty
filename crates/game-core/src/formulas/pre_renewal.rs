@@ -3,6 +3,7 @@
 //! 関数が返すのは明記した基礎成分だけで、完全なキャラクターステータスや
 //! 戦闘結果を計算するものではない。
 
+mod acolyte;
 mod agi;
 mod attack;
 mod attributes;
@@ -13,6 +14,9 @@ mod healing;
 mod stats;
 mod timing;
 
+pub use acolyte::{
+    demon_bane_attack_bonus, divine_protection_soft_defense_bonus, signum_crucis_rate_basis_points,
+};
 pub use agi::{
     al_agi_status_delta, al_decagi_rate_basis_points, dex_scaled_cast_ticks,
     movement_speed_milli_mps,

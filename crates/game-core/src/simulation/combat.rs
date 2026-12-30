@@ -1,5 +1,6 @@
 use crate::content::{
-    EffectDefinition, SkillDamageFormula, SkillHealingFormula, SkillSuccessFormula, ThreatMode,
+    EffectDefinition, SkillActivationKind, SkillDamageFormula, SkillEffectScope,
+    SkillHealingFormula, SkillSuccessFormula, ThreatMode,
 };
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, EntityId,
@@ -11,7 +12,10 @@ use super::{
     magic::magic_attack_components_for_stats, magic::resolve_pre_renewal_magic_damage,
     status::ShieldAbsorption,
 };
-use crate::formulas::pre_renewal::{al_decagi_rate_basis_points, magic_defense_components};
+use crate::formulas::pre_renewal::{
+    CombatantKind, al_decagi_rate_basis_points, apply_physical_defense, magic_defense_components,
+    physical_defense_roll_bounds,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct EffectAttribution<'a> {
@@ -63,6 +67,9 @@ impl Simulation {
         let learned_rank = self
             .progression_character(actor)
             .map_or(1, |character| character.learned_skill_rank(skill_id));
+        if skill.activation() == SkillActivationKind::Passive {
+            return Err(CombatRejectionReason::PassiveSkillCannotBeActivated);
+        }
         let skill_rank = requested_rank.unwrap_or_else(|| {
             self.progression_character(actor)
                 .map_or(1, |character| character.selected_skill_rank(skill_id))
@@ -422,6 +429,22 @@ impl Simulation {
             } else {
                 None
             };
+        let pre_renewal_physical_damage =
+            if skill.damage_formula() == Some(SkillDamageFormula::PreRenewalPhysical) {
+                let Some(EffectDefinition::Damage { amount }) = effects.first() else {
+                    return Err(CombatRejectionReason::UnknownSkill);
+                };
+                Some(self.resolve_pre_renewal_physical_damage(
+                    actor,
+                    target,
+                    skill_rank,
+                    *amount,
+                    rank_parameters.effect(),
+                    content,
+                )?)
+            } else {
+                None
+            };
         if rank_parameters.hp_cost() > 0
             && self
                 .world
@@ -448,67 +471,26 @@ impl Simulation {
             debug_assert_eq!(spent, rank_parameters.hp_cost());
         }
 
-        for effect in effects {
-            if !matches!(effect, EffectDefinition::Revive { .. })
-                && self
-                    .world
-                    .entity(target)
-                    .is_none_or(|entity| !entity.is_alive())
-            {
-                continue;
-            }
-            match effect {
-                EffectDefinition::Damage { amount } => {
-                    let attribution = EffectAttribution {
-                        source: actor,
-                        skill_id: Some(skill_id),
-                        status_id: None,
-                    };
-                    if let Some(damage) = pre_renewal_magic_damage {
-                        self.apply_pre_scaled_damage_effect(
-                            attribution,
-                            target,
-                            damage,
-                            content,
-                            events,
-                            internal_effects,
-                        );
-                    } else {
-                        self.apply_damage_effect(
-                            attribution,
-                            target,
-                            amount,
-                            content,
-                            events,
-                            internal_effects,
-                        );
-                    }
+        if skill.effect_scope() == SkillEffectScope::SingleTarget {
+            for effect in effects {
+                if !matches!(effect, EffectDefinition::Revive { .. })
+                    && self
+                        .world
+                        .entity(target)
+                        .is_none_or(|entity| !entity.is_alive())
+                {
+                    continue;
                 }
-                EffectDefinition::Heal { amount } => {
-                    let attribution = EffectAttribution {
-                        source: actor,
-                        skill_id: Some(skill_id),
-                        status_id: None,
-                    };
-                    if let Some(formula_amount) = pre_renewal_al_heal {
-                        if skill.target() == TargetRule::FriendlyOrUndeadHostile
-                            && self.actor_is_player(actor)
-                            && self
-                                .world
-                                .entity(actor)
-                                .zip(self.world.entity(target))
-                                .is_some_and(|(source, victim)| {
-                                    source.faction().is_hostile_to(victim.faction())
-                                })
+                match effect {
+                    EffectDefinition::Damage { amount } => {
+                        let attribution = EffectAttribution {
+                            source: actor,
+                            skill_id: Some(skill_id),
+                            status_id: None,
+                        };
+                        if let Some(damage) =
+                            pre_renewal_magic_damage.or(pre_renewal_physical_damage)
                         {
-                            let (_, element, element_level) =
-                                self.actor_race_element(content, target);
-                            let damage = crate::formulas::pre_renewal::holy_attribute_damage(
-                                formula_amount,
-                                element,
-                                element_level,
-                            )
-                            .expect("monster element level is validated by content");
                             self.apply_pre_scaled_damage_effect(
                                 attribution,
                                 target,
@@ -518,122 +500,199 @@ impl Simulation {
                                 internal_effects,
                             );
                         } else {
-                            self.apply_pre_scaled_heal_effect(
+                            self.apply_damage_effect(
                                 attribution,
                                 target,
-                                formula_amount,
+                                amount,
                                 content,
                                 events,
                                 internal_effects,
                             );
                         }
-                    } else {
-                        self.apply_heal_effect(
-                            attribution,
-                            target,
-                            amount,
-                            content,
-                            events,
-                            internal_effects,
-                        );
                     }
-                }
-                EffectDefinition::Revive {
-                    hp_percent,
-                    mp_percent,
-                } => self.apply_revive_effect(
-                    actor,
-                    target,
-                    skill_id,
-                    hp_percent,
-                    mp_percent,
-                    internal_effects,
-                )?,
-                EffectDefinition::ApplyStatus { status_id } => {
-                    if !self.status_application_succeeds(
-                        content,
-                        skill.success_formula(),
+                    EffectDefinition::Heal { amount } => {
+                        let attribution = EffectAttribution {
+                            source: actor,
+                            skill_id: Some(skill_id),
+                            status_id: None,
+                        };
+                        if let Some(formula_amount) = pre_renewal_al_heal {
+                            if skill.target() == TargetRule::FriendlyOrUndeadHostile
+                                && self.actor_is_player(actor)
+                                && self
+                                    .world
+                                    .entity(actor)
+                                    .zip(self.world.entity(target))
+                                    .is_some_and(|(source, victim)| {
+                                        source.faction().is_hostile_to(victim.faction())
+                                    })
+                            {
+                                let (_, element, element_level) =
+                                    self.actor_race_element(content, target);
+                                let damage = crate::formulas::pre_renewal::holy_attribute_damage(
+                                    formula_amount,
+                                    element,
+                                    element_level,
+                                )
+                                .expect("monster element level is validated by content");
+                                self.apply_pre_scaled_damage_effect(
+                                    attribution,
+                                    target,
+                                    damage,
+                                    content,
+                                    events,
+                                    internal_effects,
+                                );
+                            } else {
+                                self.apply_pre_scaled_heal_effect(
+                                    attribution,
+                                    target,
+                                    formula_amount,
+                                    content,
+                                    events,
+                                    internal_effects,
+                                );
+                            }
+                        } else {
+                            self.apply_heal_effect(
+                                attribution,
+                                target,
+                                amount,
+                                content,
+                                events,
+                                internal_effects,
+                            );
+                        }
+                    }
+                    EffectDefinition::Revive {
+                        hp_percent,
+                        mp_percent,
+                    } => self.apply_revive_effect(
                         actor,
                         target,
-                        skill_rank,
-                    ) {
-                        continue;
-                    }
-                    let cleared_player_status = if status_id == "al_blessing"
-                        && self.actor_is_player(target)
-                        && self.statuses.has(target, "curse")
-                    {
-                        self.remove_status_by_id(
+                        skill_id,
+                        hp_percent,
+                        mp_percent,
+                        internal_effects,
+                    )?,
+                    EffectDefinition::ApplyStatus { status_id } => {
+                        if !self.status_application_succeeds(
                             content,
+                            skill.success_formula(),
                             actor,
                             target,
-                            "curse",
-                            Some(skill_id),
-                            internal_effects,
-                        )
-                    } else if status_id == "al_blessing"
-                        && self.actor_is_player(target)
-                        && self.statuses.has(target, "stone")
-                    {
-                        self.remove_status_by_id(
-                            content,
-                            actor,
-                            target,
-                            "stone",
-                            Some(skill_id),
-                            internal_effects,
-                        )
-                    } else {
-                        false
-                    };
-                    if !cleared_player_status {
-                        let mut duration = rank_parameters.effect().duration_ticks();
-                        if status_id == "decrease_agi" && self.actor_is_player(target) {
-                            duration /= 2;
-                        }
-                        self.apply_status_by_id_with_rank(
-                            content,
-                            actor,
-                            target,
-                            &status_id,
-                            Some(skill_id),
                             skill_rank,
-                            (duration > 0).then_some(duration),
-                            internal_effects,
-                        );
+                        ) {
+                            continue;
+                        }
+                        let cleared_player_status = if status_id == "al_blessing"
+                            && self.actor_is_player(target)
+                            && self.statuses.has(target, "curse")
+                        {
+                            self.remove_status_by_id(
+                                content,
+                                actor,
+                                target,
+                                "curse",
+                                Some(skill_id),
+                                internal_effects,
+                            )
+                        } else if status_id == "al_blessing"
+                            && self.actor_is_player(target)
+                            && self.statuses.has(target, "stone")
+                        {
+                            self.remove_status_by_id(
+                                content,
+                                actor,
+                                target,
+                                "stone",
+                                Some(skill_id),
+                                internal_effects,
+                            )
+                        } else {
+                            false
+                        };
+                        if !cleared_player_status {
+                            let mut duration = rank_parameters.effect().duration_ticks();
+                            if status_id == "decrease_agi" && self.actor_is_player(target) {
+                                duration /= 2;
+                            }
+                            self.apply_status_by_id_with_rank(
+                                content,
+                                actor,
+                                target,
+                                &status_id,
+                                Some(skill_id),
+                                skill_rank,
+                                (duration > 0).then_some(duration),
+                                internal_effects,
+                            );
+                        }
+                    }
+                    EffectDefinition::RemoveStatus { status_id } => self.remove_status_effect(
+                        content,
+                        actor,
+                        target,
+                        &status_id,
+                        Some(skill_id),
+                        internal_effects,
+                    ),
+                    EffectDefinition::Cleanse { maximum_count } => self.cleanse_statuses(
+                        content,
+                        actor,
+                        target,
+                        maximum_count,
+                        Some(skill_id),
+                        internal_effects,
+                    ),
+                    EffectDefinition::RestoreMana { amount } => {
+                        if let Some(mana) = self.world.mana_mut(target) {
+                            let effective = mana.restore(amount);
+                            internal_effects.push(InternalEffectEvent::ManaRestored {
+                                source: actor,
+                                target,
+                                skill_id: Some(skill_id.to_owned()),
+                                requested: amount,
+                                effective,
+                            });
+                        }
+                    }
+                    EffectDefinition::ModifyThreat { mode } => {
+                        self.apply_threat_effect(actor, target, mode, internal_effects)
                     }
                 }
-                EffectDefinition::RemoveStatus { status_id } => self.remove_status_effect(
+            }
+        } else {
+            let Some(EffectDefinition::ApplyStatus { status_id }) = effects.first() else {
+                return Err(CombatRejectionReason::UnknownSkill);
+            };
+            for effect_target in self.skill_area_targets(
+                actor,
+                skill.effect_scope(),
+                rank_parameters.range_m(),
+                content,
+                line_of_sight,
+            ) {
+                if !self.status_application_succeeds(
+                    content,
+                    skill.success_formula(),
+                    actor,
+                    effect_target,
+                    skill_rank,
+                ) {
+                    continue;
+                }
+                self.apply_status_by_id_with_rank(
                     content,
                     actor,
-                    target,
-                    &status_id,
+                    effect_target,
+                    status_id,
                     Some(skill_id),
+                    skill_rank,
+                    (rank_parameters.effect().duration_ticks() > 0)
+                        .then_some(rank_parameters.effect().duration_ticks()),
                     internal_effects,
-                ),
-                EffectDefinition::Cleanse { maximum_count } => self.cleanse_statuses(
-                    content,
-                    actor,
-                    target,
-                    maximum_count,
-                    Some(skill_id),
-                    internal_effects,
-                ),
-                EffectDefinition::RestoreMana { amount } => {
-                    if let Some(mana) = self.world.mana_mut(target) {
-                        let effective = mana.restore(amount);
-                        internal_effects.push(InternalEffectEvent::ManaRestored {
-                            source: actor,
-                            target,
-                            skill_id: Some(skill_id.to_owned()),
-                            requested: amount,
-                            effective,
-                        });
-                    }
-                }
-                EffectDefinition::ModifyThreat { mode } => {
-                    self.apply_threat_effect(actor, target, mode, internal_effects)
-                }
+                );
             }
         }
 
@@ -680,7 +739,129 @@ impl Simulation {
                 };
                 rate >= 10_000 || deterministic_status_roll(self.tick, actor, target, rank) < rate
             }
+            Some(SkillSuccessFormula::PreRenewalSignumCrucis) => {
+                if self.actor_is_player(target)
+                    || !self.actor_qualifies_as_demon_or_undead(content, target)
+                {
+                    return false;
+                }
+                let rate = crate::formulas::pre_renewal::signum_crucis_rate_basis_points(
+                    self.actor_base_level(content, actor),
+                    self.actor_base_level(content, target),
+                    rank,
+                );
+                rate >= 10_000 || deterministic_status_roll(self.tick, actor, target, rank) < rate
+            }
         }
+    }
+
+    pub(super) fn resolve_pre_renewal_physical_damage(
+        &self,
+        actor: EntityId,
+        target: EntityId,
+        skill_rank: u8,
+        amount: u32,
+        rank_effect: crate::SkillRankEffectParameters,
+        content: &ContentPack,
+    ) -> Result<u32, CombatRejectionReason> {
+        let progressed = self.scale_progression_effect(actor, amount, content, false);
+        let ranked = (u128::from(progressed)
+            .saturating_mul(u128::from(rank_effect.power_basis_points()))
+            / 10_000)
+            .saturating_add(u128::from(rank_effect.flat_amount()))
+            .min(u128::from(u32::MAX)) as u32;
+        let raw_damage = ranked.saturating_add(
+            self.demon_bane_bonus(content, actor, target)
+                .min(u64::from(u32::MAX)) as u32,
+        );
+        let target_stats = self.actor_effective_stats(content, target);
+        let target_kind = if self.actor_is_player(target) {
+            CombatantKind::Player
+        } else {
+            CombatantKind::NonPlayer
+        };
+        let bounds = physical_defense_roll_bounds(target_kind, target_stats.vitality());
+        let roll_domain = bounds.maximum_roll + u64::from(bounds.maximum_is_inclusive);
+        let roll = if roll_domain == 0 {
+            0
+        } else {
+            u64::from(deterministic_status_roll(
+                self.tick, actor, target, skill_rank,
+            )) % roll_domain
+        };
+        let defense = self
+            .physical_defense_for_attack(content, actor, target, 0, roll)
+            .ok_or(CombatRejectionReason::CombatFormulaOutOfRange)?;
+        let stages = apply_physical_defense(u64::from(raw_damage), defense);
+        let result = stages.after_soft.max(1).min(i128::from(u32::MAX)) as u32;
+        Ok(result)
+    }
+
+    fn skill_area_targets(
+        &self,
+        actor: EntityId,
+        scope: SkillEffectScope,
+        radius_m: u16,
+        content: &ContentPack,
+        line_of_sight: &LineOfSightResults,
+    ) -> Vec<EntityId> {
+        let Some(caster) = self.world.entity(actor) else {
+            return Vec::new();
+        };
+        let mut candidates = match scope {
+            SkillEffectScope::SingleTarget => vec![actor],
+            SkillEffectScope::PartyArea => self
+                .party_roster
+                .iter()
+                .copied()
+                .chain(std::iter::once(actor))
+                .collect(),
+            SkillEffectScope::HostileArea => self
+                .world
+                .entities()
+                .into_iter()
+                .map(|entity| entity.id())
+                .collect(),
+        };
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+            .into_iter()
+            .filter(|candidate| {
+                let Some(target) = self.world.entity(*candidate) else {
+                    return false;
+                };
+                if !target.is_alive()
+                    || caster.position().distance_to(target.position()) > f64::from(radius_m)
+                {
+                    return false;
+                }
+                if *candidate != actor
+                    && line_of_sight.get(actor, *candidate) != Some(LineOfSight::Clear)
+                {
+                    return false;
+                }
+                match scope {
+                    SkillEffectScope::SingleTarget => true,
+                    SkillEffectScope::PartyArea => {
+                        caster.faction().is_friendly_to(target.faction())
+                    }
+                    SkillEffectScope::HostileArea => {
+                        caster.faction().is_hostile_to(target.faction())
+                            && !self.actor_is_player(*candidate)
+                            && {
+                                let (race, element, _) =
+                                    self.actor_race_element(content, *candidate);
+                                crate::is_undead_or_demon(
+                                    race,
+                                    element,
+                                    crate::DEFAULT_UNDEAD_DETECTION,
+                                )
+                            }
+                    }
+                }
+            })
+            .collect()
     }
 
     pub(super) fn apply_damage_effect(

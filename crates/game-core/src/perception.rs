@@ -167,6 +167,7 @@ pub struct PerceivedStatus {
     description: Option<String>,
     classification: StatusClassification,
     remaining_ticks: Option<u64>,
+    permanent: Option<bool>,
     stacks: Option<u8>,
     remaining_shield: Option<u64>,
 }
@@ -192,6 +193,10 @@ impl PerceivedStatus {
         self.remaining_ticks
     }
 
+    pub const fn permanent(&self) -> Option<bool> {
+        self.permanent
+    }
+
     pub const fn stacks(&self) -> Option<u8> {
         self.stacks
     }
@@ -209,6 +214,7 @@ impl PerceivedStatus {
                 .flatten(),
             classification: observation.classification(),
             remaining_ticks: precise.then_some(observation.remaining_ticks()),
+            permanent: precise.then_some(observation.permanent()),
             stacks: precise.then_some(observation.stacks()),
             remaining_shield: precise.then_some(observation.remaining_shield()).flatten(),
         }

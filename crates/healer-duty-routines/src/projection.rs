@@ -43,6 +43,10 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "id": skill.id(),
                 "display_name": skill.display_name(),
                 "description": skill.description(),
+                "activation_kind": match skill.activation() {
+                    healer_duty_core::SkillActivationKind::Active => "active",
+                    healer_duty_core::SkillActivationKind::Passive => "passive"
+                },
                 "target": target_rule(skill.target()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
@@ -309,6 +313,10 @@ pub(crate) fn player_behavior(
                 "id": skill.id(),
                 "display_name": skill.display_name(),
                 "description": skill.description(),
+                "activation_kind": match skill.activation() {
+                    healer_duty_core::SkillActivationKind::Active => "active",
+                    healer_duty_core::SkillActivationKind::Passive => "passive"
+                },
                 "target": target_rule(skill.target()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),

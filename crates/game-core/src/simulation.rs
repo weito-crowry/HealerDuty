@@ -355,6 +355,7 @@ pub enum CombatRejectionReason {
     SkillNotLearned,
     SkillRankNotLearned,
     SkillEffectNotImplemented,
+    PassiveSkillCannotBeActivated,
     UnknownItem,
     NotConsumable,
     ItemNotOwned,
@@ -387,6 +388,7 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::SkillNotLearned => "skill_not_learned",
             Self::SkillRankNotLearned => "skill_rank_not_learned",
             Self::SkillEffectNotImplemented => "skill_effect_not_implemented",
+            Self::PassiveSkillCannotBeActivated => "passive_skill_cannot_be_activated",
             Self::UnknownItem => "unknown_item",
             Self::NotConsumable => "not_consumable",
             Self::ItemNotOwned => "item_not_owned",
@@ -3082,10 +3084,1079 @@ impl Default for Simulation {
 mod tests {
     use super::*;
 
+    fn phase4d_content() -> ContentPack {
+        phase4d_content_with_player_luck(1)
+    }
+
+    fn phase4d_content_with_player_luck(player_luck: u8) -> ContentPack {
+        let mut raw: serde_json::Value =
+            serde_json::from_str(include_str!("../content/demo.json")).unwrap();
+        let healer = raw["progression"]["classes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|class| class["id"] == "healer")
+            .unwrap();
+        healer["initial_stats"]["luk"] = serde_json::json!(player_luck);
+        for monster in raw["monsters"].as_array_mut().unwrap() {
+            match monster["id"].as_str().unwrap() {
+                "slime" => {
+                    monster["race"] = serde_json::json!("demon");
+                    monster["base_level"] = serde_json::json!(1);
+                }
+                "forest_wolf" => {
+                    monster["race"] = serde_json::json!("demon");
+                    monster["base_level"] = serde_json::json!(99);
+                }
+                "forest_caster" => {
+                    monster["race"] = serde_json::json!("undead");
+                    monster["element"] = serde_json::json!("undead");
+                    monster["base_level"] = serde_json::json!(1);
+                }
+                _ => {}
+            }
+        }
+        ContentPack::load_json("phase4d-test.json", &raw.to_string()).unwrap()
+    }
+
+    fn phase4d_player(content: &ContentPack) -> (Simulation, EntityId) {
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(200, 200),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        simulation.allocate_character_id(player).unwrap();
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds()[1],
+        );
+        (simulation, player)
+    }
+
+    fn phase4d_save_player() -> (ContentPack, Simulation, EntityId, EntityId) {
+        let content = phase4d_content();
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        simulation.allocate_character_id(player).unwrap();
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds()[1],
+        );
+        phase4d_add_party(&content, &mut simulation, player);
+        let enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "forest_wolf",
+            WorldPosition::ZERO,
+        );
+        (content, simulation, player, enemy)
+    }
+
+    fn phase4d_learn_rank(
+        content: &ContentPack,
+        simulation: &mut Simulation,
+        player: EntityId,
+        skill_id: &str,
+        rank: u8,
+    ) {
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            0,
+            *rules.job_xp_thresholds().last().unwrap(),
+        );
+        for node_rank in 1..=rank {
+            phase4d_learn_node(
+                content,
+                simulation,
+                player,
+                &format!("acolyte_{skill_id}_rank_{node_rank}"),
+            );
+        }
+    }
+
+    fn phase4d_learn_node(
+        content: &ContentPack,
+        simulation: &mut Simulation,
+        player: EntityId,
+        node_id: &str,
+    ) {
+        let record = simulation.progression.get(&player).unwrap();
+        let tree = content
+            .skill_tree_for_job(record.class_id(), record.job())
+            .unwrap();
+        let node = tree.node(node_id).unwrap();
+        let node_prerequisites = node.prerequisites().to_vec();
+        let skill_prerequisites = node
+            .skill_prerequisites()
+            .iter()
+            .map(|prerequisite| (prerequisite.skill_id().to_owned(), prerequisite.rank()))
+            .collect::<Vec<_>>();
+        for prerequisite_node in node_prerequisites {
+            phase4d_learn_node(content, simulation, player, &prerequisite_node);
+        }
+        for (skill_id, required_rank) in skill_prerequisites {
+            let current_rank = simulation
+                .progression
+                .get(&player)
+                .unwrap()
+                .learned_skill_rank(&skill_id);
+            if current_rank < required_rank {
+                let prerequisite_node = tree
+                    .nodes()
+                    .find(|candidate| {
+                        matches!(
+                            candidate.grant(),
+                            crate::SkillTreeGrant::Skill {
+                                skill_id: candidate_skill,
+                                rank
+                            } if candidate_skill == &skill_id && *rank == required_rank
+                        )
+                    })
+                    .unwrap()
+                    .id()
+                    .to_owned();
+                phase4d_learn_node(content, simulation, player, &prerequisite_node);
+            }
+        }
+        if let crate::SkillTreeGrant::Skill { skill_id, rank } = node.grant() {
+            if simulation
+                .progression
+                .get(&player)
+                .unwrap()
+                .learned_skill_rank(skill_id)
+                >= *rank
+            {
+                return;
+            }
+        }
+        simulation
+            .learn_skill_node(content, player, node_id)
+            .unwrap();
+    }
+
+    fn phase4d_monster(
+        content: &ContentPack,
+        simulation: &mut Simulation,
+        definition_id: &str,
+        position: WorldPosition,
+    ) -> EntityId {
+        let definition = content.monster(definition_id).unwrap();
+        let actor = simulation
+            .spawn_entity_with_state(
+                Health::new(definition.max_hp(), definition.max_hp()),
+                Mana::new(definition.max_mp(), definition.max_mp()),
+                Faction::Enemy,
+                position,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                content,
+                actor,
+                FieldActorIdentity::new(
+                    FieldActorKind::Monster,
+                    definition_id,
+                    definition.display_name(),
+                ),
+                Some(crate::NpcAssignment::new(
+                    actor,
+                    crate::NpcRole::Enemy,
+                    None,
+                )),
+            )
+            .unwrap();
+        actor
+    }
+
+    fn phase4d_add_party(content: &ContentPack, simulation: &mut Simulation, player: EntityId) {
+        for (role, definition_id, hp, mp) in [
+            (crate::NpcRole::Tank, "tank", 180, 100),
+            (crate::NpcRole::Melee, "melee", 110, 0),
+            (crate::NpcRole::Mage, "mage", 120, 100),
+        ] {
+            let actor = simulation
+                .spawn_entity_with_state(
+                    Health::new(hp, hp),
+                    Mana::new(mp, mp),
+                    Faction::Ally,
+                    WorldPosition::try_new(f32::from(role as u8 + 1), 0.0, 0.0).unwrap(),
+                )
+                .unwrap();
+            simulation
+                .register_field_actor(
+                    content,
+                    actor,
+                    FieldActorIdentity::new(
+                        FieldActorKind::PartyMember,
+                        definition_id,
+                        definition_id,
+                    ),
+                    Some(crate::NpcAssignment::new(actor, role, Some(player))),
+                )
+                .unwrap();
+            simulation.allocate_character_id(actor).unwrap();
+            simulation.party_roster.insert(actor);
+        }
+    }
+
+    fn phase4d_normal_attack_damage(
+        learned_rank: u8,
+        selected_rank: u8,
+        require_critical: bool,
+    ) -> (
+        u32,
+        CombatRejectionReason,
+        crate::formulas::pre_renewal::NormalAttackKind,
+    ) {
+        let content = phase4d_content_with_player_luck(if require_critical { 99 } else { 1 });
+        let (mut simulation, player) = phase4d_player(&content);
+        phase4d_learn_rank(
+            &content,
+            &mut simulation,
+            player,
+            "al_demonbane",
+            learned_rank,
+        );
+        simulation
+            .select_skill_rank(&content, player, "al_demonbane", selected_rank)
+            .unwrap();
+        let enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+        );
+        simulation
+            .start_combat_session(&[player], &[enemy])
+            .unwrap();
+        let mut los = LineOfSightResults::new();
+        los.clear(player, enemy);
+        let mut passive_rejection = None;
+        for index in 0..300 {
+            let requests = if index == 0 {
+                vec![
+                    CombatRequest::use_skill_at_rank(player, player, "al_demonbane", selected_rank),
+                    CombatRequest::normal_attack(player, enemy),
+                ]
+            } else {
+                Vec::new()
+            };
+            let result = simulation
+                .advance_combat_tick(&content, &requests, &los)
+                .unwrap();
+            passive_rejection = passive_rejection.or_else(|| {
+                result
+                    .combat_rejections()
+                    .iter()
+                    .find(|rejection| rejection.skill_id() == Some("al_demonbane"))
+                    .map(|rejection| rejection.reason())
+            });
+            if let Some(damage) = result.combat_events().iter().find_map(|event| match event {
+                CombatEvent::NormalAttackResolved {
+                    actor: source,
+                    target,
+                    kind,
+                    effective_damage: Some(damage),
+                    ..
+                } if *source == player && *target == enemy => Some((*damage, *kind)),
+                _ => None,
+            }) {
+                if !require_critical
+                    || damage.1 == crate::formulas::pre_renewal::NormalAttackKind::CriticalHit
+                {
+                    return (
+                        damage.0,
+                        passive_rejection.expect("passive request is rejected before the attack"),
+                        damage.1,
+                    );
+                }
+            }
+        }
+        panic!("required normal attack did not land during the deterministic fixture")
+    }
+
+    fn phase4d_physical_skill_damage() -> u32 {
+        let content = phase4d_content();
+        let (mut simulation, player) = phase4d_player(&content);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_demonbane", 10);
+        simulation.practice_access = true;
+        let enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(2.0, 0.0, 0.0).unwrap(),
+        );
+        simulation
+            .start_combat_session(&[player], &[enemy])
+            .unwrap();
+        let mut los = LineOfSightResults::new();
+        los.clear(player, enemy);
+        let result = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    enemy,
+                    "tank_strike",
+                    1,
+                )],
+                &los,
+            )
+            .unwrap();
+        result
+            .internal_effects()
+            .iter()
+            .find_map(|effect| match effect {
+                InternalEffectEvent::Damage {
+                    source,
+                    target,
+                    skill_id: Some(skill_id),
+                    requested,
+                    ..
+                } if *source == player && *target == enemy && skill_id == "tank_strike" => {
+                    Some(*requested)
+                }
+                _ => None,
+            })
+            .expect("physical CombatRequest resolves into the shared damage path")
+    }
+
+    fn phase4d_status_roll(tick: u64, actor: EntityId, target: EntityId, rank: u8) -> u32 {
+        let mut value = tick
+            ^ actor.as_u64().rotate_left(17)
+            ^ target.as_u64().rotate_left(39)
+            ^ u64::from(rank).rotate_left(53);
+        value ^= value >> 30;
+        value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value ^= value >> 27;
+        value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^= value >> 31;
+        (value % 10_000) as u32
+    }
+
     fn clear_los(source: EntityId, target: EntityId) -> LineOfSightResults {
         let mut line_of_sight = LineOfSightResults::new();
         line_of_sight.clear(source, target);
         line_of_sight
+    }
+
+    #[test]
+    fn phase4d_passives_use_learned_rank_and_cannot_be_activated() {
+        let content = phase4d_content();
+        let (mut simulation, player) = phase4d_player(&content);
+        let enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(2.0, 0.0, 0.0).unwrap(),
+        );
+        let undead_enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "forest_caster",
+            WorldPosition::try_new(3.0, 0.0, 0.0).unwrap(),
+        );
+        let unlearned_passive = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(player, player, "al_dp")],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(
+            unlearned_passive
+                .combat_rejections()
+                .iter()
+                .any(|rejection| {
+                    rejection.skill_id() == Some("al_dp")
+                        && rejection.reason() == CombatRejectionReason::SkillNotLearned
+                })
+        );
+        assert_eq!(simulation.demon_bane_bonus(&content, player, enemy), 0);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_dp", 10);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_demonbane", 10);
+        let learned_base_level = simulation
+            .progression_character(player)
+            .unwrap()
+            .base_level();
+        assert_eq!(
+            simulation.demon_bane_bonus(&content, player, enemy),
+            crate::formulas::pre_renewal::demon_bane_attack_bonus(learned_base_level, 10) as u64
+        );
+        assert_eq!(
+            simulation.demon_bane_bonus(&content, player, undead_enemy),
+            crate::formulas::pre_renewal::demon_bane_attack_bonus(learned_base_level, 10) as u64
+        );
+        assert_eq!(
+            simulation
+                .physical_defense_for_attack(&content, undead_enemy, player, 0, 0)
+                .unwrap()
+                .soft,
+            crate::formulas::pre_renewal::divine_protection_soft_defense_bonus(
+                learned_base_level,
+                10
+            ) as u64
+        );
+        let selected_one = simulation
+            .physical_defense_for_attack(&content, enemy, player, 0, 0)
+            .unwrap()
+            .soft;
+        simulation
+            .select_skill_rank(&content, player, "al_dp", 1)
+            .unwrap();
+        let selected_one_after_select = simulation
+            .physical_defense_for_attack(&content, enemy, player, 0, 0)
+            .unwrap()
+            .soft;
+        simulation
+            .select_skill_rank(&content, player, "al_dp", 10)
+            .unwrap();
+        let selected_ten = simulation
+            .physical_defense_for_attack(&content, enemy, player, 0, 0)
+            .unwrap()
+            .soft;
+        assert_eq!(selected_one, selected_one_after_select);
+        assert_eq!(selected_one, selected_ten);
+        assert_eq!(
+            selected_ten,
+            crate::formulas::pre_renewal::divine_protection_soft_defense_bonus(
+                learned_base_level,
+                10
+            ) as u64
+        );
+        phase4d_add_party(&content, &mut simulation, player);
+        let npc_attacker = *simulation.party_roster.iter().next().unwrap();
+        assert_eq!(
+            simulation.demon_bane_bonus(&content, npc_attacker, enemy),
+            0
+        );
+        assert_eq!(
+            simulation
+                .physical_defense_for_attack(&content, enemy, npc_attacker, 0, 0)
+                .unwrap()
+                .soft,
+            1
+        );
+
+        let (rank_one_damage, rank_one_rejection, _) = phase4d_normal_attack_damage(1, 1, false);
+        let (rank_ten_selected_one_damage, rank_ten_selected_one_rejection, _) =
+            phase4d_normal_attack_damage(10, 1, false);
+        let (rank_ten_selected_ten_damage, rank_ten_selected_ten_rejection, _) =
+            phase4d_normal_attack_damage(10, 10, false);
+        assert_eq!(
+            rank_one_rejection,
+            CombatRejectionReason::PassiveSkillCannotBeActivated
+        );
+        assert_eq!(rank_ten_selected_one_rejection, rank_one_rejection);
+        assert_eq!(rank_ten_selected_ten_rejection, rank_one_rejection);
+        assert!(rank_one_damage > 0);
+        assert!(rank_ten_selected_one_damage > rank_one_damage);
+        assert_eq!(rank_ten_selected_one_damage, rank_ten_selected_ten_damage);
+
+        let (critical_rank_one_damage, _, critical_rank_one_kind) =
+            phase4d_normal_attack_damage(1, 1, true);
+        let (critical_rank_ten_selected_one_damage, _, critical_rank_ten_kind) =
+            phase4d_normal_attack_damage(10, 1, true);
+        let (critical_rank_ten_selected_ten_damage, _, _) =
+            phase4d_normal_attack_damage(10, 10, true);
+        assert_eq!(
+            critical_rank_one_kind,
+            crate::formulas::pre_renewal::NormalAttackKind::CriticalHit
+        );
+        assert_eq!(
+            critical_rank_ten_kind,
+            crate::formulas::pre_renewal::NormalAttackKind::CriticalHit
+        );
+        assert!(critical_rank_ten_selected_one_damage > critical_rank_one_damage);
+        assert_eq!(
+            critical_rank_ten_selected_one_damage,
+            critical_rank_ten_selected_ten_damage
+        );
+        assert!(phase4d_physical_skill_damage() > 30);
+    }
+
+    #[test]
+    fn phase4d_signum_zero_chance_fails_after_a_real_skill_cast() {
+        let content = phase4d_content();
+        let (mut simulation, player) = phase4d_player(&content);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_crucis", 1);
+        let target = phase4d_monster(
+            &content,
+            &mut simulation,
+            "forest_wolf",
+            WorldPosition::try_new(4.0, 0.0, 0.0).unwrap(),
+        );
+        let caster_level = simulation
+            .progression_character(player)
+            .unwrap()
+            .base_level();
+        let target_level = content.monster("forest_wolf").unwrap().base_level();
+        assert_eq!(
+            crate::formulas::pre_renewal::signum_crucis_rate_basis_points(
+                caster_level,
+                target_level,
+                1
+            ),
+            0
+        );
+        let mut los = LineOfSightResults::new();
+        los.clear(player, target);
+        let start = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_crucis",
+                    1,
+                )],
+                &los,
+            )
+            .unwrap();
+        assert!(start.combat_rejections().is_empty());
+        let mut completion = None;
+        for _ in 0..10 {
+            completion = Some(simulation.advance_combat_tick(&content, &[], &los).unwrap());
+        }
+        assert!(completion.unwrap().combat_rejections().is_empty());
+        assert!(!simulation.statuses.has(target, "signum_crucis"));
+    }
+
+    #[test]
+    fn phase4d_angelus_signum_and_cure_use_combat_requests_and_keep_permanent_save_state() {
+        let content = phase4d_content();
+        let (mut solo_simulation, solo_player) = phase4d_player(&content);
+        phase4d_learn_rank(&content, &mut solo_simulation, solo_player, "al_angelus", 1);
+        solo_simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(
+                    solo_player,
+                    solo_player,
+                    "al_angelus",
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        for _ in 0..10 {
+            solo_simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        assert!(solo_simulation.party_roster.is_empty());
+        assert!(solo_simulation.statuses.has(solo_player, "al_angelus"));
+
+        let (mut simulation, player) = phase4d_player(&content);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_angelus", 10);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_crucis", 10);
+        phase4d_learn_rank(&content, &mut simulation, player, "al_cure", 1);
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            *rules.base_xp_thresholds().last().unwrap(),
+            0,
+        );
+        simulation
+            .allocate_base_stat(&content, player, BaseStat::Vitality, 19)
+            .unwrap();
+        phase4d_add_party(&content, &mut simulation, player);
+        let members = simulation.party_roster.iter().copied().collect::<Vec<_>>();
+        assert_eq!(members.len(), 3);
+        let near = members[0];
+        let blocked = members[1];
+        let far = members[2];
+        simulation
+            .commit_space_positions(&[(far, WorldPosition::try_new(20.0, 0.0, 0.0).unwrap())])
+            .unwrap();
+        let demon = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(2.0, 0.0, 0.0).unwrap(),
+        );
+        let higher_level_demon = phase4d_monster(
+            &content,
+            &mut simulation,
+            "forest_wolf",
+            WorldPosition::try_new(4.0, 0.0, 0.0).unwrap(),
+        );
+        let undead_enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "forest_caster",
+            WorldPosition::try_new(6.0, 0.0, 0.0).unwrap(),
+        );
+        let ordinary_enemy = phase4d_monster(
+            &content,
+            &mut simulation,
+            "poison_spider",
+            WorldPosition::try_new(8.0, 0.0, 0.0).unwrap(),
+        );
+        let blocked_demon = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(10.0, 0.0, 0.0).unwrap(),
+        );
+        let far_demon = phase4d_monster(
+            &content,
+            &mut simulation,
+            "slime",
+            WorldPosition::try_new(16.0, 0.0, 0.0).unwrap(),
+        );
+        let mut los = LineOfSightResults::new();
+        los.clear(player, near);
+        los.block(player, blocked);
+        los.clear(player, demon);
+        los.clear(player, higher_level_demon);
+        los.clear(player, undead_enemy);
+        los.clear(player, ordinary_enemy);
+        los.block(player, blocked_demon);
+        los.clear(player, far_demon);
+
+        let soft_before_angelus = simulation
+            .physical_defense_for_attack(&content, demon, player, 0, 0)
+            .unwrap()
+            .soft;
+        let soft_defense_base = crate::formulas::pre_renewal::physical_defense_components(
+            crate::formulas::pre_renewal::CombatantKind::Player,
+            simulation.actor_effective_stats(&content, player),
+            0,
+            0,
+        )
+        .unwrap()
+        .soft;
+        simulation
+            .select_skill_rank(&content, player, "al_angelus", 1)
+            .unwrap();
+        let start = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(player, player, "al_angelus")],
+                &los,
+            )
+            .unwrap();
+        assert!(start.combat_rejections().is_empty());
+        assert!(start.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted {
+                actor,
+                skill_id,
+                skill_rank: 1,
+                completes_at_tick: 11,
+                ..
+            } if *actor == player && skill_id == "al_angelus"
+        )));
+        let mut angelus_rank_one_completion = None;
+        for _ in 0..10 {
+            angelus_rank_one_completion =
+                Some(simulation.advance_combat_tick(&content, &[], &los).unwrap());
+        }
+        let angelus_rank_one_completion = angelus_rank_one_completion.unwrap();
+        assert_eq!(
+            angelus_rank_one_completion
+                .internal_effects()
+                .iter()
+                .filter(|effect| matches!(effect, InternalEffectEvent::ManaSpent { actor, amount: 23 } if *actor == player))
+                .count(),
+            1
+        );
+        assert!(simulation.statuses.has(player, "al_angelus"));
+        assert!(simulation.statuses.has(near, "al_angelus"));
+        assert!(!simulation.statuses.has(blocked, "al_angelus"));
+        assert!(!simulation.statuses.has(far, "al_angelus"));
+        assert!(!simulation.statuses.has(demon, "al_angelus"));
+        let soft_after_rank_one = simulation
+            .physical_defense_for_attack(&content, demon, player, 0, 0)
+            .unwrap()
+            .soft;
+        assert_eq!(
+            soft_after_rank_one,
+            soft_before_angelus + (soft_defense_base * 5 / 100)
+        );
+        let angelus_rank_one_view = simulation.perception_view(player).unwrap();
+        assert_eq!(
+            angelus_rank_one_view
+                .self_statuses()
+                .iter()
+                .find(|status| status.id() == "al_angelus")
+                .unwrap()
+                .remaining_ticks(),
+            600
+        );
+        assert_eq!(
+            simulation
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            70
+        );
+
+        for _ in 0..70 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        simulation
+            .allocate_base_stat(&content, player, BaseStat::Dexterity, 19)
+            .unwrap();
+        simulation
+            .select_skill_rank(&content, player, "al_angelus", 10)
+            .unwrap();
+        let start_tick = simulation.tick() + 1;
+        let angelus_rank_ten_start = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_angelus",
+                    10,
+                )],
+                &los,
+            )
+            .unwrap();
+        assert!(angelus_rank_ten_start.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted {
+                actor,
+                skill_id,
+                skill_rank: 10,
+                completes_at_tick,
+                ..
+            } if *actor == player && skill_id == "al_angelus" && *completes_at_tick < start_tick + 10
+        )));
+        let mut angelus_rank_ten_mana_spent = 0;
+        for _ in 0..10 {
+            let result = simulation.advance_combat_tick(&content, &[], &los).unwrap();
+            angelus_rank_ten_mana_spent += result
+                .internal_effects()
+                .iter()
+                .filter(|effect| matches!(effect, InternalEffectEvent::ManaSpent { actor, amount: 50 } if *actor == player))
+                .count();
+        }
+        assert_eq!(simulation.tick(), start_tick + 10);
+        assert_eq!(angelus_rank_ten_mana_spent, 1);
+        let soft_after_rank_ten = simulation
+            .physical_defense_for_attack(&content, demon, player, 0, 0)
+            .unwrap()
+            .soft;
+        assert_eq!(
+            soft_after_rank_ten,
+            soft_before_angelus + (soft_defense_base * 50 / 100)
+        );
+        let angelus_rank_ten_view = simulation.perception_view(player).unwrap();
+        assert_eq!(
+            angelus_rank_ten_view
+                .self_statuses()
+                .iter()
+                .find(|status| status.id() == "al_angelus")
+                .unwrap()
+                .remaining_ticks(),
+            5_999
+        );
+
+        for _ in 0..70 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        let signum_start_tick = simulation.tick() + 1;
+        let signum_rank_ten = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_crucis",
+                    10,
+                )],
+                &los,
+            )
+            .unwrap();
+        assert!(signum_rank_ten.combat_rejections().is_empty());
+        assert!(signum_rank_ten.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted {
+                actor,
+                skill_id,
+                skill_rank: 10,
+                completes_at_tick,
+                ..
+            } if *actor == player && skill_id == "al_crucis" && *completes_at_tick < signum_start_tick + 10
+        )));
+        let mut signum_complete_tick = None;
+        let mut signum_mana_spent = 0;
+        for _ in 0..10 {
+            let result = simulation.advance_combat_tick(&content, &[], &los).unwrap();
+            signum_mana_spent += result
+                .internal_effects()
+                .iter()
+                .filter(|effect| matches!(effect, InternalEffectEvent::ManaSpent { actor, amount: 35 } if *actor == player))
+                .count();
+            if result.combat_events().iter().any(|event| {
+                matches!(
+                    event,
+                    CombatEvent::CastCompleted { actor, skill_id, skill_rank: 10, .. }
+                        if *actor == player && skill_id == "al_crucis"
+                )
+            }) {
+                signum_complete_tick = Some(simulation.tick());
+            }
+        }
+        let signum_complete_tick = signum_complete_tick.unwrap();
+        assert_eq!(signum_mana_spent, 1);
+        assert_eq!(
+            simulation.statuses.has(demon, "signum_crucis"),
+            phase4d_status_roll(signum_complete_tick, player, demon, 10) < 10_000
+        );
+        let level_rate = crate::formulas::pre_renewal::signum_crucis_rate_basis_points(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .base_level(),
+            content.monster("forest_wolf").unwrap().base_level(),
+            10,
+        );
+        assert_eq!(level_rate, 6_500);
+        assert_eq!(
+            simulation.statuses.has(higher_level_demon, "signum_crucis"),
+            phase4d_status_roll(signum_complete_tick, player, higher_level_demon, 10) < level_rate
+        );
+        assert!(simulation.statuses.has(undead_enemy, "signum_crucis"));
+        assert!(!simulation.statuses.has(ordinary_enemy, "signum_crucis"));
+        assert!(!simulation.statuses.has(blocked_demon, "signum_crucis"));
+        assert!(!simulation.statuses.has(far_demon, "signum_crucis"));
+        assert!(!simulation.statuses.has(near, "signum_crucis"));
+        assert!(!simulation.statuses.has(player, "signum_crucis"));
+        let signum_definition = content.status_definition("signum_crucis").unwrap();
+        simulation.statuses.apply(
+            signum_definition,
+            player,
+            demon,
+            simulation.tick(),
+            10,
+            None,
+        );
+        assert_eq!(
+            simulation
+                .statuses
+                .adjust_physical_soft_defense_base(demon, 9, &content, false),
+            5
+        );
+        simulation.statuses.remove_all(demon, "signum_crucis");
+
+        for _ in 0..40 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        simulation.statuses.remove_all(demon, "signum_crucis");
+        simulation
+            .statuses
+            .remove_all(higher_level_demon, "signum_crucis");
+        let signum_rank_one_start_tick = simulation.tick() + 1;
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "al_crucis",
+                    1,
+                )],
+                &los,
+            )
+            .unwrap();
+        let signum_rank_one_complete_tick = signum_rank_one_start_tick + 10;
+        for _ in 0..10 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        let rank_one_rate = crate::formulas::pre_renewal::signum_crucis_rate_basis_points(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .base_level(),
+            content.monster("forest_wolf").unwrap().base_level(),
+            1,
+        );
+        assert_eq!(rank_one_rate, 2_900);
+        assert_eq!(
+            simulation.statuses.has(demon, "signum_crucis"),
+            phase4d_status_roll(signum_rank_one_complete_tick, player, demon, 1) < 10_000
+        );
+        assert_eq!(
+            simulation.statuses.has(higher_level_demon, "signum_crucis"),
+            phase4d_status_roll(signum_rank_one_complete_tick, player, higher_level_demon, 1)
+                < rank_one_rate
+        );
+        assert!(simulation.statuses.has(undead_enemy, "signum_crucis"));
+        assert!(!simulation.statuses.has(ordinary_enemy, "signum_crucis"));
+        assert!(!simulation.statuses.has(blocked_demon, "signum_crucis"));
+        assert!(!simulation.statuses.has(far_demon, "signum_crucis"));
+        let signum_definition = content.status_definition("signum_crucis").unwrap();
+        simulation.statuses.apply(
+            signum_definition,
+            player,
+            demon,
+            simulation.tick(),
+            10,
+            None,
+        );
+        let mut death_events = Vec::new();
+        let mut death_effects = Vec::new();
+        simulation.apply_pre_scaled_damage_effect(
+            EffectAttribution {
+                source: player,
+                skill_id: None,
+                status_id: None,
+            },
+            demon,
+            u32::MAX,
+            &content,
+            &mut death_events,
+            &mut death_effects,
+        );
+        assert!(!simulation.world.entity(demon).unwrap().is_alive());
+        assert!(!simulation.statuses.has(demon, "signum_crucis"));
+
+        for _ in 0..40 {
+            simulation.advance_combat_tick(&content, &[], &los).unwrap();
+        }
+        for status_id in [
+            "silence",
+            "blind",
+            "confusion",
+            "bite_scar",
+            "poison",
+            "barrier",
+        ] {
+            simulation
+                .advance_combat_tick_with_training(
+                    &content,
+                    &[],
+                    &[],
+                    &[TrainingCommand::ApplyStatus {
+                        source: player,
+                        target: near,
+                        status_id: status_id.to_owned(),
+                    }],
+                    &los,
+                )
+                .unwrap();
+        }
+        let cure_result = simulation
+            .advance_combat_tick_with_training(
+                &content,
+                &[CombatRequest::use_skill(player, near, "al_cure")],
+                &[],
+                &[TrainingCommand::ApplyStatus {
+                    source: player,
+                    target: player,
+                    status_id: "signum_crucis".to_owned(),
+                }],
+                &los,
+            )
+            .unwrap();
+        assert_eq!(
+            cure_result
+                .internal_effects()
+                .iter()
+                .filter(|effect| matches!(effect, InternalEffectEvent::ManaSpent { actor, amount: 15 } if *actor == player))
+                .count(),
+            1
+        );
+        assert_eq!(
+            simulation
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            20
+        );
+        for status_id in ["silence", "blind", "confusion", "bite_scar"] {
+            assert!(!simulation.statuses.has(near, status_id));
+        }
+        assert!(simulation.statuses.has(near, "poison"));
+        assert!(simulation.statuses.has(near, "barrier"));
+        assert!(simulation.statuses.has(near, "al_angelus"));
+        assert!(simulation.statuses.has(player, "signum_crucis"));
+        let invalid_cure = simulation
+            .advance_combat_tick(
+                &content,
+                &[
+                    CombatRequest::use_skill(player, far, "al_cure"),
+                    CombatRequest::use_skill(player, blocked, "al_cure"),
+                ],
+                &los,
+            )
+            .unwrap();
+        assert!(invalid_cure.combat_rejections().iter().any(|rejection| {
+            rejection.skill_id() == Some("al_cure")
+                && rejection.reason() == CombatRejectionReason::OutOfRange
+        }));
+        assert!(invalid_cure.combat_rejections().iter().any(|rejection| {
+            rejection.skill_id() == Some("al_cure")
+                && rejection.reason() == CombatRejectionReason::LineOfSightBlocked
+        }));
+        simulation.despawn_entity(demon);
+        simulation.despawn_entity(higher_level_demon);
+        simulation.despawn_entity(undead_enemy);
+        simulation.despawn_entity(ordinary_enemy);
+        simulation.despawn_entity(blocked_demon);
+        simulation.despawn_entity(far_demon);
+        let self_view = simulation.perception_view(player).unwrap();
+        let self_status = self_view
+            .self_statuses()
+            .iter()
+            .find(|status| status.id() == "signum_crucis")
+            .unwrap();
+        assert!(self_status.permanent());
+        let (save_content, mut save_simulation, save_player, save_enemy) = phase4d_save_player();
+        save_simulation.statuses.apply(
+            save_content.status_definition("signum_crucis").unwrap(),
+            save_player,
+            save_enemy,
+            save_simulation.tick(),
+            1,
+            None,
+        );
+        let snapshot = save_simulation.save_json(&save_content, "forest").unwrap();
+        assert!(snapshot.contains("\"expires_at_tick\":null"));
+        let loaded = Simulation::from_save_json(&save_content, "forest", &snapshot).unwrap();
+        assert!(loaded.statuses.has(save_enemy, "signum_crucis"));
+        assert!(
+            loaded
+                .statuses
+                .observations(save_enemy, loaded.tick())
+                .iter()
+                .any(|status| status.id() == "signum_crucis" && status.permanent())
+        );
     }
 
     #[test]
