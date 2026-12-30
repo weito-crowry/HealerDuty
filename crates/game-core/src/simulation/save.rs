@@ -23,6 +23,7 @@ pub enum SaveValidationError {
     InvalidProgression,
     InvalidCharacterIds,
     InvalidFieldState,
+    InvalidGroundState,
     InvalidBossState,
     InvalidStatus,
     InvalidThreat,
@@ -39,6 +40,7 @@ impl fmt::Display for SaveValidationError {
             Self::InvalidProgression => "キャラクター成長データが整合しません",
             Self::InvalidCharacterIds => "永続CharacterIdが整合しません",
             Self::InvalidFieldState => "field spawn状態が整合しません",
+            Self::InvalidGroundState => "ground unit状態が整合しません",
             Self::InvalidBossState => "boss状態が整合しません",
             Self::InvalidStatus => "状態効果データが整合しません",
             Self::InvalidThreat => "敵意データが整合しません",
@@ -593,6 +595,34 @@ impl Simulation {
             .save_state_is_valid(&self.world, self.tick, content)
         {
             return Err(invalid(SaveValidationError::InvalidStatus));
+        }
+        if self.ground_units.iter().any(|(id, unit)| {
+            id != &unit.id()
+                || !unit.position().is_finite()
+                || unit.expires_at_tick() <= self.tick
+                || self
+                    .world
+                    .entity(unit.owner())
+                    .is_none_or(|owner| owner.faction() != unit.owner_faction())
+                || content
+                    .skill(unit.skill_id())
+                    .and_then(|skill| skill.ground_unit())
+                    .is_none_or(|definition| definition.layout() != unit.layout())
+        }) {
+            return Err(invalid(SaveValidationError::InvalidGroundState));
+        }
+        let maximum_ground_unit_id = self
+            .ground_units
+            .keys()
+            .map(|id| id.as_u64())
+            .max()
+            .unwrap_or(0);
+        if self
+            .next_ground_unit_id
+            .is_some_and(|next| next == 0 || next <= maximum_ground_unit_id)
+            || (self.next_ground_unit_id.is_none() && maximum_ground_unit_id != u64::MAX)
+        {
+            return Err(invalid(SaveValidationError::InvalidSequence));
         }
         if !self.threats.save_state_is_valid(&self.world)
             || self.threat_targets.iter().any(|(actor, target)| {

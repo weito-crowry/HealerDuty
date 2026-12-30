@@ -221,6 +221,25 @@ pub enum WeaponType {
     Staff,
 }
 
+/// Pre-RE attack flag used by ground defenses. It is content metadata, never inferred from the
+/// current geometric distance between attacker and target.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackRangeClass {
+    #[default]
+    Short,
+    Long,
+}
+
+impl WeaponType {
+    /// Source-backed default for the weapon types represented by the current content pack.
+    pub const fn default_attack_range_class(self) -> AttackRangeClass {
+        match self {
+            Self::Fist | Self::Dagger | Self::OneHandSword | Self::Staff => AttackRangeClass::Short,
+        }
+    }
+}
+
 impl WeaponType {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -238,6 +257,7 @@ pub struct WeaponDefinition {
     attack: u16,
     weapon_level: u8,
     range_m: u16,
+    attack_range_class: AttackRangeClass,
 }
 
 impl WeaponDefinition {
@@ -255,6 +275,10 @@ impl WeaponDefinition {
 
     pub const fn range_m(&self) -> u16 {
         self.range_m
+    }
+
+    pub const fn attack_range_class(&self) -> AttackRangeClass {
+        self.attack_range_class
     }
 }
 
@@ -1002,6 +1026,7 @@ pub enum TargetRule {
     FriendlyOrDemonOrUndeadHostile,
     FriendlyKnockedOut,
     Hostile,
+    GroundPosition,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -1046,6 +1071,7 @@ pub struct SkillDefinition {
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
     damage_formula: Option<SkillDamageFormula>,
+    attack_range_class: Option<AttackRangeClass>,
     damage_element: Option<Element>,
     healing_formula: Option<SkillHealingFormula>,
     dex_cast_reduction: bool,
@@ -1060,7 +1086,45 @@ pub struct SkillDefinition {
     recovery_ticks: u32,
     interrupt_on_movement: bool,
     area_targeting: Option<AreaTargeting>,
+    ground_unit: Option<GroundUnitDefinition>,
     player_classes: std::collections::BTreeSet<String>,
+}
+
+/// Small content description for an authored ground field. The runtime stores only the placed
+/// unit data; collision behavior is driven by these source-comparable fields.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroundUnitDefinition {
+    layout: u8,
+    duration_ticks: u32,
+    no_damage: bool,
+    no_enemy: bool,
+    no_reiteration: bool,
+    ranged_single_unit: bool,
+    conflict_skill_ids: Vec<String>,
+}
+
+impl GroundUnitDefinition {
+    pub const fn layout(&self) -> u8 {
+        self.layout
+    }
+    pub const fn duration_ticks(&self) -> u32 {
+        self.duration_ticks
+    }
+    pub const fn no_damage(&self) -> bool {
+        self.no_damage
+    }
+    pub const fn no_enemy(&self) -> bool {
+        self.no_enemy
+    }
+    pub const fn no_reiteration(&self) -> bool {
+        self.no_reiteration
+    }
+    pub const fn ranged_single_unit(&self) -> bool {
+        self.ranged_single_unit
+    }
+    pub fn conflict_skill_ids(&self) -> &[String] {
+        &self.conflict_skill_ids
+    }
 }
 
 /// Rank-scoped resource, timing, reach and generic effect parameters.
@@ -1250,6 +1314,10 @@ impl SkillDefinition {
         self.damage_formula
     }
 
+    pub const fn attack_range_class(&self) -> Option<AttackRangeClass> {
+        self.attack_range_class
+    }
+
     pub const fn damage_element(&self) -> Option<Element> {
         self.damage_element
     }
@@ -1292,6 +1360,10 @@ impl SkillDefinition {
     }
     pub const fn area_targeting(&self) -> Option<AreaTargeting> {
         self.area_targeting
+    }
+
+    pub fn ground_unit(&self) -> Option<&GroundUnitDefinition> {
+        self.ground_unit.as_ref()
     }
 }
 
@@ -1602,6 +1674,8 @@ struct RawEquipmentDefinition {
     weapon_level: Option<NonZeroU8>,
     #[serde(default)]
     range_m: Option<NonZeroU16>,
+    #[serde(default)]
+    attack_range_class: Option<AttackRangeClass>,
     #[serde(default)]
     stat_bonuses: Option<RawStatBonuses>,
     #[serde(default)]
@@ -1977,6 +2051,8 @@ struct RawSkill {
     #[serde(default)]
     damage_formula: Option<SkillDamageFormula>,
     #[serde(default)]
+    attack_range_class: Option<AttackRangeClass>,
+    #[serde(default)]
     damage_element: Option<Element>,
     #[serde(default)]
     healing_formula: Option<SkillHealingFormula>,
@@ -1997,6 +2073,25 @@ struct RawSkill {
     rank_parameters: Vec<RawSkillRankParameters>,
     #[serde(default)]
     area: Option<RawAreaTargeting>,
+    #[serde(default)]
+    ground_unit: Option<RawGroundUnitDefinition>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGroundUnitDefinition {
+    layout: u8,
+    duration_ticks: NonZeroU32,
+    #[serde(default)]
+    no_damage: bool,
+    #[serde(default)]
+    no_enemy: bool,
+    #[serde(default)]
+    no_reiteration: bool,
+    #[serde(default)]
+    ranged_single_unit: bool,
+    #[serde(default)]
+    conflict_skill_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -2397,6 +2492,7 @@ fn parse_items(
                     equipment.attack,
                     equipment.weapon_level,
                     equipment.range_m,
+                    equipment.attack_range_class,
                 ) {
                     (
                         EquipmentSlot::Weapon,
@@ -2404,16 +2500,24 @@ fn parse_items(
                         Some(attack),
                         Some(level),
                         Some(range_m),
+                        attack_range_class,
                     ) => Some(WeaponDefinition {
                         weapon_type,
                         attack,
                         weapon_level: level.get(),
                         range_m: range_m.get(),
+                        attack_range_class: attack_range_class
+                            .unwrap_or_else(|| weapon_type.default_attack_range_class()),
                     }),
-                    (EquipmentSlot::Weapon, None, None, None, None)
-                    | (EquipmentSlot::Armor | EquipmentSlot::Accessory, None, None, None, None) => {
-                        None
-                    }
+                    (EquipmentSlot::Weapon, None, None, None, None, None)
+                    | (
+                        EquipmentSlot::Armor | EquipmentSlot::Accessory,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ) => None,
                     _ => {
                         return Err(ContentError::semantic(
                             file,
@@ -3313,7 +3417,8 @@ impl ContentPack {
                 }
                 (None, None)
                     if raw_skill.execution_state == SkillExecutionState::NotImplemented
-                        || raw_skill.activation == SkillActivationKind::Passive =>
+                        || raw_skill.activation == SkillActivationKind::Passive
+                        || raw_skill.ground_unit.is_some() =>
                 {
                     Vec::new()
                 }
@@ -3452,6 +3557,21 @@ impl ContentPack {
                 None
             };
 
+            let attack_range_class =
+                if raw_skill.damage_formula == Some(SkillDamageFormula::PreRenewalPhysical) {
+                    Some(raw_skill.attack_range_class.unwrap_or_default())
+                } else if raw_skill.damage_formula == Some(SkillDamageFormula::PreRenewalMagic)
+                    && raw_skill.attack_range_class.is_some()
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.attack_range_class"),
+                        "magic skills do not use physical attack range classification".to_owned(),
+                    ));
+                } else {
+                    raw_skill.attack_range_class
+                };
+
             if raw_skill.damage_formula == Some(SkillDamageFormula::PreRenewalMagic)
                 && (raw_skill.target != TargetRule::Hostile
                     || area_targeting.is_some()
@@ -3578,6 +3698,7 @@ impl ContentPack {
                     if execution_state.is_usable()
                         && rank_effect_ids.is_empty()
                         && raw_skill.activation != SkillActivationKind::Passive
+                        && raw_skill.ground_unit.is_none()
                     {
                         return Err(ContentError::semantic(
                             &file,
@@ -3626,6 +3747,60 @@ impl ContentPack {
                     ));
                 }
                 rows.into_values().collect()
+            };
+
+            let ground_unit = if let Some(ground) = raw_skill.ground_unit {
+                if ground.layout > 32 {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.ground_unit.layout"),
+                        "ground unit layout must be between 0 and 32".to_owned(),
+                    ));
+                }
+                if ground
+                    .conflict_skill_ids
+                    .iter()
+                    .any(|id| id.trim().is_empty())
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.ground_unit.conflict_skill_ids"),
+                        "ground unit conflict skill IDs must not be blank".to_owned(),
+                    ));
+                }
+                if raw_skill.target != TargetRule::GroundPosition
+                    || !effect_ids.is_empty()
+                    || area_targeting.is_some()
+                    || raw_skill.damage_formula.is_some()
+                    || raw_skill.healing_formula.is_some()
+                    || raw_skill.success_formula.is_some()
+                    || rank_parameters
+                        .iter()
+                        .any(|rank| rank.cast_ticks() != 0 || !rank.effect_ids().is_empty())
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.ground_unit"),
+                        "ground-unit skills must target ground_position and be instant with no direct effects".to_owned(),
+                    ));
+                }
+                Some(GroundUnitDefinition {
+                    layout: ground.layout,
+                    duration_ticks: ground.duration_ticks.get(),
+                    no_damage: ground.no_damage,
+                    no_enemy: ground.no_enemy,
+                    no_reiteration: ground.no_reiteration,
+                    ranged_single_unit: ground.ranged_single_unit,
+                    conflict_skill_ids: ground.conflict_skill_ids,
+                })
+            } else if raw_skill.target == TargetRule::GroundPosition {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.ground_unit"),
+                    "ground_position skills require a ground_unit definition".to_owned(),
+                ));
+            } else {
+                None
             };
 
             if raw_skill.dex_cast_reduction
@@ -3767,6 +3942,7 @@ impl ContentPack {
                 rank_parameters,
                 effect_ids,
                 damage_formula: raw_skill.damage_formula,
+                attack_range_class,
                 damage_element: raw_skill.damage_element,
                 healing_formula: raw_skill.healing_formula,
                 dex_cast_reduction: raw_skill.dex_cast_reduction,
@@ -3781,6 +3957,7 @@ impl ContentPack {
                 recovery_ticks: raw_skill.recovery_ticks,
                 interrupt_on_movement: raw_skill.interrupt_on_movement,
                 area_targeting,
+                ground_unit,
                 player_classes,
             };
             if skills.insert(id.clone(), definition).is_some() {

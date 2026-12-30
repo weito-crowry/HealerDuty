@@ -236,6 +236,103 @@ fn player_slot_runs_real_lua_with_ruwach_projection_and_resets_on_switch() {
 }
 
 #[test]
+fn lua_player_slot_projects_typed_ground_metadata_and_returns_ground_request() {
+    let root = TempRoot::new();
+    root.write(
+        "manifest.toml",
+        "schema_version=1\napi_version=1\n\n[[routines]]\nid=\"player.ground\"\nkind=\"behavior\"\npath=\"ground.lua\"\n\n[[player_slots]]\nslot_id=\"ground\"\ndisplay_name=\"Ground\"\nroutine_id=\"player.ground\"\n",
+    );
+    root.write(
+        "ground.lua",
+        r#"return { decide = function(ctx)
+          local skill_ok = false
+          for _, skill in ipairs(ctx.skills) do
+            if skill.id == "al_pneuma" then
+              skill_ok = skill.target == "ground_position" and skill.range_m == 9 and
+                skill.mana_cost == 10 and skill.cast_ticks == 0 and
+                skill.ground_unit ~= nil and skill.ground_unit.layout == 1 and
+                skill.ground_unit.duration_ticks == 200 and skill.ground_unit.no_enemy and
+                skill.ground_unit.no_reiteration and skill.ground_unit.ranged_single_unit
+            end
+          end
+          local position
+          for _, ground in ipairs(ctx.ground_positions) do
+            if ground.valid_ground and ground.line_of_sight == "clear" then position = ground.position end
+          end
+          if not skill_ok or position == nil then error("ground projection mismatch") end
+          return { decision = { reason = "typed ground request", combat = {
+            kind = "use_skill_at_ground", skill_id = "al_pneuma", rank = 1, position = position
+          } } }
+        end }"#,
+    );
+    let mut manager = RoutineManager::new(root.path());
+    manager.activate().unwrap();
+
+    let mut raw: serde_json::Value =
+        serde_json::from_str(include_str!("../../game-core/content/demo.json")).unwrap();
+    let tree = raw["skill_trees"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|tree| tree["class_id"] == "healer")
+        .unwrap();
+    let node = tree["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["id"] == "acolyte_al_pneuma_rank_1")
+        .unwrap();
+    node["point_cost"] = serde_json::json!(0);
+    node["initial"] = serde_json::json!(true);
+    node["required_job_level"] = serde_json::json!(1);
+    node["prerequisites"] = serde_json::json!([]);
+    node["skill_prerequisites"] = serde_json::json!([]);
+    let content = ContentPack::load_json("lua-ground-position.json", &raw.to_string()).unwrap();
+    let mut simulation = Simulation::new();
+    let player = simulation
+        .spawn_entity_with_state(
+            Health::new(100, 100),
+            Mana::new(100, 100),
+            Faction::Ally,
+            WorldPosition::ZERO,
+        )
+        .unwrap();
+    simulation
+        .register_field_actor(
+            &content,
+            player,
+            FieldActorIdentity::new(FieldActorKind::Player, "player", "Player"),
+            None,
+        )
+        .unwrap();
+    manager.select_player_slot(player, "ground").unwrap();
+    let position = WorldPosition::try_new(2.0, 0.0, -1.0).unwrap();
+    let mut ground_facts = LineOfSightResults::new();
+    ground_facts.set_ground_position(player, position, true, LineOfSight::Clear);
+    for _ in 0..3 {
+        simulation
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+    }
+    let decision = simulation
+        .decide_player_behavior(&content, None, &ground_facts, false, false, &mut manager)
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.reason(), "typed ground request");
+    let request = decision.request().cloned().unwrap();
+    assert!(matches!(
+        &request,
+        CombatRequest::UseSkillAtGround { actor, position: requested, skill_id, skill_rank: Some(1) }
+            if *actor == player && *requested == position && skill_id == "al_pneuma"
+    ));
+    let result = simulation
+        .advance_combat_tick(&content, &[request], &ground_facts)
+        .unwrap();
+    assert!(result.combat_rejections().is_empty());
+    assert_eq!(simulation.ground_unit_projections()[0].position(), position);
+}
+
+#[test]
 fn repository_player_slots_compile_and_run_through_the_core_projection() {
     let routines_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

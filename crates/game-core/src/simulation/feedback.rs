@@ -28,6 +28,8 @@ pub enum CombatFeedbackKind {
     ManaRestored,
     BossPhaseChanged,
     NormalAttack,
+    AttackBlocked,
+    GroundUnitPlaced,
 }
 
 impl CombatFeedbackKind {
@@ -50,6 +52,8 @@ impl CombatFeedbackKind {
             Self::ManaRestored => "mana_restored",
             Self::BossPhaseChanged => "boss_phase_changed",
             Self::NormalAttack => "normal_attack",
+            Self::AttackBlocked => "attack_blocked",
+            Self::GroundUnitPlaced => "ground_unit_placed",
         }
     }
 }
@@ -270,18 +274,28 @@ impl Simulation {
 
         // Cast starts precede the effect list in this stable tick-local projection order.
         for event in &result.combat_events {
-            if let CombatEvent::CastStarted {
-                actor,
-                target,
-                skill_id,
-                ..
-            } = event
-            {
-                let mut draft = FeedbackDraft::new(CombatFeedbackKind::CastStarted);
-                draft.source = visible_id(*actor, &visible);
-                draft.target = visible_id(*target, &visible);
-                add_known_skill(&mut draft, observer, *actor, skill_id, content);
-                push(&mut events, draft);
+            match event {
+                CombatEvent::CastStarted {
+                    actor,
+                    target,
+                    skill_id,
+                    ..
+                } => {
+                    let mut draft = FeedbackDraft::new(CombatFeedbackKind::CastStarted);
+                    draft.source = visible_id(*actor, &visible);
+                    draft.target = visible_id(*target, &visible);
+                    add_known_skill(&mut draft, observer, *actor, skill_id, content);
+                    push(&mut events, draft);
+                }
+                CombatEvent::GroundUnitPlaced {
+                    actor, skill_id, ..
+                } => {
+                    let mut draft = FeedbackDraft::new(CombatFeedbackKind::GroundUnitPlaced);
+                    draft.source = visible_id(*actor, &visible);
+                    add_known_skill(&mut draft, observer, *actor, skill_id, content);
+                    push(&mut events, draft);
+                }
+                _ => {}
             }
         }
 
@@ -545,6 +559,27 @@ impl Simulation {
                     }
                     push(&mut events, draft);
                 }
+                InternalEffectEvent::AttackBlocked {
+                    source,
+                    target,
+                    skill_id,
+                    ground_skill_id,
+                } => {
+                    let Some(target_id) = visible_id(*target, &visible) else {
+                        continue;
+                    };
+                    let mut draft = FeedbackDraft::new(CombatFeedbackKind::AttackBlocked);
+                    draft.source = visible_id(*source, &visible);
+                    draft.target = Some(target_id);
+                    add_known_skill(
+                        &mut draft,
+                        observer,
+                        *source,
+                        skill_id.as_deref().unwrap_or(ground_skill_id),
+                        content,
+                    );
+                    push(&mut events, draft);
+                }
                 InternalEffectEvent::ReviveApplied {
                     source,
                     target,
@@ -654,6 +689,7 @@ impl Simulation {
                 CombatEvent::KnockedOut { .. }
                 | CombatEvent::Revived { .. }
                 | CombatEvent::CastStarted { .. }
+                | CombatEvent::GroundUnitPlaced { .. }
                 | CombatEvent::BossSummonSkipped { .. } => {}
             }
         }

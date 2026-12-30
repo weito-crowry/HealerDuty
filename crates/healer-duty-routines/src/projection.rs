@@ -48,6 +48,15 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                     healer_duty_core::SkillActivationKind::Passive => "passive"
                 },
                 "target": target_rule(skill.target()),
+                "attack_range_class": attack_range_class(skill.attack_range_class()),
+                "ground_unit": skill.ground_unit().map(|ground| json!({
+                    "layout": ground.layout(),
+                    "duration_ticks": ground.duration_ticks(),
+                    "no_damage": ground.no_damage(),
+                    "no_enemy": ground.no_enemy(),
+                    "no_reiteration": ground.no_reiteration(),
+                    "ranged_single_unit": ground.ranged_single_unit()
+                })),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -318,6 +327,15 @@ pub(crate) fn player_behavior(
                     healer_duty_core::SkillActivationKind::Passive => "passive"
                 },
                 "target": target_rule(skill.target()),
+                "attack_range_class": attack_range_class(skill.attack_range_class()),
+                "ground_unit": skill.ground_unit().map(|ground| json!({
+                    "layout": ground.layout(),
+                    "duration_ticks": ground.duration_ticks(),
+                    "no_damage": ground.no_damage(),
+                    "no_enemy": ground.no_enemy(),
+                    "no_reiteration": ground.no_reiteration(),
+                    "ranged_single_unit": ground.ranged_single_unit()
+                })),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -350,6 +368,22 @@ pub(crate) fn player_behavior(
         .collect::<Vec<_>>();
     let perception = context.perception();
     let status = context.combat_status();
+    let ground_positions = context
+        .ground_positions()
+        .iter()
+        .map(|query| {
+            let position = query.position();
+            json!({
+                "position": {"x": position.x(), "y": position.y(), "z": position.z()},
+                "valid_ground": query.valid_ground(),
+                "line_of_sight": match query.line_of_sight() {
+                    LineOfSight::Clear => "clear",
+                    LineOfSight::Blocked => "blocked",
+                    LineOfSight::NotQueried => "not_queried"
+                }
+            })
+        })
+        .collect::<Vec<_>>();
     let cast = status.cast().map(|cast| {
         json!({
             "skill_id": cast.skill_id(),
@@ -368,6 +402,7 @@ pub(crate) fn player_behavior(
         "selected_target_line_of_sight": match context.selected_target_line_of_sight() { LineOfSight::Clear => "clear", LineOfSight::Blocked => "blocked", LineOfSight::NotQueried => "not_queried" },
         "party_target_ids": context.party_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
         "hostile_session_target_ids": context.hostile_session_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
+        "ground_positions": ground_positions,
         "self": {
             "id": context.actor().as_u64().to_string(),
             "combat_status": {
@@ -736,6 +771,15 @@ fn target_rule(target: TargetRule) -> &'static str {
         TargetRule::FriendlyOrDemonOrUndeadHostile => "friendly_or_demon_or_undead_hostile",
         TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
         TargetRule::Hostile => "hostile",
+        TargetRule::GroundPosition => "ground_position",
+    }
+}
+
+fn attack_range_class(class: Option<healer_duty_core::AttackRangeClass>) -> Option<&'static str> {
+    match class {
+        Some(healer_duty_core::AttackRangeClass::Short) => Some("short"),
+        Some(healer_duty_core::AttackRangeClass::Long) => Some("long"),
+        None => None,
     }
 }
 

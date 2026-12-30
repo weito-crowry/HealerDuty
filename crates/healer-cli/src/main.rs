@@ -1426,6 +1426,20 @@ fn format_combat_tick(output: &mut String, result: &TickResult) {
                     actor.as_u64()
                 );
             }
+            CombatEvent::GroundUnitPlaced {
+                actor,
+                ground_unit_id,
+                skill_id,
+            } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} ground_unit_placed actor={} id={} skill={}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    ground_unit_id.as_u64(),
+                    skill_id
+                );
+            }
         }
     }
     for rejected in result.combat_rejections() {

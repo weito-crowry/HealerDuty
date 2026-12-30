@@ -1079,6 +1079,7 @@ fn sample_trial(
                 | CombatEvent::CastCompleted { .. }
                 | CombatEvent::CastCancelled { .. }
                 | CombatEvent::BossPhaseChanged { .. }
+                | CombatEvent::GroundUnitPlaced { .. }
                 | CombatEvent::BossSummonSkipped { .. } => {}
             }
         }

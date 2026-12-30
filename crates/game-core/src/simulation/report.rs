@@ -679,7 +679,8 @@ impl CombatSessionState {
                 }
                 InternalEffectEvent::StatusApplied { .. }
                 | InternalEffectEvent::StatusRemoved { .. }
-                | InternalEffectEvent::ThreatModified { .. } => {}
+                | InternalEffectEvent::ThreatModified { .. }
+                | InternalEffectEvent::AttackBlocked { .. } => {}
             }
         }
 

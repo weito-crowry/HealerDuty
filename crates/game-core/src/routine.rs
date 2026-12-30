@@ -15,11 +15,11 @@ use crate::ai::{
 use crate::party::{AutonomousHuntingState, PartyHuntingMode, PartyOrder};
 use crate::{
     BaseStat, BaseStats, CampaignId, CharacterId, CharacterProgression, CombatRequest,
-    CombatStatus, EntityId, HealthObservation, LineOfSight, MonsterCombatLoadout,
-    MonsterSecondaryCondition, NpcPersonalityOverrides, NpcPersonalityProfile, NpcRole,
-    PerceivedEntity, PerceptionSettings, PerceptionView, ProgressionRole, SenseLevel,
-    SkillActivationKind, SkillTreeGrant, StatusObservation, TargetRule, TelegraphId,
-    TelegraphVisual, WorldPosition,
+    CombatStatus, EntityId, GroundPositionQuery, HealthObservation, LineOfSight,
+    MonsterCombatLoadout, MonsterSecondaryCondition, NpcPersonalityOverrides,
+    NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
+    ProgressionRole, SenseLevel, SkillActivationKind, SkillTreeGrant, StatusObservation,
+    TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -111,6 +111,8 @@ pub struct BehaviorSkill {
     description: String,
     activation: SkillActivationKind,
     target: TargetRule,
+    attack_range_class: Option<crate::AttackRangeClass>,
+    ground_unit: Option<BehaviorGroundUnit>,
     range_m: u16,
     requires_line_of_sight: bool,
     mana_cost: u32,
@@ -123,6 +125,37 @@ pub struct BehaviorSkill {
     selected_rank: u8,
     rank_parameters: Vec<crate::SkillRankParameters>,
     ready: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorGroundUnit {
+    layout: u8,
+    duration_ticks: u32,
+    no_damage: bool,
+    no_enemy: bool,
+    no_reiteration: bool,
+    ranged_single_unit: bool,
+}
+
+impl BehaviorGroundUnit {
+    pub const fn layout(&self) -> u8 {
+        self.layout
+    }
+    pub const fn duration_ticks(&self) -> u32 {
+        self.duration_ticks
+    }
+    pub const fn no_damage(&self) -> bool {
+        self.no_damage
+    }
+    pub const fn no_enemy(&self) -> bool {
+        self.no_enemy
+    }
+    pub const fn no_reiteration(&self) -> bool {
+        self.no_reiteration
+    }
+    pub const fn ranged_single_unit(&self) -> bool {
+        self.ranged_single_unit
+    }
 }
 
 impl BehaviorSkill {
@@ -173,6 +206,15 @@ impl BehaviorSkill {
             description: skill.description().to_owned(),
             activation: skill.activation(),
             target: skill.target(),
+            attack_range_class: skill.attack_range_class(),
+            ground_unit: skill.ground_unit().map(|ground| BehaviorGroundUnit {
+                layout: ground.layout(),
+                duration_ticks: ground.duration_ticks(),
+                no_damage: ground.no_damage(),
+                no_enemy: ground.no_enemy(),
+                no_reiteration: ground.no_reiteration(),
+                ranged_single_unit: ground.ranged_single_unit(),
+            }),
             range_m,
             requires_line_of_sight: skill.requires_line_of_sight(),
             mana_cost,
@@ -207,6 +249,12 @@ impl BehaviorSkill {
     }
     pub const fn target(&self) -> TargetRule {
         self.target
+    }
+    pub const fn attack_range_class(&self) -> Option<crate::AttackRangeClass> {
+        self.attack_range_class
+    }
+    pub fn ground_unit(&self) -> Option<&BehaviorGroundUnit> {
+        self.ground_unit.as_ref()
     }
     pub const fn range_m(&self) -> u16 {
         self.range_m
@@ -598,6 +646,7 @@ pub struct PlayerBehaviorContext<'a> {
     perception: RoutinePerceptionView,
     combat_status: &'a CombatStatus,
     skills: Vec<BehaviorSkill>,
+    ground_positions: Vec<GroundPositionQuery>,
     selected_target: Option<EntityId>,
     selected_target_distance_m: Option<f64>,
     selected_target_line_of_sight: LineOfSight,
@@ -613,6 +662,7 @@ impl<'a> PlayerBehaviorContext<'a> {
         perception: &PerceptionView,
         combat_status: &'a CombatStatus,
         skills: Vec<BehaviorSkill>,
+        ground_positions: Vec<GroundPositionQuery>,
         selected_target: Option<EntityId>,
         selected_target_distance_m: Option<f64>,
         selected_target_line_of_sight: LineOfSight,
@@ -628,6 +678,7 @@ impl<'a> PlayerBehaviorContext<'a> {
             perception: RoutinePerceptionView::from_player(perception, &authorized),
             combat_status,
             skills,
+            ground_positions,
             selected_target,
             selected_target_distance_m: selected_target_distance_m
                 .filter(|distance| distance.is_finite() && *distance >= 0.0),
@@ -651,6 +702,9 @@ impl<'a> PlayerBehaviorContext<'a> {
     }
     pub fn skills(&self) -> &[BehaviorSkill] {
         &self.skills
+    }
+    pub fn ground_positions(&self) -> &[GroundPositionQuery] {
+        &self.ground_positions
     }
     pub const fn selected_target(&self) -> Option<EntityId> {
         self.selected_target
@@ -1069,6 +1123,11 @@ pub enum BehaviorCombatRequest {
         target: EntityId,
         rank: u8,
     },
+    UseSkillAtGround {
+        skill_id: String,
+        position: WorldPosition,
+        rank: Option<u8>,
+    },
     CancelCast,
     UseItem {
         item_id: String,
@@ -1087,6 +1146,20 @@ fn behavior_skill_request(request: &BehaviorCombatRequest) -> Option<(&str, Enti
         | BehaviorCombatRequest::StopNormalAttack
         | BehaviorCombatRequest::CancelCast
         | BehaviorCombatRequest::UseItem { .. } => None,
+        BehaviorCombatRequest::UseSkillAtGround { .. } => None,
+    }
+}
+
+fn behavior_ground_skill_request(
+    request: &BehaviorCombatRequest,
+) -> Option<(&str, WorldPosition, Option<u8>)> {
+    match request {
+        BehaviorCombatRequest::UseSkillAtGround {
+            skill_id,
+            position,
+            rank,
+        } => Some((skill_id, *position, *rank)),
+        _ => None,
     }
 }
 
@@ -1933,7 +2006,32 @@ pub(crate) fn resolve_player_behavior_decision(
         return Err(());
     }
 
-    let request = if let Some((skill_id, target, rank)) =
+    let request = if let Some((skill_id, position, rank)) =
+        decision.combat().and_then(behavior_ground_skill_request)
+    {
+        let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
+            return Err(());
+        };
+        if skill.activation() == SkillActivationKind::Passive
+            || skill.target() != TargetRule::GroundPosition
+            || skill.ground_unit().is_none()
+            || !position.is_finite()
+            || !context.ground_positions().iter().any(|candidate| {
+                candidate.position() == position
+                    && candidate.valid_ground()
+                    && candidate.line_of_sight() == LineOfSight::Clear
+            })
+            || rank.is_some_and(|rank| rank == 0 || rank > skill.learned_rank())
+        {
+            return Err(());
+        }
+        Some(rank.map_or_else(
+            || CombatRequest::use_skill_at_ground(actor, position, skill_id.to_owned()),
+            |rank| {
+                CombatRequest::use_skill_at_ground_rank(actor, position, skill_id.to_owned(), rank)
+            },
+        ))
+    } else if let Some((skill_id, target, rank)) =
         decision.combat().and_then(behavior_skill_request)
     {
         let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
@@ -1972,6 +2070,7 @@ pub(crate) fn resolve_player_behavior_decision(
                     && context.hostile_session_targets().contains(&target)
                     && actor_view.faction().is_hostile_to(target_view.faction())
             }
+            TargetRule::GroundPosition => false,
         };
         if !valid {
             return Err(());
@@ -1996,6 +2095,9 @@ pub(crate) fn resolve_player_behavior_decision(
                 BehaviorCombatRequest::UseSkill { .. }
                 | BehaviorCombatRequest::UseSkillAtRank { .. },
             ) => unreachable!("skill request was handled above"),
+            Some(BehaviorCombatRequest::UseSkillAtGround { .. }) => {
+                unreachable!("ground skill request was handled above")
+            }
             None => None,
         }
     };
@@ -2319,10 +2421,35 @@ pub(crate) fn resolve_behavior_decision(
     {
         return Err(());
     }
+    if let Some((skill_id, _, _)) = decision.combat().and_then(behavior_ground_skill_request)
+        && input.content.skill(skill_id).is_some()
+        && !context.skills().iter().any(|skill| skill.id() == skill_id)
+    {
+        return Err(());
+    }
 
     let attack_order_target = designated_party_attack_target(input, context);
     let assignment = NpcAssignment::new(actor, context.role(), input.follow_target);
-    let request = if let Some((skill_id, target, rank)) =
+    let request = if let Some((skill_id, position, rank)) =
+        decision.combat().and_then(behavior_ground_skill_request)
+    {
+        let Some(skill) = context.skills().iter().find(|skill| skill.id() == skill_id) else {
+            return Err(());
+        };
+        if skill.target() != TargetRule::GroundPosition
+            || skill.ground_unit().is_none()
+            || !position.is_finite()
+            || rank.is_some_and(|rank| rank == 0 || rank > skill.learned_rank())
+        {
+            return Err(());
+        }
+        Some(rank.map_or_else(
+            || CombatRequest::use_skill_at_ground(actor, position, skill_id.to_owned()),
+            |rank| {
+                CombatRequest::use_skill_at_ground_rank(actor, position, skill_id.to_owned(), rank)
+            },
+        ))
+    } else if let Some((skill_id, target, rank)) =
         decision.combat().and_then(behavior_skill_request)
     {
         if !live_session_target(input, context, target) {
@@ -2359,6 +2486,9 @@ pub(crate) fn resolve_behavior_decision(
                 BehaviorCombatRequest::UseSkill { .. }
                 | BehaviorCombatRequest::UseSkillAtRank { .. },
             ) => unreachable!("skill request was handled above"),
+            Some(BehaviorCombatRequest::UseSkillAtGround { .. }) => {
+                unreachable!("ground skill request was handled above")
+            }
             None => None,
         }
     };
@@ -2717,6 +2847,7 @@ mod player_behavior_tests {
             &perception,
             &player_status,
             vec![behavior_skill],
+            Vec::new(),
             Some(downed),
             None,
             LineOfSight::Clear,
@@ -2764,6 +2895,7 @@ mod player_behavior_tests {
                 &player_status,
                 0,
             )],
+            Vec::new(),
             Some(living),
             None,
             LineOfSight::Clear,
@@ -2821,6 +2953,7 @@ mod player_behavior_tests {
             &perception,
             &status,
             vec![passive],
+            Vec::new(),
             Some(player),
             None,
             LineOfSight::NotQueried,

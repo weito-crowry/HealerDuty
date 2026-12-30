@@ -53,6 +53,11 @@ var target_update_counts := {"tank": 0, "melee_dps": 0, "magic_dps": 0, "trainin
 var follower_status := {"tank": "waiting", "melee_dps": "waiting", "magic_dps": "waiting"}
 var telegraph_nodes: Dictionary = {}
 var telegraph_specifications: Dictionary = {}
+var ground_unit_nodes: Dictionary = {}
+var ground_range_preview: MeshInstance3D
+var ground_footprint_preview: MeshInstance3D
+var pending_ground_skill_id := ""
+var pending_ground_skill_rank := 0
 var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
 var field_mode := false
@@ -575,6 +580,8 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target + FieldBuilder.CAMERA_OFFSET, smoothing)
 		camera.look_at(camera.global_position - FieldBuilder.CAMERA_OFFSET, Vector3.UP)
 		_advance_actor_visuals(delta)
+		if not pending_ground_skill_id.is_empty():
+			_update_ground_target_preview(get_viewport().get_mouse_position())
 		hud.advance_combat_feedback_preview(delta)
 		hud.advance_world_combat_numbers(delta)
 		if is_instance_valid(combat_presentation):
@@ -647,6 +654,7 @@ func _physics_process(delta: float) -> void:
 		hud.set_feedback("core combat tickに失敗しました: %s" % core.call("last_error"))
 		_record_physics_callback(physics_callback_started_usec)
 		return
+	_sync_ground_units()
 	var hud_projection_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	_refresh_hud()
 	_record_performance_since("hud_projection", hud_projection_started_usec, 1)
@@ -670,6 +678,10 @@ func _record_physics_callback(started_usec: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
+			if not pending_ground_skill_id.is_empty():
+				_cancel_ground_targeting()
+				get_viewport().set_input_as_handled()
+				return
 			if not hud.handle_escape():
 				if get_tree().paused:
 					_resume_game()
@@ -696,7 +708,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_adjust_camera_zoom(CAMERA_ZOOM_STEP)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		if _pick_entity_from_world(event.position):
+		if not pending_ground_skill_id.is_empty():
+			_submit_ground_target(event.position)
+			get_viewport().set_input_as_handled()
+		elif _pick_entity_from_world(event.position):
 			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -1736,6 +1751,7 @@ func _advance_core_combat_tick() -> int:
 	var player_routine_running := _player_routine_auto_enabled and field_mode and not training_fixture_mode and not _load_sync_pending
 	if player_routine_running and core.has_method("advance_combat_tick_with_player_routine"):
 		var player_id := int(entity_ids_by_role.get("player", -1))
+		_collect_ground_position_candidates(player_id)
 		var player_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 		var cast_value: Variant = player_status.get("cast", {})
 		var cast_active: bool = cast_value is Dictionary and not cast_value.is_empty()
@@ -2324,6 +2340,189 @@ func _pick_entity_from_world(screen_position: Vector2) -> bool:
 	return false
 
 
+func _ground_position_query(screen_position: Vector2) -> Dictionary:
+	if camera == null or player == null:
+		return {}
+	var ray_origin := camera.project_ray_origin(screen_position)
+	var ray_end := ray_origin + camera.project_ray_normal(screen_position) * 300.0
+	var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return {}
+	var collider := hit.get("collider") as Node3D
+	var position: Vector3 = hit.get("position", Vector3.ZERO)
+	var valid_ground := collider != null and collider.is_in_group("ground_surface")
+	var line_of_sight := 2
+	if valid_ground:
+		line_of_sight = _ground_line_of_sight(position, collider)
+	return {"position": position, "valid_ground": valid_ground, "line_of_sight": line_of_sight}
+
+
+func _ground_line_of_sight(position: Vector3, ground: Node3D) -> int:
+	var los_query := PhysicsRayQueryParameters3D.create(
+		player.global_position + Vector3.UP,
+		position + Vector3.UP * 0.12
+	)
+	los_query.collision_mask = 1
+	los_query.exclude = [player.get_rid(), ground.get_rid()]
+	return 0 if get_world_3d().direct_space_state.intersect_ray(los_query).is_empty() else 1
+
+
+func _collect_ground_position_candidates(actor_id: int) -> void:
+	if player == null or core == null:
+		return
+	var space := get_world_3d().direct_space_state
+	for index in range(12):
+		var angle := TAU * float(index) / 12.0
+		var horizontal := Vector3(cos(angle), 0.0, sin(angle)) * 5.0
+		var probe := player.global_position + horizontal
+		var ray := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * 12.0, probe - Vector3.UP * 12.0)
+		ray.collision_mask = 1
+		var hit := space.intersect_ray(ray)
+		if hit.is_empty():
+			continue
+		var ground := hit.get("collider") as Node3D
+		if ground == null or not ground.is_in_group("ground_surface"):
+			continue
+		var position: Vector3 = hit.get("position", probe)
+		core.call(
+			"set_ground_position_result",
+			actor_id,
+			position.x,
+			position.y,
+			position.z,
+			true,
+			_ground_line_of_sight(position, ground)
+		)
+
+
+func _submit_ground_target(screen_position: Vector2) -> void:
+	var query := _ground_position_query(screen_position)
+	if query.is_empty():
+		hud.set_feedback("設置できる地面を選んでください。")
+		return
+	var actor_id := int(entity_ids_by_role.get("player", -1))
+	if actor_id < 0:
+		hud.set_feedback("プレイヤーactorを取得できません。")
+		return
+	var position: Vector3 = query["position"]
+	var queued := false
+	if pending_ground_skill_rank > 0:
+		queued = core.call(
+			"queue_skill_at_ground_rank",
+			actor_id,
+			pending_ground_skill_id,
+			pending_ground_skill_rank,
+			position.x,
+			position.y,
+			position.z,
+			bool(query["valid_ground"]),
+			int(query["line_of_sight"])
+		)
+	else:
+		queued = core.call(
+			"queue_skill_at_ground",
+			actor_id,
+			pending_ground_skill_id,
+			position.x,
+			position.y,
+			position.z,
+			bool(query["valid_ground"]),
+			int(query["line_of_sight"])
+		)
+	if queued:
+		hud.set_feedback("ニューマの設置位置を要求しました。")
+		_cancel_ground_targeting(false)
+	else:
+		hud.set_feedback("設置要求を受け付けられません: %s" % str(core.call("last_error")))
+
+
+func _cancel_ground_targeting(show_feedback := true) -> void:
+	pending_ground_skill_id = ""
+	pending_ground_skill_rank = 0
+	if is_instance_valid(ground_range_preview):
+		ground_range_preview.visible = false
+	if is_instance_valid(ground_footprint_preview):
+		ground_footprint_preview.visible = false
+	if show_feedback:
+		hud.set_feedback("地面指定をキャンセルしました。")
+
+
+func _update_ground_target_preview(screen_position: Vector2) -> void:
+	if not is_instance_valid(ground_range_preview):
+		var range_mesh := CylinderMesh.new()
+		range_mesh.top_radius = 9.0
+		range_mesh.bottom_radius = 9.0
+		range_mesh.height = 0.025
+		range_mesh.radial_segments = 64
+		ground_range_preview = MeshInstance3D.new()
+		ground_range_preview.name = "GroundRangePreview"
+		ground_range_preview.mesh = range_mesh
+		ground_range_preview.material_override = _ground_preview_material(Color(0.2, 0.85, 1.0, 0.11))
+		add_child(ground_range_preview)
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	if player_id >= 0 and actor_nodes_by_id.has(player_id):
+		var owner := actor_nodes_by_id[player_id] as Node3D
+		ground_range_preview.global_position = owner.global_position + Vector3.UP * 0.05
+	ground_range_preview.visible = true
+	if not is_instance_valid(ground_footprint_preview):
+		var footprint_mesh := BoxMesh.new()
+		footprint_mesh.size = Vector3(3.0, 0.03, 3.0)
+		ground_footprint_preview = MeshInstance3D.new()
+		ground_footprint_preview.name = "GroundFootprintPreview"
+		ground_footprint_preview.mesh = footprint_mesh
+		ground_footprint_preview.material_override = _ground_preview_material(Color(0.18, 0.78, 1.0, 0.3))
+		add_child(ground_footprint_preview)
+	var query := _ground_position_query(screen_position)
+	if query.is_empty():
+		ground_footprint_preview.visible = false
+		return
+	var position: Vector3 = query["position"]
+	ground_footprint_preview.global_position = position + Vector3.UP * 0.035
+	ground_footprint_preview.visible = true
+	(ground_footprint_preview.material_override as StandardMaterial3D).albedo_color = Color(0.18, 0.78, 1.0, 0.3) if bool(query["valid_ground"]) and int(query["line_of_sight"]) == 0 else Color(1.0, 0.25, 0.2, 0.32)
+
+
+func _ground_preview_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.no_depth_test = true
+	return material
+
+
+func _sync_ground_units() -> void:
+	if core == null:
+		return
+	var live_ids: Dictionary = {}
+	for unit in core.call("ground_unit_projections"):
+		if not unit is Dictionary:
+			continue
+		var unit_id := int(unit.get("id", -1))
+		if unit_id < 0:
+			continue
+		live_ids[unit_id] = true
+		var node := ground_unit_nodes.get(unit_id) as MeshInstance3D
+		if not is_instance_valid(node):
+			var box := BoxMesh.new()
+			box.size = Vector3((int(unit.get("layout", 1)) * 2 + 1), 0.025, (int(unit.get("layout", 1)) * 2 + 1))
+			node = MeshInstance3D.new()
+			node.name = "GroundUnit_%d" % unit_id
+			node.mesh = box
+			node.material_override = _ground_preview_material(Color(0.12, 0.72, 1.0, 0.22))
+			add_child(node)
+			ground_unit_nodes[unit_id] = node
+		node.global_position = Vector3(float(unit.get("x", 0.0)), float(unit.get("y", 0.0)) + 0.045, float(unit.get("z", 0.0)))
+	for unit_id in ground_unit_nodes.keys():
+		if not live_ids.has(unit_id):
+			var stale := ground_unit_nodes[unit_id] as Node
+			if is_instance_valid(stale):
+				stale.queue_free()
+			ground_unit_nodes.erase(unit_id)
+
+
 func _heal_selected() -> void: _submit_skill("al_heal", 1)
 
 
@@ -2333,6 +2532,12 @@ func _submit_skill(skill_id: String, requested_rank: int = 0) -> void:
 	var presentation: Dictionary = hud.skill_presentation(skill_id)
 	if presentation.is_empty():
 		hud.set_feedback("このスキルは現在のcontentにありません。")
+		return
+	if str(presentation.get("target_rule", "")) == "ground_position":
+		pending_ground_skill_id = skill_id
+		pending_ground_skill_rank = requested_rank
+		hud.set_feedback("設置位置をクリックしてください（Escでキャンセル）。")
+		_update_ground_target_preview(get_viewport().get_mouse_position())
 		return
 	var player_id := int(entity_ids_by_role["player"])
 	var target_id := player_id if str(presentation.get("target_rule", "")) == "self_only" else selected_entity_id

@@ -790,17 +790,44 @@
         "healer"
       ],
       "display_name": "ニューマ (AL_PNEUMA)",
-      "description": "地面設置・遠距離攻撃遮断。ground adapter効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
-      "target": "self_only",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
+      "description": "地面へ3×3マスの防護領域を設置し、遠距離の非魔法攻撃を遮断します。",
+      "execution_state": "implemented",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 10,
       "cast_ticks": 0,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
       "recovery_ticks": 0,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "implemented",
+          "mana_cost": 10,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9
+        }
+      ],
+      "ground_unit": {
+        "layout": 1,
+        "duration_ticks": 200,
+        "no_damage": true,
+        "no_enemy": true,
+        "no_reiteration": true,
+        "ranged_single_unit": true,
+        "conflict_skill_ids": [
+          "al_pneuma",
+          "mg_safetywall",
+          "mh_steinwand",
+          "sc_maelstrom",
+          "sa_landprotector"
+        ]
+      }
     },
     {
       "id": "al_teleport",

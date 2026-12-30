@@ -10,7 +10,7 @@ use healer_duty_core::{
     BaseStat, BehaviorCombatRequest, BehaviorContext, BehaviorDecision, BehaviorMovementRequest,
     BuiltinRoutineProvider, EntityId, GrowthContext, GrowthDecision, NpcPersonalityOverrides,
     NpcRole, PartyContext, PartyDecision, PlayerBehaviorContext, ProgressionRole,
-    RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError,
+    RoutineCandidateId, RoutineMovementKind, RoutineProvider, RoutineProviderError, WorldPosition,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as JsonMap, Value as JsonValue};
@@ -2373,6 +2373,50 @@ fn decode_combat(value: JsonValue) -> Result<BehaviorCombatRequest, String> {
                 }
                 None => Ok(BehaviorCombatRequest::UseSkill { skill_id, target }),
             }
+        }
+        "use_skill_at_ground" => {
+            if object
+                .keys()
+                .any(|key| !["kind", "skill_id", "position", "rank"].contains(&key.as_str()))
+                || !["kind", "skill_id", "position"]
+                    .iter()
+                    .all(|field| object.contains_key(*field))
+            {
+                return Err("decision fields do not match the declared request kind".to_owned());
+            }
+            let skill_id = bounded_identifier(required_string(&object, "skill_id")?)?;
+            let position = into_object(
+                object
+                    .get("position")
+                    .cloned()
+                    .ok_or_else(|| "missing ground position".to_owned())?,
+            )?;
+            exact_fields(&position, &["x", "y", "z"])?;
+            let coordinate = |axis: &str| {
+                position
+                    .get(axis)
+                    .and_then(JsonValue::as_f64)
+                    .map(|value| value as f32)
+                    .ok_or_else(|| format!("ground position {axis} must be a finite number"))
+            };
+            let position =
+                WorldPosition::try_new(coordinate("x")?, coordinate("y")?, coordinate("z")?)
+                    .map_err(|_| "ground position coordinates must be finite".to_owned())?;
+            let rank = object
+                .get("rank")
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|value| u8::try_from(value).ok())
+                        .filter(|rank| (1..=20).contains(rank))
+                        .ok_or_else(|| "skill rank must be an integer from 1 to 20".to_owned())
+                })
+                .transpose()?;
+            Ok(BehaviorCombatRequest::UseSkillAtGround {
+                skill_id,
+                position,
+                rank,
+            })
         }
         "cancel_cast" => {
             exact_fields(&object, &["kind"])?;

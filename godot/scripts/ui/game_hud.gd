@@ -1345,6 +1345,8 @@ func _render_skill_node_details(node: Dictionary) -> void:
 			var target_rule := str(skill.get("target_rule", ""))
 			if not target_rule.is_empty():
 				var target_name := "自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("味方 / 不死の敵" if target_rule == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if target_rule == "friendly_or_demon_or_undead_hostile" else ("敵" if target_rule == "hostile" else "味方"))))
+				if target_rule == "ground_position":
+					target_name = "地面（range %sm）" % int(skill.get("range_m", 0))
 				lines.append("対象: " + target_name)
 			if str(skill.get("activation_kind", "active")) == "passive":
 				lines.append("発動: 常時効果・CombatRequestからは使用不可")
@@ -1710,7 +1712,7 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 		var skill_id := str(value.get("id", ""))
 		var target_rule := str(value.get("target_rule", ""))
 		var activation_kind := str(value.get("activation_kind", ""))
-		if skill_id.is_empty() or by_id.has(skill_id) or activation_kind not in ["active", "passive"] or target_rule not in ["self_only", "friendly", "friendly_or_undead_hostile", "friendly_or_demon_or_undead_hostile", "friendly_knocked_out", "hostile"]:
+		if skill_id.is_empty() or by_id.has(skill_id) or activation_kind not in ["active", "passive"] or target_rule not in ["self_only", "friendly", "friendly_or_undead_hostile", "friendly_or_demon_or_undead_hostile", "friendly_knocked_out", "hostile", "ground_position"]:
 			return false
 		var maximum_rank := int(value.get("max_rank", 0))
 		var learned_rank := int(value.get("learned_rank", -1))
@@ -2085,6 +2087,8 @@ func _combat_feedback_text(event: Dictionary) -> String:
 		"mana_spent": return "%sがMPを消費%s" % [source, amount_text]
 		"mana_restored": return "%sが%sのMPを回復%s" % [source, target, amount_text]
 		"boss_phase_changed": return "%sが%sへ移行" % [source, str(event.get("phase_name", "新たな段階"))]
+		"attack_blocked": return "%sへの遠距離物理攻撃をニューマが遮断" % target
+		"ground_unit_placed": return "%sがニューマを設置" % source
 		_: return ""
 
 

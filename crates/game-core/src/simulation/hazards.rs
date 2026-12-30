@@ -1,4 +1,6 @@
-use crate::content::{AreaTargetShape, AreaTargeting, EffectDefinition, SkillDamageFormula};
+use crate::content::{
+    AreaTargetShape, AreaTargeting, AttackRangeClass, EffectDefinition, SkillDamageFormula,
+};
 use crate::{
     CombatRejectionReason, EntityId, InternalEffectEvent, LineOfSight, LineOfSightResults,
     ObservationTier, PerceptionAxis, PerceptionError, SimulationEvent, WorldPosition,
@@ -259,10 +261,13 @@ impl Simulation {
                                 rank_parameters.effect(),
                                 content,
                             )?;
-                            self.apply_pre_scaled_damage_effect(
+                            self.apply_pre_scaled_attack_damage_effect(
                                 attribution,
                                 target,
                                 damage,
+                                skill
+                                    .attack_range_class()
+                                    .unwrap_or(AttackRangeClass::Short),
                                 content,
                                 &mut events,
                                 &mut internal_effects,

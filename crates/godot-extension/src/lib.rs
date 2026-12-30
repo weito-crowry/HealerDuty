@@ -8,15 +8,15 @@ mod save_storage;
 use healer_duty_core::{
     AreaTargetShape, BaseStat, BehaviorMovementRequest, CampaignId, CombatEvent, CombatOutcome,
     CombatRequest, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
-    FieldActorKind, FieldLifecycleEvent, GrowthDecision, GrowthDomain, Health, HealthCondition,
-    HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight, LineOfSightResults, Mana,
-    NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
-    ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
-    PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
-    RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    SenseLevel, Simulation, SimulationError, SkillActivationKind, SkillTreeAcquisition,
-    SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
-    TrainingCommand, WorldPosition,
+    FieldActorKind, FieldLifecycleEvent, GroundPositionQuery, GrowthDecision, GrowthDomain, Health,
+    HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
+    LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
+    NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
+    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
+    ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
+    RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillActivationKind,
+    SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
+    TargetRule, TelegraphId, TrainingCommand, WorldPosition,
 };
 
 struct HealerDutyExtension;
@@ -37,6 +37,7 @@ struct HealerCore {
     loaded_save_path: Option<PathBuf>,
     loaded_save_snapshot: Option<Vec<u8>>,
     pending_requests: Vec<CombatRequest>,
+    pending_ground_positions: Vec<GroundPositionQuery>,
     pending_training_commands: Vec<TrainingCommand>,
     observed_events: Vec<PerceivedEvent>,
     combat_feedback: Vec<PerceivedCombatEvent>,
@@ -541,6 +542,7 @@ impl HealerCore {
         self.field_mode = true;
         self.practice_fixture_mode = false;
         self.pending_requests.clear();
+        self.pending_ground_positions.clear();
         self.pending_training_commands.clear();
         self.observed_events.clear();
         self.combat_feedback.clear();
@@ -1382,6 +1384,25 @@ impl HealerCore {
             dictionary.set("display_name", skill.display_name());
             dictionary.set("description", skill.description());
             dictionary.set("target_rule", target_rule_name(skill.target()));
+            if let Some(attack_range_class) = skill.attack_range_class() {
+                dictionary.set(
+                    "attack_range_class",
+                    match attack_range_class {
+                        healer_duty_core::AttackRangeClass::Short => "short",
+                        healer_duty_core::AttackRangeClass::Long => "long",
+                    },
+                );
+            }
+            if let Some(ground) = skill.ground_unit() {
+                let mut ground_view = VarDictionary::new();
+                ground_view.set("layout", i64::from(ground.layout()));
+                ground_view.set("duration_ticks", i64::from(ground.duration_ticks()));
+                ground_view.set("no_damage", ground.no_damage());
+                ground_view.set("no_enemy", ground.no_enemy());
+                ground_view.set("no_reiteration", ground.no_reiteration());
+                ground_view.set("ranged_single_unit", ground.ranged_single_unit());
+                dictionary.set("ground_unit", &ground_view);
+            }
             dictionary.set(
                 "activation_kind",
                 match skill.activation() {
@@ -2557,6 +2578,166 @@ impl HealerCore {
     }
 
     #[func]
+    fn queue_skill_at_ground(
+        &mut self,
+        actor_raw: i64,
+        skill_id: GString,
+        x: f64,
+        y: f64,
+        z: f64,
+        ground_valid: bool,
+        line_of_sight_raw: i64,
+    ) -> bool {
+        self.queue_ground_skill(
+            actor_raw,
+            skill_id,
+            x,
+            y,
+            z,
+            ground_valid,
+            line_of_sight_raw,
+            None,
+        )
+    }
+
+    #[func]
+    fn queue_skill_at_ground_rank(
+        &mut self,
+        actor_raw: i64,
+        skill_id: GString,
+        rank_raw: i64,
+        x: f64,
+        y: f64,
+        z: f64,
+        ground_valid: bool,
+        line_of_sight_raw: i64,
+    ) -> bool {
+        let Ok(rank) = u8::try_from(rank_raw) else {
+            self.last_error = Some("skill rank must be between 1 and 255".to_owned());
+            return false;
+        };
+        self.queue_ground_skill(
+            actor_raw,
+            skill_id,
+            x,
+            y,
+            z,
+            ground_valid,
+            line_of_sight_raw,
+            Some(rank),
+        )
+    }
+
+    #[func]
+    fn set_ground_position_result(
+        &mut self,
+        actor_raw: i64,
+        x: f64,
+        y: f64,
+        z: f64,
+        ground_valid: bool,
+        line_of_sight_raw: i64,
+    ) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        let line_of_sight = match line_of_sight_raw {
+            0 => LineOfSight::Clear,
+            1 => LineOfSight::Blocked,
+            2 => LineOfSight::NotQueried,
+            _ => {
+                self.last_error = Some("ground LOS must be 0, 1, or 2".to_owned());
+                return false;
+            }
+        };
+        let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+            Ok(position) => position,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        self.pending_ground_positions.push(GroundPositionQuery::new(
+            EntityId::from_raw(actor),
+            position,
+            ground_valid,
+            line_of_sight,
+        ));
+        self.last_error = None;
+        true
+    }
+
+    fn queue_ground_skill(
+        &mut self,
+        actor_raw: i64,
+        skill_id: GString,
+        x: f64,
+        y: f64,
+        z: f64,
+        ground_valid: bool,
+        line_of_sight_raw: i64,
+        rank: Option<u8>,
+    ) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        let line_of_sight = match line_of_sight_raw {
+            0 => LineOfSight::Clear,
+            1 => LineOfSight::Blocked,
+            2 => LineOfSight::NotQueried,
+            _ => {
+                self.last_error = Some("ground LOS must be 0, 1, or 2".to_owned());
+                return false;
+            }
+        };
+        let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+            Ok(position) => position,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let actor = EntityId::from_raw(actor);
+        self.pending_requests.push(match rank {
+            Some(rank) => {
+                CombatRequest::use_skill_at_ground_rank(actor, position, skill_id.to_string(), rank)
+            }
+            None => CombatRequest::use_skill_at_ground(actor, position, skill_id.to_string()),
+        });
+        self.pending_ground_positions.push(GroundPositionQuery::new(
+            actor,
+            position,
+            ground_valid,
+            line_of_sight,
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn ground_unit_projections(&self) -> VarArray {
+        let mut units = VarArray::new();
+        for unit in self.simulation.ground_unit_projections() {
+            let mut value = VarDictionary::new();
+            value.set("id", i64::try_from(unit.id().as_u64()).unwrap_or(i64::MAX));
+            value.set("owner_id", godot_id(unit.owner()));
+            value.set("skill_id", unit.skill_id());
+            value.set("x", f64::from(unit.position().x()));
+            value.set("y", f64::from(unit.position().y()));
+            value.set("z", f64::from(unit.position().z()));
+            value.set("layout", i64::from(unit.layout()));
+            value.set(
+                "expires_at_tick",
+                i64::try_from(unit.expires_at_tick()).unwrap_or(i64::MAX),
+            );
+            units.push(&value);
+        }
+        units
+    }
+
+    #[func]
     fn queue_normal_attack(&mut self, actor_raw: i64, target_raw: i64) -> bool {
         let (Ok(actor), Ok(target)) = (u64::try_from(actor_raw), u64::try_from(target_raw)) else {
             self.last_error = Some("actor and target IDs must be non-negative".to_owned());
@@ -2647,6 +2828,7 @@ impl HealerCore {
         self.simulation.reset_training_state();
         self.report_actor_metadata.clear();
         self.pending_requests.clear();
+        self.pending_ground_positions.clear();
         self.pending_training_commands.clear();
         self.clear_observation_history();
         self.telegraph_ids.clear();
@@ -3311,6 +3493,14 @@ impl HealerCore {
                 result,
             );
         }
+        for query in std::mem::take(&mut self.pending_ground_positions) {
+            line_of_sight.set_ground_position(
+                query.actor(),
+                query.position(),
+                query.valid_ground(),
+                query.line_of_sight(),
+            );
+        }
         if !packed_spatial_ids.len().is_multiple_of(4)
             || packed_spatial_values.len() != packed_spatial_ids.len()
         {
@@ -3433,6 +3623,7 @@ impl HealerCore {
                     let manual_request_pending =
                         self.pending_requests.iter().any(|request| match request {
                             CombatRequest::UseSkill { actor, .. }
+                            | CombatRequest::UseSkillAtGround { actor, .. }
                             | CombatRequest::CancelCast { actor }
                             | CombatRequest::UseItem { actor, .. }
                             | CombatRequest::NormalAttack { actor, .. }
@@ -3509,6 +3700,7 @@ impl HealerCore {
             }
         };
         self.pending_requests.clear();
+        self.pending_ground_positions.clear();
         self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
@@ -3855,6 +4047,15 @@ impl HealerCore {
                     dictionary.set("target", godot_id(*target));
                     dictionary.set("attack_kind", kind.as_str());
                 }
+                CombatEvent::GroundUnitPlaced {
+                    actor, skill_id, ..
+                } => {
+                    dictionary.set("kind", "ground_unit_placed");
+                    dictionary.set("actor", godot_id(*actor));
+                    if *actor == player {
+                        dictionary.set("skill_id", skill_id.as_str());
+                    }
+                }
                 CombatEvent::KnockedOut { actor } => {
                     dictionary.set("kind", "knocked_out");
                     dictionary.set("actor", godot_id(*actor));
@@ -3963,6 +4164,19 @@ impl HealerCore {
                     if let Some(damage) = effective_damage {
                         dictionary.set("effective_damage", i64::from(*damage));
                     }
+                }
+                CombatEvent::GroundUnitPlaced {
+                    actor,
+                    ground_unit_id,
+                    skill_id,
+                } => {
+                    dictionary.set("kind", "ground_unit_placed");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set(
+                        "ground_unit_id",
+                        i64::try_from(ground_unit_id.as_u64()).unwrap_or(i64::MAX),
+                    );
+                    dictionary.set("skill_id", skill_id.as_str());
                 }
                 CombatEvent::KnockedOut { actor } => {
                     dictionary.set("kind", "knocked_out");
@@ -5062,6 +5276,7 @@ const fn target_rule_name(target: TargetRule) -> &'static str {
         TargetRule::FriendlyOrDemonOrUndeadHostile => "friendly_or_demon_or_undead_hostile",
         TargetRule::FriendlyKnockedOut => "friendly_knocked_out",
         TargetRule::Hostile => "hostile",
+        TargetRule::GroundPosition => "ground_position",
     }
 }
 
@@ -5144,6 +5359,7 @@ mod phase8cd_tests {
             loaded_save_path: None,
             loaded_save_snapshot: None,
             pending_requests: Vec::new(),
+            pending_ground_positions: Vec::new(),
             pending_training_commands: Vec::new(),
             observed_events: Vec::new(),
             combat_feedback: Vec::new(),

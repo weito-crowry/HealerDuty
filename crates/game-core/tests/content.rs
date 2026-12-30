@@ -600,6 +600,7 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
                         | "al_cure"
                         | "al_ruwach"
                         | "al_holylight"
+                        | "al_pneuma"
                 ) {
                     SkillExecutionState::Implemented
                 } else {

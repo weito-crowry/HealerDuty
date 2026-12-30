@@ -18,6 +18,7 @@
 | Phase 4C | Tank/Melee/Mageの位置取り、射線再取得、扇形予兆と回避を実装・自動受入済み |
 | Phase 4D | Follow/Wait/Gather/Attack/Retreat/Rest、Camp/MoveWithPlayerを実装・自動受入済み |
 | Phase 4E/F | actor別NPC個性profileとPhase 4全体の統合自動受入を実装・自動受入済み |
+| Phase 4E2 | AL_PNEUMAのground placement、物理攻撃遮断、ground unit lifecycleを実装・自動受入済み |
 | Phase 5A/B | ゲームHUD、対象選択、content参照hotbarを実装・自動受入済み |
 | Phase 5C/D | 独立感知tier、許可済み戦闘feedback、予兆再利用を実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | Phase 5E/F | 戦闘後report、通常party操作、HUD統合操作性を実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
@@ -142,6 +143,7 @@ cargo tree -p healer-duty-cli
 .\scripts\verify-godot.ps1
 & .\scripts\verify-field.ps1
 & .\scripts\verify-hud.ps1
+& .\scripts\verify-ground-units.ps1
 & .\scripts\verify-field-roster.ps1
 & .\scripts\verify-boss.ps1
 & .\scripts\verify-progression.ps1
@@ -166,6 +168,7 @@ Visual Studio 2022のx64 Native Tools PowerShellで、次の手順を実行し�
 - **画面サイズ / HUD**: 1280x720を基準に、1024x640/1280x720/1920x1080で配置を検証しています。左上に自己名・Base/Job・HP/MP・状態、上中央に習得済みskill icon、右上に仲間名/役割/level/status icon、中央field、下中央に戦闘・指示・救援・結果/logへの操作を置きます。自己と仲間の頭上は許可済みHP/MPの細いbarをHeadAnchor真上へ固定し、名称は足元の固定pixelラベルに表示します。actorや他barと重なってもbar位置は動かず、画面端は同じ位置でclipします。公開された実効回復/ダメージ量は頭上に符号付き数値で約1秒表示します。選択enemyだけ簡易head infoを表示し、左上の自己HP/MP重複は作りません。選択中actorの詳細は左上の「対象情報」で開閉します。
 - **WASD / マウスホイール**: 固定俯瞰basisに沿ってヒーラーを移動し、Orthographicカメラをズームします。移動は正規化され、試遊向けのplayer水平速度は6.0m/sです。味方NPCは非戦闘時7.0m/s、戦闘中5.5m/sでNav移動します。通常Followの目標更新は約83ms間隔、新しい指示は次のphysics frameに反映します。camera followの新規defaultは10.0です。既存`settings.cfg`の保存値は上書きされず、5.0のままでも移動速度・指示反映の調整は有効です。ズーム範囲は12〜36、カメラ位置だけを描画frameで追従補間し、向きは固定します。
 - **party listクリック / フィールド左クリック / F1〜F4 / E・Tab**: party listまたはF1〜F4でparty slotの味方を選び、フィールド上では最初にrayへ当たったactorを選びます。地形の奥にいるactorは選択されず、何も当たらないクリックは選択を維持します。E/Tabはplayerから近い敵を先に選び、その後距離順、同距離はEntityId順で選択を進めます。選択中のactorにはEntityId別ringを表示し、KO中のactorも選べます。
+- **AL_PNEUMA ground targeting**: 習得済みAL_PNEUMAをskill treeから使うとground target modeになり、9 m rangeと3×3 cell footprintを表示します。field左クリックで設置位置を送信し、Escapeで配置前にcancelします。1 cell = 1 mは暫定換算で、実map gridへsnapしません。
 - **自己・仲間・対象情報**: 自分のHP/MPは左上で数値表示します。右上は自分を除く仲間3人の名前/役割/投影済みlevel/status iconを表示し、hoverで感知tierに応じた情報を確認します。頭上は透明背景のHP/MP barのみで、自己HP/MPは常に正確なbar、仲間HP/MPは既存tierに従います。HP未習得は公開された定性状態、Basicは公開割合、Preciseは既存の数値/割合を使い、MP Noneは隠します。名前は足元の14px以上固定画面ラベルで表示します。HP警告閾値はpause設定で5〜30%（初期10%）へ変更でき、許可された割合が閾値未満なら赤、閾値ちょうどは緑です。敵意の詳細はparty row tooltipまたは対象情報で確認します。予兆形状は常に表示し、残り時間や基礎damage予測は予兆tierに応じて表示します。tierが低下すると許可外の値をclearします。
 - **Escape pause menu / 操作案内**: 起動時に案内dialogは出ません。Escapeでpause menuを開き、最上段の「ゲームに戻る」、保存/読込/backup復元/新規開始、設定、操作案内、育成/skill tree、所持品/装備、shop、終了を選びます。操作案内はmenuからいつでも開けます。空間同期中は再開buttonが無効です。load/backup/new game/終了は確認dialogが出ます。
 - **ホットバー 1〜0 / U・M・T・R**: 1/QはAL_HEAL rank 1、2は即時回復、3は習得後にAL_HEAL rank 2（旧大回復互換）、4は魔法弾、5は再生、6は障壁、7は独自の与ダメージbonus祝福、8は保護、9は毒、0は浄化、Uは蘇生、Mは瞑想、Tは挑発、Rは影隠れです。slotクリックでも同じrank指定要求を送ります。習得済みの複数rankがあるskillはslotを右クリックして使用rankを巡回します。hover tooltipにcore投影のrank、効果説明、MP、射程、詠唱/CD等を示し、共通CD/個別CD/recovery/詠唱の進行を表示します。未実装効果は「効果未実装」と示し、使用要求をcoreが拒否します。MP不足等は目安で、最終可否はcoreが判定します。`X`で詠唱中断を要求し、`Escape`はpause menuを開閉します。
@@ -299,6 +302,7 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - **CLI `--save-scenario`**: 通常報酬→成長/技能/装備/薬→保存→別Simulation/新process読込→次戦・新報酬/IDを実行し、過去reportの報酬再付与がないことを確認します。
 - **CLI `--balance-scenario`**: 通常fresh stateから4種各単独/複数敵を支援なし/初期支援で比較し、通常報酬で育成・装備後の自然respawn毒蜘蛛soloも比較してからguardianへ進みます。seed/replay、結果と集計境界は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
+- AL_PNEUMA ground placement/target cancellation/range・footprint projection/overlap rejectionの受入確認: & .\scripts\verify-ground-units.ps1（実main sceneをGodot headlessで有限physics frame実行。GUI/OS mouseの人手確認とは分ける）
 - Phase 6 field roster/spawn/respawnと自律狩りの受入確認: & .\scripts\verify-field-roster.ps1（実main sceneで複数body、raycast選択、同じEntityIdのtarget ring/skill/telegraph/feedback/report、未参加敵、KO/despawn/respawn、Camp passive pull、H停止/再開、Retreatを有限frame検証）
 - Phase 6 guardian bossの受入確認: & .\scripts\verify-boss.ps1（実main sceneで明示交戦、phase/毒浄化/増援/circle mesh、勝利report freeze、撤退cleanup、40tick退役後の再戦を有限frame検証）
 - Phase 7成長/報酬/skill tree/inventory/equipment/shopの受入確認: & .\scripts\verify-progression.ps1（実main sceneで通常field報酬、locked拒否→技能習得→通常skill使用、5軸感知tier、装備補助/解除、薬使用、safe-camp購入、INT配分、report/休憩/複数sessionを有限physics frameで検証）

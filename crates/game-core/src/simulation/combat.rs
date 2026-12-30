@@ -1,10 +1,11 @@
 use crate::content::{
-    EffectDefinition, SkillActivationKind, SkillDamageFormula, SkillEffectScope,
+    AttackRangeClass, EffectDefinition, SkillActivationKind, SkillDamageFormula, SkillEffectScope,
     SkillHealingFormula, SkillRankEffectParameters, SkillSuccessFormula, ThreatMode,
 };
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, Element, EntityId,
-    InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent, TargetRule,
+    GroundUnitId, InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent,
+    TargetRule, WorldPosition,
 };
 
 use super::{
@@ -35,6 +36,314 @@ pub(super) struct SkillRequestValidation<'a> {
 }
 
 impl Simulation {
+    pub(super) fn validate_ground_skill_request(
+        &self,
+        actor: EntityId,
+        position: WorldPosition,
+        skill_id: &str,
+        requested_rank: Option<u8>,
+        content: &ContentPack,
+        space: &LineOfSightResults,
+    ) -> Result<u8, CombatRejectionReason> {
+        let actor_entity = self
+            .world
+            .entity(actor)
+            .ok_or(CombatRejectionReason::UnknownActor)?;
+        if !actor_entity.is_alive() {
+            return Err(CombatRejectionReason::ActorDead);
+        }
+        let skill = content
+            .skill(skill_id)
+            .ok_or(CombatRejectionReason::UnknownSkill)?;
+        let ground = skill
+            .ground_unit()
+            .ok_or(CombatRejectionReason::InvalidTarget)?;
+        if skill.target() != TargetRule::GroundPosition {
+            return Err(CombatRejectionReason::InvalidTarget);
+        }
+        if !self.practice_access
+            && self
+                .progression_character(actor)
+                .is_some_and(|character| !character.knows_skill(skill_id))
+        {
+            return Err(CombatRejectionReason::SkillNotLearned);
+        }
+        let learned_rank = self
+            .progression_character(actor)
+            .map_or(1, |character| character.learned_skill_rank(skill_id));
+        let skill_rank = requested_rank.unwrap_or_else(|| {
+            self.progression_character(actor)
+                .map_or(1, |character| character.selected_skill_rank(skill_id))
+        });
+        if skill_rank == 0
+            || skill_rank > learned_rank && !self.practice_access
+            || skill.rank_parameters(skill_rank).is_none()
+        {
+            return Err(CombatRejectionReason::SkillRankNotLearned);
+        }
+        let rank = skill
+            .rank_parameters(skill_rank)
+            .expect("rank was validated above");
+        if !rank.execution_state().is_usable() {
+            return Err(CombatRejectionReason::SkillEffectNotImplemented);
+        }
+        if self.combat_session.rosters().is_some() && !self.actor_in_active_session(actor) {
+            return Err(CombatRejectionReason::OutsideActiveSession);
+        }
+
+        let dx = f64::from(position.x() - actor_entity.position().x());
+        let dz = f64::from(position.z() - actor_entity.position().z());
+        if dx.hypot(dz) > f64::from(rank.range_m()) {
+            return Err(CombatRejectionReason::OutOfRange);
+        }
+        let query = space
+            .ground_position(actor, position)
+            .ok_or(CombatRejectionReason::GroundPositionUnavailable)?;
+        if !query.valid_ground() {
+            return Err(CombatRejectionReason::InvalidGround);
+        }
+        match query.line_of_sight() {
+            LineOfSight::Clear => {}
+            LineOfSight::Blocked => return Err(CombatRejectionReason::LineOfSightBlocked),
+            LineOfSight::NotQueried => {
+                return Err(CombatRejectionReason::LineOfSightUnavailable);
+            }
+        }
+        if self.ground_unit_overlaps(content, skill_id, position, ground.layout()) {
+            return Err(CombatRejectionReason::GroundUnitOverlap);
+        }
+        if self.next_ground_unit_id.is_none_or(|id| id == 0) {
+            return Err(CombatRejectionReason::GroundUnitIdExhausted);
+        }
+        if actor_entity.mana().current_mp() < rank.mana_cost() {
+            return Err(CombatRejectionReason::NotEnoughMana);
+        }
+        if rank.hp_cost() > 0 && actor_entity.current_hp() <= rank.hp_cost() {
+            return Err(CombatRejectionReason::NotEnoughHealth);
+        }
+        let state = self
+            .combatants
+            .get(&actor)
+            .ok_or(CombatRejectionReason::UnknownActor)?;
+        if state.cast.is_some() {
+            return Err(CombatRejectionReason::AlreadyCasting);
+        }
+        if self.tick < state.gcd_until_tick {
+            return Err(CombatRejectionReason::GlobalCooldown);
+        }
+        if self.tick < state.recovery_until_tick {
+            return Err(CombatRejectionReason::Recovery);
+        }
+        if state
+            .cooldowns
+            .get(skill_id)
+            .is_some_and(|until| self.tick < *until)
+        {
+            return Err(CombatRejectionReason::Cooldown);
+        }
+        Ok(skill_rank)
+    }
+
+    pub(super) fn place_ground_skill(
+        &mut self,
+        actor: EntityId,
+        position: WorldPosition,
+        skill_id: &str,
+        skill_rank: u8,
+        content: &ContentPack,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+        combat_events: &mut Vec<CombatEvent>,
+    ) -> Result<GroundUnitId, CombatRejectionReason> {
+        let skill = content
+            .skill(skill_id)
+            .expect("validated ground skill exists");
+        let definition = skill
+            .ground_unit()
+            .expect("validated ground skill has unit metadata");
+        let rank = skill
+            .rank_parameters(skill_rank)
+            .expect("validated ground skill rank exists");
+        let id_raw = self
+            .next_ground_unit_id
+            .ok_or(CombatRejectionReason::GroundUnitIdExhausted)?;
+        if id_raw == 0 {
+            return Err(CombatRejectionReason::GroundUnitIdExhausted);
+        }
+        let owner_faction = self
+            .world
+            .entity(actor)
+            .expect("validated ground unit owner exists")
+            .faction();
+        if !self
+            .world
+            .mana_mut(actor)
+            .expect("validated ground unit owner has mana")
+            .consume(rank.mana_cost())
+        {
+            return Err(CombatRejectionReason::NotEnoughMana);
+        }
+        internal_effects.push(InternalEffectEvent::ManaSpent {
+            actor,
+            amount: rank.mana_cost(),
+        });
+        let id = GroundUnitId::from_raw(id_raw);
+        self.next_ground_unit_id = id_raw.checked_add(1);
+        self.ground_units.insert(
+            id,
+            super::ground::GroundUnit::new(
+                id,
+                actor,
+                owner_faction,
+                skill_id.to_owned(),
+                position,
+                definition.layout(),
+                self.tick
+                    .saturating_add(u64::from(definition.duration_ticks())),
+            ),
+        );
+        let state = self
+            .combatants
+            .get_mut(&actor)
+            .expect("validated ground unit owner has combat state");
+        state.gcd_until_tick = self.tick.saturating_add(u64::from(rank.gcd_ticks()));
+        state.recovery_until_tick = self.tick.saturating_add(u64::from(rank.recovery_ticks()));
+        state.cooldowns.insert(
+            skill_id.to_owned(),
+            self.tick.saturating_add(u64::from(rank.cooldown_ticks())),
+        );
+        combat_events.push(CombatEvent::GroundUnitPlaced {
+            actor,
+            ground_unit_id: id,
+            skill_id: skill_id.to_owned(),
+        });
+        Ok(id)
+    }
+
+    fn ground_unit_overlaps(
+        &self,
+        content: &ContentPack,
+        skill_id: &str,
+        position: WorldPosition,
+        layout: u8,
+    ) -> bool {
+        let Some(skill) = content.skill(skill_id) else {
+            return true;
+        };
+        let Some(definition) = skill.ground_unit() else {
+            return true;
+        };
+        self.ground_units.values().any(|existing| {
+            let old_conflicts = content
+                .skill(existing.skill_id())
+                .and_then(|old| old.ground_unit())
+                .is_some_and(|old| {
+                    old.conflict_skill_ids()
+                        .iter()
+                        .any(|candidate| candidate == skill_id)
+                });
+            let conflict = definition
+                .conflict_skill_ids()
+                .iter()
+                .any(|candidate| candidate == existing.skill_id())
+                || (definition.no_reiteration() && existing.skill_id() == skill_id)
+                || old_conflicts;
+            if !conflict {
+                return false;
+            }
+            let half_width = f64::from(layout.saturating_mul(2).saturating_add(1)) * 0.5;
+            let old_half_width =
+                f64::from(existing.layout().saturating_mul(2).saturating_add(1)) * 0.5;
+            let dx = f64::from(position.x() - existing.position().x()).abs();
+            let dz = f64::from(position.z() - existing.position().z()).abs();
+            dx < half_width + old_half_width && dz < half_width + old_half_width
+        })
+    }
+
+    pub(super) fn apply_pre_scaled_attack_damage_effect(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        attack_range_class: AttackRangeClass,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> Option<u32> {
+        if attack_range_class == AttackRangeClass::Long
+            && self.emit_pneuma_blocked_feedback(attribution, target, content, internal_effects)
+        {
+            return None;
+        }
+        Some(self.apply_pre_scaled_damage_effect(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+        ))
+    }
+
+    pub(super) fn apply_attack_damage_effect(
+        &mut self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        requested: u32,
+        attack_range_class: AttackRangeClass,
+        content: &ContentPack,
+        events: &mut Vec<SimulationEvent>,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> Option<u32> {
+        if attack_range_class == AttackRangeClass::Long
+            && self.emit_pneuma_blocked_feedback(attribution, target, content, internal_effects)
+        {
+            return None;
+        }
+        Some(self.apply_damage_effect(
+            attribution,
+            target,
+            requested,
+            content,
+            events,
+            internal_effects,
+        ))
+    }
+
+    fn emit_pneuma_blocked_feedback(
+        &self,
+        attribution: EffectAttribution<'_>,
+        target: EntityId,
+        content: &ContentPack,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> bool {
+        let Some(unit) = self.ground_units.values().find(|unit| {
+            unit.skill_id() == "al_pneuma"
+                && content
+                    .skill(unit.skill_id())
+                    .and_then(|skill| skill.ground_unit())
+                    .is_some_and(|definition| {
+                        definition.no_enemy()
+                            && self.world.entity(target).is_some_and(|victim| {
+                                !unit.owner_faction().is_hostile_to(victim.faction())
+                            })
+                    })
+                && ground_unit_contains(
+                    unit.position(),
+                    unit.layout(),
+                    self.world.entity(target).map(|entity| entity.position()),
+                )
+        }) else {
+            return false;
+        };
+        internal_effects.push(InternalEffectEvent::AttackBlocked {
+            source: attribution.source,
+            target,
+            skill_id: attribution.skill_id.map(str::to_owned),
+            ground_skill_id: unit.skill_id().to_owned(),
+        });
+        true
+    }
+
     pub(super) fn resolve_pre_renewal_magic_damage(
         &self,
         content: &ContentPack,
@@ -200,6 +509,7 @@ impl Simulation {
             TargetRule::Hostile => actor_entity
                 .faction()
                 .is_hostile_to(target_entity.faction()),
+            TargetRule::GroundPosition => false,
         };
         if !target_is_valid {
             return Err(CombatRejectionReason::InvalidTarget);
@@ -519,13 +829,33 @@ impl Simulation {
                             skill_id: Some(skill_id),
                             status_id: None,
                         };
-                        if let Some(damage) =
-                            pre_renewal_magic_damage.or(pre_renewal_physical_damage)
-                        {
+                        if let Some(damage) = pre_renewal_magic_damage {
                             self.apply_pre_scaled_damage_effect(
                                 attribution,
                                 target,
                                 damage,
+                                content,
+                                events,
+                                internal_effects,
+                            );
+                        } else if let Some(damage) = pre_renewal_physical_damage {
+                            self.apply_pre_scaled_attack_damage_effect(
+                                attribution,
+                                target,
+                                damage,
+                                skill
+                                    .attack_range_class()
+                                    .unwrap_or(AttackRangeClass::Short),
+                                content,
+                                events,
+                                internal_effects,
+                            );
+                        } else if let Some(attack_range_class) = skill.attack_range_class() {
+                            self.apply_attack_damage_effect(
+                                attribution,
+                                target,
+                                amount,
+                                attack_range_class,
                                 content,
                                 events,
                                 internal_effects,
@@ -1211,6 +1541,16 @@ impl Simulation {
             }
         }
     }
+}
+
+fn ground_unit_contains(center: WorldPosition, layout: u8, target: Option<WorldPosition>) -> bool {
+    let Some(target) = target else {
+        return false;
+    };
+    let half_width = f64::from(layout.saturating_mul(2).saturating_add(1)) * 0.5;
+    let dx = f64::from(target.x() - center.x()).abs();
+    let dz = f64::from(target.z() - center.z()).abs();
+    dx < half_width && dz < half_width
 }
 
 fn deterministic_status_roll(tick: u64, actor: EntityId, target: EntityId, rank: u8) -> u32 {

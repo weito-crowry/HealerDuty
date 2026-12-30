@@ -172,6 +172,7 @@ static func _add_ground(root: Node3D, visuals: RefCounted) -> void:
 		Vector3(0.0, -0.2, 0.0),
 		Vector3(WORLD_SIZE, 0.4, WORLD_SIZE)
 	)
+	body.add_to_group("ground_surface")
 	(visuals as FieldEnvironmentVisuals).add_ground_surface(body)
 
 

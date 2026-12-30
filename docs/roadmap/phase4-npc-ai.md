@@ -132,3 +132,26 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 |GUI目視/OS mouse|`NOT_RUN`。headless受入と分離。|
 
 9-cellからmeterへのscale、hard MDEFのactor/equipment/monster content入力、Item resistance/BossResist/status DB min-rate、関連する他statusは未整備依存のまま。9mは暫定値。GUI人手受入は未実施。
+
+## Phase 4-E2: Pneuma地面設置（2026-12-31）
+
+確定契約と固定rAthena Pre-RE source照合は[Phase 4-E2設計](../design/phase4e2-pneuma-ground-units.md)に記録する。TaskHub #970 attachment 77 revision 3、#990 close comment 2759、#988 physical path、main `7dec9c17e1c03cf03b4eb87f616baa9dd499001c`を基点にした。
+
+- 固定rAthena commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`でAL_PNEUMAのSP10、instant、ACD0、10秒、range9cell、Layout1=3×3、NoDamage/NoEnemy/NoReiteration/RangedSingleUnitを照合した。PneumaはSafety Wall/Steinwand/Pneuma/Maelstromの競合groupに入り、Land Protectorとも重複しない。Sanctuary/Warpはこの競合groupに含まれない。`battle.cpp`の判定は`(BF_MAGIC | BF_LONG)`を含むflagが`BF_LONG`のみの場合で、long non-magicを遮断しlong magicは通す。unit areaの進入/離脱でPneuma状態を付け外しし、`status.cpp`のgeneric damage mitigationにはしない。
+- `UseSkillAtGround`をtyped requestとして追加し、既存entity requestは維持した。ground unit ID、owner、faction snapshot、位置、layout、expiryはcoreが所有する。range、LOS、valid ground、overlap、request readinessをMP消費前に検証し、配置範囲とowner relationに従ったblock feedbackを共通physical damage経路へ接続した。
+- weapon/physical skillの遠近分類はsource-backed content metadataを使い、距離から推測しない。現行短距離weaponをshort既定とし、physical skillの未指定もshortとした。通常攻撃/physical skill/近接/長距離magic/DoT/回復を分け、blockでHP・threat・damage report・shieldを変更しないことを確認した。
+- Godotにskill button/hotbarから地面target mode、9m range/3×3 footprint表示、ground click、Escape cancelを追加した。Lua routineにはtyped skill projectionとground requestを追加した。cell-to-meterは暫定1m/cell、unitは200 fixed ticksでexpiry。KO/Retreatではfield objectを保ち、map変更でclear、save schema v6を維持して旧v6 snapshotはempty ground unitsとして読める。
+- Safety Wall、Sanctuary、Warpの効果は実装していない。将来再利用できるcontent conflict group、ground unit state、placement request、damage blocking seamを追加した。
+
+|確認|結果|
+|---|---|
+|専用`phase4e2_pneuma` integration|PASS、6 tests: rAthena値/placement/overlap/expiry、ownerをまたぐ競合、weapon metadata分類、通常攻撃/physical skill、long physical範囲攻撃、magic/melee/DoT境界、save round-tripと旧schema v6|
+|`cargo fmt --all -- --check`|PASS|
+|`cargo test --workspace --quiet`|PASS、502 tests、0 failed（CLI/core/GDExtension/Lua integration/doc tests）|
+|CLI `--progression-scenario`|PASS、exit 0。通常field報酬、skill learning/次戦使用、成長、装備/薬、save・新Simulation読込・継続報酬を確認|
+|Windows release `scripts/build-godot.ps1`|PASS、release GDExtensionを`godot/bin/healer_duty_gdextension.dll`へ配置|
+|Godot headless bridge / field / HUD / progression / save / ground placement|PASS、全6 verifier exit 0。ground placementは実main sceneでtargeting、Escape cancel、synthetic ground click、配置、overlapのMP前拒否を確認|
+|Windows GUI目視 / OS mouse|`NOT_RUN`。headless verifierの結果から人手確認を推定しない|
+|`git diff --check`|PASS|
+
+Ground unitは設置したfield objectとして固定tickで期限切れする。KO/Retreatとsave/loadを通して保持し、新規開始とmap変更ではclearする。画面UIでのWindows GUI操作とOS mouse実測は未実施。

@@ -12,9 +12,47 @@ pub enum LineOfSight {
 }
 
 /// Pair-specific raycast results freshly collected for one combat tick.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroundPositionQuery {
+    actor: EntityId,
+    position: WorldPosition,
+    valid_ground: bool,
+    line_of_sight: LineOfSight,
+}
+
+impl GroundPositionQuery {
+    pub const fn new(
+        actor: EntityId,
+        position: WorldPosition,
+        valid_ground: bool,
+        line_of_sight: LineOfSight,
+    ) -> Self {
+        Self {
+            actor,
+            position,
+            valid_ground,
+            line_of_sight,
+        }
+    }
+
+    pub const fn actor(self) -> EntityId {
+        self.actor
+    }
+    pub const fn position(self) -> WorldPosition {
+        self.position
+    }
+    pub const fn valid_ground(self) -> bool {
+        self.valid_ground
+    }
+    pub const fn line_of_sight(self) -> LineOfSight {
+        self.line_of_sight
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LineOfSightResults {
     pairs: BTreeMap<(EntityId, EntityId), LineOfSight>,
+    ground_positions: Vec<GroundPositionQuery>,
 }
 
 /// Generic candidate destinations requested from a navigation adapter.
@@ -193,6 +231,44 @@ impl LineOfSightResults {
 
     pub fn get(&self, source: EntityId, target: EntityId) -> Option<LineOfSight> {
         self.pairs.get(&(source, target)).copied()
+    }
+
+    /// Records current engine facts for one typed ground-position request. The adapter must
+    /// refresh this fact for the same fixed tick that consumes the request.
+    pub fn set_ground_position(
+        &mut self,
+        actor: EntityId,
+        position: WorldPosition,
+        valid_ground: bool,
+        line_of_sight: LineOfSight,
+    ) {
+        self.ground_positions
+            .retain(|entry| entry.actor != actor || entry.position != position);
+        self.ground_positions.push(GroundPositionQuery::new(
+            actor,
+            position,
+            valid_ground,
+            line_of_sight,
+        ));
+    }
+
+    pub fn ground_position(
+        &self,
+        actor: EntityId,
+        position: WorldPosition,
+    ) -> Option<GroundPositionQuery> {
+        self.ground_positions
+            .iter()
+            .copied()
+            .find(|entry| entry.actor == actor && entry.position == position)
+    }
+
+    pub fn ground_positions_for(&self, actor: EntityId) -> Vec<GroundPositionQuery> {
+        self.ground_positions
+            .iter()
+            .copied()
+            .filter(|entry| entry.actor == actor)
+            .collect()
     }
 }
 

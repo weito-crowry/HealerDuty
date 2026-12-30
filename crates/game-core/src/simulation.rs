@@ -14,6 +14,7 @@ mod boss;
 mod combat;
 mod feedback;
 mod field;
+mod ground;
 mod hazards;
 mod inventory;
 mod magic;
@@ -30,6 +31,8 @@ use combat::{EffectAttribution, SkillRequestValidation};
 pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
 pub use field::{FieldLifecycleEvent, FieldSpawnError};
 use field::{FieldSpawnRuntime, record_field_actor_despawn};
+use ground::GroundUnit;
+pub use ground::{GroundUnitId, GroundUnitProjection};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use normal_attack::NormalAttackSchedule;
@@ -180,6 +183,10 @@ fn default_facing() -> WorldPosition {
     WorldPosition::try_new(0.0, 0.0, -1.0).expect("finite horizontal forward vector")
 }
 
+fn first_ground_unit_id() -> Option<u64> {
+    Some(1)
+}
+
 fn facing_from_motion(from: WorldPosition, to: WorldPosition) -> Option<WorldPosition> {
     let dx = to.x() - from.x();
     let dz = to.z() - from.z();
@@ -293,6 +300,12 @@ pub enum CombatRequest {
     CancelCast {
         actor: EntityId,
     },
+    UseSkillAtGround {
+        actor: EntityId,
+        position: WorldPosition,
+        skill_id: String,
+        skill_rank: Option<u8>,
+    },
     UseItem {
         actor: EntityId,
         item_id: String,
@@ -335,6 +348,33 @@ impl CombatRequest {
         Self::CancelCast { actor }
     }
 
+    pub fn use_skill_at_ground(
+        actor: EntityId,
+        position: WorldPosition,
+        skill_id: impl Into<String>,
+    ) -> Self {
+        Self::UseSkillAtGround {
+            actor,
+            position,
+            skill_id: skill_id.into(),
+            skill_rank: None,
+        }
+    }
+
+    pub fn use_skill_at_ground_rank(
+        actor: EntityId,
+        position: WorldPosition,
+        skill_id: impl Into<String>,
+        skill_rank: u8,
+    ) -> Self {
+        Self::UseSkillAtGround {
+            actor,
+            position,
+            skill_id: skill_id.into(),
+            skill_rank: Some(skill_rank),
+        }
+    }
+
     pub fn use_item(actor: EntityId, item_id: impl Into<String>) -> Self {
         Self::UseItem {
             actor,
@@ -363,6 +403,10 @@ pub enum CombatRejectionReason {
     InvalidTarget,
     OutsideActiveSession,
     OutOfRange,
+    GroundPositionUnavailable,
+    InvalidGround,
+    GroundUnitOverlap,
+    GroundUnitIdExhausted,
     LineOfSightUnavailable,
     LineOfSightBlocked,
     NotEnoughMana,
@@ -396,6 +440,10 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::InvalidTarget => "invalid_target",
             Self::OutsideActiveSession => "outside_active_session",
             Self::OutOfRange => "out_of_range",
+            Self::GroundPositionUnavailable => "ground_position_unavailable",
+            Self::InvalidGround => "invalid_ground",
+            Self::GroundUnitOverlap => "ground_unit_overlap",
+            Self::GroundUnitIdExhausted => "ground_unit_id_exhausted",
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
             Self::NotEnoughMana => "not_enough_mana",
@@ -440,6 +488,11 @@ pub enum CombatEvent {
         target: EntityId,
         kind: crate::formulas::pre_renewal::NormalAttackKind,
         effective_damage: Option<u32>,
+    },
+    GroundUnitPlaced {
+        actor: EntityId,
+        ground_unit_id: GroundUnitId,
+        skill_id: String,
     },
     KnockedOut {
         actor: EntityId,
@@ -596,6 +649,12 @@ pub enum InternalEffectEvent {
         skill_id: String,
         hp_restored: u32,
         mp_restored: u32,
+    },
+    AttackBlocked {
+        source: EntityId,
+        target: EntityId,
+        skill_id: Option<String>,
+        ground_skill_id: String,
     },
 }
 
@@ -785,6 +844,10 @@ pub struct Simulation {
     #[serde(skip)]
     pending_combat_events: Vec<CombatEvent>,
     statuses: StatusStore,
+    #[serde(default)]
+    ground_units: BTreeMap<GroundUnitId, GroundUnit>,
+    #[serde(default = "first_ground_unit_id")]
+    next_ground_unit_id: Option<u64>,
     threats: ThreatStore,
     threat_targets: BTreeMap<EntityId, EntityId>,
     combat_session: CombatSessionState,
@@ -823,6 +886,8 @@ impl Simulation {
             normal_attack_stopped_targets: BTreeMap::new(),
             pending_combat_events: Vec::new(),
             statuses: StatusStore::default(),
+            ground_units: BTreeMap::new(),
+            next_ground_unit_id: Some(1),
             threats: ThreatStore::default(),
             threat_targets: BTreeMap::new(),
             combat_session: CombatSessionState::default(),
@@ -873,6 +938,18 @@ impl Simulation {
 
     pub fn tick(&self) -> u64 {
         self.tick
+    }
+
+    pub fn ground_unit_projections(&self) -> Vec<GroundUnitProjection> {
+        self.ground_units
+            .values()
+            .map(GroundUnit::project)
+            .collect()
+    }
+
+    /// Clears map-bound fields when an adapter changes maps without replacing the Simulation.
+    pub fn clear_ground_units_for_map_change(&mut self) {
+        self.ground_units.clear();
     }
     pub fn combat_active(&self) -> bool {
         self.combat_session.rosters().is_some()
@@ -1165,6 +1242,7 @@ impl Simulation {
             &perception,
             &combat_status,
             skills,
+            line_of_sight.ground_positions_for(actor),
             selected_target,
             selected_target_distance_m,
             selected_target_line_of_sight,
@@ -1627,6 +1705,7 @@ impl Simulation {
         if !self.world.despawn(id) {
             return false;
         }
+        self.ground_units.retain(|_, unit| unit.owner() != id);
         self.character_ids.remove(&id);
         self.normal_attack_schedules.remove(&id);
         self.normal_attack_stopped_targets.remove(&id);
@@ -2362,6 +2441,8 @@ impl Simulation {
         routine: RoutineTickPolicy<'_>,
     ) -> Result<TickResult, SimulationError> {
         self.advance_tick_number()?;
+        self.ground_units
+            .retain(|_, unit| unit.expires_at_tick() > self.tick);
         let mut events = Vec::new();
         let mut internal_effects = Vec::new();
         let mut combat_events = std::mem::take(&mut self.pending_combat_events);
@@ -2644,6 +2725,50 @@ impl Simulation {
                         });
                     }
                 }
+                CombatRequest::UseSkillAtGround {
+                    actor,
+                    position,
+                    skill_id,
+                    skill_rank,
+                } => {
+                    let validated_rank = match self.validate_ground_skill_request(
+                        *actor,
+                        *position,
+                        skill_id,
+                        *skill_rank,
+                        content,
+                        line_of_sight,
+                    ) {
+                        Ok(rank) => rank,
+                        Err(reason) => {
+                            combat_rejections.push(rejected(
+                                request_index,
+                                *actor,
+                                None,
+                                Some(skill_id.clone()),
+                                reason,
+                            ));
+                            continue;
+                        }
+                    };
+                    if let Err(reason) = self.place_ground_skill(
+                        *actor,
+                        *position,
+                        skill_id,
+                        validated_rank,
+                        content,
+                        &mut internal_effects,
+                        &mut combat_events,
+                    ) {
+                        combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            None,
+                            Some(skill_id.clone()),
+                            reason,
+                        ));
+                    }
+                }
                 CombatRequest::UseItem { actor, item_id } => {
                     if let Err(reason) = self.apply_use_item_request(
                         content,
@@ -2776,6 +2901,7 @@ impl Simulation {
             }
         }
         self.statuses = StatusStore::default();
+        self.ground_units.clear();
         self.threats = ThreatStore::default();
         self.threat_targets.clear();
         self.pending_combat_events.clear();

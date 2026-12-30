@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai::is_plain_damage_attack;
 use crate::content::{
-    EffectDefinition, Element, EquipmentSlot, ItemKind, Race, UndeadDetectionType, WeaponType,
-    is_undead, is_undead_or_demon,
+    AttackRangeClass, EffectDefinition, Element, EquipmentSlot, ItemKind, Race,
+    UndeadDetectionType, WeaponType, is_undead, is_undead_or_demon,
 };
 use crate::formulas::pre_renewal::demon_bane_attack_bonus;
 use crate::formulas::pre_renewal::{
@@ -394,7 +394,7 @@ impl Simulation {
             }
             let effective_damage = if let Some(amount) = resolution.damage {
                 let requested = amount.min(u64::from(u32::MAX)) as u32;
-                Some(self.apply_pre_scaled_damage_effect(
+                self.apply_pre_scaled_attack_damage_effect(
                     EffectAttribution {
                         source: actor,
                         skill_id: None,
@@ -402,10 +402,11 @@ impl Simulation {
                     },
                     target,
                     requested,
+                    self.normal_attack_attack_range_class(content, actor),
                     content,
                     events,
                     internal_effects,
-                ))
+                )
             } else {
                 None
             };
@@ -593,18 +594,18 @@ impl Simulation {
         &self,
         content: &ContentPack,
         actor: EntityId,
-    ) -> (u64, u8, WeaponType, u16) {
+    ) -> (u64, u8, WeaponType, u16, AttackRangeClass) {
         let Some(progression) = self.progression.get(&actor) else {
-            return (0, 0, WeaponType::Fist, 1);
+            return (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short);
         };
         let Some(instance_id) = progression.equipped_instance_id(EquipmentSlot::Weapon) else {
-            return (0, 0, WeaponType::Fist, 1);
+            return (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short);
         };
         let Some(instance) = progression.equipment_instance(instance_id) else {
-            return (0, 0, WeaponType::Fist, 1);
+            return (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short);
         };
         let Some(item) = content.item(instance.item_id()) else {
-            return (0, 0, WeaponType::Fist, 1);
+            return (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short);
         };
         match item.kind() {
             ItemKind::Equipment {
@@ -615,14 +616,29 @@ impl Simulation {
                 weapon.weapon_level(),
                 weapon.weapon_type(),
                 weapon.range_m(),
+                weapon.attack_range_class(),
             ),
-            _ => (0, 0, WeaponType::Fist, 1),
+            _ => (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short),
         }
+    }
+
+    fn normal_attack_attack_range_class(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+    ) -> AttackRangeClass {
+        if self.actor_is_player(actor) {
+            return self.normal_attack_weapon(content, actor).4;
+        }
+        self.normal_attack_skill_id(content, actor)
+            .and_then(|skill_id| content.skill(skill_id))
+            .and_then(|skill| skill.attack_range_class())
+            .unwrap_or(AttackRangeClass::Short)
     }
 
     fn normal_attack_range_metres(&self, content: &ContentPack, actor: EntityId) -> f64 {
         if self.actor_is_player(actor) {
-            let (_, _, _, range_m) = self.normal_attack_weapon(content, actor);
+            let (_, _, _, range_m, _) = self.normal_attack_weapon(content, actor);
             return f64::from(range_m.max(1));
         }
         self.normal_attack_skill_id(content, actor)
@@ -637,7 +653,7 @@ impl Simulation {
             && let Some(progression) = self.progression.get(&actor)
         {
             let stats = self.actor_effective_stats(content, actor);
-            let (_, _, weapon_type, _) = self.normal_attack_weapon(content, actor);
+            let (_, _, weapon_type, _, _) = self.normal_attack_weapon(content, actor);
             let base_motion = job_weapon_base_motion_milliseconds(progression.job(), weapon_type);
             let timing = player_attack_timing(base_motion, stats.agility(), stats.dexterity());
             return u64::from(
@@ -683,7 +699,7 @@ impl Simulation {
         let target_perfect_dodge =
             default_perfect_dodge_rate_per_thousand(target_kind, target_stats.luck(), 0);
         let (attack_source, hard_defense) = if self.actor_is_player(actor) {
-            let (weapon_attack, weapon_level, _, _) = self.normal_attack_weapon(content, actor);
+            let (weapon_attack, weapon_level, _, _, _) = self.normal_attack_weapon(content, actor);
             let weapon_range = player_normal_weapon_attack_range(
                 attacker_stats.dexterity(),
                 weapon_attack,

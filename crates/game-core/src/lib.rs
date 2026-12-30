@@ -18,11 +18,11 @@ pub use ai::{
     NpcAvoidanceKind, NpcMovementIntent, NpcMovementKind,
 };
 pub use content::{
-    AreaTargetShape, AreaTargeting, BossEncounterDefinition, BossPhaseDefinition,
+    AreaTargetShape, AreaTargeting, AttackRangeClass, BossEncounterDefinition, BossPhaseDefinition,
     BossSummonDefinition, ContentError, ContentPack, DEFAULT_UNDEAD_DETECTION, Element,
-    EquipmentSlot, ItemDefinition, ItemEffect, ItemKind, LootEntry, LootTable, MonsterAggroPolicy,
-    MonsterBehavior, MonsterCombatLoadout, MonsterDefinition, MonsterReward,
-    MonsterSecondaryCondition, MonsterSecondarySkill, NpcPersonalityOverrides,
+    EquipmentSlot, GroundUnitDefinition, ItemDefinition, ItemEffect, ItemKind, LootEntry,
+    LootTable, MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout, MonsterDefinition,
+    MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill, NpcPersonalityOverrides,
     NpcPersonalityProfile, NpcRole, NpcRoleDefinition, Race, ShopDefinition, ShopListing,
     SkillActivationKind, SkillDamageFormula, SkillDefinition, SkillEffect, SkillEffectScope,
     SkillExecutionState, SkillHealingFormula, SkillRankEffectParameters, SkillRankParameters,
@@ -50,7 +50,7 @@ pub use progression::{
 };
 pub use routine::{
     BehaviorCharacterIdentity, BehaviorCombatRequest, BehaviorContext, BehaviorDecision,
-    BehaviorMonsterLoadout, BehaviorMovementCandidate, BehaviorMovementRequest,
+    BehaviorGroundUnit, BehaviorMonsterLoadout, BehaviorMovementCandidate, BehaviorMovementRequest,
     BehaviorRolePositioning, BehaviorRoleSkills, BehaviorSecondaryCondition, BehaviorSkill,
     BehaviorSpatialTarget, BehaviorTelegraph, BuiltinRoutineProvider, GrowthContext,
     GrowthDecision, GrowthDomain, GrowthEvaluationError, GrowthNode, GrowthNodeBlockReason,
@@ -65,15 +65,16 @@ pub use simulation::{
     CombatFeedbackKind, CombatOutcome, CombatRejectionReason, CombatReport, CombatRequest,
     CombatRewardSummary, CombatSessionError, CombatSessionSummary, CombatStatus, DiagnosticCommand,
     FieldActorIdentity, FieldActorKind, FieldActorRegistration, FieldActorRegistrationError,
-    FieldLifecycleEvent, FieldSpawnError, InternalEffectEvent, MAX_SAVE_BYTES,
-    PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest, RejectedCommand,
-    RejectionReason, RewardFailure, RewardRecipientSummary, RewardedMonster, SaveError,
-    SaveValidationError, Simulation, SimulationError, SimulationEvent, SimulationSnapshot,
-    StatusObservation, TelegraphId, TelegraphVisual, TickResult, TrainingCommand,
+    FieldLifecycleEvent, FieldSpawnError, GroundUnitId, GroundUnitProjection, InternalEffectEvent,
+    MAX_SAVE_BYTES, PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest,
+    RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary, RewardedMonster,
+    SaveError, SaveValidationError, Simulation, SimulationError, SimulationEvent,
+    SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TickResult,
+    TrainingCommand,
 };
 pub use space::{
-    LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
-    SpaceQuery, SpatialQueryError, SpatialQueryResult,
+    GroundPositionQuery, LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery,
+    NpcSpatialSnapshot, SpaceQuery, SpatialQueryError, SpatialQueryResult,
 };
 pub use world::{
     CampaignId, CharacterId, EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState,
