@@ -1,5 +1,6 @@
 use healer_duty_core::{
-    AreaTargetShape, ContentPack, DiagnosticCommand, EntityId, SkillDamageFormula, TargetRule,
+    AreaTargetShape, ContentPack, DiagnosticCommand, Element, EntityId, SkillDamageFormula,
+    TargetRule,
 };
 
 const DEMO_CONTENT: &str = include_str!("../content/demo.json");
@@ -360,6 +361,58 @@ fn pre_renewal_magic_formula_is_explicit_and_rejects_non_direct_hostile_damage()
 }
 
 #[test]
+fn holy_light_and_ruwach_are_typed_holy_skills_and_zero_damage_is_formula_only() {
+    let content = ContentPack::embedded_demo().unwrap();
+    let holy_light = content.skill("al_holylight").unwrap();
+    assert_eq!(
+        holy_light.damage_formula(),
+        Some(SkillDamageFormula::PreRenewalMagic)
+    );
+    assert_eq!(holy_light.damage_element(), Some(Element::Holy));
+    assert!(holy_light.dex_cast_reduction());
+    assert_eq!(holy_light.cast_ticks(), 40);
+    assert_eq!(holy_light.mana_cost(), 15);
+    assert!(holy_light.requires_line_of_sight());
+    assert_eq!(
+        holy_light
+            .rank_parameters(1)
+            .unwrap()
+            .effect()
+            .power_basis_points(),
+        12_500
+    );
+
+    let ruwach = content.skill("al_ruwach").unwrap();
+    assert_eq!(ruwach.damage_element(), Some(Element::Holy));
+    assert_eq!(ruwach.mana_cost(), 10);
+    assert_eq!(ruwach.cast_ticks(), 0);
+    assert_eq!(ruwach.gcd_ticks(), 0);
+    assert_eq!(
+        ruwach
+            .rank_parameters(1)
+            .unwrap()
+            .effect()
+            .power_basis_points(),
+        14_500
+    );
+    assert_eq!(
+        ruwach.rank_parameters(1).unwrap().effect().duration_ticks(),
+        200
+    );
+
+    let mut data: serde_json::Value = serde_json::from_str(DEMO_CONTENT).unwrap();
+    data["effects"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id":"unused_zero_damage", "kind":"damage", "amount":0}));
+    let error = ContentPack::load_json("unused-zero-damage.json", &data.to_string()).unwrap_err();
+    assert!(
+        error.to_string().contains("zero-amount damage effect"),
+        "{error}"
+    );
+}
+
+#[test]
 fn localized_status_metadata_is_optional_and_defaults_to_the_status_id() {
     let localized = ContentPack::load_json(
         "status-metadata.json",
@@ -545,6 +598,8 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
                         | "al_angelus"
                         | "al_crucis"
                         | "al_cure"
+                        | "al_ruwach"
+                        | "al_holylight"
                 ) {
                     SkillExecutionState::Implemented
                 } else {

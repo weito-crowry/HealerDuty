@@ -179,7 +179,7 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 		str(skill.get("description", "")),
 		"習得ランク: %d / %d　使用ランク: %d（右クリックで変更）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1)), int(skill.get("selected_rank", 1))],
 		"対象: %s" % target_name,
-		("SP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))) if skill_id in ["al_heal", "al_incagi", "al_decagi"] else ("MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))),
+		("SP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))) if skill_id in ["al_heal", "al_incagi", "al_decagi", "al_holylight", "al_ruwach"] else ("MP: %d" % int(rank_parameters.get("mana_cost", skill.get("mana_cost", 0)))),
 		cast_label,
 		"再使用: %s" % _seconds(int(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0)))),
 		"共通CD: %s" % _seconds(int(rank_parameters.get("gcd_ticks", skill.get("gcd_ticks", 0)))),
@@ -191,6 +191,11 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 		lines.append("HP: %d" % int(rank_parameters.get("hp_cost", 0)))
 	if skill_id == "al_blessing":
 		lines.append("STR/INT/DEX: +%d" % effective_rank)
+		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
+	if skill.get("damage_element") == "holy":
+		lines.append("属性: 聖")
+		lines.append("効果倍率: %.0f%%" % (float(rank_parameters.get("effect_power_basis_points", 0)) / 100.0))
+	if skill_id == "al_ruwach":
 		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
 	if str(rank_parameters.get("execution_state", "implemented")) == "legacy_compatible":
 		lines.append("既存効果互換。RO準拠のrank effectは後続段階で実装します。")

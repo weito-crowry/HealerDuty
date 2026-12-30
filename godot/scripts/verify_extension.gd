@@ -54,7 +54,7 @@ func _init() -> void:
 	if core.has_method("current_hp") or core.has_method("maximum_hp") or core.has_method("raw_snapshot") or core.has_method("threat_table_internal") or core.has_method("internal_effects"):
 		_fail("raw HP/world snapshot API is exposed to Godot")
 		return
-	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_normal_attack", "queue_stop_normal_attack", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "select_skill_rank", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
+	for method in ["party_entities", "demo_entities", "commit_demo_positions", "demo_positions", "queue_skill", "queue_skill_at_rank", "enable_practice_fixture_access", "queue_normal_attack", "queue_stop_normal_attack", "queue_practice_poison", "advance_combat_tick", "combat_status", "combat_events", "combat_rejections", "diagnostic_combat_events", "diagnostic_combat_rejections", "skill_presentations", "select_skill_rank", "start_combat_session", "combat_session_summary", "combat_report", "request_combat_retreat", "npc_actions", "perception_tiers", "set_perception_axis", "advance_perception_axis", "reset_perception_axis", "reset_perception", "consume_combat_feedback", "perceived_telegraphs"]:
 		if not core.has_method(method):
 			_fail("required bridge method is missing: %s" % method)
 			return
@@ -87,6 +87,25 @@ func _init() -> void:
 	var al_heal: Dictionary = presentations_by_id.get("al_heal", {})
 	if presentations_by_id.size() < 14 or al_heal.get("display_name", "").is_empty() or al_heal.get("description", "").is_empty() or al_heal.get("target_rule") != "friendly_or_undead_hostile" or al_heal.get("mana_cost") != 13 or al_heal.get("cast_ticks") != 0 or al_heal.get("cooldown_ticks") != 0 or al_heal.get("gcd_ticks") != 0 or al_heal.get("recovery_ticks") != 20 or al_heal.get("range_m") != 9:
 		_fail("skill presentation bridge should expose player-known Japanese names and content-defined combat values")
+		return
+	var holy_light: Dictionary = presentations_by_id.get("al_holylight", {})
+	var holy_light_ranks: Variant = holy_light.get("rank_parameters", null)
+	var ruwach: Dictionary = presentations_by_id.get("al_ruwach", {})
+	var ruwach_ranks: Variant = ruwach.get("rank_parameters", null)
+	var quest_projection_core: Object = ClassDB.instantiate(&"HealerCore")
+	if quest_projection_core == null or not quest_projection_core.call("initialize_field"):
+		_fail("the normal-field projection fixture should initialize")
+		return
+	var quest_presentations: Array = quest_projection_core.call("skill_presentations")
+	var quest_holy_light: Dictionary = {}
+	for presentation in quest_presentations:
+		if presentation is Dictionary and presentation.get("id") == "al_holylight":
+			quest_holy_light = presentation
+	if holy_light.get("execution_state") != "implemented" or holy_light.get("learned_rank") != 0 or holy_light.get("damage_element") != "holy" or not bool(holy_light.get("dex_cast_reduction", false)) or not bool(holy_light.get("requires_line_of_sight", false)) or holy_light.get("mana_cost") != 15 or holy_light.get("cast_ticks") != 40 or holy_light.get("cooldown_ticks") != 0 or holy_light.get("gcd_ticks") != 0 or holy_light.get("recovery_ticks") != 0 or not holy_light_ranks is Array or holy_light_ranks.size() != 1 or holy_light_ranks[0].get("effect_power_basis_points") != 12500 or not bool(quest_holy_light.get("locked", false)) or bool(quest_holy_light.get("learned", true)):
+		_fail("Holy Light should project its normal-field quest lock and rank-1 cast and power values")
+		return
+	if ruwach.get("execution_state") != "implemented" or ruwach.get("damage_element") != "holy" or ruwach.get("mana_cost") != 10 or ruwach.get("cast_ticks") != 0 or ruwach.get("cooldown_ticks") != 0 or ruwach.get("gcd_ticks") != 0 or ruwach.get("recovery_ticks") != 0 or not ruwach_ranks is Array or ruwach_ranks.size() != 1 or ruwach_ranks[0].get("effect_power_basis_points") != 14500 or ruwach_ranks[0].get("effect_duration_ticks") != 200:
+		_fail("Ruwach should project its instant, no-ACD rank-1 aura values")
 		return
 	var heal_ranks: Variant = al_heal.get("rank_parameters", null)
 	if al_heal.get("max_rank") != 10 or al_heal.get("learned_rank") != 1 or al_heal.get("selected_rank") != 1 or not heal_ranks is Array or heal_ranks.size() != 10 or heal_ranks[0].get("rank") != 1 or heal_ranks[0].get("execution_state") != "implemented" or heal_ranks[0].get("mana_cost") != 13 or heal_ranks[0].get("cast_ticks") != 0 or heal_ranks[0].get("cooldown_ticks") != 0 or heal_ranks[9].get("rank") != 10 or heal_ranks[9].get("execution_state") != "implemented" or heal_ranks[9].get("mana_cost") != 40 or heal_ranks[9].get("recovery_ticks") != 20:
@@ -142,6 +161,9 @@ func _init() -> void:
 	graph.queue_free()
 	if SkillIconRegistry.status_icon_key("al_blessing", "beneficial") != "skill:al_blessing" or not SkillIconRegistry.status_tooltip({"id": "al_blessing", "display_name": "ブレッシング", "classification": "beneficial", "remaining_ticks": 600}, "precise").contains("30.00秒"):
 		_fail("Blessing status should use its skill icon and expose the projected remaining time")
+		return
+	if SkillIconRegistry.skill_icon_path("al_holylight") != "res://assets/ui/skills/holy_light.svg" or SkillIconRegistry.skill_icon_path("al_ruwach") != "res://assets/ui/skills/ruwach.svg" or SkillIconRegistry.status_icon_key("al_ruwach", "beneficial") != "skill:al_ruwach":
+		_fail("Holy Light and Ruwach should have dedicated skill/status icons")
 		return
 	if core.call("select_skill_rank", "al_heal", 2):
 		_fail("the Godot bridge must reject a selected rank that is not learned")
@@ -709,8 +731,28 @@ func _init() -> void:
 	if not found_normal_attack_feedback:
 		_fail("normal attack kind should reach the ordinary combat feedback projection")
 		return
+	var ruwach_core: Object = ClassDB.instantiate(&"HealerCore")
+	if ruwach_core == null or not ruwach_core.call("initialize_demo") or not ruwach_core.call("enable_practice_fixture_access"):
+		_fail("Ruwach practice fixture should initialize through the existing bridge")
+		return
+	var ruwach_roster: Array = ruwach_core.call("demo_entities")
+	var ruwach_player_id := -1
+	for entity in ruwach_roster:
+		if entity is Dictionary and entity.get("role") == "player":
+			ruwach_player_id = int(entity.get("id", -1))
+	if ruwach_player_id < 0 or not ruwach_core.call("queue_skill_at_rank", ruwach_player_id, ruwach_player_id, "al_ruwach", 1) or ruwach_core.call("advance_combat_tick", PackedInt64Array()) != 1:
+		_fail("Ruwach should apply from the Godot bridge without cast or LOS input")
+		return
+	var ruwach_view: Dictionary = ruwach_core.call("perception_view")
+	var found_ruwach_status := false
+	for projected_status in ruwach_view.get("self_statuses", []):
+		if projected_status is Dictionary and projected_status.get("id") == "al_ruwach" and projected_status.get("remaining_ticks") == 200 and projected_status.get("stacks") == 1:
+			found_ruwach_status = true
+	if not found_ruwach_status or ruwach_core.call("combat_status", ruwach_player_id).get("current_mp") != 90:
+		_fail("Ruwach aura duration, single stack, and 10 SP should reach the ordinary Godot projection")
+		return
 
-	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 skill_rank_projection+rejection=true presentation=true projection=independent-tiers+events+telegraphs normal_attack=player-request+kind-feedback diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
+	print("GODOT_EXTENSION_OK demo_entities=5 player_presentations=14 holy_light+ruwach_rank_projection=true ruwach=instant+status+SP=true skill_rank_projection+rejection=true presentation=true projection=independent-tiers+events+telegraphs normal_attack=player-request+kind-feedback diagnostics=explicit cast+rejection=true status=HoT+DoT+shield+cleanse ko+revive+session_report=true mp=true threat=heal+taunt")
 	quit(0)
 
 

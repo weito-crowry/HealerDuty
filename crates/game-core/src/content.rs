@@ -1046,6 +1046,7 @@ pub struct SkillDefinition {
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
     damage_formula: Option<SkillDamageFormula>,
+    damage_element: Option<Element>,
     healing_formula: Option<SkillHealingFormula>,
     dex_cast_reduction: bool,
     success_formula: Option<SkillSuccessFormula>,
@@ -1249,6 +1250,10 @@ impl SkillDefinition {
         self.damage_formula
     }
 
+    pub const fn damage_element(&self) -> Option<Element> {
+        self.damage_element
+    }
+
     pub const fn healing_formula(&self) -> Option<SkillHealingFormula> {
         self.healing_formula
     }
@@ -1356,6 +1361,12 @@ pub enum StatusModifier {
         base_percent: i16,
         per_rank_percent: i16,
         before_random_roll: bool,
+    },
+    /// Typed marker for a status that Ruwach can reveal and remove.
+    Concealment,
+    /// A self-centered aura that scans its horizontal cell square every core tick.
+    RuwachAura {
+        radius_m: u16,
     },
 }
 
@@ -1922,7 +1933,7 @@ struct RawEffect {
     id: String,
     kind: String,
     #[serde(default)]
-    amount: Option<NonZeroU32>,
+    amount: Option<u32>,
     #[serde(default)]
     status_id: Option<String>,
     #[serde(default)]
@@ -1965,6 +1976,8 @@ struct RawSkill {
     effect_scope: SkillEffectScope,
     #[serde(default)]
     damage_formula: Option<SkillDamageFormula>,
+    #[serde(default)]
+    damage_element: Option<Element>,
     #[serde(default)]
     healing_formula: Option<SkillHealingFormula>,
     #[serde(default)]
@@ -2077,6 +2090,8 @@ struct RawStatusModifier {
     per_rank_percent: Option<i16>,
     #[serde(default)]
     before_random_roll: bool,
+    #[serde(default)]
+    radius_m: Option<NonZeroU16>,
 }
 
 #[derive(Deserialize)]
@@ -3455,6 +3470,45 @@ impl ContentPack {
                 ));
             }
 
+            let applies_ruwach_aura = effect_ids.iter().any(|effect_id| {
+                let Some(EffectDefinition::ApplyStatus { status_id }) = effects.get(effect_id)
+                else {
+                    return false;
+                };
+                statuses.get(status_id).is_some_and(|status| {
+                    status
+                        .modifiers()
+                        .iter()
+                        .any(|modifier| matches!(modifier, StatusModifier::RuwachAura { .. }))
+                })
+            });
+            if let Some(element) = raw_skill.damage_element
+                && (element != Element::Holy
+                    || (raw_skill.damage_formula != Some(SkillDamageFormula::PreRenewalMagic)
+                        && !applies_ruwach_aura))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.damage_element"),
+                    "only Holy damage is currently supported, for direct Pre-Renewal magic or a Ruwach aura".to_owned(),
+                ));
+            }
+            if raw_skill.damage_formula != Some(SkillDamageFormula::PreRenewalMagic)
+                && effect_ids.iter().any(|effect_id| {
+                    matches!(
+                        effects.get(effect_id),
+                        Some(EffectDefinition::Damage { amount: 0 })
+                    )
+                })
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.effect_ids"),
+                    "zero-amount damage is reserved for Pre-Renewal magic formula skills"
+                        .to_owned(),
+                ));
+            }
+
             let rank_parameters = if raw_skill.rank_parameters.is_empty() {
                 vec![SkillRankParameters {
                     rank: 1,
@@ -3713,6 +3767,7 @@ impl ContentPack {
                 rank_parameters,
                 effect_ids,
                 damage_formula: raw_skill.damage_formula,
+                damage_element: raw_skill.damage_element,
                 healing_formula: raw_skill.healing_formula,
                 dex_cast_reduction: raw_skill.dex_cast_reduction,
                 success_formula: raw_skill.success_formula,
@@ -3733,6 +3788,26 @@ impl ContentPack {
                     &file,
                     format!("{path}.id"),
                     format!("duplicate skill ID '{id}'"),
+                ));
+            }
+        }
+
+        for (effect_id, effect) in &effects {
+            if matches!(effect, EffectDefinition::Damage { amount: 0 })
+                && !skills.values().any(|skill| {
+                    skill.damage_formula() == Some(SkillDamageFormula::PreRenewalMagic)
+                        && skill
+                            .effect_ids()
+                            .iter()
+                            .any(|candidate| candidate == effect_id)
+                })
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    "$.effects".to_owned(),
+                    format!(
+                        "zero-amount damage effect '{effect_id}' must be used by a Pre-Renewal magic formula skill"
+                    ),
                 ));
             }
         }
@@ -4498,6 +4573,12 @@ impl ContentPack {
             .map(|(id, definition)| (id.as_str(), definition))
     }
 
+    pub fn statuses(&self) -> impl Iterator<Item = (&str, &StatusDefinition)> + '_ {
+        self.statuses
+            .iter()
+            .map(|(id, definition)| (id.as_str(), definition))
+    }
+
     pub fn status(&self, status_id: &str) -> Option<&StatusDefinition> {
         self.statuses.get(status_id)
     }
@@ -4730,7 +4811,15 @@ fn parse_effect(
     }
     let amount = || required_amount(file, &base, raw.amount);
     let effect = match raw.kind.as_str() {
-        "damage" => EffectDefinition::Damage { amount: amount()? },
+        "damage" => EffectDefinition::Damage {
+            amount: raw.amount.ok_or_else(|| {
+                ContentError::semantic(
+                    file,
+                    format!("{base}.amount"),
+                    "missing required amount".to_owned(),
+                )
+            })?,
+        },
         "heal" => EffectDefinition::Heal { amount: amount()? },
         "revive" => {
             let hp_percent = raw.hp_percent.ok_or_else(|| {
@@ -4948,14 +5037,17 @@ fn parse_status(
             allow_basis_points,
             allow_stat,
             allow_soft_defense,
+            allow_radius,
         ) = match modifier.kind.as_str() {
-            "hot" | "dot" | "shield" => (true, false, false, false, false),
+            "hot" | "dot" | "shield" => (true, false, false, false, false, false),
             "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
-                (false, false, true, false, false)
+                (false, false, true, false, false, false)
             }
-            "stat_bonus" | "stat_bonus_flat" => (false, true, false, true, false),
-            "movement_speed_rate" => (false, true, false, false, false),
-            "physical_soft_defense_percent" => (false, false, false, false, true),
+            "stat_bonus" | "stat_bonus_flat" => (false, true, false, true, false, false),
+            "movement_speed_rate" => (false, true, false, false, false, false),
+            "physical_soft_defense_percent" => (false, false, false, false, true, false),
+            "concealment" => (false, false, false, false, false, false),
+            "ruwach_aura" => (false, false, false, false, false, true),
             _ => {
                 return Err(ContentError::semantic(
                     file,
@@ -4983,6 +5075,20 @@ fn parse_status(
                 file,
                 format!("{modifier_path}.stat"),
                 "stat is only valid for a stat_bonus modifier".to_owned(),
+            ));
+        }
+        if modifier.radius_m.is_some() && !allow_radius {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.radius_m"),
+                "radius_m is only valid for a ruwach_aura modifier".to_owned(),
+            ));
+        }
+        if allow_radius && modifier.radius_m.is_none() {
+            return Err(ContentError::semantic(
+                file,
+                format!("{modifier_path}.radius_m"),
+                "ruwach_aura requires a positive radius_m".to_owned(),
             ));
         }
         if ((modifier.base_percent.is_some() || modifier.per_rank_percent.is_some())
@@ -5125,6 +5231,13 @@ fn parse_status(
                     before_random_roll: modifier.before_random_roll,
                 }
             }
+            "concealment" => StatusModifier::Concealment,
+            "ruwach_aura" => StatusModifier::RuwachAura {
+                radius_m: modifier
+                    .radius_m
+                    .expect("ruwach_aura requires radius_m")
+                    .get(),
+            },
             _ => unreachable!("modifier kind validated above"),
         });
     }
@@ -5181,12 +5294,8 @@ fn parse_status(
     })
 }
 
-fn required_amount(
-    file: &str,
-    base: &str,
-    amount: Option<NonZeroU32>,
-) -> Result<u32, ContentError> {
-    amount.map(NonZeroU32::get).ok_or_else(|| {
+fn required_amount(file: &str, base: &str, amount: Option<u32>) -> Result<u32, ContentError> {
+    amount.filter(|amount| *amount > 0).ok_or_else(|| {
         ContentError::semantic(
             file,
             format!("{base}.amount"),

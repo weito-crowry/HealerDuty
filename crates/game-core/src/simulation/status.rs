@@ -795,8 +795,125 @@ impl Simulation {
                     | StatusModifier::StatBonus { .. }
                     | StatusModifier::StatBonusFlat { .. }
                     | StatusModifier::MovementSpeedRate { .. }
-                    | StatusModifier::PhysicalSoftDefensePercent { .. } => {}
+                    | StatusModifier::PhysicalSoftDefensePercent { .. }
+                    | StatusModifier::Concealment
+                    | StatusModifier::RuwachAura { .. } => {}
                 }
+            }
+        }
+
+        let concealment_ids = content
+            .statuses()
+            .filter(|(_, status)| {
+                status
+                    .modifiers()
+                    .iter()
+                    .any(|modifier| matches!(modifier, StatusModifier::Concealment))
+            })
+            .map(|(status_id, _)| status_id.to_owned())
+            .collect::<BTreeSet<_>>();
+        if concealment_ids.is_empty() {
+            return;
+        }
+        let ruwach_auras = self
+            .statuses
+            .entries
+            .iter()
+            .filter_map(|(key, instance)| {
+                if key.target != key.source {
+                    return None;
+                }
+                let status = content.status(&key.status_id)?;
+                let radius_m = status
+                    .modifiers()
+                    .iter()
+                    .find_map(|modifier| match modifier {
+                        StatusModifier::RuwachAura { radius_m } => Some(*radius_m),
+                        _ => None,
+                    })?;
+                Some((key.source, radius_m, instance.effect_rank))
+            })
+            .collect::<Vec<_>>();
+
+        for (aura_source, radius_m, aura_rank) in ruwach_auras {
+            let Some((aura_position, aura_faction)) = self
+                .world
+                .entity(aura_source)
+                .filter(|actor| actor.is_alive())
+                .map(|actor| (actor.position(), actor.faction()))
+            else {
+                continue;
+            };
+            let radius = f32::from(radius_m);
+            let targets = self.world.entities();
+            for target in targets {
+                if !target.is_alive()
+                    || (target.position().x() - aura_position.x()).abs() > radius
+                    || (target.position().z() - aura_position.z()).abs() > radius
+                {
+                    continue;
+                }
+                let hidden_statuses = concealment_ids
+                    .iter()
+                    .filter(|status_id| {
+                        self.statuses
+                            .entries
+                            .keys()
+                            .any(|key| key.target == target.id() && &key.status_id == *status_id)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if hidden_statuses.is_empty() {
+                    continue;
+                }
+                for status_id in hidden_statuses {
+                    self.remove_status_by_id(
+                        content,
+                        aura_source,
+                        target.id(),
+                        &status_id,
+                        Some("al_ruwach"),
+                        internal_effects,
+                    );
+                }
+                if !aura_faction.is_hostile_to(target.faction())
+                    || self
+                        .world
+                        .entity(target.id())
+                        .is_none_or(|actor| !actor.is_alive())
+                {
+                    continue;
+                }
+                let Some(skill) = content.skill("al_ruwach") else {
+                    continue;
+                };
+                let Some(rank_parameters) = skill.rank_parameters(aura_rank) else {
+                    continue;
+                };
+                let Ok(damage) = self.resolve_pre_renewal_magic_damage(
+                    content,
+                    aura_source,
+                    target.id(),
+                    "al_ruwach",
+                    aura_rank,
+                    0,
+                    rank_parameters.effect(),
+                    skill.damage_element(),
+                ) else {
+                    continue;
+                };
+                self.apply_pre_scaled_damage_effect(
+                    EffectAttribution {
+                        source: aura_source,
+                        skill_id: Some("al_ruwach"),
+                        status_id: None,
+                    },
+                    target.id(),
+                    damage,
+                    content,
+                    events,
+                    internal_effects,
+                );
             }
         }
     }

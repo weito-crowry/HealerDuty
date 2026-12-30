@@ -126,7 +126,7 @@ fn tick_fixture_with_mana(tank_mana: Mana) -> TickFixture {
 }
 
 #[test]
-fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
+fn player_slot_runs_real_lua_with_ruwach_projection_and_resets_on_switch() {
     let root = TempRoot::new();
     root.write(
         "manifest.toml",
@@ -134,7 +134,7 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
     );
     root.write(
         "player/heal.lua",
-        "return { decide = function(ctx, state) state = state or {}; local found_heal = false; local found_passive = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found_heal = skill.activation_kind == 'active' end; if skill.id == 'al_dp' then found_passive = skill.activation_kind == 'passive' and skill.learned_rank == 1 and skill.selected_rank == 1 and not skill.ready end end; if not found_heal or not found_passive then error('active/passive skill projection mismatch') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
+        "return { decide = function(ctx, state) state = state or {}; local found_heal = false; local found_passive = false; local found_ruwach = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found_heal = skill.activation_kind == 'active' end; if skill.id == 'al_dp' then found_passive = skill.activation_kind == 'passive' and skill.learned_rank == 1 and skill.selected_rank == 1 and not skill.ready end; if skill.id == 'al_ruwach' then found_ruwach = skill.activation_kind == 'active' and skill.learned_rank == 1 and skill.selected_rank == 1 and skill.mana_cost == 10 and skill.cast_ticks == 0 and skill.cooldown_ticks == 0 and skill.gcd_ticks == 0 and skill.recovery_ticks == 0 and skill.requires_line_of_sight == false and skill.rank_parameters[1].effect.power_basis_points == 14500 and skill.rank_parameters[1].effect.duration_ticks == 200 end end; if not found_heal or not found_passive or not found_ruwach then error('active/passive/Ruwach skill projection mismatch') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
     );
     root.write(
         "player/support.lua",
@@ -151,14 +151,16 @@ fn player_slot_runs_real_lua_through_typed_core_context_and_resets_on_switch() {
         .iter_mut()
         .find(|tree| tree["class_id"] == "healer")
         .unwrap();
-    let passive_node = tree["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|node| node["id"] == "acolyte_al_dp_rank_1")
-        .unwrap();
-    passive_node["point_cost"] = serde_json::json!(0);
-    passive_node["initial"] = serde_json::json!(true);
+    for node_id in ["acolyte_al_dp_rank_1", "acolyte_al_ruwach_rank_1"] {
+        let node = tree["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["id"] == node_id)
+            .unwrap();
+        node["point_cost"] = serde_json::json!(0);
+        node["initial"] = serde_json::json!(true);
+    }
     let content = ContentPack::load_json("passive-routine-test.json", &raw.to_string()).unwrap();
     let mut simulation = Simulation::new();
     let player = simulation

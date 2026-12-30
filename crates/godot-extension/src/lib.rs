@@ -1392,6 +1392,9 @@ impl HealerCore {
             dictionary.set("max_rank", i64::from(skill.max_rank()));
             dictionary.set("learned_rank", i64::from(learned_rank));
             dictionary.set("selected_rank", i64::from(selected_rank));
+            if skill.damage_element() == Some(healer_duty_core::Element::Holy) {
+                dictionary.set("damage_element", "holy");
+            }
             dictionary.set("execution_state", rank_parameters.execution_state().key());
             dictionary.set("dex_cast_reduction", skill.dex_cast_reduction());
             if rank_parameters.execution_state().is_usable() {

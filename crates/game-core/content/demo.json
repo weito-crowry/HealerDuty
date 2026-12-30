@@ -75,6 +75,7 @@
     {"id": "heal_greater", "kind": "heal", "amount": 60},
     {"id": "heal_al_heal", "kind": "heal", "amount": 1},
     {"id": "damage_magic", "kind": "damage", "amount": 20},
+    {"id": "damage_al_holylight", "kind": "damage", "amount": 0},
     {"id": "damage_practice", "kind": "damage", "amount": 15},
     {"id": "damage_tank_strike", "kind": "damage", "amount": 4},
     {"id": "damage_melee_strike", "kind": "damage", "amount": 20},
@@ -96,6 +97,7 @@
     {"id": "apply_increase_agi", "kind": "apply_status", "status_id": "increase_agi"},
     {"id": "apply_decrease_agi", "kind": "apply_status", "status_id": "decrease_agi"},
     {"id": "apply_al_blessing", "kind": "apply_status", "status_id": "al_blessing"},
+    {"id": "apply_al_ruwach", "kind": "apply_status", "status_id": "al_ruwach"},
     {"id": "apply_protection", "kind": "apply_status", "status_id": "protection"},
     {"id": "apply_poison", "kind": "apply_status", "status_id": "poison"},
     {"id": "cleanse_harmful", "kind": "cleanse", "maximum_count": 3},
@@ -144,6 +146,12 @@
     {"id": "al_blessing", "short_name": "ブレッシング", "description": "STR/INT/DEXが使用rank分上昇します。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus", "stat": "strength", "amount": 1}, {"kind": "stat_bonus", "stat": "intelligence", "amount": 1}, {"kind": "stat_bonus", "stat": "dexterity", "amount": 1}]},
     {"id": "protection", "short_name": "守護", "description": "受けるダメージを抑えます。", "classification": "beneficial", "duration_ticks": 120, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "damage_reduction", "basis_points": 2000}]},
     {"id": "poison", "short_name": "毒", "description": "一定間隔でHPを減らします。", "classification": "harmful", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "stack", "maximum_stacks": 3, "modifiers": [{"kind": "dot", "amount": 4}]},
+    {"id": "al_ruwach", "short_name": "ルアフ", "description": "10秒間、周囲2mの隠密statusを毎tick検知して解除します。解除した敵にはHoly magicが一度発生します。", "classification": "beneficial", "duration_ticks": 200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "ruwach_aura", "radius_m": 2}]},
+    {"id": "hiding", "short_name": "ハイディング", "description": "Ruwach検知用のtyped status markerです。隠密行動の実効果は未実装です。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "concealment"}]},
+    {"id": "cloaking", "short_name": "クローキング", "description": "Ruwach検知用のtyped status markerです。隠密行動の実効果は未実装です。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "concealment"}]},
+    {"id": "camouflage", "short_name": "カモフラージュ", "description": "Ruwach検知用のtyped status markerです。隠密行動の実効果は未実装です。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "concealment"}]},
+    {"id": "new_moon", "short_name": "新月", "description": "Ruwach検知用のtyped status markerです。隠密行動の実効果は未実装です。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "concealment"}]},
+    {"id": "cloaking_exceed", "short_name": "クローキングエクシード", "description": "Ruwach検知用のtyped status markerです。隠密行動の実効果は未実装です。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "concealment"}]},
     {
       "id": "al_angelus",
       "short_name": "エンジェラス",
@@ -747,17 +755,33 @@
         "healer"
       ],
       "display_name": "ルアフ (AL_RUWACH)",
-      "description": "隠れた対象の検出とHoly攻撃。効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "即時発動、SP10。10秒間、暫定2mの水平正方形内にいる隠密statusを毎core tickで検知し、対象の全隠密markerを解除します。敵には解除時に一度だけ145% Holy magicを与えます。",
+      "execution_state": "implemented",
       "target": "self_only",
       "range_m": 1,
       "requires_line_of_sight": false,
-      "mana_cost": 0,
+      "mana_cost": 10,
       "cast_ticks": 0,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
       "recovery_ticks": 0,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "damage_element": "holy",
+      "effect_ids": ["apply_al_ruwach"],
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "implemented",
+          "mana_cost": 10,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 1,
+          "effect_ids": ["apply_al_ruwach"],
+          "effect": {"power_basis_points": 14500, "duration_ticks": 200}
+        }
+      ]
     },
     {
       "id": "al_pneuma",
@@ -1717,17 +1741,35 @@
         "healer"
       ],
       "display_name": "ホーリーライト (AL_HOLYLIGHT)",
-      "description": "quest取得・Holy damage効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "rank 1、SP15、DEX短縮ありの2秒base cast。Holy magic 125%。quest award経路は未実装のため通常skill pointでは習得できません。",
+      "execution_state": "implemented",
       "target": "hostile",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 15,
+      "cast_ticks": 40,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
       "recovery_ticks": 0,
-      "interrupt_on_movement": false
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "damage_formula": "pre_renewal_magic",
+      "damage_element": "holy",
+      "effect_ids": ["damage_al_holylight"],
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "implemented",
+          "mana_cost": 15,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect_ids": ["damage_al_holylight"],
+          "effect": {"power_basis_points": 12500}
+        }
+      ]
     },
     {
       "id": "custom_damage_blessing",

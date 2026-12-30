@@ -1,15 +1,16 @@
 use crate::content::{
     EffectDefinition, SkillActivationKind, SkillDamageFormula, SkillEffectScope,
-    SkillHealingFormula, SkillSuccessFormula, ThreatMode,
+    SkillHealingFormula, SkillRankEffectParameters, SkillSuccessFormula, ThreatMode,
 };
 use crate::{
-    CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, EntityId,
+    CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, Element, EntityId,
     InternalEffectEvent, LineOfSight, LineOfSightResults, SimulationEvent, TargetRule,
 };
 
 use super::{
     CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, magic::deterministic_matk_offset,
-    magic::magic_attack_components_for_stats, magic::resolve_pre_renewal_magic_damage,
+    magic::magic_attack_components_for_stats,
+    magic::resolve_pre_renewal_magic_damage as resolve_pre_renewal_magic_formula,
     status::ShieldAbsorption,
 };
 use crate::formulas::pre_renewal::{
@@ -34,6 +35,51 @@ pub(super) struct SkillRequestValidation<'a> {
 }
 
 impl Simulation {
+    pub(super) fn resolve_pre_renewal_magic_damage(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+        target: EntityId,
+        skill_id: &str,
+        skill_rank: u8,
+        effect_amount: u32,
+        rank_effect: SkillRankEffectParameters,
+        damage_element: Option<Element>,
+    ) -> Result<u32, CombatRejectionReason> {
+        let attacker_stats = self.actor_effective_stats(content, actor);
+        let target_stats = self.actor_effective_stats(content, target);
+        let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
+            .map_err(CombatRejectionReason::from)?;
+        let offset = deterministic_matk_offset(
+            self.tick,
+            actor,
+            target,
+            skill_id,
+            skill_rank,
+            attack.total_range,
+        )
+        .map_err(CombatRejectionReason::from)?;
+        let magic_damage = resolve_pre_renewal_magic_formula(
+            attack,
+            magic_defense_components(target_stats, 0),
+            effect_amount,
+            rank_effect.power_basis_points(),
+            rank_effect.flat_amount(),
+            offset,
+        )
+        .map_err(CombatRejectionReason::from)?;
+        if damage_element != Some(Element::Holy) {
+            return Ok(magic_damage);
+        }
+        let (_, defense_element, defense_level) = self.actor_race_element(content, target);
+        crate::formulas::pre_renewal::holy_attribute_damage(
+            magic_damage,
+            defense_element,
+            defense_level,
+        )
+        .ok_or(CombatRejectionReason::UnknownSkill)
+    }
+
     pub(super) fn validate_skill_request(
         &self,
         request: SkillRequestValidation<'_>,
@@ -401,31 +447,16 @@ impl Simulation {
                 let Some(EffectDefinition::Damage { amount }) = effects.first() else {
                     return Err(CombatRejectionReason::UnknownSkill);
                 };
-                let attacker_stats = self.actor_effective_stats(content, actor);
-                let target_stats = self.actor_effective_stats(content, target);
-                let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
-                    .map_err(CombatRejectionReason::from)?;
-                let offset = deterministic_matk_offset(
-                    self.tick,
+                Some(self.resolve_pre_renewal_magic_damage(
+                    content,
                     actor,
                     target,
                     skill_id,
                     skill_rank,
-                    attack.total_range,
-                )
-                .map_err(CombatRejectionReason::from)?;
-                let rank_effect = rank_parameters.effect();
-                Some(
-                    resolve_pre_renewal_magic_damage(
-                        attack,
-                        magic_defense_components(target_stats, 0),
-                        *amount,
-                        rank_effect.power_basis_points(),
-                        rank_effect.flat_amount(),
-                        offset,
-                    )
-                    .map_err(CombatRejectionReason::from)?,
-                )
+                    *amount,
+                    rank_parameters.effect(),
+                    skill.damage_element(),
+                )?)
             } else {
                 None
             };

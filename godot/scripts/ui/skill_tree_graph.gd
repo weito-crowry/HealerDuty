@@ -242,7 +242,7 @@ func _tooltip(node: Dictionary) -> String:
 			lines.append("発動: 常時効果・CombatRequestからは使用不可")
 			lines.append("習得rank: %d / %d（選択rankではなく習得rankを適用）" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1))])
 		elif mana_cost > 0:
-			lines.append("SP/MP: %d" % mana_cost if grant_id == "al_heal" else "MP: %d" % mana_cost)
+			lines.append("SP: %d" % mana_cost if grant_id in ["al_heal", "al_incagi", "al_decagi", "al_holylight", "al_ruwach"] else "MP: %d" % mana_cost)
 		if skill.has("target_rule"):
 			var target_rule := str(skill["target_rule"])
 			lines.append("対象: " + ("自分" if target_rule == "self_only" else ("戦闘不能の味方" if target_rule == "friendly_knocked_out" else ("味方 / 不死の敵" if target_rule == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if target_rule == "friendly_or_demon_or_undead_hostile" else ("敵" if target_rule == "hostile" else "味方"))))))
