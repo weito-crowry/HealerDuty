@@ -335,6 +335,9 @@ pub(crate) fn player_behavior(
                     "no_damage": ground.no_damage(),
                     "no_enemy": ground.no_enemy(),
                     "no_reiteration": ground.no_reiteration(),
+                    "no_overlap": ground.no_overlap(),
+                    "no_foot_set": ground.no_foot_set(),
+                    "active_instance_limit": ground.active_instance_limit(),
                     "ranged_single_unit": ground.ranged_single_unit()
                 })),
                 "world_transfer": world_transfer(skill.world_transfer()),
@@ -386,6 +389,27 @@ pub(crate) fn player_behavior(
             })
         })
         .collect::<Vec<_>>();
+    let warp_destinations = context
+        .warp_destinations()
+        .iter()
+        .map(|destination| {
+            let choice = match destination.choice() {
+                healer_duty_core::WarpPortalDestination::SavePoint => json!({"kind":"save_point"}),
+                healer_duty_core::WarpPortalDestination::Memo { slot } => {
+                    json!({"kind":"memo", "slot":slot})
+                }
+            };
+            json!({
+                "choice": choice,
+                "map_id": destination.map_id(),
+                "position": {
+                    "x": destination.position().x(),
+                    "y": destination.position().y(),
+                    "z": destination.position().z()
+                }
+            })
+        })
+        .collect::<Vec<_>>();
     let cast = status.cast().map(|cast| {
         json!({
             "skill_id": cast.skill_id(),
@@ -405,6 +429,7 @@ pub(crate) fn player_behavior(
         "party_target_ids": context.party_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
         "hostile_session_target_ids": context.hostile_session_targets().iter().map(|id| id.as_u64().to_string()).collect::<Vec<_>>(),
         "ground_positions": ground_positions,
+        "warp_destinations": warp_destinations,
         "self": {
             "id": context.actor().as_u64().to_string(),
             "combat_status": {
@@ -787,6 +812,16 @@ fn world_transfer(transfer: Option<healer_duty_core::SkillWorldTransfer>) -> Val
             },
             "request_kind": "teleport_destination"
         }),
+        Some(healer_duty_core::SkillWorldTransfer::WarpPortal) => json!({
+            "kind": "warp_portal",
+            "destination_by_rank": {
+                "1": ["save_point"],
+                "2": ["save_point", "memo_0"],
+                "3": ["save_point", "memo_0", "memo_1"],
+                "4": ["save_point", "memo_0", "memo_1", "memo_2"]
+            },
+            "request_kind": "warp_portal"
+        }),
         None => Value::Null,
     }
 }
@@ -835,6 +870,7 @@ fn ensure_context_size(value: &Value) -> Result<(), String> {
 mod tests {
     use super::{target_rule, world_transfer};
     use healer_duty_core::{SkillWorldTransfer, TargetRule};
+    use serde_json::json;
 
     #[test]
     fn lua_projection_names_blessing_hostile_special_target_rule() {
@@ -852,5 +888,21 @@ mod tests {
         assert_eq!(transfer["destination_by_rank"]["1"][0], "random");
         assert_eq!(transfer["destination_by_rank"]["2"][0], "random");
         assert_eq!(transfer["destination_by_rank"]["2"][1], "save_point");
+    }
+
+    #[test]
+    fn lua_projection_preserves_warp_portal_destination_choices_by_rank() {
+        let transfer = world_transfer(Some(SkillWorldTransfer::WarpPortal));
+        assert_eq!(transfer["kind"], "warp_portal");
+        assert_eq!(transfer["request_kind"], "warp_portal");
+        assert_eq!(transfer["destination_by_rank"]["1"], json!(["save_point"]));
+        assert_eq!(
+            transfer["destination_by_rank"]["2"],
+            json!(["save_point", "memo_0"])
+        );
+        assert_eq!(
+            transfer["destination_by_rank"]["4"],
+            json!(["save_point", "memo_0", "memo_1", "memo_2"])
+        );
     }
 }

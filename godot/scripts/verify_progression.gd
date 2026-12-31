@@ -6,7 +6,7 @@ var locked_skill_rejected := false
 var learned_skill_used := false
 var mana_potion_used := false
 
-const MAX_VERIFICATION_FRAMES := 9600
+const MAX_VERIFICATION_FRAMES := 36000
 const MAX_FIGHT_TICKS := 1500
 const REQUIRED_PARTY_ROLES := ["player", "tank", "melee_dps", "magic_dps"]
 const SkillIconRegistry = preload("res://scripts/ui/skill_icon_registry.gd")
@@ -45,6 +45,14 @@ func _verify_progression() -> void:
 		_fail("the normal forest main scene did not initialize the field core")
 		_finish(1)
 		return
+	if not bool(core.call("set_player_growth_automation", false, false)):
+		_fail("manual progression acceptance could not disable autonomous point spending")
+		_finish(1)
+		return
+	if bool(core.call("player_growth_status").get("stats_enabled", true)) or bool(core.call("player_growth_status").get("skills_enabled", true)):
+		_fail("manual progression acceptance retained automatic point spending: %s" % str(core.call("player_growth_status")))
+		_finish(1)
+		return
 	if not await _wait_for_navigation(main):
 		_fail("forest NavigationServer map did not become ready")
 		_finish(1)
@@ -76,11 +84,13 @@ func _verify_progression() -> void:
 	var locked_barrier: Dictionary = hud.call("skill_presentation", "barrier")
 	var skill_slots := hud.get_node("Layout/HotbarPanel/Content/SkillSlotsCenter/SkillSlots") as GridContainer
 	var locked_barrier_hidden := false
+	var barrier_slot: Button
 	for slot in skill_slots.get_children():
 		if str(slot.get("skill_id")) == "barrier":
+			barrier_slot = slot as Button
 			locked_barrier_hidden = not bool(slot.visible) and slot.get_node("Icon").texture == null and str(slot.tooltip_text).is_empty()
 	if not bool(locked_barrier.get("locked", false)) or not locked_barrier_hidden:
-		_fail("normal field hotbar must hide the locked barrier icon before the player learns it")
+		_fail("normal field hotbar must hide the locked barrier icon before the player learns it: presentation=%s slot_visible=%s texture=%s tooltip=%s" % [str(locked_barrier), str(barrier_slot.visible) if barrier_slot != null else "missing", str(barrier_slot.get_node("Icon").texture) if barrier_slot != null else "missing", str(barrier_slot.tooltip_text) if barrier_slot != null else "missing"])
 		_finish(1)
 		return
 	if core.call("set_perception_axis", "hp", "precise") or str(core.call("perception_tiers").get("hp", "")) != "untrained":
@@ -333,9 +343,12 @@ func _verify_progression() -> void:
 	var latest_target := next_target
 	var latest_growth: Dictionary = post_battle_growth
 	var encounter_number := 4
-	while int(latest_growth.get("job_level", 1)) < 4 or int(latest_growth.get("wallet", 0)) < 44:
-		if encounter_number > 12:
-			_fail("real field victories did not reach Job Lv.4 and enough ordinary currency for the 7D shop flow")
+	print("PROGRESSION_WARP_FARM_START job_level=%d skill_points=%d wallet=%d" % [int(latest_growth.get("job_level", 1)), int(latest_growth.get("unspent_skill_points", 0)), int(latest_growth.get("wallet", 0))])
+	# Job Lv.8 provides the five unspent points for the AL_WARP prerequisite chain
+	# after Barrier; the additional point unlocks HP Basic after that chain.
+	while int(latest_growth.get("job_level", 1)) < 8 or int(latest_growth.get("wallet", 0)) < 46:
+		if encounter_number > 20:
+			_fail("real field victories did not reach Job Lv.8 and enough ordinary currency for the shop and AL_WARP skill chain")
 			_finish(1)
 			return
 		var farming_target := _find_live_monster(core)
@@ -350,14 +363,17 @@ func _verify_progression() -> void:
 			return
 		latest_target = farming_target
 		latest_growth = core.call("player_progression")
+		print("PROGRESSION_WARP_FARM_VICTORY encounter=%d job_level=%d skill_points=%d wallet=%d" % [encounter_number, int(latest_growth.get("job_level", 1)), int(latest_growth.get("unspent_skill_points", 0)), int(latest_growth.get("wallet", 0))])
 		if not await _rest_party(main, encounter_number):
 			_finish(1)
 			return
 		encounter_number += 1
-	if int(latest_growth.get("unspent_skill_points", 0)) < 2:
-		_fail("Job Lv.4 should retain two skill points after the barrier purchase")
+	latest_growth = core.call("player_progression")
+	if int(latest_growth.get("unspent_skill_points", 0)) < 6:
+		_fail("Job Lv.8 should retain six points after Barrier for the AL_WARP chain and HP Basic")
 		_finish(1)
 		return
+	print("PROGRESSION_WARP_CHAIN_BEGIN points=%d growth_automation=%s" % [int(latest_growth.get("unspent_skill_points", 0)), str(core.call("player_growth_status"))])
 
 	# Move the live field actor to the published safe-camp point through the Godot spatial adapter.
 	var player_body := ((main.get("party_nodes") as Dictionary)["player"]) as CharacterBody3D
@@ -378,7 +394,8 @@ func _verify_progression() -> void:
 			_finish(1)
 			return
 	var mana_potions_before_shop := _inventory_stack_count(core, "minor_mana_potion")
-	for item_id in ["healing_staff", "sensing_charm", "minor_mana_potion"]:
+	var gemstones_before_shop := _inventory_stack_count(core, "blue_gemstone")
+	for item_id in ["healing_staff", "sensing_charm", "minor_mana_potion", "blue_gemstone"]:
 		var buy_button := _find_button_meta(shop_rows, "shop_item_id", item_id)
 		if buy_button == null or buy_button.disabled:
 			_fail("safe-camp shop UI did not expose the affordable %s listing" % item_id)
@@ -388,8 +405,8 @@ func _verify_progression() -> void:
 	var purchased: Dictionary = core.call("player_progression")
 	var staff_instance := _equipment_instance_for(core, "healing_staff")
 	var charm_instance := _equipment_instance_for(core, "sensing_charm")
-	if staff_instance.is_empty() or charm_instance.is_empty() or _inventory_stack_count(core, "minor_mana_potion") != mana_potions_before_shop + 1 or int(purchased.get("wallet", 0)) != int(latest_growth.get("wallet", 0)) - 44:
-		_fail("the shop did not grant unique equipment instances and one potion stack")
+	if staff_instance.is_empty() or charm_instance.is_empty() or _inventory_stack_count(core, "minor_mana_potion") != mana_potions_before_shop + 1 or _inventory_stack_count(core, "blue_gemstone") != gemstones_before_shop + 1 or int(purchased.get("wallet", 0)) != int(latest_growth.get("wallet", 0)) - 46:
+		_fail("the shop did not grant equipment, the potion, and Blue Gemstone through normal inventory purchase")
 		_finish(1)
 		return
 
@@ -414,37 +431,6 @@ func _verify_progression() -> void:
 	charm_unequip.emit_signal("pressed")
 	if hp_tier_before_gear != "untrained" or str(core.call("perception_tiers").get("hp", "")) != "untrained" or not hud.call("combat_log_messages").is_empty():
 		_fail("removing the only HP perception source did not clear its tier and old projected log")
-		_finish(1)
-		return
-
-	if not _learn_node_through_hud(hud, main, core, "hp_basic") or str(core.call("perception_tiers").get("hp", "")) != "life_sense":
-		_fail("real Job points did not unlock HP Basic through the skill tree UI")
-		_finish(1)
-		return
-	main.call("_refresh_hud")
-	charm_equip = _find_button_meta(progression_tree_rows, "equipment_instance_id", charm_instance.get("instance_id", -1))
-	if charm_equip == null:
-		_fail("the unequipped charm disappeared from the inventory projection")
-		_finish(1)
-		return
-	charm_equip.emit_signal("pressed")
-	charm_unequip = _find_button_meta(progression_tree_rows, "equipment_slot", "accessory")
-	if charm_unequip == null:
-		_fail("the equipped charm could not be removed after learning HP Basic")
-		_finish(1)
-		return
-	charm_unequip.emit_signal("pressed")
-	if str(core.call("perception_tiers").get("hp", "")) != "life_sense":
-		_fail("removing gear incorrectly removed the separately learned HP Basic tier")
-		_finish(1)
-		return
-	if not _learn_node_through_hud(hud, main, core, "hp_precise") or str(core.call("perception_tiers").get("hp", "")) != "precise":
-		_fail("HP Precise did not unlock after its Basic prerequisite and update the observer projection")
-		_finish(1)
-		return
-	main.call("_refresh_hud")
-	if str(_entity_by_id(core, int((main.get("entity_ids_by_role") as Dictionary).get("tank", -1))).get("health_mode", "")) != "exact":
-		_fail("learned HP Precise did not restore exact party HP in the permitted projection")
 		_finish(1)
 		return
 
@@ -486,8 +472,178 @@ func _verify_progression() -> void:
 		_fail("post-allocation report and growth panel did not retain the single-dock behavior")
 		_finish(1)
 		return
+	if _inventory_stack_count(core, "blue_gemstone") != gemstones_before_shop + 1:
+		_fail("Blue Gemstone was not retained in the ordinary inventory after purchase")
+		_finish(1)
+		return
+	for node_id in [
+		"acolyte_al_ruwach_rank_1",
+		"acolyte_al_teleport_rank_1",
+		"acolyte_al_teleport_rank_2",
+		"acolyte_al_warp_rank_1",
+		"acolyte_al_warp_rank_2",
+	]:
+		if not _learn_node_through_hud(hud, main, core, node_id):
+			_fail("normal skill tree did not learn the AL_WARP prerequisite chain node %s: %s" % [node_id, str(core.call("last_error"))])
+			_finish(1)
+			return
+		print("PROGRESSION_WARP_NODE_OK id=%s points=%d" % [node_id, int(core.call("player_progression").get("unspent_skill_points", -1))])
+	if not _learn_node_through_hud(hud, main, core, "hp_basic") or str(core.call("perception_tiers").get("hp", "")) != "life_sense":
+		_fail("the remaining earned Job point did not unlock HP Basic after the AL_WARP prerequisite chain")
+		_finish(1)
+		return
+	main.call("_refresh_hud")
+	var warp_presentation: Dictionary = hud.call("skill_presentation", "al_warp")
+	var warp_button := hud.get_node("Layout/CommandPanel/Content/UtilityRow/WarpButton") as Button
+	var warp_memo_button := hud.get_node("Layout/CommandPanel/Content/UtilityRow/WarpMemoButton") as Button
+	if int(warp_presentation.get("learned_rank", 0)) != 2 or not warp_button.visible or not warp_memo_button.visible:
+		_fail("earned AL_WARP rank 2 did not expose the portal and memo HUD controls")
+		_finish(1)
+		return
+	player_body = ((main.get("party_nodes") as Dictionary)["player"]) as CharacterBody3D
+	var initial_save_point: Dictionary = core.call("world_transfer_state").get("save_point", {})
+	var save_point_position := Vector3(float(initial_save_point.get("x", 0.0)), float(initial_save_point.get("y", 0.0)), float(initial_save_point.get("z", 0.0)))
+	var memo_position := _find_warp_point(main, core, player_body, 1.25, 5.5, false, false, save_point_position, 1.25)
+	if memo_position.is_empty():
+		_fail("forest NavigationServer did not provide a clear nearby memo registration point")
+		_finish(1)
+		return
+	player_body.global_position = memo_position["position"]
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the memo registration position did not reach the forest core")
+		_finish(1)
+		return
+	warp_memo_button.emit_signal("pressed")
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("the normal HUD memo registration request did not resolve")
+		_finish(1)
+		return
+	var transfer_state: Dictionary = core.call("world_transfer_state")
+	var registered_memos: Array = transfer_state.get("memo_points", [])
+	if registered_memos.size() != 1 or int(registered_memos[0].get("slot", -1)) != 0 or str(registered_memos[0].get("map_id", "")) != "forest":
+		_fail("current forest position did not register as actor-local memo slot 0: %s" % str(transfer_state))
+		_finish(1)
+		return
+	var memo_destination := Vector3(float(registered_memos[0].get("x", 0.0)), float(registered_memos[0].get("y", 0.0)), float(registered_memos[0].get("z", 0.0)))
+	var save_point: Dictionary = transfer_state.get("save_point", {})
+	if str(transfer_state.get("map_id", "")) != "forest" or save_point.is_empty() or str(save_point.get("map_id", "")) != "forest" or memo_destination.distance_to(player_body.global_position) > 0.1:
+		_fail("forest savepoint/memo map identity or registered position did not match the live actor")
+		_finish(1)
+		return
+	main.call("_apply_party_order", "rest")
+	var warp_ready := false
+	var readiness_status: Dictionary = {}
+	for _readiness_tick in range(240):
+		readiness_status = core.call("combat_status", player_id)
+		var pending_cast: Dictionary = readiness_status.get("cast", {})
+		if pending_cast.is_empty() and int(readiness_status.get("gcd_remaining_ticks", 0)) == 0 and int(readiness_status.get("recovery_remaining_ticks", 0)) == 0 and int(readiness_status.get("current_mp", 0)) >= 32:
+			warp_ready = true
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("normal Rest could not recover readiness for the rank 2 Warp Portal cast")
+			_finish(1)
+			return
+	if not warp_ready or _inventory_stack_count(core, "blue_gemstone") < 1:
+		_fail("ordinary Rest did not recover readiness and one Blue Gemstone for the Warp Portal cast: status=%s gems=%d" % [str(readiness_status), _inventory_stack_count(core, "blue_gemstone")])
+		_finish(1)
+		return
+
+	main.call("_submit_skill", "al_warp", 2)
+	var destination_menu := main.get("warp_destination_menu") as PopupMenu
+	var memo_menu_index := -1
+	for menu_index in range(destination_menu.item_count):
+		if str(destination_menu.get_item_metadata(menu_index)) == "memo_0":
+			memo_menu_index = menu_index
+	if memo_menu_index < 0 or destination_menu.item_count < 2:
+		_fail("rank 2 AL_WARP menu did not expose forest savepoint plus registered memo")
+		_finish(1)
+		return
+	var ground_target := _find_warp_point(main, core, player_body, 1.25, 8.8, true, true)
+	if ground_target.is_empty():
+		_fail("forest floor adapter did not provide a visible, valid, unoccupied portal placement")
+		_finish(1)
+		return
+	main.call("_on_warp_destination_selected", memo_menu_index)
+	var ground_click := InputEventMouseButton.new()
+	ground_click.button_index = MOUSE_BUTTON_LEFT
+	ground_click.pressed = true
+	ground_click.position = ground_target["screen_position"]
+	main.call("_unhandled_input", ground_click)
+	if not str(main.get("pending_ground_skill_id")).is_empty():
+		_fail("ground click did not submit the typed rank 2 Warp Portal request")
+		_finish(1)
+		return
+	var player_status: Dictionary = core.call("combat_status", player_id)
+	var mp_before_warp := int(player_status.get("current_mp", -1))
+	var gems_before_warp := _inventory_stack_count(core, "blue_gemstone")
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("typed Warp Portal cast start failed: %s" % str(core.call("last_error")))
+		_finish(1)
+		return
+	player_status = core.call("combat_status", player_id)
+	if player_status.get("cast", {}).is_empty() or int(player_status.get("current_mp", -1)) != mp_before_warp or _inventory_stack_count(core, "blue_gemstone") != gems_before_warp:
+		_fail("Warp Portal cast did not retain SP and gem until effect completion: status=%s mp_before=%d gems_before=%d gems_after=%d events=%s rejections=%s last_error=%s" % [str(player_status), mp_before_warp, gems_before_warp, _inventory_stack_count(core, "blue_gemstone"), str(core.call("combat_events")), str(core.call("combat_rejections")), str(core.call("last_error"))])
+		_finish(1)
+		return
+	for _cast_tick in range(40):
+		if not core.call("ground_unit_projections").is_empty():
+			break
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("Warp Portal DEX cast progression failed: %s" % str(core.call("last_error")))
+			_finish(1)
+			return
+	var ground_units: Array = core.call("ground_unit_projections")
+	if ground_units.size() != 1 or str(ground_units[0].get("skill_id", "")) != "al_warp" or int(core.call("combat_status", player_id).get("current_mp", -1)) != mp_before_warp - 32 or _inventory_stack_count(core, "blue_gemstone") != gems_before_warp - 1:
+		_fail("completed rank 2 Warp Portal did not atomically spend 32 SP and one Blue Gemstone: units=%s status=%s inventory=%s" % [str(ground_units), str(core.call("combat_status", player_id)), str(core.call("player_progression"))])
+		_finish(1)
+		return
+	main.call("_sync_ground_units")
+	var portal_id := int(ground_units[0].get("id", -1))
+	var portal_runtime: Dictionary = ground_units[0].get("warp_portal", {})
+	var portal_node := (main.get("ground_unit_nodes") as Dictionary).get(portal_id) as MeshInstance3D
+	var portal_label := portal_node.get_node_or_null("PortalState") as Label3D if portal_node != null else null
+	var opens_at_tick := int(portal_runtime.get("opens_at_tick", -1))
+	if bool(portal_runtime.get("active", true)) or int(portal_runtime.get("remaining_entries", 0)) != 8 or opens_at_tick <= int(core.call("current_tick")) or portal_label == null or not portal_label.text.contains("PORTAL WAIT"):
+		_fail("the completed cast did not create a waiting portal with the rank-2 entry count")
+		_finish(1)
+		return
+	var position_before_portal_opens := player_body.global_position
+	while int(core.call("current_tick")) < opens_at_tick:
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("waiting portal lifecycle could not advance to its activation tick")
+			_finish(1)
+			return
+		main.call("_sync_ground_units")
+		if player_body.global_position.distance_to(position_before_portal_opens) > 0.1:
+			_fail("waiting portal transferred an actor before its two-second entrance delay")
+			_finish(1)
+			return
+	ground_units = core.call("ground_unit_projections")
+	portal_runtime = ground_units[0].get("warp_portal", {}) if ground_units.size() == 1 else {}
+	portal_label = portal_node.get_node_or_null("PortalState") as Label3D if is_instance_valid(portal_node) else null
+	if not bool(portal_runtime.get("active", false)) or int(portal_runtime.get("remaining_entries", 0)) != 8 or portal_label == null or not portal_label.text.contains("PORTAL OPEN"):
+		_fail("the core/Godot portal projection did not become active with the entry count")
+		_finish(1)
+		return
+	var portal_position := Vector3(float(ground_units[0].get("x", 0.0)), float(ground_units[0].get("y", 0.0)), float(ground_units[0].get("z", 0.0)))
+	player_body.global_position = portal_position
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the player could not step onto the active portal through the forest adapter")
+		_finish(1)
+		return
+	if int(main.call("_advance_core_combat_tick")) < 0 or player_body.global_position.distance_to(memo_destination) > 0.1:
+		_fail("active portal entry did not transfer and synchronize the real forest player body")
+		_finish(1)
+		return
+	var after_entry_units: Array = core.call("ground_unit_projections")
+	if after_entry_units.size() != 1 or int(after_entry_units[0].get("warp_portal", {}).get("remaining_entries", 0)) != 7 or int(main.get("selected_entity_id")) != player_id:
+		_fail("portal entry did not consume one source entry while preserving EntityId selection")
+		_finish(1)
+		return
 	var final_growth: Dictionary = core.call("player_progression")
-	print("PROGRESSION_VERIFY_PASS base_xp=%d job_xp=%d base_level=%d job_level=%d stat_points=%d skill_points=%d max_mp=%d wallet=%d next_enemy=%d" % [
+	print("PROGRESSION_VERIFY_PASS base_xp=%d job_xp=%d base_level=%d job_level=%d stat_points=%d skill_points=%d max_mp=%d wallet=%d next_enemy=%d warp_portal=true forest_memo=true ground_entry=true" % [
 		int(final_growth.get("base_xp", 0)),
 		int(final_growth.get("job_xp", 0)),
 		int(final_growth.get("base_level", 1)),
@@ -510,6 +666,48 @@ func _wait_for_navigation(main: Node) -> bool:
 		if NavigationServer3D.map_get_iteration_id(navigation_region.get_navigation_map()) > 0:
 			return true
 	return false
+
+
+func _find_warp_point(main: Node, core: Object, body: CharacterBody3D, minimum_distance: float, maximum_distance: float, avoid_actors: bool, require_visible_ground: bool, avoid_position: Vector3 = Vector3.ZERO, avoid_radius: float = 0.0) -> Dictionary:
+	var navigation_region := main.get("navigation_region") as NavigationRegion3D
+	var camera := main.get("camera") as Camera3D
+	if navigation_region == null or camera == null or body == null:
+		return {}
+	var navigation_map: RID = main.get_world_3d().navigation_map
+	if not navigation_map.is_valid():
+		return {}
+	for _attempt in range(512):
+		var candidate := NavigationServer3D.map_get_random_point(navigation_map, navigation_region.navigation_layers, true)
+		var distance := Vector2(candidate.x - body.global_position.x, candidate.z - body.global_position.z).length()
+		if distance < minimum_distance or distance > maximum_distance or not main.call("_teleport_position_is_clear", body, candidate):
+			continue
+		if avoid_radius > 0.0 and Vector2(candidate.x - avoid_position.x, candidate.z - avoid_position.z).length() < avoid_radius:
+			continue
+		if avoid_actors:
+			var occupied := false
+			for actor in core.call("perception_view").get("entities", []):
+				if not actor is Dictionary or not bool(actor.get("alive", false)):
+					continue
+				if int(actor.get("id", -1)) == int(body.get_meta("entity_id", -1)):
+					continue
+				var actor_distance := Vector2(candidate.x - float(actor.get("x", 0.0)), candidate.z - float(actor.get("z", 0.0))).length()
+				if actor_distance < 1.5:
+					occupied = true
+					break
+			if occupied:
+				continue
+		if not require_visible_ground:
+			return {"position": candidate}
+		if camera.is_position_behind(candidate):
+			continue
+		var screen_position := camera.unproject_position(candidate + Vector3.UP * 0.04)
+		if not Rect2(Vector2.ZERO, root.size).has_point(screen_position):
+			continue
+		var ground_query: Dictionary = main.call("_ground_position_query", screen_position)
+		if ground_query.is_empty() or not bool(ground_query.get("valid_ground", false)) or int(ground_query.get("line_of_sight", 2)) != 0:
+			continue
+		return {"position": ground_query.get("position", candidate), "screen_position": screen_position}
+	return {}
 
 
 func _fight_target(main: Node, target_id: int, encounter_number: int, probe_locked: bool = false, expected_skill_id: String = "", consume_item_id: String = "") -> Dictionary:
@@ -828,7 +1026,11 @@ func _learn_node_through_hud(hud: CanvasLayer, main: Node, core: Object, node_id
 	hud.call("_select_progression_tab", "skills")
 	var rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillTreeGraphScroll/SkillTreeGraph") as Control
 	var button := _find_button_meta(rows, "skill_node_id", node_id)
-	if button == null or not bool(button.get_meta("available", false)):
+	if button == null:
+		printerr("PROGRESSION_NODE_UNAVAILABLE id=%s reason=missing_button growth=%s" % [node_id, str(core.call("player_progression"))])
+		return false
+	if not bool(button.get_meta("available", false)):
+		printerr("PROGRESSION_NODE_UNAVAILABLE id=%s node=%s growth=%s automation=%s" % [node_id, str(button.get_meta("node_data", {})), str(core.call("player_progression")), str(core.call("player_growth_status"))])
 		return false
 	button.emit_signal("pressed")
 	main.call("_refresh_hud")

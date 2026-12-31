@@ -3,16 +3,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai::{NpcAssignment, NpcRuntime, empty_action};
 use crate::routine::{
-    BehaviorCharacterIdentity, BehaviorSkill, BuiltinRoutineProvider, GrowthContext,
-    GrowthContextInput, GrowthDecision, GrowthDomain, GrowthEvaluationError, PlayerBehaviorContext,
-    PlayerBehaviorResult, RoutineProvider, RoutineProviderError, RoutineTickResult,
-    resolve_player_behavior_decision, validate_growth_decision,
+    BehaviorCharacterIdentity, BehaviorSkill, BehaviorWarpDestination, BuiltinRoutineProvider,
+    GrowthContext, GrowthContextInput, GrowthDecision, GrowthDomain, GrowthEvaluationError,
+    PlayerBehaviorContext, PlayerBehaviorResult, RoutineProvider, RoutineProviderError,
+    RoutineTickResult, resolve_player_behavior_decision, validate_growth_decision,
 };
 
 mod world_transfer;
 use world_transfer::WorldTransferState;
 pub use world_transfer::{
-    MapDestination, MapFlags, TeleportDestination, TeleportPlacement, WorldTransfer,
+    MapDestination, MapFlags, TeleportDestination, TeleportPlacement, WarpPortalDestination,
+    WorldTransfer,
 };
 
 mod ai;
@@ -38,7 +39,7 @@ pub use feedback::{CombatFeedbackKind, PerceivedCombatEvent};
 pub use field::{FieldLifecycleEvent, FieldSpawnError};
 use field::{FieldSpawnRuntime, record_field_actor_despawn};
 use ground::GroundUnit;
-pub use ground::{GroundUnitId, GroundUnitProjection};
+pub use ground::{GroundUnitId, GroundUnitProjection, WarpPortalProjection};
 pub use hazards::{PerceivedTelegraph, TelegraphId, TelegraphVisual};
 pub(crate) use hazards::{area_shape_contains, distance_to_telegraph_boundary, telegraph_contains};
 use normal_attack::NormalAttackSchedule;
@@ -318,6 +319,15 @@ pub enum CombatRequest {
         skill_rank: u8,
         placement: TeleportPlacement,
     },
+    WarpPortal {
+        actor: EntityId,
+        destination: WarpPortalDestination,
+        skill_rank: u8,
+        position: WorldPosition,
+    },
+    RegisterWarpMemo {
+        actor: EntityId,
+    },
     UseItem {
         actor: EntityId,
         item_id: String,
@@ -393,6 +403,24 @@ impl CombatRequest {
             item_id: item_id.into(),
         }
     }
+
+    pub fn warp_portal(
+        actor: EntityId,
+        destination: WarpPortalDestination,
+        skill_rank: u8,
+        position: WorldPosition,
+    ) -> Self {
+        Self::WarpPortal {
+            actor,
+            destination,
+            skill_rank,
+            position,
+        }
+    }
+
+    pub const fn register_warp_memo(actor: EntityId) -> Self {
+        Self::RegisterWarpMemo { actor }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -419,8 +447,13 @@ pub enum CombatRejectionReason {
     InvalidGround,
     GroundUnitOverlap,
     GroundUnitIdExhausted,
+    GroundUnitCapacityReached,
     TeleportForbidden,
     TeleportDestinationUnavailable,
+    WarpPortalForbidden,
+    WarpPortalDestinationUnavailable,
+    WarpMemoRegistrationForbidden,
+    BlueGemstoneNotOwned,
     LineOfSightUnavailable,
     LineOfSightBlocked,
     NotEnoughMana,
@@ -458,8 +491,13 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::InvalidGround => "invalid_ground",
             Self::GroundUnitOverlap => "ground_unit_overlap",
             Self::GroundUnitIdExhausted => "ground_unit_id_exhausted",
+            Self::GroundUnitCapacityReached => "ground_unit_capacity_reached",
             Self::TeleportForbidden => "teleport_forbidden",
             Self::TeleportDestinationUnavailable => "teleport_destination_unavailable",
+            Self::WarpPortalForbidden => "warp_portal_forbidden",
+            Self::WarpPortalDestinationUnavailable => "warp_portal_destination_unavailable",
+            Self::WarpMemoRegistrationForbidden => "warp_memo_registration_forbidden",
+            Self::BlueGemstoneNotOwned => "blue_gemstone_not_owned",
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
             Self::NotEnoughMana => "not_enough_mana",
@@ -535,6 +573,10 @@ pub enum CombatEvent {
         target: EntityId,
         skill_id: String,
         reason: CastCancelReason,
+    },
+    WarpMemoRegistered {
+        actor: EntityId,
+        slot: u8,
     },
     BossPhaseChanged {
         actor: EntityId,
@@ -771,6 +813,8 @@ struct ActiveCast {
     completes_at_tick: u64,
     interrupt_on_movement: bool,
     area: Option<hazards::AreaCastSnapshot>,
+    ground_position: Option<WorldPosition>,
+    warp_destination: Option<MapDestination>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -966,8 +1010,12 @@ impl Simulation {
     pub fn ground_unit_projections(&self) -> Vec<GroundUnitProjection> {
         self.ground_units
             .values()
-            .map(GroundUnit::project)
+            .map(|unit| unit.project(self.tick))
             .collect()
+    }
+
+    pub fn warp_memo_points(&self, actor: EntityId) -> Vec<MapDestination> {
+        self.world_transfer.warp_memo_points(actor).to_vec()
     }
 
     /// Clears map-bound fields when an adapter changes maps without replacing the Simulation.
@@ -1259,6 +1307,27 @@ impl Simulation {
                     .zip(self.world.entity(target))
                     .map(|(actor, target)| actor.position().distance_to(target.position()))
             });
+        let mut warp_destinations = Vec::new();
+        if let Some(save_point) = self.world_transfer.save_point() {
+            warp_destinations.push(BehaviorWarpDestination::new(
+                WarpPortalDestination::SavePoint,
+                save_point.map_id().to_owned(),
+                save_point.position(),
+            ));
+        }
+        warp_destinations.extend(
+            self.world_transfer
+                .warp_memo_points(actor)
+                .iter()
+                .enumerate()
+                .map(|(slot, destination)| {
+                    BehaviorWarpDestination::new(
+                        WarpPortalDestination::Memo { slot: slot as u8 },
+                        destination.map_id().to_owned(),
+                        destination.position(),
+                    )
+                }),
+        );
         let context = PlayerBehaviorContext::new(
             actor,
             decision_tick,
@@ -1266,6 +1335,7 @@ impl Simulation {
             &combat_status,
             skills,
             line_of_sight.ground_positions_for(actor),
+            warp_destinations,
             selected_target,
             selected_target_distance_m,
             selected_target_line_of_sight,
@@ -2674,13 +2744,21 @@ impl Simulation {
                         .skill(skill_id)
                         .expect("skill was validated")
                         .clone();
-                    if skill.world_transfer().is_some() {
+                    if let Some(transfer) = skill.world_transfer() {
+                        let reason = match transfer {
+                            crate::SkillWorldTransfer::Teleport => {
+                                CombatRejectionReason::TeleportDestinationUnavailable
+                            }
+                            crate::SkillWorldTransfer::WarpPortal => {
+                                CombatRejectionReason::WarpPortalDestinationUnavailable
+                            }
+                        };
                         combat_rejections.push(rejected(
                             request_index,
                             *actor,
                             Some(*target),
                             Some(skill_id.clone()),
-                            CombatRejectionReason::TeleportDestinationUnavailable,
+                            reason,
                         ));
                         continue;
                     }
@@ -2757,6 +2835,8 @@ impl Simulation {
                             completes_at_tick,
                             interrupt_on_movement: skill.interrupt_on_movement(),
                             area,
+                            ground_position: None,
+                            warp_destination: None,
                         });
                     }
                 }
@@ -2766,6 +2846,18 @@ impl Simulation {
                     skill_id,
                     skill_rank,
                 } => {
+                    if content.skill(skill_id).is_some_and(|skill| {
+                        skill.world_transfer() == Some(crate::SkillWorldTransfer::WarpPortal)
+                    }) {
+                        combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            None,
+                            Some(skill_id.clone()),
+                            CombatRejectionReason::WarpPortalDestinationUnavailable,
+                        ));
+                        continue;
+                    }
                     let validated_rank = match self.validate_ground_skill_request(
                         *actor,
                         *position,
@@ -2816,6 +2908,46 @@ impl Simulation {
                     *skill_rank,
                     placement.clone(),
                 )),
+                CombatRequest::WarpPortal {
+                    actor,
+                    destination,
+                    skill_rank,
+                    position,
+                } => {
+                    if let Err(reason) = self.start_warp_portal_cast(
+                        *actor,
+                        *destination,
+                        *skill_rank,
+                        *position,
+                        content,
+                        line_of_sight,
+                        &mut combat_events,
+                        &mut internal_effects,
+                    ) {
+                        combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            Some(*actor),
+                            Some("al_warp".to_owned()),
+                            reason,
+                        ));
+                    }
+                }
+                CombatRequest::RegisterWarpMemo { actor } => {
+                    match self.apply_register_warp_memo(*actor) {
+                        Ok(slot) => combat_events.push(CombatEvent::WarpMemoRegistered {
+                            actor: *actor,
+                            slot,
+                        }),
+                        Err(reason) => combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            None,
+                            Some("al_warp".to_owned()),
+                            reason,
+                        )),
+                    }
+                }
                 CombatRequest::UseItem { actor, item_id } => {
                     if let Err(reason) = self.apply_use_item_request(
                         content,
@@ -2867,6 +2999,10 @@ impl Simulation {
                     )),
                 }
             }
+        }
+
+        if !retreat_pending {
+            self.process_warp_portal_entries(&mut world_transfers);
         }
 
         self.cancel_invalid_or_moved_casts(&mut combat_events);

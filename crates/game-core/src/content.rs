@@ -1095,6 +1095,7 @@ pub struct SkillDefinition {
 #[serde(rename_all = "snake_case")]
 pub enum SkillWorldTransfer {
     Teleport,
+    WarpPortal,
 }
 
 /// Small content description for an authored ground field. The runtime stores only the placed
@@ -1106,7 +1107,10 @@ pub struct GroundUnitDefinition {
     no_damage: bool,
     no_enemy: bool,
     no_reiteration: bool,
+    no_overlap: bool,
+    no_foot_set: bool,
     ranged_single_unit: bool,
+    active_instance_limit: Option<u8>,
     conflict_skill_ids: Vec<String>,
 }
 
@@ -1126,8 +1130,17 @@ impl GroundUnitDefinition {
     pub const fn no_reiteration(&self) -> bool {
         self.no_reiteration
     }
+    pub const fn no_overlap(&self) -> bool {
+        self.no_overlap
+    }
+    pub const fn no_foot_set(&self) -> bool {
+        self.no_foot_set
+    }
     pub const fn ranged_single_unit(&self) -> bool {
         self.ranged_single_unit
+    }
+    pub const fn active_instance_limit(&self) -> Option<u8> {
+        self.active_instance_limit
     }
     pub fn conflict_skill_ids(&self) -> &[String] {
         &self.conflict_skill_ids
@@ -2102,7 +2115,13 @@ struct RawGroundUnitDefinition {
     #[serde(default)]
     no_reiteration: bool,
     #[serde(default)]
+    no_overlap: bool,
+    #[serde(default)]
+    no_foot_set: bool,
+    #[serde(default)]
     ranged_single_unit: bool,
+    #[serde(default)]
+    active_instance_limit: Option<NonZeroU8>,
     #[serde(default)]
     conflict_skill_ids: Vec<String>,
 }
@@ -3789,14 +3808,16 @@ impl ContentPack {
                     || raw_skill.damage_formula.is_some()
                     || raw_skill.healing_formula.is_some()
                     || raw_skill.success_formula.is_some()
-                    || rank_parameters
-                        .iter()
-                        .any(|rank| rank.cast_ticks() != 0 || !rank.effect_ids().is_empty())
+                    || rank_parameters.iter().any(|rank| {
+                        (rank.cast_ticks() != 0
+                            && raw_skill.world_transfer != Some(SkillWorldTransfer::WarpPortal))
+                            || !rank.effect_ids().is_empty()
+                    })
                 {
                     return Err(ContentError::semantic(
                         &file,
                         format!("{path}.ground_unit"),
-                        "ground-unit skills must target ground_position and be instant with no direct effects".to_owned(),
+                        "ground-unit skills must target ground_position and have no direct effects; cast time is supported only for world-transfer units".to_owned(),
                     ));
                 }
                 Some(GroundUnitDefinition {
@@ -3805,7 +3826,10 @@ impl ContentPack {
                     no_damage: ground.no_damage,
                     no_enemy: ground.no_enemy,
                     no_reiteration: ground.no_reiteration,
+                    no_overlap: ground.no_overlap,
+                    no_foot_set: ground.no_foot_set,
                     ranged_single_unit: ground.ranged_single_unit,
+                    active_instance_limit: ground.active_instance_limit.map(NonZeroU8::get),
                     conflict_skill_ids: ground.conflict_skill_ids,
                 })
             } else if raw_skill.target == TargetRule::GroundPosition {
@@ -3846,6 +3870,46 @@ impl ContentPack {
                     &file,
                     format!("{path}.world_transfer"),
                     "AL_TELEPORT must be an instant self-only two-rank skill costing 10/9 MP with no delay or direct effects".to_owned(),
+                ));
+            }
+
+            if raw_skill.world_transfer == Some(SkillWorldTransfer::WarpPortal)
+                && (raw_skill.id != "al_warp"
+                    || raw_skill.activation != SkillActivationKind::Active
+                    || raw_skill.effect_scope != SkillEffectScope::SingleTarget
+                    || raw_skill.target != TargetRule::GroundPosition
+                    || !raw_skill.requires_line_of_sight
+                    || !raw_skill.dex_cast_reduction
+                    || raw_skill.damage_formula.is_some()
+                    || raw_skill.healing_formula.is_some()
+                    || raw_skill.success_formula.is_some()
+                    || area_targeting.is_some()
+                    || ground_unit.as_ref().is_none_or(|ground| {
+                        ground.layout() != 0
+                            || !ground.no_reiteration()
+                            || !ground.no_overlap()
+                            || !ground.no_foot_set()
+                            || ground.active_instance_limit() != Some(3)
+                    })
+                    || !effect_ids.is_empty()
+                    || rank_parameters.len() != 4
+                    || rank_parameters.iter().enumerate().any(|(index, rank)| {
+                        rank.execution_state() != SkillExecutionState::Implemented
+                            || rank.mana_cost() != [35, 32, 29, 26][index]
+                            || rank.hp_cost() != 0
+                            || rank.cast_ticks() != 20
+                            || rank.cooldown_ticks() != 0
+                            || rank.gcd_ticks() != 0
+                            || rank.recovery_ticks() != 0
+                            || rank.range_m() != 9
+                            || rank.effect().duration_ticks() != [100, 200, 300, 400][index]
+                            || !rank.effect_ids().is_empty()
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.world_transfer"),
+                    "AL_WARP must be a four-rank ground portal with 35/32/29/26 MP, 20-tick DEX-scaled cast, 9m range, zero delay, 5/10/15/20 second duration, no overlap/foot placement, and three active instances".to_owned(),
                 ));
             }
 

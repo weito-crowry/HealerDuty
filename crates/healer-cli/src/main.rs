@@ -1440,6 +1440,15 @@ fn format_combat_tick(output: &mut String, result: &TickResult) {
                     skill_id
                 );
             }
+            CombatEvent::WarpMemoRegistered { actor, slot } => {
+                let _ = writeln!(
+                    output,
+                    "tick={} warp_memo_registered actor={} slot={}",
+                    result.snapshot().tick(),
+                    actor.as_u64(),
+                    slot
+                );
+            }
         }
     }
     for rejected in result.combat_rejections() {

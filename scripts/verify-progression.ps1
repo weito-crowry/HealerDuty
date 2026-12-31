@@ -21,10 +21,16 @@ try {
         -RedirectStandardOutput $stdoutPath `
         -RedirectStandardError $stderrPath
 
-    if (-not $process.WaitForExit(300000)) {
+    if (-not $process.WaitForExit(600000)) {
+        if (Test-Path -LiteralPath $stdoutPath) {
+            Get-Content -LiteralPath $stdoutPath
+        }
+        if (Test-Path -LiteralPath $stderrPath) {
+            Get-Content -LiteralPath $stderrPath
+        }
         $process.Kill()
         $process.WaitForExit()
-        throw 'Godot progression verification exceeded its 300-second process limit.'
+        throw 'Godot progression verification exceeded its 600-second process limit.'
     }
 
     if (Test-Path -LiteralPath $stdoutPath) {

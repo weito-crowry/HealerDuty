@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::{
-    CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, magic::deterministic_matk_offset,
-    magic::magic_attack_components_for_stats,
+    CAST_MOVEMENT_INTERRUPT_DISTANCE_M, Simulation, ground::ground_unit_contains,
+    magic::deterministic_matk_offset, magic::magic_attack_components_for_stats,
     magic::resolve_pre_renewal_magic_damage as resolve_pre_renewal_magic_formula,
     status::ShieldAbsorption,
 };
@@ -108,6 +108,16 @@ impl Simulation {
             LineOfSight::NotQueried => {
                 return Err(CombatRejectionReason::LineOfSightUnavailable);
             }
+        }
+        if ground.no_foot_set()
+            && self.world.entities().iter().any(|snapshot| {
+                self.world.entity(snapshot.id()).is_some_and(|entity| {
+                    entity.is_alive()
+                        && ground_unit_contains(position, ground.layout(), Some(entity.position()))
+                })
+            })
+        {
+            return Err(CombatRejectionReason::InvalidGround);
         }
         if self.ground_unit_overlaps(content, skill_id, position, ground.layout()) {
             return Err(CombatRejectionReason::GroundUnitOverlap);
@@ -233,20 +243,21 @@ impl Simulation {
             return true;
         };
         self.ground_units.values().any(|existing| {
-            let old_conflicts = content
+            let old_definition = content
                 .skill(existing.skill_id())
-                .and_then(|old| old.ground_unit())
-                .is_some_and(|old| {
+                .and_then(|old| old.ground_unit());
+            let conflict = definition.no_overlap()
+                || old_definition.is_some_and(|old| old.no_overlap())
+                || definition
+                    .conflict_skill_ids()
+                    .iter()
+                    .any(|candidate| candidate == existing.skill_id())
+                || (definition.no_reiteration() && existing.skill_id() == skill_id)
+                || old_definition.is_some_and(|old| {
                     old.conflict_skill_ids()
                         .iter()
                         .any(|candidate| candidate == skill_id)
                 });
-            let conflict = definition
-                .conflict_skill_ids()
-                .iter()
-                .any(|candidate| candidate == existing.skill_id())
-                || (definition.no_reiteration() && existing.skill_id() == skill_id)
-                || old_conflicts;
             if !conflict {
                 return false;
             }
@@ -643,7 +654,20 @@ impl Simulation {
             else {
                 continue;
             };
-            let result = if let Some(area) = cast.area {
+            let result = if let (Some(position), Some(destination)) =
+                (cast.ground_position, cast.warp_destination.clone())
+            {
+                self.complete_warp_portal_cast(
+                    actor,
+                    cast.skill_rank,
+                    position,
+                    destination,
+                    content,
+                    line_of_sight,
+                    internal_effects,
+                    combat_events,
+                )
+            } else if let Some(area) = cast.area {
                 self.resolve_area_cast(
                     actor,
                     &cast.skill_id,
@@ -1541,16 +1565,6 @@ impl Simulation {
             }
         }
     }
-}
-
-fn ground_unit_contains(center: WorldPosition, layout: u8, target: Option<WorldPosition>) -> bool {
-    let Some(target) = target else {
-        return false;
-    };
-    let half_width = f64::from(layout.saturating_mul(2).saturating_add(1)) * 0.5;
-    let dx = f64::from(target.x() - center.x()).abs();
-    let dz = f64::from(target.z() - center.z()).abs();
-    dx < half_width && dz < half_width
 }
 
 fn deterministic_status_roll(tick: u64, actor: EntityId, target: EntityId, rank: u8) -> u32 {

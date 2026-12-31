@@ -2418,6 +2418,67 @@ fn decode_combat(value: JsonValue) -> Result<BehaviorCombatRequest, String> {
                 rank,
             })
         }
+        "warp_portal" => {
+            exact_fields(&object, &["kind", "rank", "destination", "position"])?;
+            let skill_rank = object
+                .get("rank")
+                .and_then(JsonValue::as_u64)
+                .and_then(|rank| u8::try_from(rank).ok())
+                .filter(|rank| (1..=4).contains(rank))
+                .ok_or_else(|| "warp rank must be an integer from 1 to 4".to_owned())?;
+            let destination = into_object(
+                object
+                    .get("destination")
+                    .cloned()
+                    .ok_or_else(|| "missing warp destination".to_owned())?,
+            )?;
+            let destination_kind = required_string(&destination, "kind")?;
+            let destination = match destination_kind {
+                "save_point" => {
+                    exact_fields(&destination, &["kind"])?;
+                    healer_duty_core::WarpPortalDestination::SavePoint
+                }
+                "memo" => {
+                    exact_fields(&destination, &["kind", "slot"])?;
+                    let slot = destination
+                        .get("slot")
+                        .and_then(JsonValue::as_u64)
+                        .and_then(|slot| u8::try_from(slot).ok())
+                        .filter(|slot| *slot <= 2)
+                        .ok_or_else(|| {
+                            "warp memo slot must be an integer from 0 to 2".to_owned()
+                        })?;
+                    healer_duty_core::WarpPortalDestination::Memo { slot }
+                }
+                _ => return Err("unknown warp destination kind".to_owned()),
+            };
+            let position = into_object(
+                object
+                    .get("position")
+                    .cloned()
+                    .ok_or_else(|| "missing ground position".to_owned())?,
+            )?;
+            exact_fields(&position, &["x", "y", "z"])?;
+            let coordinate = |axis: &str| {
+                position
+                    .get(axis)
+                    .and_then(JsonValue::as_f64)
+                    .map(|value| value as f32)
+                    .ok_or_else(|| format!("ground position {axis} must be a finite number"))
+            };
+            let position =
+                WorldPosition::try_new(coordinate("x")?, coordinate("y")?, coordinate("z")?)
+                    .map_err(|_| "ground position coordinates must be finite".to_owned())?;
+            Ok(BehaviorCombatRequest::WarpPortal {
+                skill_rank,
+                destination,
+                position,
+            })
+        }
+        "register_warp_memo" => {
+            exact_fields(&object, &["kind"])?;
+            Ok(BehaviorCombatRequest::RegisterWarpMemo)
+        }
         "cancel_cast" => {
             exact_fields(&object, &["kind"])?;
             Ok(BehaviorCombatRequest::CancelCast)
@@ -2601,7 +2662,7 @@ fn bounded_identifier(value: &str) -> Result<String, String> {
 #[cfg(test)]
 mod skill_rank_request_tests {
     use super::decode_combat;
-    use healer_duty_core::{BehaviorCombatRequest, EntityId};
+    use healer_duty_core::{BehaviorCombatRequest, EntityId, WarpPortalDestination, WorldPosition};
 
     #[test]
     fn lua_skill_rank_is_optional_bounded_and_preserved_as_typed_request() {
@@ -2672,6 +2733,38 @@ mod skill_rank_request_tests {
                 "kind":"normal_attack",
                 "target_id":"7",
                 "skill_id":"unexpected"
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn lua_warp_portal_and_memo_requests_decode_to_typed_core_actions() {
+        let position = WorldPosition::try_new(2.0, 0.0, -1.0).unwrap();
+        assert_eq!(
+            decode_combat(serde_json::json!({
+                "kind":"warp_portal",
+                "rank":2,
+                "destination":{"kind":"memo", "slot":0},
+                "position":{"x":2.0, "y":0.0, "z":-1.0}
+            }))
+            .unwrap(),
+            BehaviorCombatRequest::WarpPortal {
+                skill_rank: 2,
+                destination: WarpPortalDestination::Memo { slot: 0 },
+                position,
+            }
+        );
+        assert_eq!(
+            decode_combat(serde_json::json!({"kind":"register_warp_memo"})).unwrap(),
+            BehaviorCombatRequest::RegisterWarpMemo
+        );
+        assert!(
+            decode_combat(serde_json::json!({
+                "kind":"warp_portal",
+                "rank":5,
+                "destination":{"kind":"save_point"},
+                "position":{"x":2.0, "y":0.0, "z":-1.0}
             }))
             .is_err()
         );

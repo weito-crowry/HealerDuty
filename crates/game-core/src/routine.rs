@@ -19,7 +19,7 @@ use crate::{
     MonsterCombatLoadout, MonsterSecondaryCondition, NpcPersonalityOverrides,
     NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
     ProgressionRole, SenseLevel, SkillActivationKind, SkillTreeGrant, StatusObservation,
-    TargetRule, TelegraphId, TelegraphVisual, WorldPosition,
+    TargetRule, TelegraphId, TelegraphVisual, WarpPortalDestination, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -135,6 +135,9 @@ pub struct BehaviorGroundUnit {
     no_damage: bool,
     no_enemy: bool,
     no_reiteration: bool,
+    no_overlap: bool,
+    no_foot_set: bool,
+    active_instance_limit: Option<u8>,
     ranged_single_unit: bool,
 }
 
@@ -153,6 +156,15 @@ impl BehaviorGroundUnit {
     }
     pub const fn no_reiteration(&self) -> bool {
         self.no_reiteration
+    }
+    pub const fn no_overlap(&self) -> bool {
+        self.no_overlap
+    }
+    pub const fn no_foot_set(&self) -> bool {
+        self.no_foot_set
+    }
+    pub const fn active_instance_limit(&self) -> Option<u8> {
+        self.active_instance_limit
     }
     pub const fn ranged_single_unit(&self) -> bool {
         self.ranged_single_unit
@@ -214,6 +226,9 @@ impl BehaviorSkill {
                 no_damage: ground.no_damage(),
                 no_enemy: ground.no_enemy(),
                 no_reiteration: ground.no_reiteration(),
+                no_overlap: ground.no_overlap(),
+                no_foot_set: ground.no_foot_set(),
+                active_instance_limit: ground.active_instance_limit(),
                 ranged_single_unit: ground.ranged_single_unit(),
             }),
             world_transfer: skill.world_transfer(),
@@ -652,11 +667,46 @@ pub struct PlayerBehaviorContext<'a> {
     combat_status: &'a CombatStatus,
     skills: Vec<BehaviorSkill>,
     ground_positions: Vec<GroundPositionQuery>,
+    warp_destinations: Vec<BehaviorWarpDestination>,
     selected_target: Option<EntityId>,
     selected_target_distance_m: Option<f64>,
     selected_target_line_of_sight: LineOfSight,
     party_targets: Vec<EntityId>,
     hostile_session_targets: Vec<EntityId>,
+}
+
+/// Actor-owned savepoint or memo destination available to a player behavior slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BehaviorWarpDestination {
+    choice: WarpPortalDestination,
+    map_id: String,
+    position: WorldPosition,
+}
+
+impl BehaviorWarpDestination {
+    pub(crate) fn new(
+        choice: WarpPortalDestination,
+        map_id: String,
+        position: WorldPosition,
+    ) -> Self {
+        Self {
+            choice,
+            map_id,
+            position,
+        }
+    }
+
+    pub const fn choice(&self) -> WarpPortalDestination {
+        self.choice
+    }
+
+    pub fn map_id(&self) -> &str {
+        &self.map_id
+    }
+
+    pub const fn position(&self) -> WorldPosition {
+        self.position
+    }
 }
 
 impl<'a> PlayerBehaviorContext<'a> {
@@ -668,6 +718,7 @@ impl<'a> PlayerBehaviorContext<'a> {
         combat_status: &'a CombatStatus,
         skills: Vec<BehaviorSkill>,
         ground_positions: Vec<GroundPositionQuery>,
+        warp_destinations: Vec<BehaviorWarpDestination>,
         selected_target: Option<EntityId>,
         selected_target_distance_m: Option<f64>,
         selected_target_line_of_sight: LineOfSight,
@@ -684,6 +735,7 @@ impl<'a> PlayerBehaviorContext<'a> {
             combat_status,
             skills,
             ground_positions,
+            warp_destinations,
             selected_target,
             selected_target_distance_m: selected_target_distance_m
                 .filter(|distance| distance.is_finite() && *distance >= 0.0),
@@ -710,6 +762,9 @@ impl<'a> PlayerBehaviorContext<'a> {
     }
     pub fn ground_positions(&self) -> &[GroundPositionQuery] {
         &self.ground_positions
+    }
+    pub fn warp_destinations(&self) -> &[BehaviorWarpDestination] {
+        &self.warp_destinations
     }
     pub const fn selected_target(&self) -> Option<EntityId> {
         self.selected_target
@@ -1133,6 +1188,12 @@ pub enum BehaviorCombatRequest {
         position: WorldPosition,
         rank: Option<u8>,
     },
+    WarpPortal {
+        skill_rank: u8,
+        destination: WarpPortalDestination,
+        position: WorldPosition,
+    },
+    RegisterWarpMemo,
     CancelCast,
     UseItem {
         item_id: String,
@@ -1150,7 +1211,9 @@ fn behavior_skill_request(request: &BehaviorCombatRequest) -> Option<(&str, Enti
         BehaviorCombatRequest::NormalAttack { .. }
         | BehaviorCombatRequest::StopNormalAttack
         | BehaviorCombatRequest::CancelCast
-        | BehaviorCombatRequest::UseItem { .. } => None,
+        | BehaviorCombatRequest::UseItem { .. }
+        | BehaviorCombatRequest::WarpPortal { .. }
+        | BehaviorCombatRequest::RegisterWarpMemo => None,
         BehaviorCombatRequest::UseSkillAtGround { .. } => None,
     }
 }
@@ -2036,6 +2099,53 @@ pub(crate) fn resolve_player_behavior_decision(
                 CombatRequest::use_skill_at_ground_rank(actor, position, skill_id.to_owned(), rank)
             },
         ))
+    } else if let Some(BehaviorCombatRequest::WarpPortal {
+        skill_rank,
+        destination,
+        position,
+    }) = decision.combat()
+    {
+        let Some(skill) = context
+            .skills()
+            .iter()
+            .find(|skill| skill.id() == "al_warp")
+        else {
+            return Err(());
+        };
+        if skill.activation() == SkillActivationKind::Passive
+            || skill.target() != TargetRule::GroundPosition
+            || skill.world_transfer() != Some(crate::SkillWorldTransfer::WarpPortal)
+            || skill.ground_unit().is_none()
+            || *skill_rank == 0
+            || *skill_rank > skill.learned_rank()
+            || !position.is_finite()
+            || !context.ground_positions().iter().any(|candidate| {
+                candidate.position() == *position
+                    && candidate.valid_ground()
+                    && candidate.line_of_sight() == LineOfSight::Clear
+            })
+            || !context
+                .warp_destinations()
+                .iter()
+                .any(|candidate| candidate.choice() == *destination)
+        {
+            return Err(());
+        }
+        Some(CombatRequest::warp_portal(
+            actor,
+            *destination,
+            *skill_rank,
+            *position,
+        ))
+    } else if let Some(BehaviorCombatRequest::RegisterWarpMemo) = decision.combat() {
+        if !context.skills().iter().any(|skill| {
+            skill.id() == "al_warp"
+                && skill.world_transfer() == Some(crate::SkillWorldTransfer::WarpPortal)
+                && skill.learned_rank() >= 2
+        }) {
+            return Err(());
+        }
+        Some(CombatRequest::register_warp_memo(actor))
     } else if let Some((skill_id, target, rank)) =
         decision.combat().and_then(behavior_skill_request)
     {
@@ -2102,6 +2212,10 @@ pub(crate) fn resolve_player_behavior_decision(
             ) => unreachable!("skill request was handled above"),
             Some(BehaviorCombatRequest::UseSkillAtGround { .. }) => {
                 unreachable!("ground skill request was handled above")
+            }
+            Some(BehaviorCombatRequest::WarpPortal { .. })
+            | Some(BehaviorCombatRequest::RegisterWarpMemo) => {
+                unreachable!("warp portal request was handled above")
             }
             None => None,
         }
@@ -2494,6 +2608,9 @@ pub(crate) fn resolve_behavior_decision(
             Some(BehaviorCombatRequest::UseSkillAtGround { .. }) => {
                 unreachable!("ground skill request was handled above")
             }
+            Some(
+                BehaviorCombatRequest::WarpPortal { .. } | BehaviorCombatRequest::RegisterWarpMemo,
+            ) => return Err(()),
             None => None,
         }
     };
@@ -2853,6 +2970,7 @@ mod player_behavior_tests {
             &player_status,
             vec![behavior_skill],
             Vec::new(),
+            Vec::new(),
             Some(downed),
             None,
             LineOfSight::Clear,
@@ -2900,6 +3018,7 @@ mod player_behavior_tests {
                 &player_status,
                 0,
             )],
+            Vec::new(),
             Vec::new(),
             Some(living),
             None,
@@ -2958,6 +3077,7 @@ mod player_behavior_tests {
             &perception,
             &status,
             vec![passive],
+            Vec::new(),
             Vec::new(),
             Some(player),
             None,

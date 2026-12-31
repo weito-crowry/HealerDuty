@@ -58,6 +58,8 @@ var ground_range_preview: MeshInstance3D
 var ground_footprint_preview: MeshInstance3D
 var pending_ground_skill_id := ""
 var pending_ground_skill_rank := 0
+var active_warp_cast_ground_position := Vector3.ZERO
+var active_warp_cast_ground_position_valid := false
 var last_perception_tiers: Dictionary = {}
 var selection_ring_nodes: Dictionary = {}
 var field_mode := false
@@ -88,6 +90,10 @@ var _player_routine_ui_signature: Dictionary = {}
 var _player_growth_ui_signature: Dictionary = {}
 var teleport_menu: PopupMenu
 var pending_teleport_rank := 0
+var warp_rank_menu: PopupMenu
+var warp_destination_menu: PopupMenu
+var pending_warp_rank := 0
+var pending_warp_destination := ""
 
 
 func _ready() -> void:
@@ -109,6 +115,7 @@ func _ready() -> void:
 	camera = FieldBuilder.create_camera(self, player.global_position)
 	_connect_hud()
 	_create_teleport_menu()
+	_create_warp_menus()
 	_disable_hud_focus($HUD)
 	if _load_core():
 		_configure_monster_routines(core)
@@ -138,6 +145,7 @@ func _ready() -> void:
 func _connect_hud() -> void:
 	hud.entity_selected.connect(_select_entity)
 	hud.skill_requested.connect(_submit_skill)
+	hud.warp_memo_requested.connect(_register_warp_memo)
 	hud.skill_rank_use_requested.connect(_submit_skill)
 	hud.skill_rank_selection_requested.connect(_select_skill_rank)
 	hud.sense_requested.connect(_advance_sense)
@@ -1753,6 +1761,7 @@ func _advance_core_combat_tick() -> int:
 	queries = core.call("npc_spatial_queries_with_los", line_of_sight)
 	_record_performance_since("core_los_replan", plan_started_usec, _spatial_query_pair_count(queries))
 	var spatial: Dictionary = _collect_npc_spatial_results(queries)
+	_refresh_active_warp_cast_ground_query()
 	var core_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var result := -2
 	var player_routine_running := _player_routine_auto_enabled and field_mode and not training_fixture_mode and not _load_sync_pending
@@ -1796,6 +1805,7 @@ func _advance_core_combat_tick() -> int:
 		_player_routine_manual_suppression_ticks -= 1
 	_record_performance_since("core_advance", core_started_usec, 1)
 	if result >= 0:
+		_clear_finished_warp_cast_ground_position()
 		_apply_field_lifecycle_events()
 		if not _apply_world_transfers():
 			return -2
@@ -1845,6 +1855,8 @@ func _apply_world_transfers() -> bool:
 			_clear_player_routine_movement()
 			_player_manual_movement_active = false
 			_player_routine_manual_suppression_ticks = 0
+			if int(transfer.get("ground_unit_id", -1)) >= 0:
+				hud.set_feedback("ワープポータルを通過しました。")
 		last_follow_targets.clear()
 		last_follow_target_frames.clear()
 		last_movement_signatures.clear()
@@ -2454,7 +2466,22 @@ func _submit_ground_target(screen_position: Vector2) -> void:
 		return
 	var position: Vector3 = query["position"]
 	var queued := false
-	if pending_ground_skill_rank > 0:
+	if pending_ground_skill_id == "al_warp":
+		var destination_name := "memo" if pending_warp_destination.begins_with("memo_") else "save_point"
+		var memo_slot := int(pending_warp_destination.trim_prefix("memo_")) if destination_name == "memo" else -1
+		queued = core.call(
+			"queue_warp_portal",
+			actor_id,
+			pending_warp_rank,
+			destination_name,
+			memo_slot,
+			position.x,
+			position.y,
+			position.z,
+			bool(query["valid_ground"]),
+			int(query["line_of_sight"])
+		)
+	elif pending_ground_skill_rank > 0:
 		queued = core.call(
 			"queue_skill_at_ground_rank",
 			actor_id,
@@ -2478,15 +2505,64 @@ func _submit_ground_target(screen_position: Vector2) -> void:
 			int(query["line_of_sight"])
 		)
 	if queued:
-		hud.set_feedback("ニューマの設置位置を要求しました。")
+		if pending_ground_skill_id == "al_warp":
+			active_warp_cast_ground_position = position
+			active_warp_cast_ground_position_valid = true
+		hud.set_feedback("ワープポータルを設置位置 (%.1f, %.1f) へ要求しました。" % [position.x, position.z] if pending_ground_skill_id == "al_warp" else "ニューマの設置位置を要求しました。")
 		_cancel_ground_targeting(false)
 	else:
 		hud.set_feedback("設置要求を受け付けられません: %s" % str(core.call("last_error")))
 
 
+func _refresh_active_warp_cast_ground_query() -> void:
+	if not active_warp_cast_ground_position_valid or core == null or player == null:
+		return
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	if player_id < 0:
+		return
+	var cast: Dictionary = core.call("combat_status", player_id).get("cast", {})
+	if str(cast.get("skill_id", "")) != "al_warp":
+		return
+	var position := active_warp_cast_ground_position
+	var space := get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(
+		position + Vector3.UP * 12.0,
+		position - Vector3.UP * 12.0
+	)
+	ray.collision_mask = 1
+	var hit := space.intersect_ray(ray)
+	var ground := hit.get("collider") as Node3D if not hit.is_empty() else null
+	var hit_position: Vector3 = hit.get("position", Vector3.ZERO)
+	var valid_ground := ground != null and ground.is_in_group("ground_surface") and absf(hit_position.y - position.y) <= 0.25
+	var line_of_sight := _ground_line_of_sight(position, ground) if valid_ground else 2
+	core.call(
+		"set_ground_position_result",
+		player_id,
+		position.x,
+		position.y,
+		position.z,
+		valid_ground,
+		line_of_sight
+	)
+
+
+func _clear_finished_warp_cast_ground_position() -> void:
+	if not active_warp_cast_ground_position_valid or core == null:
+		return
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	if player_id < 0:
+		active_warp_cast_ground_position_valid = false
+		return
+	var cast: Dictionary = core.call("combat_status", player_id).get("cast", {})
+	if str(cast.get("skill_id", "")) != "al_warp":
+		active_warp_cast_ground_position_valid = false
+
+
 func _cancel_ground_targeting(show_feedback := true) -> void:
 	pending_ground_skill_id = ""
 	pending_ground_skill_rank = 0
+	pending_warp_rank = 0
+	pending_warp_destination = ""
 	if is_instance_valid(ground_range_preview):
 		ground_range_preview.visible = false
 	if is_instance_valid(ground_footprint_preview):
@@ -2561,6 +2637,26 @@ func _sync_ground_units() -> void:
 			add_child(node)
 			ground_unit_nodes[unit_id] = node
 		node.global_position = Vector3(float(unit.get("x", 0.0)), float(unit.get("y", 0.0)) + 0.045, float(unit.get("z", 0.0)))
+		var portal: Dictionary = unit.get("warp_portal", {})
+		var state_label := node.get_node_or_null("PortalState") as Label3D
+		if not portal.is_empty():
+			if state_label == null:
+				state_label = Label3D.new()
+				state_label.name = "PortalState"
+				state_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				state_label.no_depth_test = true
+				state_label.font_size = 28
+				state_label.outline_size = 5
+				node.add_child(state_label)
+			state_label.visible = true
+			state_label.text = ("PORTAL OPEN · %d" % int(portal.get("remaining_entries", 0))) if bool(portal.get("active", false)) else "PORTAL WAIT"
+			state_label.position = Vector3.UP * 0.42
+			var material := node.material_override as StandardMaterial3D
+			material.albedo_color = Color(0.15, 0.9, 0.72, 0.42) if bool(portal.get("active", false)) else Color(1.0, 0.68, 0.12, 0.38)
+		else:
+			if state_label != null:
+				state_label.visible = false
+			(node.material_override as StandardMaterial3D).albedo_color = Color(0.12, 0.72, 1.0, 0.22)
 	for unit_id in ground_unit_nodes.keys():
 		if not live_ids.has(unit_id):
 			var stale := ground_unit_nodes[unit_id] as Node
@@ -2582,6 +2678,12 @@ func _submit_skill(skill_id: String, requested_rank: int = 0) -> void:
 	var transfer: Dictionary = presentation.get("world_transfer", {})
 	if str(transfer.get("kind", "")) == "teleport":
 		_open_teleport_menu(presentation, requested_rank)
+		return
+	if str(transfer.get("kind", "")) == "warp_portal":
+		if requested_rank > 0:
+			_open_warp_destination_menu(presentation, requested_rank)
+		else:
+			_open_warp_rank_menu(presentation)
 		return
 	if str(presentation.get("target_rule", "")) == "ground_position":
 		pending_ground_skill_id = skill_id
@@ -2609,6 +2711,102 @@ func _create_teleport_menu() -> void:
 	teleport_menu.name = "TeleportDestinationMenu"
 	teleport_menu.id_pressed.connect(_on_teleport_destination_selected)
 	add_child(teleport_menu)
+
+
+func _create_warp_menus() -> void:
+	warp_rank_menu = PopupMenu.new()
+	warp_rank_menu.name = "WarpPortalRankMenu"
+	warp_rank_menu.id_pressed.connect(_on_warp_rank_selected)
+	add_child(warp_rank_menu)
+	warp_destination_menu = PopupMenu.new()
+	warp_destination_menu.name = "WarpPortalDestinationMenu"
+	warp_destination_menu.id_pressed.connect(_on_warp_destination_selected)
+	add_child(warp_destination_menu)
+
+
+func _open_warp_rank_menu(presentation: Dictionary) -> void:
+	var state: Dictionary = core.call("world_transfer_state")
+	if bool(state.get("no_warp", false)):
+		hud.set_feedback("このmapではワープポータルを使えません。")
+		return
+	var learned_rank := int(presentation.get("learned_rank", 0))
+	var maximum_rank := int(presentation.get("max_rank", 0))
+	var available_rank := maximum_rank if bool(presentation.get("practice_fixture", false)) else learned_rank
+	if available_rank < 1 or maximum_rank < 1:
+		hud.set_feedback("ワープポータルの習得ランクがありません。")
+		return
+	warp_rank_menu.clear()
+	for rank in range(1, mini(available_rank, maximum_rank) + 1):
+		var parameters: Dictionary = presentation.get("rank_parameters", [])[rank - 1]
+		var duration_seconds := float(parameters.get("effect_duration_ticks", 0)) / 20.0
+		warp_rank_menu.add_item("rank %d / SP %d / %.0f秒" % [rank, int(parameters.get("mana_cost", 0)), duration_seconds], rank)
+	var mouse_position := Vector2i(get_viewport().get_mouse_position())
+	warp_rank_menu.popup(Rect2i(mouse_position, Vector2i.ONE))
+
+
+func _on_warp_rank_selected(rank: int) -> void:
+	var presentation: Dictionary = hud.skill_presentation("al_warp")
+	_open_warp_destination_menu(presentation, rank)
+
+
+func _open_warp_destination_menu(presentation: Dictionary, rank: int) -> void:
+	var state: Dictionary = core.call("world_transfer_state")
+	if bool(state.get("no_warp", false)):
+		hud.set_feedback("このmapではワープポータルを使えません。")
+		return
+	var available_rank := int(presentation.get("max_rank", 0)) if bool(presentation.get("practice_fixture", false)) else int(presentation.get("learned_rank", 0))
+	if rank < 1 or rank > available_rank:
+		hud.set_feedback("ワープポータルrankが習得範囲外です。")
+		return
+	var map_id := str(state.get("map_id", ""))
+	var transfer: Dictionary = presentation.get("world_transfer", {})
+	var options: PackedStringArray = transfer.get("rank_%d_destinations" % rank, PackedStringArray())
+	var save_point: Dictionary = state.get("save_point", {})
+	var memos: Array = state.get("memo_points", [])
+	warp_destination_menu.clear()
+	pending_warp_rank = rank
+	for option in options:
+		var label := ""
+		if option == "save_point":
+			if save_point.is_empty() or str(save_point.get("map_id", "")) != map_id:
+				continue
+			label = "savepointへ"
+		else:
+			var slot := int(str(option).trim_prefix("memo_"))
+			var memo: Dictionary = {}
+			for candidate in memos:
+				if candidate is Dictionary and int(candidate.get("slot", -1)) == slot:
+					memo = candidate
+					break
+			if memo.is_empty() or str(memo.get("map_id", "")) != map_id:
+				continue
+			label = "memo %dへ" % (slot + 1)
+		warp_destination_menu.add_item(label)
+		warp_destination_menu.set_item_metadata(warp_destination_menu.item_count - 1, option)
+	if warp_destination_menu.item_count == 0:
+		hud.set_feedback("このsceneで使えるsavepoint/memoがありません。")
+		return
+	var mouse_position := Vector2i(get_viewport().get_mouse_position())
+	warp_destination_menu.popup(Rect2i(mouse_position, Vector2i.ONE))
+
+
+func _on_warp_destination_selected(item_id: int) -> void:
+	if item_id < 0 or item_id >= warp_destination_menu.item_count:
+		return
+	pending_warp_destination = str(warp_destination_menu.get_item_metadata(item_id))
+	pending_ground_skill_id = "al_warp"
+	pending_ground_skill_rank = pending_warp_rank
+	hud.set_feedback("転送先を選択しました。次に地面をクリックしてください（Escでキャンセル）。")
+	_update_ground_target_preview(get_viewport().get_mouse_position())
+
+
+func _register_warp_memo() -> void:
+	if core == null or not entity_ids_by_role.has("player"):
+		return
+	if bool(core.call("queue_register_warp_memo", int(entity_ids_by_role["player"]))):
+		hud.set_feedback("現在位置のワープmemo登録を要求しました。")
+	else:
+		hud.set_feedback(_core_feedback("ワープmemo登録を受け付けられませんでした。"))
 
 
 func _open_teleport_menu(presentation: Dictionary, requested_rank: int) -> void:

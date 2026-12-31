@@ -17,7 +17,7 @@ use healer_duty_core::{
     RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillActivationKind,
     SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
     TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TrainingCommand,
-    WorldPosition, WorldTransfer,
+    WarpPortalDestination, WorldPosition, WorldTransfer,
 };
 
 struct HealerDutyExtension;
@@ -253,7 +253,45 @@ impl HealerCore {
             let empty = VarDictionary::new();
             state.set("save_point", &empty);
         }
+        let mut memos = VarArray::new();
+        if let Some(actor) = self.player_id {
+            for (slot, point) in self.simulation.warp_memo_points(actor).iter().enumerate() {
+                let position = point.position();
+                let mut memo = VarDictionary::new();
+                memo.set("slot", i64::try_from(slot).unwrap_or(i64::MAX));
+                memo.set("map_id", point.map_id());
+                memo.set("x", f64::from(position.x()));
+                memo.set("y", f64::from(position.y()));
+                memo.set("z", f64::from(position.z()));
+                memos.push(&memo);
+            }
+        }
+        state.set("memo_points", &memos);
         state
+    }
+
+    #[func]
+    fn warp_memo_points(&self, actor_raw: i64) -> VarArray {
+        let mut points = VarArray::new();
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            return points;
+        };
+        for (slot, point) in self
+            .simulation
+            .warp_memo_points(EntityId::from_raw(actor))
+            .iter()
+            .enumerate()
+        {
+            let position = point.position();
+            let mut memo = VarDictionary::new();
+            memo.set("slot", i64::try_from(slot).unwrap_or(i64::MAX));
+            memo.set("map_id", point.map_id());
+            memo.set("x", f64::from(position.x()));
+            memo.set("y", f64::from(position.y()));
+            memo.set("z", f64::from(position.z()));
+            points.push(&memo);
+        }
+        points
     }
 
     #[func]
@@ -1497,19 +1535,41 @@ impl HealerCore {
                 ground_view.set("no_damage", ground.no_damage());
                 ground_view.set("no_enemy", ground.no_enemy());
                 ground_view.set("no_reiteration", ground.no_reiteration());
+                ground_view.set("no_overlap", ground.no_overlap());
+                ground_view.set("no_foot_set", ground.no_foot_set());
+                ground_view.set(
+                    "active_instance_limit",
+                    ground.active_instance_limit().map(i64::from).unwrap_or(0),
+                );
                 ground_view.set("ranged_single_unit", ground.ranged_single_unit());
                 dictionary.set("ground_unit", &ground_view);
             }
-            if skill.world_transfer().is_some() {
+            if let Some(world_transfer) = skill.world_transfer() {
                 let mut transfer = VarDictionary::new();
-                transfer.set("kind", "teleport");
-                let mut rank_one = PackedStringArray::new();
-                rank_one.push("random");
-                transfer.set("rank_1_destinations", &rank_one);
-                let mut rank_two = PackedStringArray::new();
-                rank_two.push("random");
-                rank_two.push("save_point");
-                transfer.set("rank_2_destinations", &rank_two);
+                match world_transfer {
+                    healer_duty_core::SkillWorldTransfer::Teleport => {
+                        transfer.set("kind", "teleport");
+                        let mut rank_one = PackedStringArray::new();
+                        rank_one.push("random");
+                        transfer.set("rank_1_destinations", &rank_one);
+                        let mut rank_two = PackedStringArray::new();
+                        rank_two.push("random");
+                        rank_two.push("save_point");
+                        transfer.set("rank_2_destinations", &rank_two);
+                    }
+                    healer_duty_core::SkillWorldTransfer::WarpPortal => {
+                        transfer.set("kind", "warp_portal");
+                        for rank in 1..=4 {
+                            let mut choices = PackedStringArray::new();
+                            choices.push("save_point");
+                            for slot in 0..rank - 1 {
+                                let choice = format!("memo_{slot}");
+                                choices.push(&choice);
+                            }
+                            transfer.set(format!("rank_{rank}_destinations"), &choices);
+                        }
+                    }
+                }
                 dictionary.set("world_transfer", &transfer);
             }
             dictionary.set(
@@ -2733,6 +2793,87 @@ impl HealerCore {
     }
 
     #[func]
+    fn queue_warp_portal(
+        &mut self,
+        actor_raw: i64,
+        skill_rank_raw: i64,
+        destination_name: GString,
+        memo_slot_raw: i64,
+        x: f64,
+        y: f64,
+        z: f64,
+        ground_valid: bool,
+        line_of_sight_raw: i64,
+    ) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        let Ok(skill_rank) = u8::try_from(skill_rank_raw) else {
+            self.last_error = Some("AL_WARP rank must be between 1 and 4".to_owned());
+            return false;
+        };
+        let destination = match destination_name.to_string().as_str() {
+            "save_point" => WarpPortalDestination::SavePoint,
+            "memo" => match u8::try_from(memo_slot_raw) {
+                Ok(slot) => WarpPortalDestination::Memo { slot },
+                Err(_) => {
+                    self.last_error =
+                        Some("AL_WARP memo slot must be between 0 and 255".to_owned());
+                    return false;
+                }
+            },
+            _ => {
+                self.last_error = Some("AL_WARP destination is invalid".to_owned());
+                return false;
+            }
+        };
+        let line_of_sight = match line_of_sight_raw {
+            0 => LineOfSight::Clear,
+            1 => LineOfSight::Blocked,
+            2 => LineOfSight::NotQueried,
+            _ => {
+                self.last_error = Some("ground LOS must be 0, 1, or 2".to_owned());
+                return false;
+            }
+        };
+        let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+            Ok(position) => position,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let actor = EntityId::from_raw(actor);
+        self.pending_requests.push(CombatRequest::warp_portal(
+            actor,
+            destination,
+            skill_rank,
+            position,
+        ));
+        self.pending_ground_positions.push(GroundPositionQuery::new(
+            actor,
+            position,
+            ground_valid,
+            line_of_sight,
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn queue_register_warp_memo(&mut self, actor_raw: i64) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        self.pending_requests
+            .push(CombatRequest::register_warp_memo(EntityId::from_raw(actor)));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
     fn take_world_transfers(&mut self) -> VarArray {
         let mut transfers = VarArray::new();
         for transfer in std::mem::take(&mut self.world_transfers) {
@@ -2747,6 +2888,12 @@ impl HealerCore {
             item.set("x", f64::from(position.x()));
             item.set("y", f64::from(position.y()));
             item.set("z", f64::from(position.z()));
+            if let Some(ground_unit_id) = transfer.ground_unit_id() {
+                item.set(
+                    "ground_unit_id",
+                    i64::try_from(ground_unit_id.as_u64()).unwrap_or(i64::MAX),
+                );
+            }
             transfers.push(&item);
         }
         transfers
@@ -2907,6 +3054,25 @@ impl HealerCore {
                 "expires_at_tick",
                 i64::try_from(unit.expires_at_tick()).unwrap_or(i64::MAX),
             );
+            if let Some(portal) = unit.warp_portal() {
+                let mut portal_view = VarDictionary::new();
+                portal_view.set("skill_rank", i64::from(portal.skill_rank()));
+                portal_view.set("destination_map_id", portal.destination_map_id());
+                portal_view.set("destination_x", f64::from(portal.destination().x()));
+                portal_view.set("destination_y", f64::from(portal.destination().y()));
+                portal_view.set("destination_z", f64::from(portal.destination().z()));
+                portal_view.set(
+                    "opens_at_tick",
+                    i64::try_from(portal.opens_at_tick()).unwrap_or(i64::MAX),
+                );
+                portal_view.set(
+                    "expires_at_tick",
+                    i64::try_from(portal.expires_at_tick()).unwrap_or(i64::MAX),
+                );
+                portal_view.set("remaining_entries", i64::from(portal.remaining_entries()));
+                portal_view.set("active", portal.active());
+                value.set("warp_portal", &portal_view);
+            }
             units.push(&value);
         }
         units
@@ -3800,6 +3966,8 @@ impl HealerCore {
                             CombatRequest::UseSkill { actor, .. }
                             | CombatRequest::UseSkillAtGround { actor, .. }
                             | CombatRequest::Teleport { actor, .. }
+                            | CombatRequest::WarpPortal { actor, .. }
+                            | CombatRequest::RegisterWarpMemo { actor }
                             | CombatRequest::CancelCast { actor }
                             | CombatRequest::UseItem { actor, .. }
                             | CombatRequest::NormalAttack { actor, .. }
@@ -4283,6 +4451,13 @@ impl HealerCore {
                         dictionary.set("reason", reason.to_string());
                     }
                 }
+                CombatEvent::WarpMemoRegistered { actor, slot } => {
+                    dictionary.set("kind", "warp_memo_registered");
+                    dictionary.set("actor", godot_id(*actor));
+                    if *actor == player {
+                        dictionary.set("slot", i64::from(*slot));
+                    }
+                }
                 CombatEvent::BossPhaseChanged { actor, phase_name } => {
                     dictionary.set("kind", "boss_phase_changed");
                     dictionary.set("actor", godot_id(*actor));
@@ -4404,6 +4579,11 @@ impl HealerCore {
                     dictionary.set("target", godot_id(*target));
                     dictionary.set("skill_id", skill_id.as_str());
                     dictionary.set("reason", reason.to_string());
+                }
+                CombatEvent::WarpMemoRegistered { actor, slot } => {
+                    dictionary.set("kind", "warp_memo_registered");
+                    dictionary.set("actor", godot_id(*actor));
+                    dictionary.set("slot", i64::from(*slot));
                 }
                 CombatEvent::BossPhaseChanged { actor, phase_name } => {
                     dictionary.set("kind", "boss_phase_changed");

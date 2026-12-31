@@ -70,7 +70,8 @@ pub use simulation::{
     RejectedCombatRequest, RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary,
     RewardedMonster, SaveError, SaveValidationError, Simulation, SimulationError, SimulationEvent,
     SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TeleportDestination,
-    TeleportPlacement, TickResult, TrainingCommand, WorldTransfer,
+    TeleportPlacement, TickResult, TrainingCommand, WarpPortalDestination, WarpPortalProjection,
+    WorldTransfer,
 };
 pub use space::{
     GroundPositionQuery, LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery,

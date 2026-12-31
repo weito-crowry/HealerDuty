@@ -58,12 +58,13 @@
     {"id":"minor_mana_potion", "display_name":"小魔力薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_mp", "amount":30}, "cooldown_ticks":40},
     {"id":"forest_fiber", "display_name":"森の繊維", "kind":"material"},
     {"id":"guardian_core", "display_name":"守護者の核", "kind":"material", "stack_cap":10},
+    {"id":"blue_gemstone", "display_name":"ブルージェムストーン", "kind":"material", "stack_cap":99},
     {"id":"healing_staff", "display_name":"治癒杖", "kind":"equipment", "equipment":{"slot":"weapon", "weapon_type":"staff", "attack":10, "weapon_level":3, "range_m":1, "stat_bonuses":{"int":2}}},
     {"id":"cloth_armor", "display_name":"布の防具", "kind":"equipment", "equipment":{"slot":"armor", "stat_bonuses":{"vit":1}}},
     {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}}
   ],
   "loot_tables": [
-    {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500}]},
+    {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500},{"item_id":"blue_gemstone", "count":1, "chance_basis_points":3500}]},
     {"id":"wolf_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":2500},{"item_id":"forest_fiber", "count":1, "chance_basis_points":6500}]},
     {"id":"spider_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":3000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5500}]},
     {"id":"caster_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":4000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5000}]},
@@ -878,59 +879,73 @@
         "healer"
       ],
       "display_name": "ワープポータル (AL_WARP)",
-      "description": "地面設置・Gemstone・destination依存のため効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
-      "target": "self_only",
-      "range_m": 1,
-      "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "description": "rankに応じたsavepointまたはmemo先を選び、地面に5〜20秒のportalを設置します。Blue Gemstoneを1個消費します。",
+      "execution_state": "implemented",
+      "world_transfer": "warp_portal",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": true,
+      "mana_cost": 35,
+      "cast_ticks": 20,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
       "recovery_ticks": 0,
-      "interrupt_on_movement": false,
+      "interrupt_on_movement": true,
+      "dex_cast_reduction": true,
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 35,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 9,
+          "effect": {"duration_ticks": 100}
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 32,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 9,
+          "effect": {"duration_ticks": 200}
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 29,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 9,
+          "effect": {"duration_ticks": 300}
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
-          "cast_ticks": 0,
+          "execution_state": "implemented",
+          "mana_cost": 26,
+          "cast_ticks": 20,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 9,
+          "effect": {"duration_ticks": 400}
         }
-      ]
+      ],
+      "ground_unit": {
+        "layout": 0,
+        "duration_ticks": 400,
+        "no_reiteration": true,
+        "no_overlap": true,
+        "no_foot_set": true,
+        "active_instance_limit": 3
+      }
     },
         {
       "id": "al_incagi",
@@ -4757,6 +4772,7 @@
         {"item_id":"healing_staff", "buy_price":20, "sell_price":7},
         {"item_id":"cloth_armor", "buy_price":15, "sell_price":5},
         {"item_id":"sensing_charm", "buy_price":18, "sell_price":6},
+        {"item_id":"blue_gemstone", "buy_price":2, "sell_price":1},
         {"item_id":"forest_fiber", "sell_price":1},
         {"item_id":"guardian_core", "sell_price":5}
       ]

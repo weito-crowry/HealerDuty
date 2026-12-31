@@ -13,6 +13,7 @@ signal camp_rescue_requested
 signal hunting_mode_requested(mode: String)
 signal autonomous_hunting_toggle_requested
 signal skill_requested(skill_id: String)
+signal warp_memo_requested
 signal skill_rank_use_requested(skill_id: String, rank: int)
 signal skill_rank_selection_requested(skill_id: String, rank: int)
 signal skill_node_learn_requested(node_id: String)
@@ -100,6 +101,8 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
 @onready var progression_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ProgressionToggle
 @onready var teleport_button: Button = $Layout/CommandPanel/Content/UtilityRow/TeleportButton
+@onready var warp_button: Button = $Layout/CommandPanel/Content/UtilityRow/WarpButton
+@onready var warp_memo_button: Button = $Layout/CommandPanel/Content/UtilityRow/WarpMemoButton
 @onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
 @onready var combat_log_rows: VBoxContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll
@@ -254,6 +257,8 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
 	teleport_button.pressed.connect(func(): skill_requested.emit("al_teleport"))
+	warp_button.pressed.connect(func(): skill_requested.emit("al_warp"))
+	warp_memo_button.pressed.connect(func(): warp_memo_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.pressed.connect(func(): pause_requested.emit())
 	operation_tab_button.pressed.connect(func(): select_command_tab("operation"))
 	messages_tab_button.pressed.connect(func(): select_command_tab("messages"))
@@ -1703,6 +1708,7 @@ func configure_skills(presentations: Array) -> bool:
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
 	_update_teleport_button()
+	_update_warp_buttons()
 	_update_hotbar_layout()
 	return true
 
@@ -1727,6 +1733,17 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 			var transfer: Variant = value.get("world_transfer", null)
 			if not transfer is Dictionary or str(transfer.get("kind", "")) != "teleport" or transfer.get("rank_1_destinations") != PackedStringArray(["random"]) or transfer.get("rank_2_destinations") != PackedStringArray(["random", "save_point"]):
 				return false
+		if skill_id == "al_warp":
+			var transfer: Variant = value.get("world_transfer", null)
+			if not transfer is Dictionary or str(transfer.get("kind", "")) != "warp_portal":
+				return false
+			for rank in range(1, 5):
+				var choices: Variant = transfer.get("rank_%d_destinations" % rank, null)
+				var expected := PackedStringArray(["save_point"])
+				for slot in range(rank - 1):
+					expected.append("memo_%d" % slot)
+				if choices != expected:
+					return false
 		for index in range(rank_parameters.size()):
 			var parameters: Variant = rank_parameters[index]
 			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or str(parameters.get("execution_state", "")) not in ["implemented", "legacy_compatible", "not_implemented"]:
@@ -1755,6 +1772,7 @@ func sync_skill_presentations(presentations: Array) -> void:
 			updated[str(value.get("id", ""))] = value.duplicate(true)
 	_skills_by_id = updated
 	_update_teleport_button()
+	_update_warp_buttons()
 	for slot in _skill_slots:
 		var skill_id := str(slot.get("skill_id"))
 		if _skills_by_id.has(skill_id):
@@ -1773,6 +1791,17 @@ func _update_teleport_button() -> void:
 	var learned := int(skill.get("learned_rank", 0)) > 0 or bool(skill.get("practice_fixture", false))
 	teleport_button.visible = not skill.is_empty() and learned
 	teleport_button.disabled = skill.is_empty() or not learned
+
+
+func _update_warp_buttons() -> void:
+	var skill: Dictionary = _skills_by_id.get("al_warp", {})
+	var learned_rank := int(skill.get("learned_rank", 0))
+	var learned := learned_rank > 0 or bool(skill.get("practice_fixture", false))
+	warp_button.visible = learned
+	warp_button.disabled = not learned
+	warp_memo_button.visible = learned_rank >= 2
+	warp_memo_button.disabled = learned_rank < 2
+	warp_memo_button.tooltip_text = "AL_WARP rank 2以上。現在位置をactor別memoへ登録します。"
 
 
 func _emit_skill_request(skill_id: String) -> void:
@@ -2103,7 +2132,8 @@ func _combat_feedback_text(event: Dictionary) -> String:
 		"mana_restored": return "%sが%sのMPを回復%s" % [source, target, amount_text]
 		"boss_phase_changed": return "%sが%sへ移行" % [source, str(event.get("phase_name", "新たな段階"))]
 		"attack_blocked": return "%sへの遠距離物理攻撃をニューマが遮断" % target
-		"ground_unit_placed": return "%sがニューマを設置" % source
+		"ground_unit_placed": return "%sが%sを設置" % [source, skill_name]
+		"warp_memo_registered": return "%sの現在位置をワープmemoへ登録" % source
 		_: return ""
 
 
@@ -2133,10 +2163,18 @@ func _feedback_actor_name(event: Dictionary, prefix: String) -> String:
 
 func _rejection_name(reason: String) -> String:
 	match reason:
+		"blue_gemstone_not_owned": return "ブルージェムストーンがありません"
+		"warp_portal_forbidden": return "このmapではワープポータルを使えません"
+		"warp_portal_destination_unavailable": return "選択した転送先をこのsceneでは使えません"
+		"warp_memo_registration_forbidden": return "このmapではmemoを登録できません"
+		"ground_unit_capacity_reached": return "同時設置できるワープポータルは3つまでです"
+		"ground_unit_overlap": return "ほかの地面ユニットと重なります"
 		"skill_effect_not_implemented": return "この効果は後続段階で実装します"
-		"insufficient_mana": return "MP不足"
-		"target_out_of_range": return "射程外"
+		"not_enough_mana": return "MP不足"
+		"out_of_range": return "射程外"
 		"line_of_sight_blocked": return "視線が通らない"
+		"ground_position_unavailable", "line_of_sight_unavailable": return "地面位置を確認できません"
+		"invalid_ground": return "設置できない地面です"
 		"global_cooldown": return "共通クールダウン中"
 		"recovery": return "行動回復中"
 		"cooldown": return "クールダウン中"

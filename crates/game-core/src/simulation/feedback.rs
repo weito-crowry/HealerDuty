@@ -30,6 +30,7 @@ pub enum CombatFeedbackKind {
     NormalAttack,
     AttackBlocked,
     GroundUnitPlaced,
+    WarpMemoRegistered,
 }
 
 impl CombatFeedbackKind {
@@ -54,6 +55,7 @@ impl CombatFeedbackKind {
             Self::NormalAttack => "normal_attack",
             Self::AttackBlocked => "attack_blocked",
             Self::GroundUnitPlaced => "ground_unit_placed",
+            Self::WarpMemoRegistered => "warp_memo_registered",
         }
     }
 }
@@ -293,6 +295,12 @@ impl Simulation {
                     let mut draft = FeedbackDraft::new(CombatFeedbackKind::GroundUnitPlaced);
                     draft.source = visible_id(*actor, &visible);
                     add_known_skill(&mut draft, observer, *actor, skill_id, content);
+                    push(&mut events, draft);
+                }
+                CombatEvent::WarpMemoRegistered { actor, .. } if *actor == observer => {
+                    let mut draft = FeedbackDraft::new(CombatFeedbackKind::WarpMemoRegistered);
+                    draft.source = visible_id(*actor, &visible);
+                    add_known_skill(&mut draft, observer, *actor, "al_warp", content);
                     push(&mut events, draft);
                 }
                 _ => {}
@@ -690,6 +698,7 @@ impl Simulation {
                 | CombatEvent::Revived { .. }
                 | CombatEvent::CastStarted { .. }
                 | CombatEvent::GroundUnitPlaced { .. }
+                | CombatEvent::WarpMemoRegistered { .. }
                 | CombatEvent::BossSummonSkipped { .. } => {}
             }
         }

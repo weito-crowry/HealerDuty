@@ -1080,6 +1080,7 @@ fn sample_trial(
                 | CombatEvent::CastCancelled { .. }
                 | CombatEvent::BossPhaseChanged { .. }
                 | CombatEvent::GroundUnitPlaced { .. }
+                | CombatEvent::WarpMemoRegistered { .. }
                 | CombatEvent::BossSummonSkipped { .. } => {}
             }
         }

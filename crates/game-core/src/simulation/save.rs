@@ -447,6 +447,30 @@ impl Simulation {
         {
             return Err(invalid(SaveValidationError::InvalidWorld));
         }
+        if self
+            .world_transfer
+            .warp_memos()
+            .iter()
+            .any(|(actor, points)| {
+                !self.character_ids.contains_key(actor)
+                    || points.len() > 3
+                    || points.iter().any(|point| {
+                        point.map_id().is_empty()
+                            || point.map_id().len() > 64
+                            || !point.map_id().bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                            })
+                            || !point.position().is_finite()
+                    })
+                    || points.iter().enumerate().any(|(index, point)| {
+                        points[..index]
+                            .iter()
+                            .any(|previous| previous.map_id() == point.map_id())
+                    })
+            })
+        {
+            return Err(invalid(SaveValidationError::InvalidWorld));
+        }
         if self.practice_access {
             return Err(SaveError::PracticeAccess);
         }
@@ -650,6 +674,25 @@ impl Simulation {
                     .skill(unit.skill_id())
                     .and_then(|skill| skill.ground_unit())
                     .is_none_or(|definition| definition.layout() != unit.layout())
+                || unit.warp_portal().is_some_and(|portal| {
+                    unit.skill_id() != "al_warp"
+                        || !(1..=4).contains(&portal.skill_rank())
+                        || portal.destination().map_id()
+                            != self.world_transfer.current_map_id().unwrap_or_default()
+                        || portal.destination().map_id().is_empty()
+                        || !portal.destination().position().is_finite()
+                        || portal.opens_at_tick() >= unit.expires_at_tick()
+                        || portal.remaining_entries() == 0
+                        || portal.remaining_entries() > portal.skill_rank().saturating_add(6)
+                        || portal.entered_actors().iter().any(|actor| {
+                            !self.field_actors.get(actor).is_some_and(|registration| {
+                                matches!(
+                                    registration.identity().kind(),
+                                    FieldActorKind::Player | FieldActorKind::PartyMember
+                                )
+                            })
+                        })
+                })
         }) {
             return Err(invalid(SaveValidationError::InvalidGroundState));
         }

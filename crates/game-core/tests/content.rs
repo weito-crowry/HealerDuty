@@ -600,6 +600,7 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
                         | "al_cure"
                         | "al_ruwach"
                         | "al_teleport"
+                        | "al_warp"
                         | "al_holylight"
                         | "al_pneuma"
                 ) {
@@ -1276,7 +1277,12 @@ fn skill_tree_and_item_shop_content_rejects_invalid_references_and_cycles() {
 
     let mut stacked_equipment: serde_json::Value =
         serde_json::from_str(&phase7cd_content_fixture()).unwrap();
-    stacked_equipment["items"][4]["stack_cap"] = serde_json::json!(2);
+    stacked_equipment["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["id"] == "healing_staff")
+        .unwrap()["stack_cap"] = serde_json::json!(2);
     let error = ContentPack::load_json("stacked-equipment.json", &stacked_equipment.to_string())
         .unwrap_err();
     assert!(
