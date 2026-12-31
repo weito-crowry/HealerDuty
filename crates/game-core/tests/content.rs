@@ -601,6 +601,7 @@ fn acolyte_and_eligible_novice_rank_catalog_has_costs_prerequisites_and_quest_bo
                         | "al_ruwach"
                         | "al_teleport"
                         | "al_warp"
+                        | "al_holywater"
                         | "al_holylight"
                         | "al_pneuma"
                 ) {

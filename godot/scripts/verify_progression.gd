@@ -343,6 +343,10 @@ func _verify_progression() -> void:
 	var latest_target := next_target
 	var latest_growth: Dictionary = post_battle_growth
 	var encounter_number := 4
+	if OS.get_cmdline_user_args().has("aqua-only"):
+		var aqua_passed := await _verify_aqua_benedicta_from_progression(main, core, hud, player_id)
+		_finish(0 if aqua_passed else 1)
+		return
 	print("PROGRESSION_WARP_FARM_START job_level=%d skill_points=%d wallet=%d" % [int(latest_growth.get("job_level", 1)), int(latest_growth.get("unspent_skill_points", 0)), int(latest_growth.get("wallet", 0))])
 	# Job Lv.8 provides the five unspent points for the AL_WARP prerequisite chain
 	# after Barrier; the additional point unlocks HP Basic after that chain.
@@ -708,6 +712,100 @@ func _find_warp_point(main: Node, core: Object, body: CharacterBody3D, minimum_d
 			continue
 		return {"position": ground_query.get("position", candidate), "screen_position": screen_position}
 	return {}
+
+
+func _verify_aqua_benedicta_from_progression(main: Node, core: Object, hud: CanvasLayer, player_id: int) -> bool:
+	var player_body := ((main.get("party_nodes") as Dictionary)["player"]) as CharacterBody3D
+	player_body.global_position = Vector3.ZERO
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the player could not reach the safe-camp shop through the normal position adapter")
+		return false
+	main.call("_refresh_hud")
+	hud.call("_set_open_dock", "progression")
+	main.call("_refresh_hud")
+	hud.call("_select_progression_tab", "shop")
+	var safe_camp_available := false
+	for shop in core.call("shop_view"):
+		if shop is Dictionary and str(shop.get("id", "")) == "safe_camp" and bool(shop.get("available", false)):
+			safe_camp_available = true
+	if not safe_camp_available:
+		_fail("the ordinary safe-camp shop was unavailable for Empty Bottle purchase")
+		return false
+	var shop_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/ShopPage/ShopRows") as VBoxContainer
+	var bottles_before := _inventory_stack_count(core, "empty_bottle")
+	var wallet_before := int(core.call("player_progression").get("wallet", 0))
+	var bottle_button := _find_button_meta(shop_rows, "shop_item_id", "empty_bottle")
+	if bottle_button == null or bottle_button.disabled:
+		_fail("the ordinary shop did not expose an affordable Empty Bottle")
+		return false
+	bottle_button.emit_signal("pressed")
+	main.call("_refresh_hud")
+	var after_purchase: Dictionary = core.call("player_progression")
+	if _inventory_stack_count(core, "empty_bottle") != bottles_before + 1 or int(after_purchase.get("wallet", wallet_before)) != wallet_before - 1:
+		_fail("the ordinary shop did not grant exactly one Empty Bottle for one currency")
+		return false
+	var points_before := int(after_purchase.get("unspent_skill_points", 0))
+	if points_before < 1 or not _learn_node_through_hud(hud, main, core, "acolyte_al_holywater_rank_1"):
+		_fail("normal skill progression could not spend one earned point to learn Aqua Benedicta")
+		return false
+	var after_learning: Dictionary = core.call("player_progression")
+	if int(after_learning.get("unspent_skill_points", -1)) != points_before - 1:
+		_fail("Aqua Benedicta learning did not consume exactly one earned point")
+		return false
+	main.call("_refresh_hud")
+	var skill: Dictionary = hud.call("skill_presentation", "al_holywater")
+	var button := hud.get_node("Layout/CommandPanel/Content/UtilityRow/HolyWaterButton") as Button
+	if int(skill.get("learned_rank", 0)) != 1 or not button.visible or button.disabled:
+		_fail("learned Aqua Benedicta did not enable its normal HUD command")
+		return false
+	var bottle_count := _inventory_stack_count(core, "empty_bottle")
+	var holy_water_count := _inventory_stack_count(core, "holy_water")
+	var mp_before := int(core.call("combat_status", player_id).get("current_mp", -1))
+	player_body.global_position = Vector3(6.0, 0.0, 10.0)
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the player could not step onto the visible forest water source")
+		return false
+	button.emit_signal("pressed")
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("the HUD request could not start the water-source cast: %s" % str(core.call("last_error")))
+		return false
+	var started_status: Dictionary = core.call("combat_status", player_id)
+	if started_status.get("cast", {}).is_empty() or int(started_status.get("current_mp", -1)) != mp_before or _inventory_stack_count(core, "empty_bottle") != bottle_count:
+		_fail("cast start spent MP or the bottle before completion")
+		return false
+	var completed := false
+	for _cast_tick in range(120):
+		if int(main.call("_advance_core_combat_tick")) < 0:
+			_fail("the water-source cast could not advance: %s" % str(core.call("last_error")))
+			return false
+		if (core.call("combat_status", player_id).get("cast", {}) as Dictionary).is_empty():
+			completed = true
+			break
+	if not completed or int(core.call("combat_status", player_id).get("current_mp", -1)) != mp_before - 10 or _inventory_stack_count(core, "empty_bottle") != bottle_count - 1 or _inventory_stack_count(core, "holy_water") != holy_water_count + 1 or not "聖水を1個作成" in "\n".join(hud.call("combat_log_messages")):
+		_fail("normal progression did not complete an atomic craft with projected success feedback")
+		return false
+	print("PROGRESSION_AQUA_BENEDICTA_PASS source=earned_skill_point+safe_camp_shop+main_scene_HUD bottle=%d->%d holy_water=%d->%d mp=%d->%d" % [bottle_count, _inventory_stack_count(core, "empty_bottle"), holy_water_count, _inventory_stack_count(core, "holy_water"), mp_before, int(core.call("combat_status", player_id).get("current_mp", -1))])
+	var mp_after_craft := int(core.call("combat_status", player_id).get("current_mp", -1))
+	player_body.global_position = Vector3.ZERO
+	player_body.velocity = Vector3.ZERO
+	if not bool(main.call("_commit_demo_positions")):
+		_fail("the player could not leave the water source through the normal position adapter")
+		return false
+	button.emit_signal("pressed")
+	if int(main.call("_advance_core_combat_tick")) < 0:
+		_fail("the dry-ground rejection request did not reach core")
+		return false
+	var rejected_for_dry_ground := false
+	for rejection in core.call("combat_rejections"):
+		if rejection is Dictionary and str(rejection.get("reason", "")) == "water_required":
+			rejected_for_dry_ground = true
+	if not rejected_for_dry_ground or not "水場で使用してください" in "\n".join(hud.call("combat_log_messages")) or int(core.call("combat_status", player_id).get("current_mp", -1)) != mp_after_craft or _inventory_stack_count(core, "holy_water") != holy_water_count + 1:
+		_fail("dry-ground rejection was not projected without charging resources")
+		return false
+	print("PROGRESSION_AQUA_BENEDICTA_REJECTION_PASS reason=water_required resources_unchanged=true")
+	return true
 
 
 func _fight_target(main: Node, target_id: int, encounter_number: int, probe_locked: bool = false, expected_skill_id: String = "", consume_item_id: String = "") -> Dictionary:

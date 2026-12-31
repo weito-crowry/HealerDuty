@@ -20,6 +20,7 @@
 | Phase 4E/F | actor別NPC個性profileとPhase 4全体の統合自動受入を実装・自動受入済み |
 | Phase 4E2 | AL_PNEUMAのground placement、物理攻撃遮断、ground unit lifecycleを実装・自動受入済み |
 | Phase 4E3-B | AL_WARP、memo、通過回数付きportalを実装・自動受入済み。Windows GUI/OS mouseはNOT_RUN |
+| Phase 4E4 | 水場条件付きAL_HOLYWATERと原子的な聖水製造を実装・自動受入済み。Windows GUI/OS mouseはNOT_RUN |
 | Phase 5A/B | ゲームHUD、対象選択、content参照hotbarを実装・自動受入済み |
 | Phase 5C/D | 独立感知tier、許可済み戦闘feedback、予兆再利用を実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | Phase 5E/F | 戦闘後report、通常party操作、HUD統合操作性を実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
@@ -57,6 +58,8 @@ Phase 4-B1ではAcolyte 15技能と対象Novice継承3技能のID、rank上限�
 Phase 4-B3ではRace/Element/element levelをcontent正本へ追加し、AL_HEALのrank 1〜10、Undead対象可否、Holy属性damageを共通戦闘経路へ接続します。プレイヤーは敵UndeadへAL_HEALをdamageとして使えますが、味方Undeadは対象にできません。NPCは味方Undeadを通常回復できます。既存save schema v6は変更しません。[Phase 4-B3設計・受入](docs/design/phase4b3-race-element-undead-heal.md)を参照してください。
 
 TaskHub #988のRO技能 Phase 4-Dでは、固定rAthena Pre-RE commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`を照合元としてAL_DP/AL_DEMONBANEのpassive learned-rank効果、AL_ANGELUS/AL_CRUCISの防御status、AL_CUREの限定解除をcoreの通常combat経路へ接続します。物理skillと範囲攻撃にも通常攻撃と同じsoft DEF順を使い、未整備statusは識別と解除を行えます。数値、sourceとの差異は[設計記録](docs/design/phase4d-ro-defense-passive-cure.md)、自動受入結果は[TaskHub #988 roadmap](docs/roadmap/phase4d-ro-acolyte.md)に記録します。
+
+Phase 4-E4では固定rAthena Pre-RE原典を照合し、AL_HOLYWATERの水場判定、DEX短縮詠唱、MP/Empty Bottle/Holy Waterの一括確定を既存core cast経路へ接続します。森林demoのshopで空き瓶を購入し、通常field報酬で得たskill pointから技能を習得して、水場へ移動しHUD操作で実際に製造するheadless verifierは `& .\scripts\verify-aqua-benedicta.ps1` です。境界条件とsave schema v7は[Phase 4-E4設計・原典照合](docs/design/phase4e4-aqua-benedicta.md)と[Phase 4ロードマップ](docs/roadmap/phase4-npc-ai.md)に記録します。Windows GUI目視/OS mouseは`NOT_RUN`です。
 
 Phase 6E/Fではforest guardianを通常8体/cap12のregion cycleと分離し、明示交戦、3段階phase、最大2体のadapter確認済み増援、円形/扇形範囲攻撃、明示再戦を追加しました。CLI実戦比較は支援なし473 tickでDefeat、通常skillによる手動支援fixtureは1065 tickでVictoryでした。操作・暫定値・自動受入証跡・Phase 7への引継ぎは[Phase 6ロードマップ](docs/roadmap/phase6-monsters-hunting.md)、[6E/F契約](docs/design/phase6ef-boss-field-integration.md)を参照してください。Windows GUI目視とOS mouse eventは`NOT_RUN`です。
 
@@ -151,6 +154,7 @@ cargo tree -p healer-duty-cli
 & .\scripts\verify-field-roster.ps1
 & .\scripts\verify-boss.ps1
 & .\scripts\verify-progression.ps1
+& .\scripts\verify-aqua-benedicta.ps1
 & .\scripts\verify-save.ps1
 & .\scripts\verify-balance.ps1
 & .\tools\godot\Godot_v4.7.2-stable_win64.exe --headless --path .\godot --quit-after 8

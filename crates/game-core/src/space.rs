@@ -20,6 +20,56 @@ pub struct GroundPositionQuery {
     line_of_sight: LineOfSight,
 }
 
+/// Terrain facts sampled by the engine for an actor's current position.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TerrainAttributes {
+    water: bool,
+}
+
+impl TerrainAttributes {
+    pub const fn new(water: bool) -> Self {
+        Self { water }
+    }
+
+    pub const fn water(self) -> bool {
+        self.water
+    }
+}
+
+/// A fresh terrain-attribute sample tied to one actor and position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerrainAttributesQuery {
+    actor: EntityId,
+    position: WorldPosition,
+    attributes: TerrainAttributes,
+}
+
+impl TerrainAttributesQuery {
+    pub const fn new(
+        actor: EntityId,
+        position: WorldPosition,
+        attributes: TerrainAttributes,
+    ) -> Self {
+        Self {
+            actor,
+            position,
+            attributes,
+        }
+    }
+
+    pub const fn actor(self) -> EntityId {
+        self.actor
+    }
+
+    pub const fn position(self) -> WorldPosition {
+        self.position
+    }
+
+    pub const fn attributes(self) -> TerrainAttributes {
+        self.attributes
+    }
+}
+
 impl GroundPositionQuery {
     pub const fn new(
         actor: EntityId,
@@ -53,6 +103,7 @@ impl GroundPositionQuery {
 pub struct LineOfSightResults {
     pairs: BTreeMap<(EntityId, EntityId), LineOfSight>,
     ground_positions: Vec<GroundPositionQuery>,
+    terrain_attributes: Vec<TerrainAttributesQuery>,
 }
 
 /// Generic candidate destinations requested from a navigation adapter.
@@ -269,6 +320,31 @@ impl LineOfSightResults {
             .copied()
             .filter(|entry| entry.actor == actor)
             .collect()
+    }
+
+    /// Records a terrain sample for this tick. The sample is consumed only for its exact actor
+    /// position, so an absent or stale adapter result cannot satisfy a terrain requirement.
+    pub fn set_terrain_attributes(
+        &mut self,
+        actor: EntityId,
+        position: WorldPosition,
+        attributes: TerrainAttributes,
+    ) {
+        self.terrain_attributes
+            .retain(|entry| entry.actor != actor || entry.position != position);
+        self.terrain_attributes
+            .push(TerrainAttributesQuery::new(actor, position, attributes));
+    }
+
+    pub fn terrain_attributes(
+        &self,
+        actor: EntityId,
+        position: WorldPosition,
+    ) -> Option<TerrainAttributes> {
+        self.terrain_attributes
+            .iter()
+            .find(|entry| entry.actor == actor && entry.position == position)
+            .map(|entry| entry.attributes)
     }
 }
 

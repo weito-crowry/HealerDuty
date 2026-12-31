@@ -520,6 +520,14 @@ focus_mode = 0
 text = "現在地をmemo"
 tooltip_text = "AL_WARP rank 2以上で現在位置を登録します。"
 
+[node name="HolyWaterButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+visible = false
+custom_minimum_size = Vector2(86, 28)
+layout_mode = 2
+focus_mode = 0
+text = "聖水製造"
+tooltip_text = "水場で空き瓶1本とMP10を使い、聖水を1個作ります。"
+
 [node name="PauseToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
 custom_minimum_size = Vector2(86, 28)
 layout_mode = 2

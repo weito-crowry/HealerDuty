@@ -454,6 +454,10 @@ pub enum CombatRejectionReason {
     WarpPortalDestinationUnavailable,
     WarpMemoRegistrationForbidden,
     BlueGemstoneNotOwned,
+    TerrainQueryUnavailable,
+    WaterRequired,
+    EmptyBottleNotOwned,
+    InventoryCapacityExceeded,
     LineOfSightUnavailable,
     LineOfSightBlocked,
     NotEnoughMana,
@@ -498,6 +502,10 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::WarpPortalDestinationUnavailable => "warp_portal_destination_unavailable",
             Self::WarpMemoRegistrationForbidden => "warp_memo_registration_forbidden",
             Self::BlueGemstoneNotOwned => "blue_gemstone_not_owned",
+            Self::TerrainQueryUnavailable => "terrain_query_unavailable",
+            Self::WaterRequired => "water_required",
+            Self::EmptyBottleNotOwned => "empty_bottle_not_owned",
+            Self::InventoryCapacityExceeded => "inventory_capacity_exceeded",
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
             Self::NotEnoughMana => "not_enough_mana",
@@ -5355,5 +5363,487 @@ mod growth_routine_tests {
                 .unspent_skill_points(),
             points_before
         );
+    }
+
+    fn aqua_benedicta_fixture(empty_bottles: u32) -> (ContentPack, Simulation, EntityId) {
+        let content = ContentPack::embedded_demo().unwrap();
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(100, 100),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "試験player"),
+                None,
+            )
+            .unwrap();
+        simulation.allocate_character_id(player).unwrap();
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds()[1],
+        );
+        simulation
+            .learn_skill_node(&content, player, "acolyte_al_holywater_rank_1")
+            .unwrap();
+        if empty_bottles > 0 {
+            let rules = content.progression().unwrap();
+            let character = simulation.progression.get_mut(&player).unwrap();
+            character.credit_wallet(100, rules.wallet_cap()).unwrap();
+            simulation
+                .buy_item(&content, player, "safe_camp", "empty_bottle", empty_bottles)
+                .unwrap();
+        }
+        (content, simulation, player)
+    }
+
+    fn aqua_benedicta_space(
+        actor: EntityId,
+        position: WorldPosition,
+        water: bool,
+    ) -> LineOfSightResults {
+        let mut space = LineOfSightResults::new();
+        space.set_terrain_attributes(actor, position, crate::TerrainAttributes::new(water));
+        space
+    }
+
+    fn aqua_benedicta_request(actor: EntityId) -> CombatRequest {
+        CombatRequest::use_skill(actor, actor, "al_holywater")
+    }
+
+    #[test]
+    fn aqua_benedicta_requires_fresh_water_bottle_mana_and_product_capacity() {
+        let (content, mut simulation, player) = aqua_benedicta_fixture(1);
+        let position = simulation.world.entity(player).unwrap().position();
+        let missing_query = simulation
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            missing_query.combat_rejections()[0].reason(),
+            CombatRejectionReason::TerrainQueryUnavailable
+        );
+        let dry_land = simulation
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, false),
+            )
+            .unwrap();
+        assert_eq!(
+            dry_land.combat_rejections()[0].reason(),
+            CombatRejectionReason::WaterRequired
+        );
+
+        let (content, mut no_bottle, player) = aqua_benedicta_fixture(0);
+        let position = no_bottle.world.entity(player).unwrap().position();
+        let rejected = no_bottle
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::EmptyBottleNotOwned
+        );
+
+        let (content, mut low_mana, player) = aqua_benedicta_fixture(1);
+        let position = low_mana.world.entity(player).unwrap().position();
+        low_mana.world.mana_mut(player).unwrap().consume(95);
+        let rejected = low_mana
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::NotEnoughMana
+        );
+
+        let (content, mut full_product, player) = aqua_benedicta_fixture(1);
+        let position = full_product.world.entity(player).unwrap().position();
+        full_product
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .add_inventory_stack("holy_water", 99, 99)
+            .unwrap();
+        let before_mp = full_product
+            .world
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp();
+        let rejected = full_product
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::InventoryCapacityExceeded
+        );
+        assert_eq!(
+            full_product
+                .world
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            before_mp
+        );
+        assert_eq!(
+            full_product
+                .progression_character(player)
+                .unwrap()
+                .inventory()["empty_bottle"],
+            1
+        );
+    }
+
+    #[test]
+    fn aqua_benedicta_completes_atomically_with_dex_cast_and_v7_save_roundtrip() {
+        let (content, mut simulation, player) = aqua_benedicta_fixture(2);
+        assert!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .save_state_is_valid(&content)
+        );
+        simulation
+            .allocate_base_stat(&content, player, BaseStat::Dexterity, 19)
+            .unwrap();
+        assert!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .save_state_is_valid(&content)
+        );
+        let position = simulation.world.entity(player).unwrap().position();
+        let dexterity = simulation
+            .actor_effective_stats(&content, player)
+            .dexterity();
+        let expected_cast_ticks =
+            crate::formulas::pre_renewal::dex_scaled_cast_ticks(20, dexterity);
+        let before_mp = simulation.world.entity(player).unwrap().mana().current_mp();
+        let started = simulation
+            .advance_combat_tick(
+                &content,
+                &[
+                    aqua_benedicta_request(player),
+                    aqua_benedicta_request(player),
+                ],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        assert!(started.combat_events().iter().any(|event| {
+            matches!(event, CombatEvent::CastStarted { actor, skill_id, .. }
+                if *actor == player && skill_id == "al_holywater")
+        }));
+        assert_eq!(
+            started.combat_rejections()[0].reason(),
+            CombatRejectionReason::AlreadyCasting
+        );
+        let completes_at = simulation
+            .combat_status(player)
+            .unwrap()
+            .cast()
+            .unwrap()
+            .completes_at_tick();
+        assert_eq!(
+            completes_at - simulation.tick(),
+            u64::from(expected_cast_ticks)
+        );
+        assert_eq!(
+            simulation.world.entity(player).unwrap().mana().current_mp(),
+            before_mp
+        );
+        assert_eq!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .inventory()["empty_bottle"],
+            2
+        );
+
+        let mut completed = None;
+        while simulation.tick() < completes_at {
+            let result = simulation
+                .advance_combat_tick(&content, &[], &aqua_benedicta_space(player, position, true))
+                .unwrap();
+            if result.combat_events().iter().any(|event| {
+                matches!(event, CombatEvent::CastCompleted { actor, skill_id, .. }
+                    if *actor == player && skill_id == "al_holywater")
+            }) {
+                completed = Some(result);
+            }
+        }
+        let completed = completed.expect("Aqua Benedicta completes at the DEX-scaled cast tick");
+        assert_eq!(
+            simulation.world.entity(player).unwrap().mana().current_mp(),
+            before_mp - 10
+        );
+        assert_eq!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .inventory()["empty_bottle"],
+            1
+        );
+        assert_eq!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .inventory()["holy_water"],
+            1
+        );
+        assert!(completed.internal_effects().iter().any(|effect| {
+            matches!(effect, InternalEffectEvent::ManaSpent { actor, amount: 10 }
+                if *actor == player)
+        }));
+        assert_eq!(
+            simulation
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            10
+        );
+        let recovery_rejected = simulation
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        assert_eq!(
+            recovery_rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::Recovery
+        );
+
+        add_save_party(&content, &mut simulation, player);
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&snapshot).unwrap()["schema_version"],
+            7
+        );
+        let snapshot_value = serde_json::from_str::<serde_json::Value>(&snapshot).unwrap();
+        for (actor, record) in snapshot_value["simulation"]["progression"]
+            .as_object()
+            .unwrap()
+        {
+            let record: crate::CharacterProgression =
+                serde_json::from_value(record.clone()).unwrap();
+            assert!(
+                record.save_state_is_valid(&content),
+                "serialized progression is invalid for actor {actor}"
+            );
+        }
+        let loaded = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+        assert_eq!(
+            loaded.progression_character(player).unwrap().inventory(),
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .inventory()
+        );
+        assert_eq!(
+            loaded.world.entity(player).unwrap().mana().current_mp(),
+            before_mp - 10
+        );
+    }
+
+    #[test]
+    fn aqua_benedicta_cancels_on_cast_movement_death_and_water_loss_without_cost() {
+        for cancel_case in ["movement", "death"] {
+            let (content, mut simulation, player) = aqua_benedicta_fixture(1);
+            let position = simulation.world.entity(player).unwrap().position();
+            simulation
+                .advance_combat_tick(
+                    &content,
+                    &[aqua_benedicta_request(player)],
+                    &aqua_benedicta_space(player, position, true),
+                )
+                .unwrap();
+            let next_position = if cancel_case == "movement" {
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap()
+            } else {
+                position
+            };
+            if cancel_case == "movement" {
+                simulation
+                    .commit_space_positions(&[(player, next_position)])
+                    .unwrap();
+            } else {
+                simulation
+                    .world
+                    .health_mut(player)
+                    .unwrap()
+                    .apply_damage(100);
+            }
+            let cancelled = simulation
+                .advance_combat_tick(
+                    &content,
+                    &[],
+                    &aqua_benedicta_space(player, next_position, true),
+                )
+                .unwrap();
+            let expected = if cancel_case == "movement" {
+                CastCancelReason::Movement
+            } else {
+                CastCancelReason::ActorDead
+            };
+            assert!(cancelled.combat_events().iter().any(|event| {
+                matches!(event, CombatEvent::CastCancelled { actor, skill_id, reason, .. }
+                    if *actor == player && skill_id == "al_holywater" && *reason == expected)
+            }));
+            assert_eq!(
+                simulation.world.entity(player).unwrap().mana().current_mp(),
+                100
+            );
+            assert_eq!(
+                simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .inventory()["empty_bottle"],
+                1
+            );
+            assert!(
+                !simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .inventory()
+                    .contains_key("holy_water")
+            );
+        }
+
+        for query_case in ["dry", "missing"] {
+            let (content, mut simulation, player) = aqua_benedicta_fixture(1);
+            let position = simulation.world.entity(player).unwrap().position();
+            let started = simulation
+                .advance_combat_tick(
+                    &content,
+                    &[aqua_benedicta_request(player)],
+                    &aqua_benedicta_space(player, position, true),
+                )
+                .unwrap();
+            let completes_at = started
+                .combat_events()
+                .iter()
+                .find_map(|event| match event {
+                    CombatEvent::CastStarted {
+                        actor,
+                        skill_id,
+                        completes_at_tick,
+                        ..
+                    } if *actor == player && skill_id == "al_holywater" => Some(*completes_at_tick),
+                    _ => None,
+                })
+                .unwrap();
+            let expected = if query_case == "dry" {
+                CombatRejectionReason::WaterRequired
+            } else {
+                CombatRejectionReason::TerrainQueryUnavailable
+            };
+            let mut cancelled_for_expected_reason = false;
+            while simulation.tick() < completes_at {
+                let space = if query_case == "dry" {
+                    aqua_benedicta_space(player, position, false)
+                } else {
+                    LineOfSightResults::new()
+                };
+                let result = simulation
+                    .advance_combat_tick(&content, &[], &space)
+                    .unwrap();
+                cancelled_for_expected_reason |= result.combat_events().iter().any(|event| {
+                    matches!(event, CombatEvent::CastCancelled {
+                        actor,
+                        skill_id,
+                        reason: CastCancelReason::InvalidAtCompletion(reason),
+                        ..
+                    } if *actor == player && skill_id == "al_holywater" && *reason == expected)
+                });
+            }
+            assert!(
+                cancelled_for_expected_reason,
+                "{query_case} query did not cancel at completion"
+            );
+            assert_eq!(
+                simulation.world.entity(player).unwrap().mana().current_mp(),
+                100
+            );
+            assert_eq!(
+                simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .inventory()["empty_bottle"],
+                1
+            );
+            assert!(
+                !simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .inventory()
+                    .contains_key("holy_water")
+            );
+        }
+
+        let (content, mut simulation, player) = aqua_benedicta_fixture(1);
+        let position = simulation.world.entity(player).unwrap().position();
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[aqua_benedicta_request(player)],
+                &aqua_benedicta_space(player, position, true),
+            )
+            .unwrap();
+        let stack_cap = content.item("holy_water").unwrap().stack_cap().unwrap();
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .add_inventory_stack("holy_water", stack_cap, stack_cap)
+            .unwrap();
+        let mut capacity_rejected_at_completion = false;
+        while simulation.combat_status(player).unwrap().cast().is_some() {
+            let result = simulation
+                .advance_combat_tick(&content, &[], &aqua_benedicta_space(player, position, true))
+                .unwrap();
+            capacity_rejected_at_completion |= result.combat_events().iter().any(|event| {
+                matches!(event, CombatEvent::CastCancelled {
+                    actor,
+                    skill_id,
+                    reason: CastCancelReason::InvalidAtCompletion(CombatRejectionReason::InventoryCapacityExceeded),
+                    ..
+                } if *actor == player && skill_id == "al_holywater")
+            });
+        }
+        assert!(capacity_rejected_at_completion);
+        assert_eq!(
+            simulation.world.entity(player).unwrap().mana().current_mp(),
+            100
+        );
+        let inventory = simulation
+            .progression_character(player)
+            .unwrap()
+            .inventory();
+        assert_eq!(inventory["empty_bottle"], 1);
+        assert_eq!(inventory["holy_water"], stack_cap);
     }
 }

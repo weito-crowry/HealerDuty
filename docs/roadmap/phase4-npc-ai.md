@@ -155,3 +155,24 @@ Phase 4は、プレイヤーヒーラーが操作で参加できる4人PTの最�
 |`git diff --check`|PASS|
 
 Ground unitは設置したfield objectとして固定tickで期限切れする。KO/Retreatとsave/loadを通して保持し、新規開始とmap変更ではclearする。画面UIでのWindows GUI操作とOS mouse実測は未実施。
+
+## Phase 4-E4: Aqua Benedictaと水場判定（2027-01-01）
+
+確定契約とrAthena Pre-RE原典照合は[Phase 4-E4設計](../design/phase4e4-aqua-benedicta.md)に記録する。TaskHub #1012、基点`79bf0c016fb2ef7a65bc7ac527112fe58414cf0e`、#970添付77 rev3、#1002を参照。
+
+- 固定rAthena `1c3305835acb7387463b9e1395c2b58082bc8a1b`のAL_HOLYWATER Lv1/前提なし、Water条件、SP10、1000ms cast、500ms ACD、DEX scale 150、Empty Bottle 1→Holy Water 1を照合した。rAthenaはcastendにSP等を消費し、その後producerが材料を消費して生成し、inventory満杯時は設定に応じ床dropを試みる。HealerDutyでは指定どおり水場条件をcast start/completionで再検証し、SP/Bottle/productをall-or-noneで扱う。
+- reusable `TerrainAttributesQuery(actor, current_position, attributes)`を既存space adapterへ追加。Godotがplayer位置のwater terrainをphysics queryし、そのtickのcore advanceへ渡す。query欠落とdry groundを別理由にし、stale position sampleを受け入れない。
+- AL_HOLYWATER rank1を既存skill tree/HUD/typed Lua projectionへ接続。森林demoに視認可能かつ歩行可能な水場、safe-camp shopの空き瓶、slimeの通常dropを追加。既存cast/movement/death cancel、GCD/recovery、inventoryとsave schema v7を使う。
+- `phase4e4` integration testsと実main-sceneの通常progression verifierで、開始/完了、重複、失敗、中断、save/load、店入手から聖水製造までを確認する。
+
+|確認|結果|
+|---|---|
+|原典照合|PASS、skill_db/tree、water cell/Deluge/Suiton/Land Protector条件、DEX補正、castend消費順、produce recipeとinventory失敗を設計へ記録|
+|core/Lua/workspace test|PASS、`cargo fmt --all -- --check`と`cargo test --workspace --quiet`。Aqua fresh water/bottle/MP/capacity rejection、duplicate request、cast DEX timing, cancellation, completion atomicity、schema v7 inventory roundtrip、Lua typed projectionを含む|
+|CLI `--progression-scenario` / `--phase3f-integration-scenario`|両方PASS、exit 0。通常報酬/skill learning/shop/saveとPhase 3-F integrated progressionを確認|
+|Windows release GDExtension|PASS、VS 2022 x64 Release build後に`godot/bin/healer_duty_gdextension.dll`へ配置|
+|Godot headless bridge / field / HUD / save / related skills|PASS。`verify-godot.ps1`、`verify-field.ps1`、`verify-hud.ps1`、`verify-save.ps1`、`verify-ground-units.ps1`、`verify-teleport.ps1`がexit 0|
+|Godot ordinary progression → Aqua Benedicta craft|PASS、`verify-aqua-benedicta.ps1`。earned skill pointでAL_HOLYWATERを習得、safe-camp shopでEmpty Bottleを通常購入、visible forest waterへ歩行、HUD requestからHoly Waterを生成。dry-ground rejectionの通常feedbackと無消費も確認|
+|既存full `verify-progression.ps1`|PASS、通常field victoryでJob Lv8へ到達し、AL_RUWACH/AL_TELEPORT/AL_WARP習得、forest memo登録、portal ground placementまで完了。exit 0|
+|Windows GUI目視 / OS mouse|`NOT_RUN`。headless受入と分離|
+|`git diff --check`|PASS|

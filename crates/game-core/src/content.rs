@@ -1061,6 +1061,13 @@ pub enum SkillHealingFormula {
     PreRenewalAlHeal,
 }
 
+/// Typed non-combat result produced by a skill through the regular cast path.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillCraftingEffect {
+    AquaBenedicta,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinition {
     display_name: String,
@@ -1088,6 +1095,7 @@ pub struct SkillDefinition {
     area_targeting: Option<AreaTargeting>,
     ground_unit: Option<GroundUnitDefinition>,
     world_transfer: Option<SkillWorldTransfer>,
+    crafting_effect: Option<SkillCraftingEffect>,
     player_classes: std::collections::BTreeSet<String>,
 }
 
@@ -1388,6 +1396,10 @@ impl SkillDefinition {
 
     pub const fn world_transfer(&self) -> Option<SkillWorldTransfer> {
         self.world_transfer
+    }
+
+    pub const fn crafting_effect(&self) -> Option<SkillCraftingEffect> {
+        self.crafting_effect
     }
 }
 
@@ -2101,6 +2113,8 @@ struct RawSkill {
     ground_unit: Option<RawGroundUnitDefinition>,
     #[serde(default)]
     world_transfer: Option<SkillWorldTransfer>,
+    #[serde(default)]
+    crafting_effect: Option<SkillCraftingEffect>,
 }
 
 #[derive(Deserialize)]
@@ -3451,7 +3465,8 @@ impl ContentPack {
                     if raw_skill.execution_state == SkillExecutionState::NotImplemented
                         || raw_skill.activation == SkillActivationKind::Passive
                         || raw_skill.ground_unit.is_some()
-                        || raw_skill.world_transfer.is_some() =>
+                        || raw_skill.world_transfer.is_some()
+                        || raw_skill.crafting_effect.is_some() =>
                 {
                     Vec::new()
                 }
@@ -3733,6 +3748,7 @@ impl ContentPack {
                         && raw_skill.activation != SkillActivationKind::Passive
                         && raw_skill.ground_unit.is_none()
                         && raw_skill.world_transfer.is_none()
+                        && raw_skill.crafting_effect.is_none()
                     {
                         return Err(ContentError::semantic(
                             &file,
@@ -3913,6 +3929,51 @@ impl ContentPack {
                 ));
             }
 
+            if raw_skill.crafting_effect == Some(SkillCraftingEffect::AquaBenedicta) {
+                let ingredients_valid = items.get("empty_bottle").is_some_and(|item| {
+                    matches!(item.kind(), ItemKind::Material) && item.stack_cap().is_some()
+                });
+                let product_valid = items.get("holy_water").is_some_and(|item| {
+                    matches!(item.kind(), ItemKind::Material) && item.stack_cap().is_some()
+                });
+                if raw_skill.id != "al_holywater"
+                    || raw_skill.activation != SkillActivationKind::Active
+                    || raw_skill.effect_scope != SkillEffectScope::SingleTarget
+                    || raw_skill.target != TargetRule::SelfOnly
+                    || raw_skill.requires_line_of_sight
+                    || !raw_skill.dex_cast_reduction
+                    || !raw_skill.interrupt_on_movement
+                    || raw_skill.damage_formula.is_some()
+                    || raw_skill.healing_formula.is_some()
+                    || raw_skill.success_formula.is_some()
+                    || area_targeting.is_some()
+                    || ground_unit.is_some()
+                    || raw_skill.world_transfer.is_some()
+                    || !effect_ids.is_empty()
+                    || rank_parameters.len() != 1
+                    || rank_parameters.first().is_none_or(|rank| {
+                        rank.rank() != 1
+                            || rank.execution_state() != SkillExecutionState::Implemented
+                            || rank.mana_cost() != 10
+                            || rank.hp_cost() != 0
+                            || rank.cast_ticks() != 20
+                            || rank.cooldown_ticks() != 0
+                            || rank.gcd_ticks() != 0
+                            || rank.recovery_ticks() != 10
+                            || rank.range_m() != 1
+                            || !rank.effect_ids().is_empty()
+                    })
+                    || !ingredients_valid
+                    || !product_valid
+                {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{path}.crafting_effect"),
+                        "Aqua Benedicta requires one self-only rank, 10 MP, a 20-tick DEX-scaled interruptible cast, 10-tick recovery, no combat effect, and stackable Empty Bottle/Holy Water material definitions".to_owned(),
+                    ));
+                }
+            }
+
             if raw_skill.dex_cast_reduction
                 && rank_parameters.iter().any(|rank| rank.cast_ticks() == 0)
             {
@@ -4069,6 +4130,7 @@ impl ContentPack {
                 area_targeting,
                 ground_unit,
                 world_transfer: raw_skill.world_transfer,
+                crafting_effect: raw_skill.crafting_effect,
                 player_classes,
             };
             if skills.insert(id.clone(), definition).is_some() {

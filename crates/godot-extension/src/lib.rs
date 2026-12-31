@@ -16,8 +16,8 @@ use healer_duty_core::{
     ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
     RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillActivationKind,
     SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
-    TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TrainingCommand,
-    WarpPortalDestination, WorldPosition, WorldTransfer,
+    TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TerrainAttributes,
+    TerrainAttributesQuery, TrainingCommand, WarpPortalDestination, WorldPosition, WorldTransfer,
 };
 
 struct HealerDutyExtension;
@@ -39,6 +39,7 @@ struct HealerCore {
     loaded_save_snapshot: Option<Vec<u8>>,
     pending_requests: Vec<CombatRequest>,
     pending_ground_positions: Vec<GroundPositionQuery>,
+    pending_terrain_attributes: Vec<TerrainAttributesQuery>,
     pending_training_commands: Vec<TrainingCommand>,
     observed_events: Vec<PerceivedEvent>,
     combat_feedback: Vec<PerceivedCombatEvent>,
@@ -678,6 +679,7 @@ impl HealerCore {
         self.practice_fixture_mode = false;
         self.pending_requests.clear();
         self.pending_ground_positions.clear();
+        self.pending_terrain_attributes.clear();
         self.pending_training_commands.clear();
         self.observed_events.clear();
         self.combat_feedback.clear();
@@ -1571,6 +1573,21 @@ impl HealerCore {
                     }
                 }
                 dictionary.set("world_transfer", &transfer);
+            }
+            if let Some(crafting_effect) = skill.crafting_effect() {
+                let mut crafting = VarDictionary::new();
+                match crafting_effect {
+                    healer_duty_core::SkillCraftingEffect::AquaBenedicta => {
+                        crafting.set("kind", "aqua_benedicta");
+                        crafting.set("terrain_requirement", "water");
+                        crafting.set("ingredient_item_id", "empty_bottle");
+                        crafting.set("ingredient_quantity", 1);
+                        crafting.set("product_item_id", "holy_water");
+                        crafting.set("product_quantity", 1);
+                        crafting.set("request_kind", "use_skill");
+                    }
+                }
+                dictionary.set("crafting_effect", &crafting);
             }
             dictionary.set(
                 "activation_kind",
@@ -2990,6 +3007,36 @@ impl HealerCore {
         true
     }
 
+    #[func]
+    fn set_terrain_attributes_result(
+        &mut self,
+        actor_raw: i64,
+        x: f64,
+        y: f64,
+        z: f64,
+        water: bool,
+    ) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+            Ok(position) => position,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        self.pending_terrain_attributes
+            .push(TerrainAttributesQuery::new(
+                EntityId::from_raw(actor),
+                position,
+                TerrainAttributes::new(water),
+            ));
+        self.last_error = None;
+        true
+    }
+
     fn queue_ground_skill(
         &mut self,
         actor_raw: i64,
@@ -3170,6 +3217,7 @@ impl HealerCore {
         self.report_actor_metadata.clear();
         self.pending_requests.clear();
         self.pending_ground_positions.clear();
+        self.pending_terrain_attributes.clear();
         self.pending_training_commands.clear();
         self.clear_observation_history();
         self.telegraph_ids.clear();
@@ -3842,6 +3890,13 @@ impl HealerCore {
                 query.line_of_sight(),
             );
         }
+        for query in std::mem::take(&mut self.pending_terrain_attributes) {
+            line_of_sight.set_terrain_attributes(
+                query.actor(),
+                query.position(),
+                query.attributes(),
+            );
+        }
         if !packed_spatial_ids.len().is_multiple_of(4)
             || packed_spatial_values.len() != packed_spatial_ids.len()
         {
@@ -4045,6 +4100,7 @@ impl HealerCore {
         };
         self.pending_requests.clear();
         self.pending_ground_positions.clear();
+        self.pending_terrain_attributes.clear();
         self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
@@ -5717,6 +5773,7 @@ mod phase8cd_tests {
             loaded_save_snapshot: None,
             pending_requests: Vec::new(),
             pending_ground_positions: Vec::new(),
+            pending_terrain_attributes: Vec::new(),
             pending_training_commands: Vec::new(),
             observed_events: Vec::new(),
             combat_feedback: Vec::new(),

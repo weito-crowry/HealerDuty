@@ -1,6 +1,7 @@
 use crate::content::{
-    AttackRangeClass, EffectDefinition, SkillActivationKind, SkillDamageFormula, SkillEffectScope,
-    SkillHealingFormula, SkillRankEffectParameters, SkillSuccessFormula, ThreatMode,
+    AttackRangeClass, EffectDefinition, SkillActivationKind, SkillCraftingEffect,
+    SkillDamageFormula, SkillEffectScope, SkillHealingFormula, SkillRankEffectParameters,
+    SkillSuccessFormula, ThreatMode,
 };
 use crate::{
     CastCancelReason, CombatEvent, CombatRejectionReason, ContentPack, Element, EntityId,
@@ -525,6 +526,40 @@ impl Simulation {
         if !target_is_valid {
             return Err(CombatRejectionReason::InvalidTarget);
         }
+        if skill.crafting_effect() == Some(SkillCraftingEffect::AquaBenedicta) {
+            let position = actor_entity.position();
+            let terrain = line_of_sight
+                .terrain_attributes(actor, position)
+                .ok_or(CombatRejectionReason::TerrainQueryUnavailable)?;
+            if !terrain.water() {
+                return Err(CombatRejectionReason::WaterRequired);
+            }
+            let character = self
+                .progression_character(actor)
+                .ok_or(CombatRejectionReason::EmptyBottleNotOwned)?;
+            if character
+                .inventory()
+                .get("empty_bottle")
+                .copied()
+                .unwrap_or(0)
+                == 0
+            {
+                return Err(CombatRejectionReason::EmptyBottleNotOwned);
+            }
+            let product_stack_cap = content
+                .item("holy_water")
+                .and_then(|item| item.stack_cap())
+                .ok_or(CombatRejectionReason::SkillEffectNotImplemented)?;
+            if character
+                .inventory()
+                .get("holy_water")
+                .copied()
+                .unwrap_or(0)
+                >= product_stack_cap
+            {
+                return Err(CombatRejectionReason::InventoryCapacityExceeded);
+            }
+        }
         if actor_entity
             .position()
             .distance_to(target_entity.position())
@@ -739,6 +774,9 @@ impl Simulation {
         let rank_parameters = skill
             .rank_parameters(skill_rank)
             .ok_or(CombatRejectionReason::SkillRankNotLearned)?;
+        if skill.crafting_effect() == Some(SkillCraftingEffect::AquaBenedicta) {
+            return self.resolve_aqua_benedicta(actor, rank_parameters, content, internal_effects);
+        }
         let effects = content
             .effects_for_skill_rank(skill_id, skill_rank)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
@@ -1087,6 +1125,55 @@ impl Simulation {
             .expect("live actor has combat state");
         state.cooldowns.insert(
             skill_id.to_owned(),
+            self.tick
+                .saturating_add(u64::from(rank_parameters.cooldown_ticks())),
+        );
+        state.recovery_until_tick = self
+            .tick
+            .saturating_add(u64::from(rank_parameters.recovery_ticks()));
+        Ok(())
+    }
+
+    fn resolve_aqua_benedicta(
+        &mut self,
+        actor: EntityId,
+        rank_parameters: &crate::SkillRankParameters,
+        content: &ContentPack,
+        internal_effects: &mut Vec<InternalEffectEvent>,
+    ) -> Result<(), CombatRejectionReason> {
+        let stack_cap = content
+            .item("holy_water")
+            .and_then(|item| item.stack_cap())
+            .ok_or(CombatRejectionReason::SkillEffectNotImplemented)?;
+        let mut updated = self
+            .progression_character(actor)
+            .cloned()
+            .ok_or(CombatRejectionReason::EmptyBottleNotOwned)?;
+        if !updated.consume_inventory_item("empty_bottle") {
+            return Err(CombatRejectionReason::EmptyBottleNotOwned);
+        }
+        updated
+            .add_inventory_stack("holy_water", 1, stack_cap)
+            .map_err(|_| CombatRejectionReason::InventoryCapacityExceeded)?;
+        if !self
+            .world
+            .mana_mut(actor)
+            .expect("live actor has mana")
+            .consume(rank_parameters.mana_cost())
+        {
+            return Err(CombatRejectionReason::NotEnoughMana);
+        }
+        self.progression.insert(actor, updated);
+        internal_effects.push(InternalEffectEvent::ManaSpent {
+            actor,
+            amount: rank_parameters.mana_cost(),
+        });
+        let state = self
+            .combatants
+            .get_mut(&actor)
+            .expect("live actor has combat state");
+        state.cooldowns.insert(
+            "al_holywater".to_owned(),
             self.tick
                 .saturating_add(u64::from(rank_parameters.cooldown_ticks())),
         );

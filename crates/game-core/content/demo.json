@@ -56,6 +56,8 @@
   "items": [
     {"id":"minor_healing_potion", "display_name":"小回復薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_hp", "amount":60}, "cooldown_ticks":40},
     {"id":"minor_mana_potion", "display_name":"小魔力薬", "kind":"consumable", "stack_cap":99, "effect":{"kind":"restore_mp", "amount":30}, "cooldown_ticks":40},
+    {"id":"empty_bottle", "display_name":"空き瓶", "kind":"material", "stack_cap":99},
+    {"id":"holy_water", "display_name":"聖水", "kind":"material", "stack_cap":99},
     {"id":"forest_fiber", "display_name":"森の繊維", "kind":"material"},
     {"id":"guardian_core", "display_name":"守護者の核", "kind":"material", "stack_cap":10},
     {"id":"blue_gemstone", "display_name":"ブルージェムストーン", "kind":"material", "stack_cap":99},
@@ -64,7 +66,7 @@
     {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}}
   ],
   "loot_tables": [
-    {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500},{"item_id":"blue_gemstone", "count":1, "chance_basis_points":3500}]},
+    {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500},{"item_id":"blue_gemstone", "count":1, "chance_basis_points":3500},{"item_id":"empty_bottle", "count":1, "chance_basis_points":1800}]},
     {"id":"wolf_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":2500},{"item_id":"forest_fiber", "count":1, "chance_basis_points":6500}]},
     {"id":"spider_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":3000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5500}]},
     {"id":"caster_drops", "entries":[{"item_id":"minor_mana_potion", "count":1, "chance_basis_points":4000},{"item_id":"forest_fiber", "count":1, "chance_basis_points":5000}]},
@@ -1281,17 +1283,19 @@
         "healer"
       ],
       "display_name": "アクアベネディクタ (AL_HOLYWATER)",
-      "description": "water state・Empty Bottle依存の生成効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "水場で空き瓶1個とMP10を使い、DEX短縮の詠唱で聖水1個を作ります。詠唱開始と完了の両方で足元の水場を確認します。",
+      "execution_state": "implemented",
+      "crafting_effect": "aqua_benedicta",
       "target": "self_only",
       "range_m": 1,
       "requires_line_of_sight": false,
-      "mana_cost": 0,
-      "cast_ticks": 0,
+      "mana_cost": 10,
+      "cast_ticks": 20,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
-      "recovery_ticks": 0,
-      "interrupt_on_movement": false
+      "recovery_ticks": 10,
+      "interrupt_on_movement": true,
+      "dex_cast_reduction": true
     },
     {
       "id": "al_crucis",
@@ -4111,7 +4115,7 @@
           "id": "acolyte_al_holywater_rank_1",
           "branch": "holy_arts",
           "display_name": "アクアベネディクタ",
-          "description": "アクアベネディクタ rank 1。効果の利用可否はskill定義のimplementation stateに従います。",
+          "description": "水場で空き瓶から聖水を製造します。",
           "grant": {
             "kind": "skill",
             "skill_id": "al_holywater",
@@ -4773,6 +4777,7 @@
         {"item_id":"cloth_armor", "buy_price":15, "sell_price":5},
         {"item_id":"sensing_charm", "buy_price":18, "sell_price":6},
         {"item_id":"blue_gemstone", "buy_price":2, "sell_price":1},
+        {"item_id":"empty_bottle", "buy_price":1, "sell_price":1},
         {"item_id":"forest_fiber", "sell_price":1},
         {"item_id":"guardian_core", "sell_price":5}
       ]

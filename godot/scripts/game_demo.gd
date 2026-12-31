@@ -1762,6 +1762,7 @@ func _advance_core_combat_tick() -> int:
 	_record_performance_since("core_los_replan", plan_started_usec, _spatial_query_pair_count(queries))
 	var spatial: Dictionary = _collect_npc_spatial_results(queries)
 	_refresh_active_warp_cast_ground_query()
+	_collect_player_terrain_attributes()
 	var core_started_usec := Time.get_ticks_usec() if performance_diagnostics_enabled else 0
 	var result := -2
 	var player_routine_running := _player_routine_auto_enabled and field_mode and not training_fixture_mode and not _load_sync_pending
@@ -2453,6 +2454,34 @@ func _collect_ground_position_candidates(actor_id: int) -> void:
 			true,
 			_ground_line_of_sight(position, ground)
 		)
+
+
+func _collect_player_terrain_attributes() -> void:
+	if player == null or core == null or not core.has_method("set_terrain_attributes_result"):
+		return
+	var player_id := int(entity_ids_by_role.get("player", -1))
+	if player_id < 0:
+		return
+	var position := player.global_position
+	var ray := PhysicsRayQueryParameters3D.create(
+		position + Vector3.UP * 2.0,
+		position - Vector3.UP * 2.0
+	)
+	ray.collision_mask = 1
+	ray.collide_with_areas = true
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		return
+	var terrain := hit.get("collider") as Node3D
+	var water := terrain != null and terrain.is_in_group("water_terrain")
+	core.call(
+		"set_terrain_attributes_result",
+		player_id,
+		position.x,
+		position.y,
+		position.z,
+		water
+	)
 
 
 func _submit_ground_target(screen_position: Vector2) -> void:

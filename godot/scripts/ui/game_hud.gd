@@ -103,6 +103,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var teleport_button: Button = $Layout/CommandPanel/Content/UtilityRow/TeleportButton
 @onready var warp_button: Button = $Layout/CommandPanel/Content/UtilityRow/WarpButton
 @onready var warp_memo_button: Button = $Layout/CommandPanel/Content/UtilityRow/WarpMemoButton
+@onready var holy_water_button: Button = $Layout/CommandPanel/Content/UtilityRow/HolyWaterButton
 @onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
 @onready var combat_log_rows: VBoxContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll
@@ -258,6 +259,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
 	teleport_button.pressed.connect(func(): skill_requested.emit("al_teleport"))
 	warp_button.pressed.connect(func(): skill_requested.emit("al_warp"))
+	holy_water_button.pressed.connect(func(): skill_requested.emit("al_holywater"))
 	warp_memo_button.pressed.connect(func(): warp_memo_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.pressed.connect(func(): pause_requested.emit())
 	operation_tab_button.pressed.connect(func(): select_command_tab("operation"))
@@ -1709,6 +1711,7 @@ func configure_skills(presentations: Array) -> bool:
 	_skills_by_id = by_id
 	_update_teleport_button()
 	_update_warp_buttons()
+	_update_holy_water_button()
 	_update_hotbar_layout()
 	return true
 
@@ -1744,6 +1747,10 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 					expected.append("memo_%d" % slot)
 				if choices != expected:
 					return false
+		if skill_id == "al_holywater":
+			var crafting: Variant = value.get("crafting_effect", null)
+			if not crafting is Dictionary or str(crafting.get("kind", "")) != "aqua_benedicta" or str(crafting.get("terrain_requirement", "")) != "water" or str(crafting.get("ingredient_item_id", "")) != "empty_bottle" or int(crafting.get("ingredient_quantity", 0)) != 1 or str(crafting.get("product_item_id", "")) != "holy_water" or int(crafting.get("product_quantity", 0)) != 1 or str(crafting.get("request_kind", "")) != "use_skill":
+				return false
 		for index in range(rank_parameters.size()):
 			var parameters: Variant = rank_parameters[index]
 			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or str(parameters.get("execution_state", "")) not in ["implemented", "legacy_compatible", "not_implemented"]:
@@ -1773,6 +1780,7 @@ func sync_skill_presentations(presentations: Array) -> void:
 	_skills_by_id = updated
 	_update_teleport_button()
 	_update_warp_buttons()
+	_update_holy_water_button()
 	for slot in _skill_slots:
 		var skill_id := str(slot.get("skill_id"))
 		if _skills_by_id.has(skill_id):
@@ -1802,6 +1810,15 @@ func _update_warp_buttons() -> void:
 	warp_memo_button.visible = learned_rank >= 2
 	warp_memo_button.disabled = learned_rank < 2
 	warp_memo_button.tooltip_text = "AL_WARP rank 2以上。現在位置をactor別memoへ登録します。"
+
+
+func _update_holy_water_button() -> void:
+	var skill: Dictionary = _skills_by_id.get("al_holywater", {})
+	var crafting: Variant = skill.get("crafting_effect", {})
+	var learned := int(skill.get("learned_rank", 0)) > 0 or bool(skill.get("practice_fixture", false))
+	holy_water_button.visible = not skill.is_empty() and learned
+	holy_water_button.disabled = skill.is_empty() or not learned or not crafting is Dictionary or str(crafting.get("kind", "")) != "aqua_benedicta"
+	holy_water_button.tooltip_text = "水場で空き瓶1本とMP10を使い、DEX短縮の詠唱後に聖水を1個作ります。"
 
 
 func _emit_skill_request(skill_id: String) -> void:
@@ -2125,7 +2142,10 @@ func _combat_feedback_text(event: Dictionary) -> String:
 		"knocked_out": return "%sが戦闘不能" % target
 		"revived": return "%sが%sを蘇生" % [source, target]
 		"cast_started": return "%sが%sを詠唱" % [source, skill_name]
-		"cast_completed": return "%sが%sを発動" % [source, skill_name]
+		"cast_completed":
+			if str(event.get("skill_id", "")) == "al_holywater":
+				return "%sが聖水を1個作成" % source
+			return "%sが%sを発動" % [source, skill_name]
 		"cast_cancelled": return "%sの詠唱が中断" % source
 		"request_rejected": return "スキル要求: " + _rejection_name(str(event.get("rejection_reason", "")))
 		"mana_spent": return "%sがMPを消費%s" % [source, amount_text]
@@ -2163,6 +2183,10 @@ func _feedback_actor_name(event: Dictionary, prefix: String) -> String:
 
 func _rejection_name(reason: String) -> String:
 	match reason:
+		"terrain_query_unavailable": return "足元の地形を確認できません"
+		"water_required": return "水場で使用してください"
+		"empty_bottle_not_owned": return "空き瓶がありません"
+		"inventory_capacity_exceeded": return "聖水の所持上限です"
 		"blue_gemstone_not_owned": return "ブルージェムストーンがありません"
 		"warp_portal_forbidden": return "このmapではワープポータルを使えません"
 		"warp_portal_destination_unavailable": return "選択した転送先をこのsceneでは使えません"

@@ -114,6 +114,7 @@ pub struct BehaviorSkill {
     attack_range_class: Option<crate::AttackRangeClass>,
     ground_unit: Option<BehaviorGroundUnit>,
     world_transfer: Option<crate::SkillWorldTransfer>,
+    crafting_effect: Option<crate::SkillCraftingEffect>,
     range_m: u16,
     requires_line_of_sight: bool,
     mana_cost: u32,
@@ -232,6 +233,7 @@ impl BehaviorSkill {
                 ranged_single_unit: ground.ranged_single_unit(),
             }),
             world_transfer: skill.world_transfer(),
+            crafting_effect: skill.crafting_effect(),
             range_m,
             requires_line_of_sight: skill.requires_line_of_sight(),
             mana_cost,
@@ -275,6 +277,9 @@ impl BehaviorSkill {
     }
     pub const fn world_transfer(&self) -> Option<crate::SkillWorldTransfer> {
         self.world_transfer
+    }
+    pub const fn crafting_effect(&self) -> Option<crate::SkillCraftingEffect> {
+        self.crafting_effect
     }
     pub const fn range_m(&self) -> u16 {
         self.range_m

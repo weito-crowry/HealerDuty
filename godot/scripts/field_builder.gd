@@ -15,6 +15,7 @@ static func build(root: Node3D) -> NavigationRegion3D:
 	var visuals := FieldEnvironmentVisuals.new()
 	visuals.add_lighting(root)
 	_add_ground(root, visuals)
+	_add_water_source(root)
 	_add_grass_patches(root, visuals)
 	_add_paths(root, visuals)
 	_add_forest_obstacles(root, visuals)
@@ -174,6 +175,36 @@ static func _add_ground(root: Node3D, visuals: RefCounted) -> void:
 	)
 	body.add_to_group("ground_surface")
 	(visuals as FieldEnvironmentVisuals).add_ground_surface(body)
+
+
+static func _add_water_source(root: Node3D) -> void:
+	var water := Area3D.new()
+	water.name = "BlessingPool"
+	water.position = Vector3(6.0, 0.05, 10.0)
+	water.collision_layer = 1
+	water.collision_mask = 0
+	water.monitoring = false
+	water.monitorable = true
+	water.add_to_group("water_terrain")
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(8.0, 0.1, 8.0)
+	collision.shape = shape
+	water.add_child(collision)
+	root.add_child(water)
+
+	var surface := MeshInstance3D.new()
+	surface.name = "BlessingPoolSurface"
+	surface.position = Vector3(6.0, 0.12, 10.0)
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(8.0, 8.0)
+	surface.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.18, 0.48, 0.74, 0.78)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.roughness = 0.28
+	surface.material_override = material
+	root.add_child(surface)
 
 
 static func _add_grass_patches(root: Node3D, visuals: RefCounted) -> void:

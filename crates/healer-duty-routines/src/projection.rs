@@ -58,6 +58,7 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                     "ranged_single_unit": ground.ranged_single_unit()
                 })),
                 "world_transfer": world_transfer(skill.world_transfer()),
+                "crafting_effect": crafting_effect(skill.crafting_effect()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -341,6 +342,7 @@ pub(crate) fn player_behavior(
                     "ranged_single_unit": ground.ranged_single_unit()
                 })),
                 "world_transfer": world_transfer(skill.world_transfer()),
+                "crafting_effect": crafting_effect(skill.crafting_effect()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -826,6 +828,21 @@ fn world_transfer(transfer: Option<healer_duty_core::SkillWorldTransfer>) -> Val
     }
 }
 
+fn crafting_effect(effect: Option<healer_duty_core::SkillCraftingEffect>) -> Value {
+    match effect {
+        Some(healer_duty_core::SkillCraftingEffect::AquaBenedicta) => json!({
+            "kind": "aqua_benedicta",
+            "terrain_requirement": "water",
+            "ingredient_item_id": "empty_bottle",
+            "ingredient_quantity": 1,
+            "product_item_id": "holy_water",
+            "product_quantity": 1,
+            "request_kind": "use_skill"
+        }),
+        None => Value::Null,
+    }
+}
+
 fn attack_range_class(class: Option<healer_duty_core::AttackRangeClass>) -> Option<&'static str> {
     match class {
         Some(healer_duty_core::AttackRangeClass::Short) => Some("short"),
@@ -868,8 +885,8 @@ fn ensure_context_size(value: &Value) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{target_rule, world_transfer};
-    use healer_duty_core::{SkillWorldTransfer, TargetRule};
+    use super::{crafting_effect, target_rule, world_transfer};
+    use healer_duty_core::{SkillCraftingEffect, SkillWorldTransfer, TargetRule};
     use serde_json::json;
 
     #[test]
@@ -904,5 +921,17 @@ mod tests {
             transfer["destination_by_rank"]["4"],
             json!(["save_point", "memo_0", "memo_1", "memo_2"])
         );
+    }
+
+    #[test]
+    fn lua_projection_preserves_typed_aqua_benedicta_request_and_materials() {
+        let effect = crafting_effect(Some(SkillCraftingEffect::AquaBenedicta));
+        assert_eq!(effect["kind"], "aqua_benedicta");
+        assert_eq!(effect["terrain_requirement"], "water");
+        assert_eq!(effect["ingredient_item_id"], "empty_bottle");
+        assert_eq!(effect["ingredient_quantity"], 1);
+        assert_eq!(effect["product_item_id"], "holy_water");
+        assert_eq!(effect["product_quantity"], 1);
+        assert_eq!(effect["request_kind"], "use_skill");
     }
 }

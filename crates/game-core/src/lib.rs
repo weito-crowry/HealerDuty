@@ -24,13 +24,13 @@ pub use content::{
     LootTable, MonsterAggroPolicy, MonsterBehavior, MonsterCombatLoadout, MonsterDefinition,
     MonsterReward, MonsterSecondaryCondition, MonsterSecondarySkill, NpcPersonalityOverrides,
     NpcPersonalityProfile, NpcRole, NpcRoleDefinition, Race, ShopDefinition, ShopListing,
-    SkillActivationKind, SkillDamageFormula, SkillDefinition, SkillEffect, SkillEffectScope,
-    SkillExecutionState, SkillHealingFormula, SkillRankEffectParameters, SkillRankParameters,
-    SkillRankPrerequisite, SkillSuccessFormula, SkillTreeAcquisition, SkillTreeBranch,
-    SkillTreeDefinition, SkillTreeGrant, SkillTreeNode, SkillTreeNodeDomain, SkillWorldTransfer,
-    SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition, StatusModifier,
-    StatusStacking, TargetRule, ThreatMode, UndeadDetectionType, WeaponDefinition, WeaponType,
-    is_undead, is_undead_or_demon,
+    SkillActivationKind, SkillCraftingEffect, SkillDamageFormula, SkillDefinition, SkillEffect,
+    SkillEffectScope, SkillExecutionState, SkillHealingFormula, SkillRankEffectParameters,
+    SkillRankParameters, SkillRankPrerequisite, SkillSuccessFormula, SkillTreeAcquisition,
+    SkillTreeBranch, SkillTreeDefinition, SkillTreeGrant, SkillTreeNode, SkillTreeNodeDomain,
+    SkillWorldTransfer, SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition,
+    StatusModifier, StatusStacking, TargetRule, ThreatMode, UndeadDetectionType, WeaponDefinition,
+    WeaponType, is_undead, is_undead_or_demon,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{
@@ -75,7 +75,8 @@ pub use simulation::{
 };
 pub use space::{
     GroundPositionQuery, LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery,
-    NpcSpatialSnapshot, SpaceQuery, SpatialQueryError, SpatialQueryResult,
+    NpcSpatialSnapshot, SpaceQuery, SpatialQueryError, SpatialQueryResult, TerrainAttributes,
+    TerrainAttributesQuery,
 };
 pub use world::{
     CampaignId, CharacterId, EntityId, EntityIdOverflow, EntitySnapshot, Faction, WorldState,

@@ -698,6 +698,24 @@ impl CharacterProgression {
         true
     }
 
+    pub(crate) fn add_inventory_stack(
+        &mut self,
+        item_id: &str,
+        quantity: u32,
+        stack_cap: u32,
+    ) -> Result<(), InventoryError> {
+        let next_count = self
+            .inventory
+            .get(item_id)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(quantity)
+            .filter(|count| *count <= stack_cap)
+            .ok_or(InventoryError::CapacityExceeded)?;
+        self.inventory.insert(item_id.to_owned(), next_count);
+        Ok(())
+    }
+
     pub(crate) fn buy_stack(
         &mut self,
         item_id: &str,
