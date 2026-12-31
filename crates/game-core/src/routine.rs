@@ -113,6 +113,7 @@ pub struct BehaviorSkill {
     target: TargetRule,
     attack_range_class: Option<crate::AttackRangeClass>,
     ground_unit: Option<BehaviorGroundUnit>,
+    world_transfer: Option<crate::SkillWorldTransfer>,
     range_m: u16,
     requires_line_of_sight: bool,
     mana_cost: u32,
@@ -215,6 +216,7 @@ impl BehaviorSkill {
                 no_reiteration: ground.no_reiteration(),
                 ranged_single_unit: ground.ranged_single_unit(),
             }),
+            world_transfer: skill.world_transfer(),
             range_m,
             requires_line_of_sight: skill.requires_line_of_sight(),
             mana_cost,
@@ -255,6 +257,9 @@ impl BehaviorSkill {
     }
     pub fn ground_unit(&self) -> Option<&BehaviorGroundUnit> {
         self.ground_unit.as_ref()
+    }
+    pub const fn world_transfer(&self) -> Option<crate::SkillWorldTransfer> {
+        self.world_transfer
     }
     pub const fn range_m(&self) -> u16 {
         self.range_m

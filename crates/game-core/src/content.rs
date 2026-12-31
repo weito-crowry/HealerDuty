@@ -1087,7 +1087,14 @@ pub struct SkillDefinition {
     interrupt_on_movement: bool,
     area_targeting: Option<AreaTargeting>,
     ground_unit: Option<GroundUnitDefinition>,
+    world_transfer: Option<SkillWorldTransfer>,
     player_classes: std::collections::BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillWorldTransfer {
+    Teleport,
 }
 
 /// Small content description for an authored ground field. The runtime stores only the placed
@@ -1364,6 +1371,10 @@ impl SkillDefinition {
 
     pub fn ground_unit(&self) -> Option<&GroundUnitDefinition> {
         self.ground_unit.as_ref()
+    }
+
+    pub const fn world_transfer(&self) -> Option<SkillWorldTransfer> {
+        self.world_transfer
     }
 }
 
@@ -2075,6 +2086,8 @@ struct RawSkill {
     area: Option<RawAreaTargeting>,
     #[serde(default)]
     ground_unit: Option<RawGroundUnitDefinition>,
+    #[serde(default)]
+    world_transfer: Option<SkillWorldTransfer>,
 }
 
 #[derive(Deserialize)]
@@ -3418,7 +3431,8 @@ impl ContentPack {
                 (None, None)
                     if raw_skill.execution_state == SkillExecutionState::NotImplemented
                         || raw_skill.activation == SkillActivationKind::Passive
-                        || raw_skill.ground_unit.is_some() =>
+                        || raw_skill.ground_unit.is_some()
+                        || raw_skill.world_transfer.is_some() =>
                 {
                     Vec::new()
                 }
@@ -3699,6 +3713,7 @@ impl ContentPack {
                         && rank_effect_ids.is_empty()
                         && raw_skill.activation != SkillActivationKind::Passive
                         && raw_skill.ground_unit.is_none()
+                        && raw_skill.world_transfer.is_none()
                     {
                         return Err(ContentError::semantic(
                             &file,
@@ -3802,6 +3817,37 @@ impl ContentPack {
             } else {
                 None
             };
+
+            if raw_skill.world_transfer == Some(SkillWorldTransfer::Teleport)
+                && (raw_skill.activation != SkillActivationKind::Active
+                    || raw_skill.effect_scope != SkillEffectScope::SingleTarget
+                    || raw_skill.target != TargetRule::SelfOnly
+                    || raw_skill.requires_line_of_sight
+                    || raw_skill.dex_cast_reduction
+                    || raw_skill.damage_formula.is_some()
+                    || raw_skill.healing_formula.is_some()
+                    || raw_skill.success_formula.is_some()
+                    || area_targeting.is_some()
+                    || ground_unit.is_some()
+                    || !effect_ids.is_empty()
+                    || rank_parameters.len() != 2
+                    || rank_parameters.iter().enumerate().any(|(index, rank)| {
+                        rank.execution_state() != SkillExecutionState::Implemented
+                            || rank.mana_cost() != [10, 9][index]
+                            || rank.hp_cost() != 0
+                            || rank.cast_ticks() != 0
+                            || rank.cooldown_ticks() != 0
+                            || rank.gcd_ticks() != 0
+                            || rank.recovery_ticks() != 0
+                            || !rank.effect_ids().is_empty()
+                    }))
+            {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.world_transfer"),
+                    "AL_TELEPORT must be an instant self-only two-rank skill costing 10/9 MP with no delay or direct effects".to_owned(),
+                ));
+            }
 
             if raw_skill.dex_cast_reduction
                 && rank_parameters.iter().any(|rank| rank.cast_ticks() == 0)
@@ -3958,6 +4004,7 @@ impl ContentPack {
                 interrupt_on_movement: raw_skill.interrupt_on_movement,
                 area_targeting,
                 ground_unit,
+                world_transfer: raw_skill.world_transfer,
                 player_classes,
             };
             if skills.insert(id.clone(), definition).is_some() {

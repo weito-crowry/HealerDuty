@@ -935,7 +935,7 @@ fn ordinary_save_schema_round_trips_ground_units_and_accepts_pre_feature_schema_
 
     let saved = simulation.save_json(&content, "forest").unwrap();
     let envelope: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(envelope["schema_version"], json!(6));
+    assert_eq!(envelope["schema_version"], json!(7));
     let restored = Simulation::from_save_json(&content, "forest", &saved).unwrap();
     assert_eq!(restored.ground_unit_projections().len(), 1);
     assert_eq!(
@@ -945,9 +945,11 @@ fn ordinary_save_schema_round_trips_ground_units_and_accepts_pre_feature_schema_
     assert_eq!(restored.ground_unit_projections()[0].owner(), actors[0]);
 
     let mut previous_schema_six = envelope;
+    previous_schema_six["schema_version"] = json!(6);
     let saved_simulation = previous_schema_six["simulation"].as_object_mut().unwrap();
     saved_simulation.remove("ground_units");
     saved_simulation.remove("next_ground_unit_id");
+    saved_simulation.remove("world_transfer");
     let restored_legacy =
         Simulation::from_save_json(&content, "forest", &previous_schema_six.to_string()).unwrap();
     assert!(restored_legacy.ground_unit_projections().is_empty());

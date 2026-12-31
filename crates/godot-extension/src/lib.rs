@@ -10,13 +10,14 @@ use healer_duty_core::{
     CombatRequest, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
     FieldActorKind, FieldLifecycleEvent, GroundPositionQuery, GrowthDecision, GrowthDomain, Health,
     HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
-    LineOfSightResults, Mana, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
+    LineOfSightResults, Mana, MapFlags, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
     NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
     PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
     ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
     RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillActivationKind,
     SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
-    TargetRule, TelegraphId, TrainingCommand, WorldPosition,
+    TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TrainingCommand,
+    WorldPosition, WorldTransfer,
 };
 
 struct HealerDutyExtension;
@@ -46,6 +47,7 @@ struct HealerCore {
     report_actor_metadata: BTreeMap<EntityId, ReportActorMetadata>,
     combat_events: Vec<CombatEvent>,
     combat_rejections: Vec<RejectedCombatRequest>,
+    world_transfers: Vec<WorldTransfer>,
     routine_manager: Option<RoutineManager>,
     party_routine_assignment: Option<(EntityId, String)>,
     party_routine_error: Option<String>,
@@ -194,6 +196,87 @@ impl HealerCore {
     }
 
     #[func]
+    fn configure_world_map(
+        &mut self,
+        map_id: GString,
+        no_teleport: bool,
+        no_return: bool,
+        no_warp: bool,
+        no_warp_to: bool,
+        no_save: bool,
+        no_memo: bool,
+    ) -> bool {
+        match self.simulation.configure_world_map(
+            map_id.to_string(),
+            MapFlags::new(
+                no_teleport,
+                no_return,
+                no_warp,
+                no_warp_to,
+                no_save,
+                no_memo,
+            ),
+        ) {
+            Ok(_) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(error.to_owned());
+                false
+            }
+        }
+    }
+
+    #[func]
+    fn world_transfer_state(&self) -> VarDictionary {
+        let mut state = VarDictionary::new();
+        if let Some(map_id) = self.simulation.world_map_id() {
+            state.set("map_id", map_id);
+        }
+        let flags = self.simulation.world_map_flags();
+        state.set("no_teleport", flags.no_teleport());
+        state.set("no_return", flags.no_return());
+        state.set("no_warp", flags.no_warp());
+        state.set("no_warp_to", flags.no_warp_to());
+        state.set("no_save", flags.no_save());
+        state.set("no_memo", flags.no_memo());
+        if let Some(point) = self.simulation.world_save_point() {
+            let position = point.position();
+            let mut destination = VarDictionary::new();
+            destination.set("map_id", point.map_id());
+            destination.set("x", f64::from(position.x()));
+            destination.set("y", f64::from(position.y()));
+            destination.set("z", f64::from(position.z()));
+            state.set("save_point", &destination);
+        } else {
+            let empty = VarDictionary::new();
+            state.set("save_point", &empty);
+        }
+        state
+    }
+
+    #[func]
+    fn ensure_world_save_point(&mut self, map_id: GString, x: f64, y: f64, z: f64) -> bool {
+        let position = match WorldPosition::try_new(x as f32, y as f32, z as f32) {
+            Ok(position) => position,
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                return false;
+            }
+        };
+        let result = self
+            .simulation
+            .ensure_world_save_point(map_id.to_string(), position);
+        if result {
+            self.last_error = None;
+        } else {
+            self.last_error = Some("現在mapでsavepointを設定できません。".to_owned());
+        }
+        result
+    }
+
+    #[func]
     fn initialize_demo(&mut self) -> bool {
         if self.party.len() == 4 && self.training_enemy.is_some() {
             return true;
@@ -206,6 +289,13 @@ impl HealerCore {
             }
         };
         self.simulation.set_practice_access(true, &content);
+        if let Err(error) = self
+            .simulation
+            .configure_world_map("practice", MapFlags::default())
+        {
+            self.last_error = Some(error.to_owned());
+            return false;
+        }
         let definitions = [
             ("player", Health::new(100, 100), Mana::new(100, 100)),
             ("tank", Health::new(180, 180), Mana::new(100, 100)),
@@ -279,6 +369,13 @@ impl HealerCore {
             }
         };
         self.simulation.set_practice_access(false, &content);
+        if let Err(error) = self
+            .simulation
+            .configure_world_map("forest", MapFlags::default())
+        {
+            self.last_error = Some(error.to_owned());
+            return false;
+        }
         let definitions = [
             ("player", Health::new(100, 100), Mana::new(100, 100)),
             ("tank", Health::new(180, 180), Mana::new(100, 100)),
@@ -1402,6 +1499,18 @@ impl HealerCore {
                 ground_view.set("no_reiteration", ground.no_reiteration());
                 ground_view.set("ranged_single_unit", ground.ranged_single_unit());
                 dictionary.set("ground_unit", &ground_view);
+            }
+            if skill.world_transfer().is_some() {
+                let mut transfer = VarDictionary::new();
+                transfer.set("kind", "teleport");
+                let mut rank_one = PackedStringArray::new();
+                rank_one.push("random");
+                transfer.set("rank_1_destinations", &rank_one);
+                let mut rank_two = PackedStringArray::new();
+                rank_two.push("random");
+                rank_two.push("save_point");
+                transfer.set("rank_2_destinations", &rank_two);
+                dictionary.set("world_transfer", &transfer);
             }
             dictionary.set(
                 "activation_kind",
@@ -2578,6 +2687,72 @@ impl HealerCore {
     }
 
     #[func]
+    fn queue_teleport(
+        &mut self,
+        actor_raw: i64,
+        skill_rank_raw: i64,
+        destination_name: GString,
+        map_id: GString,
+        random_candidates: PackedVector3Array,
+        save_point_clear: bool,
+    ) -> bool {
+        let Ok(actor) = u64::try_from(actor_raw) else {
+            self.last_error = Some("actor ID must be non-negative".to_owned());
+            return false;
+        };
+        let Ok(skill_rank) = u8::try_from(skill_rank_raw) else {
+            self.last_error = Some("Teleport rank must be 1 or 2".to_owned());
+            return false;
+        };
+        let destination = match destination_name.to_string().as_str() {
+            "random" => TeleportDestination::Random,
+            "save_point" => TeleportDestination::SavePoint,
+            _ => {
+                self.last_error = Some("Teleport destination is invalid".to_owned());
+                return false;
+            }
+        };
+        let mut candidates = Vec::with_capacity(random_candidates.len() as usize);
+        for vector in random_candidates.as_slice() {
+            match WorldPosition::try_new(vector.x, vector.y, vector.z) {
+                Ok(position) => candidates.push(position),
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return false;
+                }
+            }
+        }
+        self.pending_requests.push(CombatRequest::teleport(
+            EntityId::from_raw(actor),
+            destination,
+            skill_rank,
+            TeleportPlacement::new(map_id.to_string(), candidates, save_point_clear),
+        ));
+        self.last_error = None;
+        true
+    }
+
+    #[func]
+    fn take_world_transfers(&mut self) -> VarArray {
+        let mut transfers = VarArray::new();
+        for transfer in std::mem::take(&mut self.world_transfers) {
+            let destination = transfer.to();
+            let position = destination.position();
+            let mut item = VarDictionary::new();
+            item.set("actor_id", godot_id(transfer.actor()));
+            item.set("map_id", destination.map_id());
+            item.set("from_x", f64::from(transfer.from().x()));
+            item.set("from_y", f64::from(transfer.from().y()));
+            item.set("from_z", f64::from(transfer.from().z()));
+            item.set("x", f64::from(position.x()));
+            item.set("y", f64::from(position.y()));
+            item.set("z", f64::from(position.z()));
+            transfers.push(&item);
+        }
+        transfers
+    }
+
+    #[func]
     fn queue_skill_at_ground(
         &mut self,
         actor_raw: i64,
@@ -3624,6 +3799,7 @@ impl HealerCore {
                         self.pending_requests.iter().any(|request| match request {
                             CombatRequest::UseSkill { actor, .. }
                             | CombatRequest::UseSkillAtGround { actor, .. }
+                            | CombatRequest::Teleport { actor, .. }
                             | CombatRequest::CancelCast { actor }
                             | CombatRequest::UseItem { actor, .. }
                             | CombatRequest::NormalAttack { actor, .. }
@@ -3704,6 +3880,7 @@ impl HealerCore {
         self.pending_training_commands.clear();
         self.combat_events = result.combat_events().to_vec();
         self.combat_rejections = result.combat_rejections().to_vec();
+        self.world_transfers = result.world_transfers().to_vec();
         self.combat_feedback = match self
             .simulation
             .project_combat_feedback(observer, &result, content)
@@ -5368,6 +5545,7 @@ mod phase8cd_tests {
             report_actor_metadata: BTreeMap::new(),
             combat_events: Vec::new(),
             combat_rejections: Vec::new(),
+            world_transfers: Vec::new(),
             routine_manager: None,
             party_routine_assignment: None,
             party_routine_error: None,

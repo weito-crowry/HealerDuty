@@ -143,6 +143,7 @@ cargo tree -p healer-duty-cli
 .\scripts\verify-godot.ps1
 & .\scripts\verify-field.ps1
 & .\scripts\verify-hud.ps1
+& .\scripts\verify-teleport.ps1
 & .\scripts\verify-ground-units.ps1
 & .\scripts\verify-field-roster.ps1
 & .\scripts\verify-boss.ps1
@@ -302,6 +303,7 @@ MVP候補は`D:\HealerDuty-MVP-8CD-2026-12-05`と`D:\HealerDuty-MVP-8CD-2026-12-
 - **CLI `--save-scenario`**: 通常報酬→成長/技能/装備/薬→保存→別Simulation/新process読込→次戦・新報酬/IDを実行し、過去reportの報酬再付与がないことを確認します。
 - **CLI `--balance-scenario`**: 通常fresh stateから4種各単独/複数敵を支援なし/初期支援で比較し、通常報酬で育成・装備後の自然respawn毒蜘蛛soloも比較してからguardianへ進みます。seed/replay、結果と集計境界は[Phase 8ロードマップ](docs/roadmap/phase8-mvp.md)に記録します。
 - フィールド・戦闘の受入確認: & .\scripts\verify-field.ps1、HUD/選択/hotbar/privacy/resizeの受入確認: & .\scripts\verify-hud.ps1（どちらも実main sceneをGodot headlessで有限physics frame実行）
+- Phase 4-E3-A Teleportの受入確認: & .\scripts\verify-teleport.ps1（実main sceneでrank別option、NavMesh/physics placement、SP、同map body同期、no_teleport拒否を検証）
 - AL_PNEUMA ground placement/target cancellation/range・footprint projection/overlap rejectionの受入確認: & .\scripts\verify-ground-units.ps1（実main sceneをGodot headlessで有限physics frame実行。GUI/OS mouseの人手確認とは分ける）
 - Phase 6 field roster/spawn/respawnと自律狩りの受入確認: & .\scripts\verify-field-roster.ps1（実main sceneで複数body、raycast選択、同じEntityIdのtarget ring/skill/telegraph/feedback/report、未参加敵、KO/despawn/respawn、Camp passive pull、H停止/再開、Retreatを有限frame検証）
 - Phase 6 guardian bossの受入確認: & .\scripts\verify-boss.ps1（実main sceneで明示交戦、phase/毒浄化/増援/circle mesh、勝利report freeze、撤退cleanup、40tick退役後の再戦を有限frame検証）

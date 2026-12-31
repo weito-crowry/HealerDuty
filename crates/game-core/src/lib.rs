@@ -27,10 +27,10 @@ pub use content::{
     SkillActivationKind, SkillDamageFormula, SkillDefinition, SkillEffect, SkillEffectScope,
     SkillExecutionState, SkillHealingFormula, SkillRankEffectParameters, SkillRankParameters,
     SkillRankPrerequisite, SkillSuccessFormula, SkillTreeAcquisition, SkillTreeBranch,
-    SkillTreeDefinition, SkillTreeGrant, SkillTreeNode, SkillTreeNodeDomain, SpawnPoint,
-    SpawnRegion, StatusClassification, StatusDefinition, StatusModifier, StatusStacking,
-    TargetRule, ThreatMode, UndeadDetectionType, WeaponDefinition, WeaponType, is_undead,
-    is_undead_or_demon,
+    SkillTreeDefinition, SkillTreeGrant, SkillTreeNode, SkillTreeNodeDomain, SkillWorldTransfer,
+    SpawnPoint, SpawnRegion, StatusClassification, StatusDefinition, StatusModifier,
+    StatusStacking, TargetRule, ThreatMode, UndeadDetectionType, WeaponDefinition, WeaponType,
+    is_undead, is_undead_or_demon,
 };
 pub use health::{HealingOutcome, Health, Mana};
 pub use party::{
@@ -66,11 +66,11 @@ pub use simulation::{
     CombatRewardSummary, CombatSessionError, CombatSessionSummary, CombatStatus, DiagnosticCommand,
     FieldActorIdentity, FieldActorKind, FieldActorRegistration, FieldActorRegistrationError,
     FieldLifecycleEvent, FieldSpawnError, GroundUnitId, GroundUnitProjection, InternalEffectEvent,
-    MAX_SAVE_BYTES, PerceivedCombatEvent, PerceivedTelegraph, RejectedCombatRequest,
-    RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary, RewardedMonster,
-    SaveError, SaveValidationError, Simulation, SimulationError, SimulationEvent,
-    SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TickResult,
-    TrainingCommand,
+    MAX_SAVE_BYTES, MapDestination, MapFlags, PerceivedCombatEvent, PerceivedTelegraph,
+    RejectedCombatRequest, RejectedCommand, RejectionReason, RewardFailure, RewardRecipientSummary,
+    RewardedMonster, SaveError, SaveValidationError, Simulation, SimulationError, SimulationEvent,
+    SimulationSnapshot, StatusObservation, TelegraphId, TelegraphVisual, TeleportDestination,
+    TeleportPlacement, TickResult, TrainingCommand, WorldTransfer,
 };
 pub use space::{
     GroundPositionQuery, LineOfSight, LineOfSightResults, NpcSpatialCandidate, NpcSpatialQuery,

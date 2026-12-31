@@ -496,6 +496,14 @@ layout_mode = 2
 focus_mode = 0
 text = "育成"
 
+[node name="TeleportButton" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
+visible = false
+custom_minimum_size = Vector2(78, 28)
+layout_mode = 2
+focus_mode = 0
+text = "テレポート"
+tooltip_text = "現在map内をランダム移動。rank 2は登録savepointにも移動できます。"
+
 [node name="PauseToggle" type="Button" parent="Layout/CommandPanel/Content/UtilityRow"]
 custom_minimum_size = Vector2(86, 28)
 layout_mode = 2

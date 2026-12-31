@@ -10,7 +10,8 @@ use crate::{CharacterId, ContentPack, EntityId, Faction, FieldActorKind, Progres
 use super::Simulation;
 mod legacy_progression;
 
-const SAVE_SCHEMA_VERSION: u32 = 6;
+const SAVE_SCHEMA_VERSION: u32 = 7;
+const PRE_WORLD_TRANSFER_SCHEMA_VERSION: u32 = 6;
 const LEGACY_SAVE_SCHEMA_VERSION: u32 = 1;
 const MND_SAVE_SCHEMA_VERSION: u32 = 2;
 const SIX_STAT_SAVE_SCHEMA_VERSION: u32 = 3;
@@ -207,13 +208,28 @@ impl Simulation {
         if content.content_version().is_empty() {
             return Err(SaveError::UnversionedContent);
         }
-        self.validate_save_state(content)?;
+        let mut snapshot = self.clone();
+        if snapshot.world_transfer.current_map_id().is_none() {
+            let save_point = snapshot
+                .field_actors
+                .iter()
+                .find(|(_, registration)| registration.identity().kind() == FieldActorKind::Player)
+                .and_then(|(actor, _)| snapshot.world.entity(*actor))
+                .map_or(crate::WorldPosition::ZERO, |player| player.position());
+            snapshot
+                .world_transfer
+                .migrate_legacy_map(map_id.to_owned(), save_point);
+        }
+        if snapshot.world_transfer.current_map_id() != Some(map_id) {
+            return Err(SaveError::MapMismatch);
+        }
+        snapshot.validate_save_state(content)?;
         let envelope = SaveEnvelope {
             schema_version: SAVE_SCHEMA_VERSION,
             content_version: content.content_version().to_owned(),
             map_id: map_id.to_owned(),
             saved_tick: self.tick,
-            simulation: self.clone(),
+            simulation: snapshot,
         };
         let json = serde_json::to_string(&envelope).map_err(|_| SaveError::SerializationFailure)?;
         if json.len() > MAX_SAVE_BYTES {
@@ -253,7 +269,7 @@ impl Simulation {
         );
         let needs_stat_migration = needs_mnd_migration || version == SIX_STAT_SAVE_SCHEMA_VERSION;
         let needs_progression_migration = needs_stat_migration || version == 4;
-        let needs_skill_migration = (1..SAVE_SCHEMA_VERSION).contains(&version);
+        let needs_skill_migration = (1..PRE_WORLD_TRANSFER_SCHEMA_VERSION).contains(&version);
         let saved_content_version = value
             .get("content_version")
             .and_then(serde_json::Value::as_str)
@@ -263,12 +279,13 @@ impl Simulation {
         // leaves records already using current IDs untouched, which also keeps old regression
         // fixtures that were serialized from newer content valid.
         let needs_demo_v3_skill_id_migration = content.content_version() == "demo-v4"
-            && (version < SAVE_SCHEMA_VERSION
+            && (version < PRE_WORLD_TRANSFER_SCHEMA_VERSION
                 && matches!(
                     saved_content_version.as_str(),
                     "demo-v1" | "demo-v2" | "demo-v3"
                 )
-                || version == SAVE_SCHEMA_VERSION && saved_content_version == "demo-v3");
+                || version == PRE_WORLD_TRANSFER_SCHEMA_VERSION
+                    && saved_content_version == "demo-v3");
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -279,12 +296,13 @@ impl Simulation {
                 serde_json::Value::String(legacy_campaign_id(json)),
             );
         } else if version != SAVE_SCHEMA_VERSION
+            && version != PRE_WORLD_TRANSFER_SCHEMA_VERSION
             && !needs_progression_migration
             && !needs_skill_migration
         {
             return Err(SaveError::UnsupportedSchemaVersion(version));
         }
-        if version < SAVE_SCHEMA_VERSION {
+        if version < PRE_WORLD_TRANSFER_SCHEMA_VERSION {
             migrate_legacy_content_version(&mut value, content.content_version())?;
         } else if saved_content_version != content.content_version() {
             if saved_content_version == "demo-v3" && content.content_version() == "demo-v4" {
@@ -339,6 +357,19 @@ impl Simulation {
             ));
         }
         let mut simulation = envelope.simulation;
+        if version < SAVE_SCHEMA_VERSION {
+            let save_point = simulation
+                .field_actors
+                .iter()
+                .find(|(_, registration)| registration.identity().kind() == FieldActorKind::Player)
+                .and_then(|(actor, _)| simulation.world.entity(*actor))
+                .map_or(crate::WorldPosition::ZERO, |player| player.position());
+            simulation
+                .world_transfer
+                .migrate_legacy_map(envelope.map_id.clone(), save_point);
+        } else if simulation.world_transfer.current_map_id() != Some(envelope.map_id.as_str()) {
+            return Err(SaveError::MapMismatch);
+        }
         if simulation.combat_session.rosters().is_some() {
             return Err(SaveError::ActiveCombat);
         }
@@ -403,6 +434,17 @@ impl Simulation {
     fn validate_save_state(&self, content: &ContentPack) -> Result<(), SaveError> {
         let invalid = |reason| SaveError::InvalidSnapshot(reason);
         if !self.world.save_state_is_valid() {
+            return Err(invalid(SaveValidationError::InvalidWorld));
+        }
+        if self
+            .world_transfer
+            .current_map_id()
+            .is_none_or(str::is_empty)
+            || self
+                .world_transfer
+                .save_point()
+                .is_some_and(|point| !self.world_transfer.destination_matches_map(&point))
+        {
             return Err(invalid(SaveValidationError::InvalidWorld));
         }
         if self.practice_access {

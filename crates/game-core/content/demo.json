@@ -836,12 +836,13 @@
         "healer"
       ],
       "display_name": "テレポート (AL_TELEPORT)",
-      "description": "map移動・memo依存のため効果は後続段階で実装します。",
-      "execution_state": "not_implemented",
+      "description": "rank 1は現在map内へランダム移動。rank 2はランダム移動または登録savepointへ移動します。",
+      "execution_state": "implemented",
+      "world_transfer": "teleport",
       "target": "self_only",
       "range_m": 1,
       "requires_line_of_sight": false,
-      "mana_cost": 0,
+      "mana_cost": 10,
       "cast_ticks": 0,
       "cooldown_ticks": 0,
       "gcd_ticks": 0,
@@ -850,8 +851,8 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "execution_state": "implemented",
+          "mana_cost": 10,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
@@ -860,8 +861,8 @@
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
-          "mana_cost": 0,
+          "execution_state": "implemented",
+          "mana_cost": 9,
           "cast_ticks": 0,
           "cooldown_ticks": 0,
           "gcd_ticks": 0,

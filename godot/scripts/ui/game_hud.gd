@@ -99,6 +99,7 @@ const PERCEPTION_AXIS_ROWS := {
 @onready var report_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ReportToggle
 @onready var practice_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/PracticeToggle
 @onready var progression_toggle: Button = $Layout/CommandPanel/Content/UtilityRow/ProgressionToggle
+@onready var teleport_button: Button = $Layout/CommandPanel/Content/UtilityRow/TeleportButton
 @onready var boss_rechallenge_button: Button = $Layout/CommandPanel/Content/UtilityRow/BossRechallengeButton
 @onready var combat_log_rows: VBoxContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll/Rows
 @onready var combat_log_scroll: ScrollContainer = $Layout/CommandPanel/Content/CombatLogPage/LogViewport/LogScroll
@@ -252,6 +253,7 @@ func _connect_controls() -> void:
 	$Layout/CommandPanel/Content/HuntingRow/HuntingModes/MobileButton.pressed.connect(_emit_hunting_mode.bind("move_with_player"))
 	$Layout/CommandPanel/Content/HuntingRow/HuntingControl/AutonomousHuntingButton.pressed.connect(func(): autonomous_hunting_toggle_requested.emit())
 	$Layout/CommandPanel/Content/UtilityRow/PracticeToggle.pressed.connect(_toggle_practice)
+	teleport_button.pressed.connect(func(): skill_requested.emit("al_teleport"))
 	$Layout/CommandPanel/Content/UtilityRow/PauseToggle.pressed.connect(func(): pause_requested.emit())
 	operation_tab_button.pressed.connect(func(): select_command_tab("operation"))
 	messages_tab_button.pressed.connect(func(): select_command_tab("messages"))
@@ -1700,6 +1702,7 @@ func configure_skills(presentations: Array) -> bool:
 			slot.skill_rank_selection_requested.connect(_emit_skill_rank_selection)
 			_skill_slots.append(slot)
 	_skills_by_id = by_id
+	_update_teleport_button()
 	_update_hotbar_layout()
 	return true
 
@@ -1720,6 +1723,10 @@ func skill_presentations_are_valid(presentations: Array) -> bool:
 		var rank_parameters: Variant = value.get("rank_parameters", null)
 		if maximum_rank < 1 or learned_rank < 0 or learned_rank > maximum_rank or selected_rank < 1 or selected_rank > maximum_rank or not rank_parameters is Array or rank_parameters.size() != maximum_rank:
 			return false
+		if skill_id == "al_teleport":
+			var transfer: Variant = value.get("world_transfer", null)
+			if not transfer is Dictionary or str(transfer.get("kind", "")) != "teleport" or transfer.get("rank_1_destinations") != PackedStringArray(["random"]) or transfer.get("rank_2_destinations") != PackedStringArray(["random", "save_point"]):
+				return false
 		for index in range(rank_parameters.size()):
 			var parameters: Variant = rank_parameters[index]
 			if not parameters is Dictionary or int(parameters.get("rank", 0)) != index + 1 or str(parameters.get("execution_state", "")) not in ["implemented", "legacy_compatible", "not_implemented"]:
@@ -1747,6 +1754,7 @@ func sync_skill_presentations(presentations: Array) -> void:
 		if value is Dictionary:
 			updated[str(value.get("id", ""))] = value.duplicate(true)
 	_skills_by_id = updated
+	_update_teleport_button()
 	for slot in _skill_slots:
 		var skill_id := str(slot.get("skill_id"))
 		if _skills_by_id.has(skill_id):
@@ -1758,6 +1766,13 @@ func sync_skill_presentations(presentations: Array) -> void:
 			var selected_button := _skill_tree_graph.node_buttons_by_id.get(_selected_skill_node_id) as Button
 			if is_instance_valid(selected_button):
 				_render_skill_node_details(selected_button.get_meta("node_data", {}))
+
+
+func _update_teleport_button() -> void:
+	var skill: Dictionary = _skills_by_id.get("al_teleport", {})
+	var learned := int(skill.get("learned_rank", 0)) > 0 or bool(skill.get("practice_fixture", false))
+	teleport_button.visible = not skill.is_empty() and learned
+	teleport_button.disabled = skill.is_empty() or not learned
 
 
 func _emit_skill_request(skill_id: String) -> void:

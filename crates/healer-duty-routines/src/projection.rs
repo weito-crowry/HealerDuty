@@ -57,6 +57,7 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                     "no_reiteration": ground.no_reiteration(),
                     "ranged_single_unit": ground.ranged_single_unit()
                 })),
+                "world_transfer": world_transfer(skill.world_transfer()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -336,6 +337,7 @@ pub(crate) fn player_behavior(
                     "no_reiteration": ground.no_reiteration(),
                     "ranged_single_unit": ground.ranged_single_unit()
                 })),
+                "world_transfer": world_transfer(skill.world_transfer()),
                 "range_m": skill.range_m(),
                 "requires_line_of_sight": skill.requires_line_of_sight(),
                 "mana_cost": skill.mana_cost(),
@@ -775,6 +777,20 @@ fn target_rule(target: TargetRule) -> &'static str {
     }
 }
 
+fn world_transfer(transfer: Option<healer_duty_core::SkillWorldTransfer>) -> Value {
+    match transfer {
+        Some(healer_duty_core::SkillWorldTransfer::Teleport) => json!({
+            "kind": "teleport",
+            "destination_by_rank": {
+                "1": ["random"],
+                "2": ["random", "save_point"]
+            },
+            "request_kind": "teleport_destination"
+        }),
+        None => Value::Null,
+    }
+}
+
 fn attack_range_class(class: Option<healer_duty_core::AttackRangeClass>) -> Option<&'static str> {
     match class {
         Some(healer_duty_core::AttackRangeClass::Short) => Some("short"),
@@ -817,8 +833,8 @@ fn ensure_context_size(value: &Value) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::target_rule;
-    use healer_duty_core::TargetRule;
+    use super::{target_rule, world_transfer};
+    use healer_duty_core::{SkillWorldTransfer, TargetRule};
 
     #[test]
     fn lua_projection_names_blessing_hostile_special_target_rule() {
@@ -826,5 +842,15 @@ mod tests {
             target_rule(TargetRule::FriendlyOrDemonOrUndeadHostile),
             "friendly_or_demon_or_undead_hostile"
         );
+    }
+
+    #[test]
+    fn lua_projection_preserves_typed_teleport_destinations_by_rank() {
+        let transfer = world_transfer(Some(SkillWorldTransfer::Teleport));
+        assert_eq!(transfer["kind"], "teleport");
+        assert_eq!(transfer["request_kind"], "teleport_destination");
+        assert_eq!(transfer["destination_by_rank"]["1"][0], "random");
+        assert_eq!(transfer["destination_by_rank"]["2"][0], "random");
+        assert_eq!(transfer["destination_by_rank"]["2"][1], "save_point");
     }
 }

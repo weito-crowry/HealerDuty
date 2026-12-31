@@ -86,6 +86,8 @@ var _player_routine_movement_target_id := -1
 var _player_routine_last_navigation_target_id := -1
 var _player_routine_ui_signature: Dictionary = {}
 var _player_growth_ui_signature: Dictionary = {}
+var teleport_menu: PopupMenu
+var pending_teleport_rank := 0
 
 
 func _ready() -> void:
@@ -106,6 +108,7 @@ func _ready() -> void:
 	_create_selection_rings()
 	camera = FieldBuilder.create_camera(self, player.global_position)
 	_connect_hud()
+	_create_teleport_menu()
 	_disable_hud_focus($HUD)
 	if _load_core():
 		_configure_monster_routines(core)
@@ -1192,7 +1195,11 @@ func _sync_core_roster(restore_core_positions: bool = false) -> bool:
 		if ring != null:
 			rings_by_entity_id[entity_id] = ring
 	selection_ring_nodes = rings_by_entity_id
-	return _commit_demo_positions()
+	if not _commit_demo_positions():
+		return false
+	if core.has_method("ensure_world_save_point") and is_instance_valid(player):
+		core.call("ensure_world_save_point", FIELD_REGION_ID, player.global_position.x, player.global_position.y, player.global_position.z)
+	return true
 
 
 func _enable_training_fixture_for_verification() -> bool:
@@ -1790,6 +1797,8 @@ func _advance_core_combat_tick() -> int:
 	_record_performance_since("core_advance", core_started_usec, 1)
 	if result >= 0:
 		_apply_field_lifecycle_events()
+		if not _apply_world_transfers():
+			return -2
 		_consume_combat_feedback()
 		_movement_cadence_combat_active = bool(core.call("combat_session_summary").get("active", false))
 		_update_player_routine_ui()
@@ -1807,6 +1816,43 @@ func _advance_core_combat_tick() -> int:
 			last_performance_metrics["party_candidates"] = int(lua_metrics.get("party_candidates", 0))
 	_record_performance_since("total_tick", total_started_usec, 1)
 	return result
+
+
+func _apply_world_transfers() -> bool:
+	if core == null or not core.has_method("take_world_transfers"):
+		return true
+	var transfers: Array = core.call("take_world_transfers")
+	if transfers.is_empty():
+		return true
+	var state: Dictionary = core.call("world_transfer_state")
+	var map_id := str(state.get("map_id", ""))
+	for transfer in transfers:
+		if not transfer is Dictionary or str(transfer.get("map_id", "")) != map_id:
+			hud.set_feedback("Teleport map identityが現在sceneと一致しません。")
+			return false
+		var actor_id := int(transfer.get("actor_id", -1))
+		var body := actor_nodes_by_id.get(actor_id) as CharacterBody3D
+		if not is_instance_valid(body):
+			hud.set_feedback("Teleport actorのGodot bodyを同期できません。")
+			return false
+		var position := Vector3(float(transfer.get("x", 0.0)), float(transfer.get("y", 0.0)), float(transfer.get("z", 0.0)))
+		body.global_position = position
+		body.velocity = Vector3.ZERO
+		var agent := body.get_node_or_null("NavigationAgent3D") as NavigationAgent3D
+		if agent != null:
+			agent.target_position = position
+		if actor_id == int(entity_ids_by_role.get("player", -1)):
+			_clear_player_routine_movement()
+			_player_manual_movement_active = false
+			_player_routine_manual_suppression_ticks = 0
+		last_follow_targets.clear()
+		last_follow_target_frames.clear()
+		last_movement_signatures.clear()
+		force_next_target_update.clear()
+	if not _commit_demo_positions():
+		return false
+	_sync_camera_to_player()
+	return true
 
 
 func _spatial_query_pair_count(queries: Array) -> int:
@@ -2533,6 +2579,10 @@ func _submit_skill(skill_id: String, requested_rank: int = 0) -> void:
 	if presentation.is_empty():
 		hud.set_feedback("このスキルは現在のcontentにありません。")
 		return
+	var transfer: Dictionary = presentation.get("world_transfer", {})
+	if str(transfer.get("kind", "")) == "teleport":
+		_open_teleport_menu(presentation, requested_rank)
+		return
 	if str(presentation.get("target_rule", "")) == "ground_position":
 		pending_ground_skill_id = skill_id
 		pending_ground_skill_rank = requested_rank
@@ -2552,6 +2602,100 @@ func _submit_skill(skill_id: String, requested_rank: int = 0) -> void:
 		])
 	else:
 		hud.set_feedback("スキル要求を受け付けられませんでした。")
+
+
+func _create_teleport_menu() -> void:
+	teleport_menu = PopupMenu.new()
+	teleport_menu.name = "TeleportDestinationMenu"
+	teleport_menu.id_pressed.connect(_on_teleport_destination_selected)
+	add_child(teleport_menu)
+
+
+func _open_teleport_menu(presentation: Dictionary, requested_rank: int) -> void:
+	var state: Dictionary = core.call("world_transfer_state")
+	if bool(state.get("no_teleport", false)):
+		hud.set_feedback("このmapではTeleportを使えません。")
+		return
+	var rank := requested_rank if requested_rank > 0 else int(presentation.get("selected_rank", 1))
+	var transfer: Dictionary = presentation.get("world_transfer", {})
+	var options: PackedStringArray = transfer.get("rank_1_destinations", PackedStringArray())
+	if rank >= 2:
+		options = transfer.get("rank_2_destinations", options)
+	if rank < 1 or rank > int(presentation.get("max_rank", 1)):
+		hud.set_feedback("Teleport rankが不正です。")
+		return
+	teleport_menu.clear()
+	pending_teleport_rank = rank
+	var save_point: Dictionary = state.get("save_point", {})
+	for option in options:
+		if option == "save_point" and save_point.is_empty():
+			continue
+		teleport_menu.add_item("ランダム移動" if option == "random" else "savepointへ戻る")
+		teleport_menu.set_item_metadata(teleport_menu.item_count - 1, option)
+	if teleport_menu.item_count == 0:
+		hud.set_feedback("利用できる転送先がありません。")
+		return
+	var mouse_position := Vector2i(get_viewport().get_mouse_position())
+	teleport_menu.popup(Rect2i(mouse_position, Vector2i.ONE))
+
+
+func _on_teleport_destination_selected(item_id: int) -> void:
+	if core == null or item_id < 0 or item_id >= teleport_menu.item_count:
+		return
+	var destination := str(teleport_menu.get_item_metadata(item_id))
+	var state: Dictionary = core.call("world_transfer_state")
+	var map_id := str(state.get("map_id", ""))
+	if map_id.is_empty() or not entity_ids_by_role.has("player"):
+		hud.set_feedback("現在mapを確認できません。")
+		return
+	var candidates := _teleport_random_candidates(player) if destination == "random" else PackedVector3Array()
+	var save_point_clear := false
+	if destination == "save_point":
+		var save_point: Dictionary = state.get("save_point", {})
+		if not save_point.is_empty() and str(save_point.get("map_id", "")) == map_id:
+			var position := Vector3(float(save_point.get("x", 0.0)), float(save_point.get("y", 0.0)), float(save_point.get("z", 0.0)))
+			save_point_clear = _teleport_position_is_clear(player, position)
+	var queued: bool = core.call(
+		"queue_teleport",
+		int(entity_ids_by_role["player"]),
+		pending_teleport_rank,
+		destination,
+		map_id,
+		candidates,
+		save_point_clear
+	)
+	if queued:
+		hud.set_feedback("Teleport rank%dの%sを要求しました。" % [pending_teleport_rank, "ランダム移動" if destination == "random" else "savepoint移動"])
+	else:
+		hud.set_feedback(_core_feedback("Teleport要求を受け付けられませんでした。"))
+
+
+func _teleport_random_candidates(body: CharacterBody3D) -> PackedVector3Array:
+	var candidates := PackedVector3Array()
+	if not is_instance_valid(navigation_region) or not is_instance_valid(body):
+		return candidates
+	var navigation_map := get_world_3d().navigation_map
+	if not navigation_map.is_valid():
+		return candidates
+	for _attempt in 48:
+		var position := NavigationServer3D.map_get_random_point(navigation_map, navigation_region.navigation_layers, true)
+		if _teleport_position_is_clear(body, position):
+			candidates.append(position)
+	return candidates
+
+
+func _teleport_position_is_clear(body: CharacterBody3D, position: Vector3) -> bool:
+	var collision := body.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if collision == null or collision.shape == null:
+		return false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = collision.shape
+	var offset := collision.global_position - body.global_position
+	query.transform = Transform3D(collision.global_basis, position + offset + Vector3.UP * 0.04)
+	query.collision_mask = body.collision_mask
+	query.exclude = [body.get_rid()]
+	query.margin = 0.02
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
 
 func _select_skill_rank(skill_id: String, rank: int) -> void:

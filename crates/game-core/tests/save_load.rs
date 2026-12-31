@@ -59,7 +59,12 @@ fn ordinary_field() -> (ContentPack, Simulation, Vec<healer_duty_core::EntityId>
 
 fn legacy_demo_v3_skill_save(json: &str) -> serde_json::Value {
     let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
+    value["schema_version"] = serde_json::json!(6);
     value["content_version"] = serde_json::json!("demo-v3");
+    value["simulation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("world_transfer");
     let records = value["simulation"]["progression"].as_object_mut().unwrap();
     for record in records.values_mut() {
         for field in ["learned_nodes", "previous_job_nodes"] {
@@ -499,7 +504,7 @@ fn legacy_v1_load_migrates_to_stable_campaign_identity_on_explicit_save() {
     let second_saved: serde_json::Value =
         serde_json::from_str(&second_load.save_json(&content, "forest").unwrap()).unwrap();
 
-    assert_eq!(first_saved["schema_version"], 6);
+    assert_eq!(first_saved["schema_version"], 7);
     assert_eq!(
         first_saved["simulation"]["campaign_id"],
         second_saved["simulation"]["campaign_id"]
@@ -546,7 +551,7 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
 
     let saved = migrated.save_json(&content, "forest").unwrap();
     let saved_value: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved_value["schema_version"], 6);
+    assert_eq!(saved_value["schema_version"], 7);
     assert_eq!(saved_value["content_version"], "demo-v4");
     assert!(
         saved_value["simulation"]["progression"]["1"]["base_stats"]
@@ -617,7 +622,7 @@ fn schema_v5_skill_points_and_legacy_ranks_migrate_without_repricing_nodes() {
 
     let saved: serde_json::Value =
         serde_json::from_str(&migrated.save_json(&content, "forest").unwrap()).unwrap();
-    assert_eq!(saved["schema_version"], 6);
+    assert_eq!(saved["schema_version"], 7);
     let restored = Simulation::from_save_json(&content, "forest", &saved.to_string()).unwrap();
     assert_eq!(restored.progression_character(actors[0]), Some(record));
 }
@@ -1059,10 +1064,10 @@ fn snapshot_rejects_unknown_schema_content_and_map_without_replacing_current_sta
     let valid = source.save_json(&content, "forest").unwrap();
 
     let mut future: serde_json::Value = serde_json::from_str(&valid).unwrap();
-    future["schema_version"] = serde_json::json!(7);
+    future["schema_version"] = serde_json::json!(8);
     assert!(matches!(
         Simulation::from_save_json(&content, "forest", &future.to_string()),
-        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(7))
+        Err(healer_duty_core::SaveError::UnsupportedSchemaVersion(8))
     ));
     assert_eq!(
         Simulation::from_save_json(&content, "other_map", &valid),
@@ -1126,8 +1131,8 @@ fn duplicate_json_keys_and_unknown_progression_content_are_rejected() {
     let (content, simulation, _) = ordinary_field();
     let valid = simulation.save_json(&content, "forest").unwrap();
     let duplicate_key = valid.replacen(
-        "\"schema_version\":6",
-        "\"schema_version\":6,\"schema_version\":6",
+        "\"schema_version\":7",
+        "\"schema_version\":7,\"schema_version\":7",
         1,
     );
     assert_eq!(

@@ -9,6 +9,12 @@ use crate::routine::{
     resolve_player_behavior_decision, validate_growth_decision,
 };
 
+mod world_transfer;
+use world_transfer::WorldTransferState;
+pub use world_transfer::{
+    MapDestination, MapFlags, TeleportDestination, TeleportPlacement, WorldTransfer,
+};
+
 mod ai;
 mod boss;
 mod combat;
@@ -306,6 +312,12 @@ pub enum CombatRequest {
         skill_id: String,
         skill_rank: Option<u8>,
     },
+    Teleport {
+        actor: EntityId,
+        destination: TeleportDestination,
+        skill_rank: u8,
+        placement: TeleportPlacement,
+    },
     UseItem {
         actor: EntityId,
         item_id: String,
@@ -407,6 +419,8 @@ pub enum CombatRejectionReason {
     InvalidGround,
     GroundUnitOverlap,
     GroundUnitIdExhausted,
+    TeleportForbidden,
+    TeleportDestinationUnavailable,
     LineOfSightUnavailable,
     LineOfSightBlocked,
     NotEnoughMana,
@@ -444,6 +458,8 @@ impl std::fmt::Display for CombatRejectionReason {
             Self::InvalidGround => "invalid_ground",
             Self::GroundUnitOverlap => "ground_unit_overlap",
             Self::GroundUnitIdExhausted => "ground_unit_id_exhausted",
+            Self::TeleportForbidden => "teleport_forbidden",
+            Self::TeleportDestinationUnavailable => "teleport_destination_unavailable",
             Self::LineOfSightUnavailable => "line_of_sight_unavailable",
             Self::LineOfSightBlocked => "line_of_sight_blocked",
             Self::NotEnoughMana => "not_enough_mana",
@@ -791,6 +807,7 @@ pub struct TickResult {
     combat_rejections: Vec<RejectedCombatRequest>,
     internal_effects: Vec<InternalEffectEvent>,
     observer_settings: BTreeMap<EntityId, PerceptionSettings>,
+    world_transfers: Vec<WorldTransfer>,
 }
 
 impl TickResult {
@@ -811,6 +828,9 @@ impl TickResult {
     }
     pub fn internal_effects(&self) -> &[InternalEffectEvent] {
         &self.internal_effects
+    }
+    pub fn world_transfers(&self) -> &[WorldTransfer] {
+        &self.world_transfers
     }
 }
 
@@ -873,6 +893,8 @@ pub struct Simulation {
     character_ids: BTreeMap<EntityId, CharacterId>,
     next_character_id: Option<u64>,
     campaign_id: CampaignId,
+    #[serde(default)]
+    world_transfer: WorldTransferState,
 }
 
 impl Simulation {
@@ -910,6 +932,7 @@ impl Simulation {
             character_ids: BTreeMap::new(),
             next_character_id: Some(1),
             campaign_id: CampaignId::default(),
+            world_transfer: WorldTransferState::default(),
         }
     }
 
@@ -2244,6 +2267,7 @@ impl Simulation {
             combat_events,
             Vec::new(),
             internal_effects,
+            Vec::new(),
         ))
     }
 
@@ -2538,6 +2562,7 @@ impl Simulation {
 
         let session_requests: &[CombatRequest] = if retreat_pending { &[] } else { requests };
         let npc_request_start = session_requests.len();
+        let mut queued_teleports = Vec::new();
         for (request_index, request) in session_requests.iter().chain(&npc_requests).enumerate() {
             match request {
                 CombatRequest::NormalAttack { actor, target } => {
@@ -2649,6 +2674,16 @@ impl Simulation {
                         .skill(skill_id)
                         .expect("skill was validated")
                         .clone();
+                    if skill.world_transfer().is_some() {
+                        combat_rejections.push(rejected(
+                            request_index,
+                            *actor,
+                            Some(*target),
+                            Some(skill_id.clone()),
+                            CombatRejectionReason::TeleportDestinationUnavailable,
+                        ));
+                        continue;
+                    }
                     let rank_parameters = skill
                         .rank_parameters(skill_rank)
                         .expect("skill rank was validated");
@@ -2769,6 +2804,18 @@ impl Simulation {
                         ));
                     }
                 }
+                CombatRequest::Teleport {
+                    actor,
+                    destination,
+                    skill_rank,
+                    placement,
+                } => queued_teleports.push((
+                    request_index,
+                    *actor,
+                    *destination,
+                    *skill_rank,
+                    placement.clone(),
+                )),
                 CombatRequest::UseItem { actor, item_id } => {
                     if let Err(reason) = self.apply_use_item_request(
                         content,
@@ -2799,6 +2846,29 @@ impl Simulation {
             );
         }
 
+        let mut world_transfers = Vec::new();
+        if !retreat_pending {
+            for (request_index, actor, destination, skill_rank, placement) in queued_teleports {
+                match self.apply_teleport(
+                    content,
+                    actor,
+                    destination,
+                    skill_rank,
+                    &placement,
+                    &mut internal_effects,
+                ) {
+                    Ok(transfer) => world_transfers.push(transfer),
+                    Err(reason) => combat_rejections.push(rejected(
+                        request_index,
+                        actor,
+                        Some(actor),
+                        Some("al_teleport".to_owned()),
+                        reason,
+                    )),
+                }
+            }
+        }
+
         self.cancel_invalid_or_moved_casts(&mut combat_events);
         combat_events.extend(std::mem::take(&mut self.pending_combat_events));
         self.refresh_threat_targets();
@@ -2823,6 +2893,7 @@ impl Simulation {
             combat_events,
             combat_rejections,
             internal_effects,
+            world_transfers,
         ))
     }
 
@@ -3171,6 +3242,7 @@ impl Simulation {
         combat_events: Vec<CombatEvent>,
         combat_rejections: Vec<RejectedCombatRequest>,
         internal_effects: Vec<InternalEffectEvent>,
+        world_transfers: Vec<WorldTransfer>,
     ) -> TickResult {
         TickResult {
             snapshot: self.snapshot(),
@@ -3180,6 +3252,7 @@ impl Simulation {
             combat_rejections,
             internal_effects,
             observer_settings: self.perception_settings.clone(),
+            world_transfers,
         }
     }
 }
@@ -4993,6 +5066,43 @@ mod growth_routine_tests {
             Simulation::from_save_json(&content, "forest", &duplicate.to_string()),
             Err(crate::SaveError::InvalidSnapshot(_))
         ));
+    }
+
+    #[test]
+    fn save_v7_roundtrips_transfer_state_and_v6_migrates_map_identity_and_savepoint() {
+        let (content, mut simulation, player) = player_with_points(100);
+        add_save_party(&content, &mut simulation, player);
+        let player_position = WorldPosition::try_new(3.0, 0.0, 7.0).unwrap();
+        simulation
+            .commit_space_positions(&[(player, player_position)])
+            .unwrap();
+        let current_snapshot = simulation.save_json(&content, "forest").unwrap();
+        let current_value: serde_json::Value = serde_json::from_str(&current_snapshot).unwrap();
+        assert_eq!(current_value["schema_version"], 7);
+        let current = Simulation::from_save_json(&content, "forest", &current_snapshot).unwrap();
+        assert_eq!(current.world_map_id(), Some("forest"));
+        assert_eq!(
+            current.world_save_point().unwrap().position(),
+            player_position
+        );
+
+        let mut version_six = current_value;
+        version_six["schema_version"] = serde_json::Value::from(6);
+        version_six["simulation"]
+            .as_object_mut()
+            .unwrap()
+            .remove("world_transfer");
+        let migrated =
+            Simulation::from_save_json(&content, "forest", &version_six.to_string()).unwrap();
+        assert_eq!(migrated.world_map_id(), Some("forest"));
+        assert_eq!(
+            migrated.world_save_point().unwrap().position(),
+            player_position
+        );
+        assert_eq!(
+            migrated.world().entity(player).unwrap().position(),
+            player_position
+        );
     }
 
     #[test]

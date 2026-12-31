@@ -9,7 +9,7 @@ pub fn run_scenario() -> Result<String, String> {
         "normal autonomous hunt:",
         "normal progression guardian: Victory",
         "same fixture replay: PASS",
-        "save schema v6 roundtrip=PASS",
+        "save schema v7 roundtrip=PASS",
     ] {
         if !balance.contains(marker) {
             return Err(format!(
@@ -20,7 +20,7 @@ pub fn run_scenario() -> Result<String, String> {
 
     let save = progression::run_save_scenario()?;
     for marker in [
-        "schema v6",
+        "schema v7",
         "reward idempotence:",
         "new-process JSON read smoke: PASS",
     ] {
