@@ -115,6 +115,49 @@ func _init() -> void:
 		if not presentations_by_id.has(catalogued_id):
 			_fail("player skill catalog is missing %s" % catalogued_id)
 			return
+	var priest_max_ranks := {
+		"mg_srecovery": 10, "mg_safetywall": 10, "all_resurrection": 4,
+		"pr_macemastery": 10, "pr_impositio": 5, "pr_suffragium": 3,
+		"pr_aspersio": 5, "pr_benedictio": 5, "pr_sanctuary": 10,
+		"pr_slowpoison": 4, "pr_strecovery": 1, "pr_kyrie": 10,
+		"pr_magnificat": 5, "pr_gloria": 5, "pr_lexdivina": 10,
+		"pr_turnundead": 10, "pr_lexaeterna": 1, "pr_magnus": 10,
+		"pr_redemptio": 1,
+	}
+	var priest_rank_total := 0
+	for skill_id in priest_max_ranks:
+		var priest_skill: Dictionary = presentations_by_id.get(skill_id, {})
+		var priest_ranks: Variant = priest_skill.get("rank_parameters", null)
+		if priest_skill.get("execution_state") != "not_implemented" or int(priest_skill.get("max_rank", 0)) != int(priest_max_ranks[skill_id]) or not priest_ranks is Array or priest_ranks.size() != int(priest_max_ranks[skill_id]) or str(priest_skill.get("catalog_effect", "")).is_empty():
+			_fail("Priest catalog bridge is missing rank or NotImplemented metadata for %s" % skill_id)
+			return
+		priest_rank_total += priest_ranks.size()
+		for rank_index in priest_ranks.size():
+			var priest_rank: Dictionary = priest_ranks[rank_index]
+			if int(priest_rank.get("rank", 0)) != rank_index + 1 or priest_rank.get("execution_state") != "not_implemented":
+				_fail("Priest rank execution state or ordering is wrong for %s rank %d" % [skill_id, rank_index + 1])
+				return
+			for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m", "effect_duration_ticks"]:
+				if priest_rank.has(hidden_value):
+					_fail("unimplemented Priest rank leaked usable %s metadata for %s" % [hidden_value, skill_id])
+					return
+		for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m"]:
+			if priest_skill.has(hidden_value):
+				_fail("unimplemented Priest skill leaked usable %s metadata for %s" % [hidden_value, skill_id])
+				return
+	if priest_rank_total != 119:
+		_fail("Priest normal rank budget plus Redemptio should contain 119 catalog rows")
+		return
+	var redemptio: Dictionary = presentations_by_id.get("pr_redemptio", {})
+	if int(redemptio.get("catalog_area_radius_m", 0)) != 14:
+		_fail("Redemptio catalog splash radius should be retained separately from cast range")
+		return
+	for catalyst_case in [["mg_safetywall", "blue_gemstone"], ["all_resurrection", "blue_gemstone"], ["pr_aspersio", "holy_water"], ["pr_sanctuary", "blue_gemstone"], ["pr_magnus", "blue_gemstone"]]:
+		var catalyst_skill: Dictionary = presentations_by_id.get(catalyst_case[0], {})
+		var catalog_costs: Variant = catalyst_skill.get("catalog_item_costs", null)
+		if not catalog_costs is Array or catalog_costs.size() != 1 or catalog_costs[0].get("item_id") != catalyst_case[1] or int(catalog_costs[0].get("amount", 0)) != 1:
+			_fail("catalog-only catalyst metadata is missing for %s" % catalyst_case[0])
+			return
 	var blessing: Dictionary = presentations_by_id.get("al_blessing", {})
 	var blessing_ranks: Variant = blessing.get("rank_parameters", null)
 	if blessing.get("target_rule") != "friendly_or_demon_or_undead_hostile" or blessing.get("range_m") != 9 or not bool(blessing.get("requires_line_of_sight", false)) or not blessing_ranks is Array or blessing_ranks.size() != 10:
@@ -159,6 +202,25 @@ func _init() -> void:
 		graph.queue_free()
 		return
 	graph.queue_free()
+	var unimplemented_graph := SkillTreeGraph.new()
+	root.add_child(unimplemented_graph)
+	var unimplemented_node: Dictionary = learned_blessing_node.duplicate(true)
+	unimplemented_node["id"] = "priest_unimplemented_rank_1_verify"
+	unimplemented_node["execution_state"] = "not_implemented"
+	var unavailable_use: Array = []
+	unimplemented_graph.node_use_requested.connect(func(skill_id: String, rank: int): unavailable_use.append([skill_id, rank]))
+	unimplemented_graph.configure({"practice_fixture": false, "branches": [{"id": "priest_enhancement", "display_name": "強化", "nodes": [unimplemented_node]}]}, {})
+	var unavailable_button := unimplemented_graph.node_buttons_by_id.get(str(unimplemented_node["id"])) as Button
+	if unimplemented_graph.can_use(str(unimplemented_node["id"])):
+		_fail("HUD skill tree must not offer a CombatRequest for a NotImplemented rank")
+		unimplemented_graph.queue_free()
+		return
+	unavailable_button.emit_signal("pressed")
+	if not unavailable_use.is_empty():
+		_fail("NotImplemented rank click must not emit a skill-use request")
+		unimplemented_graph.queue_free()
+		return
+	unimplemented_graph.queue_free()
 	if SkillIconRegistry.status_icon_key("al_blessing", "beneficial") != "skill:al_blessing" or not SkillIconRegistry.status_tooltip({"id": "al_blessing", "display_name": "ブレッシング", "classification": "beneficial", "remaining_ticks": 600}, "precise").contains("30.00秒"):
 		_fail("Blessing status should use its skill icon and expose the projected remaining time")
 		return

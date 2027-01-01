@@ -55,6 +55,8 @@ TaskHub #934のPhase 2-Cでは、RO Pre-Renewalを参照したskill rank、job�
 
 Phase 4-B1ではAcolyte 15技能と対象Novice継承3技能のID、rank上限、前提、skill point cost、quest境界をcontent/treeへ登録します。AL_HEAL rank 1/2は既存basic/greater heal互換で、他rank/新技能は効果を実装するまで使用できません。schema v6の旧`demo-v3` saveはnode・learned/selected rank・point ledgerを保ったまま移行します。[Phase 4-B1契約](docs/design/phase4b1-acolyte-skill-catalog-and-save-migration.md)を参照してください。
 
+Phase 5-B1では固定rAthena Pre-RE sourceからPriest通常18技能とRedemptio quest技能の全rank metadata、前提、触媒、Acolyte/Novice継承treeを`demo-v5` contentへ登録します。全rankは`not_implemented`で、戦闘効果や触媒消費は行いません。save schema v7を維持し、demo-v4/v3のcontent migrationと職別point ledger roundtripを確認します。[Phase 5-B1契約](docs/design/phase5b1-priest-skill-catalog-and-save-compat.md)を参照してください。
+
 Phase 4-B3ではRace/Element/element levelをcontent正本へ追加し、AL_HEALのrank 1〜10、Undead対象可否、Holy属性damageを共通戦闘経路へ接続します。プレイヤーは敵UndeadへAL_HEALをdamageとして使えますが、味方Undeadは対象にできません。NPCは味方Undeadを通常回復できます。既存save schema v6は変更しません。[Phase 4-B3設計・受入](docs/design/phase4b3-race-element-undead-heal.md)を参照してください。
 
 TaskHub #988のRO技能 Phase 4-Dでは、固定rAthena Pre-RE commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`を照合元としてAL_DP/AL_DEMONBANEのpassive learned-rank効果、AL_ANGELUS/AL_CRUCISの防御status、AL_CUREの限定解除をcoreの通常combat経路へ接続します。物理skillと範囲攻撃にも通常攻撃と同じsoft DEF順を使い、未整備statusは識別と解除を行えます。数値、sourceとの差異は[設計記録](docs/design/phase4d-ro-defense-passive-cure.md)、自動受入結果は[TaskHub #988 roadmap](docs/roadmap/phase4d-ro-acolyte.md)に記録します。

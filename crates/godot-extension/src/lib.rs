@@ -1521,6 +1521,20 @@ impl HealerCore {
             dictionary.set("display_name", skill.display_name());
             dictionary.set("description", skill.description());
             dictionary.set("target_rule", target_rule_name(skill.target()));
+            if let Some(effect) = skill.catalog_effect() {
+                dictionary.set("catalog_effect", effect.key());
+            }
+            if let Some(radius_m) = skill.catalog_area_radius_m() {
+                dictionary.set("catalog_area_radius_m", i64::from(radius_m));
+            }
+            let mut catalog_item_costs = VarArray::new();
+            for item_cost in skill.item_costs() {
+                let mut item_cost_view = VarDictionary::new();
+                item_cost_view.set("item_id", item_cost.item_id());
+                item_cost_view.set("amount", i64::from(item_cost.amount()));
+                catalog_item_costs.push(&item_cost_view);
+            }
+            dictionary.set("catalog_item_costs", &catalog_item_costs);
             if let Some(attack_range_class) = skill.attack_range_class() {
                 dictionary.set(
                     "attack_range_class",

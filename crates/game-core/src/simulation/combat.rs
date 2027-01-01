@@ -56,9 +56,6 @@ impl Simulation {
         let skill = content
             .skill(skill_id)
             .ok_or(CombatRejectionReason::UnknownSkill)?;
-        let ground = skill
-            .ground_unit()
-            .ok_or(CombatRejectionReason::InvalidTarget)?;
         if skill.target() != TargetRule::GroundPosition {
             return Err(CombatRejectionReason::InvalidTarget);
         }
@@ -88,6 +85,9 @@ impl Simulation {
         if !rank.execution_state().is_usable() {
             return Err(CombatRejectionReason::SkillEffectNotImplemented);
         }
+        let ground = skill
+            .ground_unit()
+            .ok_or(CombatRejectionReason::InvalidTarget)?;
         if self.combat_session.rosters().is_some() && !self.actor_in_active_session(actor) {
             return Err(CombatRejectionReason::OutsideActiveSession);
         }

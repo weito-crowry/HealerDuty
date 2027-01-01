@@ -666,26 +666,29 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
             "recovery_ticks":5,
             "interrupt_on_movement":false
         }));
-    data["skill_trees"]
+    let priest_tree = data["skill_trees"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|tree| tree["job_id"] == "priest")
+        .expect("embedded content has the Priest skill tree");
+    priest_tree["branches"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"id":"priest_fixture","display_name":"検証"}));
+    priest_tree["nodes"]
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({
-            "class_id":"healer",
+            "id":"priest_fixture_node",
             "job_id":"priest",
-            "inherits":["acolyte"],
-            "display_name":"プリースト検証系譜",
-            "branches":[{"id":"priest_fixture","display_name":"検証"}],
-            "nodes":[{
-                "id":"priest_fixture_node",
-                "job_id":"priest",
-                "branch":"priest_fixture",
-                "display_name":"プリースト技能",
-                "description":"Priest Job Lv.2で習得します。",
-                "grant":{"kind":"skill","skill_id":"priest_fixture_skill","rank":1},
-                "point_cost":1,
-                "required_job_level":2,
-                "prerequisites":[]
-            }]
+            "branch":"priest_fixture",
+            "display_name":"プリースト技能",
+            "description":"Priest Job Lv.2で習得します。",
+            "grant":{"kind":"skill","skill_id":"priest_fixture_skill","rank":1},
+            "point_cost":1,
+            "required_job_level":2,
+            "prerequisites":[]
         }));
     let node = data["skill_trees"][0]["nodes"]
         .as_array_mut()

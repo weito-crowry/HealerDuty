@@ -4742,6 +4742,68 @@ mod growth_routine_tests {
         }
     }
 
+    fn promote_player_to_priest(
+        content: &ContentPack,
+        simulation: &mut Simulation,
+        player: EntityId,
+    ) {
+        let rules = content.progression().unwrap();
+        simulation
+            .learn_skill_node(content, player, "acolyte_al_holywater_rank_1")
+            .unwrap();
+        let level_40_xp = rules.job_xp_thresholds_for(crate::CharacterJob::Acolyte)[39];
+        let current_xp = simulation.progression_character(player).unwrap().job_xp();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            0,
+            level_40_xp - current_xp,
+        );
+
+        let tree = content
+            .skill_tree_for_job("healer", crate::CharacterJob::Acolyte)
+            .unwrap();
+        for _ in 0..128 {
+            let before = simulation
+                .progression_character(player)
+                .unwrap()
+                .unspent_skill_points();
+            if before == 0 {
+                break;
+            }
+            for node in tree.nodes() {
+                if simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .unspent_skill_points()
+                    == 0
+                {
+                    break;
+                }
+                let _ = simulation.learn_skill_node(content, player, node.id());
+            }
+            assert_ne!(
+                simulation
+                    .progression_character(player)
+                    .unwrap()
+                    .unspent_skill_points(),
+                before,
+                "Acolyte tree should spend the complete Job Lv.40 point budget"
+            );
+        }
+        let acolyte = simulation.progression_character(player).unwrap();
+        assert_eq!(acolyte.skill_tree_job_level(), 40);
+        assert_eq!(acolyte.unspent_skill_points(), 0);
+        let acolyte_history = acolyte
+            .skill_point_history()
+            .get(&crate::CharacterJob::Acolyte)
+            .unwrap();
+        assert_eq!(acolyte_history.earned(), 39);
+        assert_eq!(acolyte_history.spent(), 39);
+        simulation
+            .change_character_job(content, player, crate::CharacterJob::Priest)
+            .unwrap();
+    }
+
     fn learn_agi_rank_fixture(content: &ContentPack, simulation: &mut Simulation, actor: EntityId) {
         let rules = content.progression().unwrap();
         simulation.progression.get_mut(&actor).unwrap().apply_xp(
@@ -5246,6 +5308,243 @@ mod growth_routine_tests {
         assert_eq!(
             migrated.world().entity(player).unwrap().position(),
             player_position
+        );
+    }
+
+    #[test]
+    fn priest_tree_unlocks_by_source_prerequisite_and_separate_job_point_ledger() {
+        let (content, mut simulation, player) = player_with_points(100);
+        promote_player_to_priest(&content, &mut simulation, player);
+        let rules = content.progression().unwrap();
+        let level_13_xp = rules.job_xp_thresholds_for(crate::CharacterJob::Priest)[12];
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .apply_xp(rules, 0, level_13_xp);
+
+        let priest = simulation.progression_character(player).unwrap();
+        assert_eq!(priest.job(), crate::CharacterJob::Priest);
+        assert_eq!(priest.skill_tree_job_level(), 13);
+        assert_eq!(priest.job_level_for(crate::CharacterJob::Acolyte), 40);
+        assert_eq!(priest.job_xp(), level_13_xp);
+        assert_eq!(priest.unspent_skill_points(), 12);
+        let priest_history = priest
+            .skill_point_history()
+            .get(&crate::CharacterJob::Priest)
+            .unwrap();
+        assert_eq!(priest_history.earned(), 12);
+        assert_eq!(priest_history.spent(), 0);
+
+        let before_rejection = priest.clone();
+        assert_eq!(
+            simulation.learn_skill_node(&content, player, "priest_pr_suffragium_rank_1"),
+            Err(crate::ProgressionError::PrerequisiteNotLearned)
+        );
+        assert_eq!(
+            simulation.progression_character(player).unwrap(),
+            &before_rejection
+        );
+        assert_eq!(
+            simulation.learn_skill_node(&content, player, "priest_pr_impositio_rank_2"),
+            Err(crate::ProgressionError::PrerequisiteNotLearned)
+        );
+
+        for node_id in [
+            "priest_pr_impositio_rank_1",
+            "priest_pr_impositio_rank_2",
+            "priest_pr_suffragium_rank_1",
+            "priest_pr_impositio_rank_3",
+            "priest_pr_aspersio_rank_1",
+            "priest_pr_aspersio_rank_2",
+            "priest_pr_aspersio_rank_3",
+            "priest_pr_aspersio_rank_4",
+            "priest_pr_sanctuary_rank_1",
+            "priest_pr_sanctuary_rank_2",
+            "priest_pr_sanctuary_rank_3",
+            "priest_mg_safetywall_rank_1",
+        ] {
+            simulation
+                .learn_skill_node(&content, player, node_id)
+                .unwrap_or_else(|error| panic!("{node_id}: {error}"));
+        }
+        let before_quest = simulation.progression_character(player).unwrap().clone();
+        assert_eq!(
+            simulation.learn_skill_node(&content, player, "priest_pr_redemptio_rank_1"),
+            Err(crate::ProgressionError::QuestSkillRequiresAward)
+        );
+        assert_eq!(
+            simulation.progression_character(player).unwrap(),
+            &before_quest
+        );
+        assert_eq!(before_quest.unspent_skill_points(), 0);
+        assert_eq!(before_quest.learned_skill_rank("pr_impositio"), 3);
+        assert_eq!(before_quest.learned_skill_rank("pr_aspersio"), 4);
+        assert_eq!(before_quest.learned_skill_rank("pr_sanctuary"), 3);
+        assert_eq!(before_quest.learned_skill_rank("mg_safetywall"), 1);
+        assert_eq!(before_quest.learned_skill_rank("pr_suffragium"), 1);
+        let priest_history = before_quest
+            .skill_point_history()
+            .get(&crate::CharacterJob::Priest)
+            .unwrap();
+        assert_eq!(priest_history.earned(), 12);
+        assert_eq!(priest_history.spent(), 12);
+        assert_eq!(
+            before_quest
+                .skill_point_history()
+                .get(&crate::CharacterJob::Acolyte)
+                .unwrap()
+                .spent(),
+            39
+        );
+
+        let initial_wallet = simulation.progression_character(player).unwrap().wallet();
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .credit_wallet(100, rules.wallet_cap())
+            .unwrap();
+        simulation
+            .buy_item(&content, player, "safe_camp", "blue_gemstone", 2)
+            .unwrap();
+        let inventory_before_request = simulation
+            .progression_character(player)
+            .unwrap()
+            .inventory()
+            .clone();
+        let mana_before_request = simulation
+            .world()
+            .entity(player)
+            .unwrap()
+            .mana()
+            .current_mp();
+        let rejected = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_ground(
+                    player,
+                    WorldPosition::ZERO,
+                    "mg_safetywall",
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.combat_rejections()[0].reason(),
+            CombatRejectionReason::SkillEffectNotImplemented
+        );
+        assert!(rejected.combat_events().is_empty());
+        assert_eq!(
+            simulation
+                .world()
+                .entity(player)
+                .unwrap()
+                .mana()
+                .current_mp(),
+            mana_before_request
+        );
+        assert_eq!(
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .inventory(),
+            &inventory_before_request
+        );
+        assert!(simulation.combatants[&player].cast.is_none());
+        assert_eq!(
+            simulation.progression_character(player).unwrap().wallet(),
+            initial_wallet + 100
+                - content
+                    .shop("safe_camp")
+                    .unwrap()
+                    .listing("blue_gemstone")
+                    .unwrap()
+                    .buy_price()
+                    .unwrap()
+                    * 2
+        );
+
+        add_save_party(&content, &mut simulation, player);
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let restored = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+        let roundtrip_snapshot = restored.save_json(&content, "forest").unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&snapshot).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&roundtrip_snapshot).unwrap()
+        );
+        assert_eq!(
+            restored.progression_character(player).unwrap(),
+            simulation.progression_character(player).unwrap()
+        );
+        assert_eq!(restored.progression_characters().count(), 4);
+        assert!(restored.field_actor_registration(player).is_some());
+    }
+
+    #[test]
+    fn save_v7_demo_v4_and_v3_content_versions_migrate_to_priest_catalog() {
+        let (content, mut simulation, player) = player_with_points(100);
+        add_save_party(&content, &mut simulation, player);
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let current: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+
+        let mut version_four = current.clone();
+        version_four["content_version"] = serde_json::Value::from("demo-v4");
+        let restored_v4 =
+            Simulation::from_save_json(&content, "forest", &version_four.to_string()).unwrap();
+        assert_eq!(
+            restored_v4.progression_character(player).unwrap(),
+            simulation.progression_character(player).unwrap()
+        );
+        let v4_resaved: serde_json::Value =
+            serde_json::from_str(&restored_v4.save_json(&content, "forest").unwrap()).unwrap();
+        assert_eq!(v4_resaved["content_version"], "demo-v5");
+
+        let mut version_three = current;
+        version_three["content_version"] = serde_json::Value::from("demo-v3");
+        let player_key = player.as_u64().to_string();
+        let record = &mut version_three["simulation"]["progression"][player_key];
+        for field in ["learned_nodes", "previous_job_nodes"] {
+            if let Some(nodes) = record[field].as_array_mut() {
+                for node in nodes {
+                    if node == "acolyte_al_heal_rank_1" {
+                        *node = serde_json::Value::from("starter_basic_heal");
+                    }
+                }
+            }
+        }
+        for field in ["learned_skills"] {
+            if let Some(skills) = record[field].as_array_mut() {
+                for skill in skills {
+                    if skill == "al_heal" {
+                        *skill = serde_json::Value::from("basic_heal");
+                    }
+                }
+            }
+        }
+        for field in ["learned_skill_ranks", "selected_skill_ranks"] {
+            if let Some(ranks) = record[field].as_object_mut() {
+                if let Some(rank) = ranks.remove("al_heal") {
+                    ranks.insert("basic_heal".to_owned(), rank);
+                }
+            }
+        }
+        let restored_v3 =
+            Simulation::from_save_json(&content, "forest", &version_three.to_string()).unwrap();
+        let record_v3 = restored_v3.progression_character(player).unwrap();
+        assert!(record_v3.learned_nodes().contains("acolyte_al_heal_rank_1"));
+        assert!(record_v3.knows_skill("al_heal"));
+        assert_eq!(record_v3.learned_skill_rank("al_heal"), 1);
+        assert_eq!(
+            record_v3.job_xp(),
+            simulation.progression_character(player).unwrap().job_xp()
+        );
+        assert_eq!(
+            record_v3.learned_nodes(),
+            simulation
+                .progression_character(player)
+                .unwrap()
+                .learned_nodes()
         );
     }
 

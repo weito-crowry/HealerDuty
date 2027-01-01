@@ -278,14 +278,15 @@ impl Simulation {
         // Apply identity migration after each schema's own historical migrations. The mapper
         // leaves records already using current IDs untouched, which also keeps old regression
         // fixtures that were serialized from newer content valid.
-        let needs_demo_v3_skill_id_migration = content.content_version() == "demo-v4"
+        let needs_demo_v3_skill_id_migration = (content.content_version() == "demo-v4"
             && (version < PRE_WORLD_TRANSFER_SCHEMA_VERSION
                 && matches!(
                     saved_content_version.as_str(),
                     "demo-v1" | "demo-v2" | "demo-v3"
                 )
                 || version == PRE_WORLD_TRANSFER_SCHEMA_VERSION
-                    && saved_content_version == "demo-v3");
+                    && saved_content_version == "demo-v3"))
+            || (content.content_version() == "demo-v5" && saved_content_version == "demo-v3");
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -305,7 +306,10 @@ impl Simulation {
         if version < PRE_WORLD_TRANSFER_SCHEMA_VERSION {
             migrate_legacy_content_version(&mut value, content.content_version())?;
         } else if saved_content_version != content.content_version() {
-            if saved_content_version == "demo-v3" && content.content_version() == "demo-v4" {
+            if (saved_content_version == "demo-v3" && content.content_version() == "demo-v4")
+                || (matches!(saved_content_version.as_str(), "demo-v3" | "demo-v4")
+                    && content.content_version() == "demo-v5")
+            {
                 migrate_legacy_content_version(&mut value, content.content_version())?;
             } else {
                 return Err(SaveError::ContentVersionMismatch);
@@ -933,6 +937,10 @@ fn migrate_legacy_content_version(
         && current_content_version == "demo-v3"
         || matches!(saved_content_version, "demo-v1" | "demo-v2" | "demo-v3")
             && current_content_version == "demo-v4"
+        || matches!(
+            saved_content_version,
+            "demo-v1" | "demo-v2" | "demo-v3" | "demo-v4"
+        ) && current_content_version == "demo-v5"
     {
         envelope.insert(
             "content_version".to_owned(),

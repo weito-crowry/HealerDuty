@@ -1,5 +1,5 @@
 {
-  "content_version": "demo-v4",
+  "content_version": "demo-v5",
   "progression": {
     "base_level_cap": 99,
     "job_level_cap": 50,
@@ -2285,7 +2285,2161 @@
       "gcd_ticks": 20,
       "recovery_ticks": 5,
       "interrupt_on_movement": false
-    }],
+    },
+    {
+      "id": "mg_srecovery",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "SP回復力向上 (MG_SRECOVERY)",
+      "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。",
+      "catalog_effect": "passive_sp_recovery",
+      "execution_state": "not_implemented",
+      "activation": "passive",
+      "target": "self_only",
+      "range_m": 0,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "mg_safetywall",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "セイフティウォール (MG_SAFETYWALL)",
+      "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。",
+      "catalog_effect": "short_range_physical_block",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 30,
+      "cast_ticks": 80,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 100
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 70,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 200
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 70,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 300
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 35,
+          "hp_cost": 0,
+          "cast_ticks": 50,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 400
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 35,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 500
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 35,
+          "hp_cost": 0,
+          "cast_ticks": 30,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 600
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 700
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 800
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 900
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1000
+          }
+        }
+      ],
+      "item_costs": [
+        {
+          "item_id": "blue_gemstone",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "all_resurrection",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "リザレクション (ALL_RESURRECTION)",
+      "description": "原典効果:戦闘不能の味方を対象とし、生存中の不死敵には攻撃分岐を持つ。固定sourceで蘇生HP量は未確認。効果実行は未実装。",
+      "catalog_effect": "resurrection_or_undead_attack",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly_knocked_out",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 60,
+      "cast_ticks": 120,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 60,
+          "hp_cost": 0,
+          "cast_ticks": 120,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 60,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 20,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 60,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 60,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 0
+          }
+        }
+      ],
+      "item_costs": [
+        {
+          "item_id": "blue_gemstone",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "pr_macemastery",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "メイス修練 (PR_MACEMASTERY)",
+      "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。",
+      "catalog_effect": "mace_weapon_attack",
+      "execution_state": "not_implemented",
+      "activation": "passive",
+      "target": "self_only",
+      "range_m": 0,
+      "requires_line_of_sight": false,
+      "mana_cost": 0,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 0,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_impositio",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "イムポシティオマヌス (PR_IMPOSITIO)",
+      "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。",
+      "catalog_effect": "weapon_and_magic_attack_increase",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 13,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 60,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 13,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 16,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 19,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 22,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 25,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_suffragium",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "サフラギウム (PR_SUFFRAGIUM)",
+      "description": "原典効果:対象の次のvariable castを15%×rank短縮し、次castが対象外でも一度消費。自己対象不可。効果実行は未実装。",
+      "catalog_effect": "next_variable_cast_reduction",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 8,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 8,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 600
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 8,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 400
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 8,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_aspersio",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "アスペルシオ (PR_ASPERSIO)",
+      "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。",
+      "catalog_effect": "holy_weapon_element",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly_or_undead_hostile",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 14,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 14,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 18,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1800
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 22,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 26,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 3000
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 3600
+          }
+        }
+      ],
+      "item_costs": [
+        {
+          "item_id": "holy_water",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "pr_benedictio",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ベネディクト (PR_BENEDICTIO)",
+      "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。",
+      "catalog_effect": "holy_armor_area",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 20,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 800
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 1600
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 3200
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 4000
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_sanctuary",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "サンクチュアリ (PR_SANCTUARY)",
+      "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。",
+      "catalog_effect": "ground_healing",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 15,
+      "cast_ticks": 100,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 15,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 78
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 18,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 138
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 21,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 198
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 24,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 258
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 27,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 318
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 378
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 33,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 438
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 36,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 498
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 39,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 558
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 42,
+          "hp_cost": 0,
+          "cast_ticks": 100,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 618
+          }
+        }
+      ],
+      "item_costs": [
+        {
+          "item_id": "blue_gemstone",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "pr_slowpoison",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "スローポイズン (PR_SLOWPOISON)",
+      "description": "原典効果:毒状態による自然HP/SP回復阻止を抑える。毒を治療する効果ではない。効果実行は未実装。",
+      "catalog_effect": "suppress_poison_recovery_block",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 6,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 6,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 200
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 8,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 400
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 10,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 600
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 12,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 800
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_strecovery",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "リカバリー (PR_STRECOVERY)",
+      "description": "原典効果:status recovery。DBはDuration2=30秒も定義する。対象別status処理は未実装。",
+      "catalog_effect": "status_recovery",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 5,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 5,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 600
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_kyrie",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "キリエエレイソン (PR_KYRIE)",
+      "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。",
+      "catalog_effect": "kyrie_shield",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "friendly",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 20,
+      "cast_ticks": 40,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 25,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 25,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 25,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 30,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 35,
+          "hp_cost": 0,
+          "cast_ticks": 40,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 2400
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_magnificat",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "マグニフィカート (PR_MAGNIFICAT)",
+      "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。",
+      "catalog_effect": "double_sp_regeneration",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "self_only",
+      "range_m": 0,
+      "requires_line_of_sight": false,
+      "mana_cost": 40,
+      "cast_ticks": 80,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 600
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 900
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 1500
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 1800
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_gloria",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "グロリア (PR_GLORIA)",
+      "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。",
+      "catalog_effect": "increase_luck",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "self_only",
+      "range_m": 0,
+      "requires_line_of_sight": false,
+      "mana_cost": 20,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 40,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 200
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 300
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 400
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 500
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 40,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 600
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_lexdivina",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "レックスディビーナ (PR_LEXDIVINA)",
+      "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。",
+      "catalog_effect": "silence",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "hostile",
+      "range_m": 5,
+      "requires_line_of_sight": false,
+      "mana_cost": 20,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 60,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 600
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 700
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 800
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 900
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1000
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 18,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 16,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 14,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 12,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 10,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 1200
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_turnundead",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "ターンアンデッド (PR_TURNUNDEAD)",
+      "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。",
+      "catalog_effect": "undead_instant_kill_or_holy_damage",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "hostile",
+      "range_m": 5,
+      "requires_line_of_sight": false,
+      "mana_cost": 20,
+      "cast_ticks": 20,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 60,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 20,
+          "hp_cost": 0,
+          "cast_ticks": 20,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 5,
+          "effect": {
+            "duration_ticks": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_lexaeterna",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "レックスエーテルナ (PR_LEXAETERNA)",
+      "description": "原典効果:対象が受ける次のeligible damageを2倍にし、そのhitで消費。効果実行は未実装。",
+      "catalog_effect": "double_next_hit",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "hostile",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 10,
+      "cast_ticks": 0,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 60,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 10,
+          "hp_cost": 0,
+          "cast_ticks": 0,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 60,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 12000
+          }
+        }
+      ]
+    },
+    {
+      "id": "pr_magnus",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "マグヌスエクソシズム (PR_MAGNUS)",
+      "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。",
+      "catalog_effect": "holy_ground_attack",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "ground_position",
+      "range_m": 9,
+      "requires_line_of_sight": false,
+      "mana_cost": 40,
+      "cast_ticks": 300,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 80,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": true,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 40,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 100
+          }
+        },
+        {
+          "rank": 2,
+          "execution_state": "not_implemented",
+          "mana_cost": 42,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 120
+          }
+        },
+        {
+          "rank": 3,
+          "execution_state": "not_implemented",
+          "mana_cost": 44,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 140
+          }
+        },
+        {
+          "rank": 4,
+          "execution_state": "not_implemented",
+          "mana_cost": 46,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 160
+          }
+        },
+        {
+          "rank": 5,
+          "execution_state": "not_implemented",
+          "mana_cost": 48,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 180
+          }
+        },
+        {
+          "rank": 6,
+          "execution_state": "not_implemented",
+          "mana_cost": 50,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 200
+          }
+        },
+        {
+          "rank": 7,
+          "execution_state": "not_implemented",
+          "mana_cost": 52,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 220
+          }
+        },
+        {
+          "rank": 8,
+          "execution_state": "not_implemented",
+          "mana_cost": 54,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 240
+          }
+        },
+        {
+          "rank": 9,
+          "execution_state": "not_implemented",
+          "mana_cost": 56,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 260
+          }
+        },
+        {
+          "rank": 10,
+          "execution_state": "not_implemented",
+          "mana_cost": 58,
+          "hp_cost": 0,
+          "cast_ticks": 300,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 80,
+          "range_m": 9,
+          "effect": {
+            "duration_ticks": 280
+          }
+        }
+      ],
+      "item_costs": [
+        {
+          "item_id": "blue_gemstone",
+          "amount": 1
+        }
+      ]
+    },
+    {
+      "id": "pr_redemptio",
+      "job_id": "priest",
+      "player_classes": [
+        "healer"
+      ],
+      "display_name": "レデムプティオ (PR_REDEMPTIO)",
+      "description": "Quest skill。固定DBはself target、SplashArea 14、cast 4秒 IgnoreDex、SP400を定義。Quest learnにはALL_RESURRECTION Lv.1と開始前Holy Water×30/Blue Gemstone×20を要する。award path未実装。効果のrecipient・蘇生HP・caster cost/EXPは固定sourceで未確認、推測実装しない。",
+      "catalog_effect": "redemptio_unresolved",
+      "execution_state": "not_implemented",
+      "activation": "active",
+      "target": "self_only",
+      "range_m": 0,
+      "requires_line_of_sight": false,
+      "mana_cost": 400,
+      "cast_ticks": 80,
+      "cooldown_ticks": 0,
+      "gcd_ticks": 0,
+      "recovery_ticks": 0,
+      "interrupt_on_movement": false,
+      "dex_cast_reduction": false,
+      "rank_parameters": [
+        {
+          "rank": 1,
+          "execution_state": "not_implemented",
+          "mana_cost": 400,
+          "hp_cost": 0,
+          "cast_ticks": 80,
+          "cooldown_ticks": 0,
+          "gcd_ticks": 0,
+          "recovery_ticks": 0,
+          "range_m": 0,
+          "effect": {
+            "duration_ticks": 0
+          }
+        }
+      ],
+      "catalog_area_radius_m": 14
+    }
+  ],
   "diagnostic_effects": [
     {"id": "practice_heal", "effect_id": "heal_small"},
     {"id": "practice_damage", "effect_id": "damage_practice"}
@@ -4763,7 +6917,2428 @@
           "acquisition": "quest"
         }
       ]
-    }],
+    },
+    {
+      "class_id": "healer",
+      "job_id": "priest",
+      "inherits": [
+        "acolyte"
+      ],
+      "display_name": "Priest・Acolyte・Novice系譜",
+      "branches": [
+        {
+          "id": "priest_recovery",
+          "display_name": "回復",
+          "description": "Priestの回復技能カタログ。効果は未実装です。"
+        },
+        {
+          "id": "priest_protection",
+          "display_name": "防護",
+          "description": "Priestの防護技能カタログ。効果は未実装です。"
+        },
+        {
+          "id": "priest_enhancement",
+          "display_name": "強化",
+          "description": "Priestの強化技能カタログ。効果は未実装です。"
+        },
+        {
+          "id": "priest_purification",
+          "display_name": "浄化・救命",
+          "description": "Priestの浄化・救命技能カタログ。効果は未実装です。"
+        },
+        {
+          "id": "priest_holy_arts",
+          "display_name": "Holy技能",
+          "description": "PriestのHoly技能カタログ。効果は未実装です。"
+        },
+        {
+          "id": "priest_self_management",
+          "display_name": "自己管理",
+          "description": "Priestのpassive技能カタログ。効果は未実装です。"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "priest_mg_srecovery_rank_1",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.1",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_mg_srecovery_rank_2",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.2",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_3",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.3",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_4",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.4",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_5",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.5",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_6",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.6",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_7",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.7",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_8",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.8",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_9",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.9",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_srecovery_rank_10",
+          "branch": "priest_self_management",
+          "display_name": "SP回復力向上 Lv.10",
+          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_srecovery",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_1",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.1",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 4
+            },
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_2",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.2",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_3",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.3",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_4",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.4",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_5",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.5",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_6",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.6",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_7",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.7",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_8",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.8",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_9",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.9",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_mg_safetywall_rank_10",
+          "branch": "priest_protection",
+          "display_name": "セイフティウォール Lv.10",
+          "description": "原典効果: ground unitが近距離物理hitを防ぎ、runtime hit countはrank+1。layout・hit処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "mg_safetywall",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_all_resurrection_rank_1",
+          "branch": "priest_purification",
+          "display_name": "リザレクション Lv.1",
+          "description": "原典効果:戦闘不能の味方を対象とし、生存中の不死敵には攻撃分岐を持つ。固定sourceで蘇生HP量は未確認。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "all_resurrection",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_strecovery",
+              "rank": 1
+            },
+            {
+              "skill_id": "mg_srecovery",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_all_resurrection_rank_2",
+          "branch": "priest_purification",
+          "display_name": "リザレクション Lv.2",
+          "description": "原典効果:戦闘不能の味方を対象とし、生存中の不死敵には攻撃分岐を持つ。固定sourceで蘇生HP量は未確認。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "all_resurrection",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "all_resurrection",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_all_resurrection_rank_3",
+          "branch": "priest_purification",
+          "display_name": "リザレクション Lv.3",
+          "description": "原典効果:戦闘不能の味方を対象とし、生存中の不死敵には攻撃分岐を持つ。固定sourceで蘇生HP量は未確認。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "all_resurrection",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "all_resurrection",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_all_resurrection_rank_4",
+          "branch": "priest_purification",
+          "display_name": "リザレクション Lv.4",
+          "description": "原典効果:戦闘不能の味方を対象とし、生存中の不死敵には攻撃分岐を持つ。固定sourceで蘇生HP量は未確認。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "all_resurrection",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "all_resurrection",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_1",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.1",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_pr_macemastery_rank_2",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.2",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_3",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.3",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_4",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.4",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_5",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.5",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_6",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.6",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_7",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.7",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_8",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.8",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_9",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.9",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_macemastery_rank_10",
+          "branch": "priest_self_management",
+          "display_name": "メイス修練 Lv.10",
+          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_macemastery",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_macemastery",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_impositio_rank_1",
+          "branch": "priest_enhancement",
+          "display_name": "イムポシティオマヌス Lv.1",
+          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_impositio",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_pr_impositio_rank_2",
+          "branch": "priest_enhancement",
+          "display_name": "イムポシティオマヌス Lv.2",
+          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_impositio",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_impositio",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_impositio_rank_3",
+          "branch": "priest_enhancement",
+          "display_name": "イムポシティオマヌス Lv.3",
+          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_impositio",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_impositio",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_impositio_rank_4",
+          "branch": "priest_enhancement",
+          "display_name": "イムポシティオマヌス Lv.4",
+          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_impositio",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_impositio",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_impositio_rank_5",
+          "branch": "priest_enhancement",
+          "display_name": "イムポシティオマヌス Lv.5",
+          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_impositio",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_impositio",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_suffragium_rank_1",
+          "branch": "priest_enhancement",
+          "display_name": "サフラギウム Lv.1",
+          "description": "原典効果:対象の次のvariable castを15%×rank短縮し、次castが対象外でも一度消費。自己対象不可。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_suffragium",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_impositio",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_suffragium_rank_2",
+          "branch": "priest_enhancement",
+          "display_name": "サフラギウム Lv.2",
+          "description": "原典効果:対象の次のvariable castを15%×rank短縮し、次castが対象外でも一度消費。自己対象不可。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_suffragium",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_suffragium",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_suffragium_rank_3",
+          "branch": "priest_enhancement",
+          "display_name": "サフラギウム Lv.3",
+          "description": "原典効果:対象の次のvariable castを15%×rank短縮し、次castが対象外でも一度消費。自己対象不可。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_suffragium",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_suffragium",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_aspersio_rank_1",
+          "branch": "priest_holy_arts",
+          "display_name": "アスペルシオ Lv.1",
+          "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_aspersio",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_holywater",
+              "rank": 1
+            },
+            {
+              "skill_id": "pr_impositio",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_aspersio_rank_2",
+          "branch": "priest_holy_arts",
+          "display_name": "アスペルシオ Lv.2",
+          "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_aspersio",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_aspersio_rank_3",
+          "branch": "priest_holy_arts",
+          "display_name": "アスペルシオ Lv.3",
+          "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_aspersio",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_aspersio_rank_4",
+          "branch": "priest_holy_arts",
+          "display_name": "アスペルシオ Lv.4",
+          "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_aspersio",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_aspersio_rank_5",
+          "branch": "priest_holy_arts",
+          "display_name": "アスペルシオ Lv.5",
+          "description": "原典効果:味方武器の属性を持続時間中Holyへ変更。敵Undead対象には別のattack pathがある。Holy Water×1。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_aspersio",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_benedictio_rank_1",
+          "branch": "priest_holy_arts",
+          "display_name": "ベネディクト Lv.1",
+          "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_benedictio",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_gloria",
+              "rank": 3
+            },
+            {
+              "skill_id": "pr_aspersio",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_benedictio_rank_2",
+          "branch": "priest_holy_arts",
+          "display_name": "ベネディクト Lv.2",
+          "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_benedictio",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_benedictio",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_benedictio_rank_3",
+          "branch": "priest_holy_arts",
+          "display_name": "ベネディクト Lv.3",
+          "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_benedictio",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_benedictio",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_benedictio_rank_4",
+          "branch": "priest_holy_arts",
+          "display_name": "ベネディクト Lv.4",
+          "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_benedictio",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_benedictio",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_benedictio_rank_5",
+          "branch": "priest_holy_arts",
+          "display_name": "ベネディクト Lv.5",
+          "description": "原典効果:ground areaへHoly armor属性を付与。caster左右の隣接cellにliving Acolyte-class actorが各1人必要で、各partnerもSP10を支払う。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_benedictio",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_benedictio",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_1",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.1",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_heal",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_2",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.2",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_3",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.3",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_4",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.4",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_5",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.5",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_6",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.6",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_7",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.7",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_8",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.8",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_9",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.9",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_sanctuary_rank_10",
+          "branch": "priest_recovery",
+          "display_name": "サンクチュアリ Lv.10",
+          "description": "原典効果:21-cell ground unitが1秒間隔で回復しrank1〜6はpulseごとrank×100、rank7以上は777。実行周期・対象は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_sanctuary",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_sanctuary",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_slowpoison_rank_1",
+          "branch": "priest_purification",
+          "display_name": "スローポイズン Lv.1",
+          "description": "原典効果:毒状態による自然HP/SP回復阻止を抑える。毒を治療する効果ではない。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_slowpoison",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_pr_slowpoison_rank_2",
+          "branch": "priest_purification",
+          "display_name": "スローポイズン Lv.2",
+          "description": "原典効果:毒状態による自然HP/SP回復阻止を抑える。毒を治療する効果ではない。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_slowpoison",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_slowpoison",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_slowpoison_rank_3",
+          "branch": "priest_purification",
+          "display_name": "スローポイズン Lv.3",
+          "description": "原典効果:毒状態による自然HP/SP回復阻止を抑える。毒を治療する効果ではない。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_slowpoison",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_slowpoison",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_slowpoison_rank_4",
+          "branch": "priest_purification",
+          "display_name": "スローポイズン Lv.4",
+          "description": "原典効果:毒状態による自然HP/SP回復阻止を抑える。毒を治療する効果ではない。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_slowpoison",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_slowpoison",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_strecovery_rank_1",
+          "branch": "priest_purification",
+          "display_name": "リカバリー Lv.1",
+          "description": "原典効果:status recovery。DBはDuration2=30秒も定義する。対象別status処理は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_strecovery",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_pr_kyrie_rank_1",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.1",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_angelus",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_2",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.2",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_3",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.3",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_4",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.4",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_5",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.5",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_6",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.6",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_7",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.7",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_8",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.8",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_9",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.9",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_kyrie_rank_10",
+          "branch": "priest_protection",
+          "display_name": "キリエエレイソン Lv.10",
+          "description": "原典効果:最大HP×(10+2×rank)%まで、rank/2+5回のhitを吸収するshield。終了条件の実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_kyrie",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnificat_rank_1",
+          "branch": "priest_enhancement",
+          "display_name": "マグニフィカート Lv.1",
+          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnificat",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": []
+        },
+        {
+          "id": "priest_pr_magnificat_rank_2",
+          "branch": "priest_enhancement",
+          "display_name": "マグニフィカート Lv.2",
+          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnificat",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnificat",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnificat_rank_3",
+          "branch": "priest_enhancement",
+          "display_name": "マグニフィカート Lv.3",
+          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnificat",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnificat",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnificat_rank_4",
+          "branch": "priest_enhancement",
+          "display_name": "マグニフィカート Lv.4",
+          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnificat",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnificat",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnificat_rank_5",
+          "branch": "priest_enhancement",
+          "display_name": "マグニフィカート Lv.5",
+          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnificat",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnificat",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_gloria_rank_1",
+          "branch": "priest_enhancement",
+          "display_name": "グロリア Lv.1",
+          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_gloria",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_kyrie",
+              "rank": 4
+            },
+            {
+              "skill_id": "pr_magnificat",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_gloria_rank_2",
+          "branch": "priest_enhancement",
+          "display_name": "グロリア Lv.2",
+          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_gloria",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_gloria",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_gloria_rank_3",
+          "branch": "priest_enhancement",
+          "display_name": "グロリア Lv.3",
+          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_gloria",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_gloria",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_gloria_rank_4",
+          "branch": "priest_enhancement",
+          "display_name": "グロリア Lv.4",
+          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_gloria",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_gloria",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_gloria_rank_5",
+          "branch": "priest_enhancement",
+          "display_name": "グロリア Lv.5",
+          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_gloria",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_gloria",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_1",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.1",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "al_ruwach",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_2",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.2",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_3",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.3",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_4",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.4",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_5",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.5",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_6",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.6",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_7",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.7",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_8",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.8",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_9",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.9",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexdivina_rank_10",
+          "branch": "priest_purification",
+          "display_name": "レックスディビーナ Lv.10",
+          "description": "原典効果:敵単体へSilenceを付与。射程5cell。rank durationは原典値。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexdivina",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_1",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.1",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "all_resurrection",
+              "rank": 1
+            },
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_2",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.2",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_3",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.3",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_4",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.4",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_5",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.5",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_6",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.6",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_7",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.7",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_8",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.8",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_9",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.9",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_turnundead_rank_10",
+          "branch": "priest_holy_arts",
+          "display_name": "ターンアンデッド Lv.10",
+          "description": "原典効果:Undead race/element限定。成功はstatus immunityがなければ即死。p=min(700,20×rank+LUK+INT+BaseLv+200−200×targetHP/maxHP), roll 0..999でroll<p。失敗時Holy damage BaseLv+INT+10×rank。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_turnundead",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_lexaeterna_rank_1",
+          "branch": "priest_purification",
+          "display_name": "レックスエーテルナ Lv.1",
+          "description": "原典効果:対象が受ける次のeligible damageを2倍にし、そのhitで消費。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_lexaeterna",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_lexdivina",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_1",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.1",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 1
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "mg_safetywall",
+              "rank": 1
+            },
+            {
+              "skill_id": "pr_lexaeterna",
+              "rank": 1
+            },
+            {
+              "skill_id": "pr_turnundead",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_2",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.2",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 2
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 1
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_3",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.3",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 3
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 2
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_4",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.4",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 4
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 3
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_5",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.5",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 5
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 4
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_6",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.6",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 6
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 5
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_7",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.7",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 7
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 6
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_8",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.8",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 8
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 7
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_9",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.9",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 9
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 8
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_magnus_rank_10",
+          "branch": "priest_holy_arts",
+          "display_name": "マグヌスエクソシズム Lv.10",
+          "description": "原典効果:33-cell Holy ground attack、hit count=rank、pulse interval=3秒。原典target unit typeはEnemy。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_magnus",
+            "rank": 10
+          },
+          "point_cost": 1,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [
+            {
+              "skill_id": "pr_magnus",
+              "rank": 9
+            }
+          ]
+        },
+        {
+          "id": "priest_pr_redemptio_rank_1",
+          "branch": "priest_purification",
+          "display_name": "レデムプティオ Lv.1",
+          "description": "Quest skill。固定DBはself target、SplashArea 14、cast 4秒 IgnoreDex、SP400を定義。Quest learnにはALL_RESURRECTION Lv.1と開始前Holy Water×30/Blue Gemstone×20を要する。award path未実装。効果のrecipient・蘇生HP・caster cost/EXPは固定sourceで未確認、推測実装しない。 習得後も効果実行は未実装です。",
+          "grant": {
+            "kind": "skill",
+            "skill_id": "pr_redemptio",
+            "rank": 1
+          },
+          "point_cost": 0,
+          "required_job_level": 1,
+          "prerequisites": [],
+          "skill_prerequisites": [],
+          "acquisition": "quest"
+        }
+      ]
+    }
+  ],
   "shops": [
     {
       "id":"safe_camp",

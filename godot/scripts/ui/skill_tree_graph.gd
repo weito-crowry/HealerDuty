@@ -205,7 +205,10 @@ func _tooltip(node: Dictionary) -> String:
 	lines.append("前提: " + ("、".join(prerequisite_names) if not prerequisite_names.is_empty() else "なし"))
 	if bool(node.get("learned", false)):
 		if str(node.get("grant_kind", "")) == "skill":
-			lines.append("習得済み。クリックでLv.%dを使用" % int(node.get("grant_rank", 1)))
+			if str(node.get("execution_state", "implemented")) == "not_implemented":
+				lines.append("習得済み。効果は未実装のため使用できません。")
+			else:
+				lines.append("習得済み。クリックでLv.%dを使用" % int(node.get("grant_rank", 1)))
 		else:
 			lines.append("習得済み")
 	elif bool(_tree.get("practice_fixture", false)):
@@ -252,6 +255,11 @@ func _tooltip(node: Dictionary) -> String:
 		if not passive:
 			lines.append("詠唱: %.1f秒" % (float(rank_parameters.get("cast_ticks", skill.get("cast_ticks", 0))) / 20.0))
 			lines.append("CD: %.1f秒" % (float(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0))) / 20.0))
+		var catalog_costs: Variant = skill.get("catalog_item_costs", [])
+		if catalog_costs is Array:
+			for catalog_cost in catalog_costs:
+				if catalog_cost is Dictionary:
+					lines.append("原典触媒: %s ×%d（技能未実装のため消費されません）" % [str(catalog_cost.get("item_id", "")), int(catalog_cost.get("amount", 0))])
 	var execution_state := str(node.get("execution_state", "implemented"))
 	if execution_state == "not_implemented":
 		lines.append("効果は後続段階で実装します。習得しても現時点では使用できません。")

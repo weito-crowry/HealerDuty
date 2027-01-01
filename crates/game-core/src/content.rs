@@ -1075,6 +1075,9 @@ pub struct SkillDefinition {
     activation: SkillActivationKind,
     effect_scope: SkillEffectScope,
     job_id: Option<CharacterJob>,
+    catalog_effect: Option<SkillCatalogEffect>,
+    catalog_area_radius_m: Option<u16>,
+    item_costs: Vec<SkillItemCost>,
     rank_parameters: Vec<SkillRankParameters>,
     effect_ids: Vec<String>,
     damage_formula: Option<SkillDamageFormula>,
@@ -1221,6 +1224,75 @@ pub enum SkillSuccessFormula {
     PreRenewalSignumCrucis,
 }
 
+/// Fixed-source effect category retained for catalog display and acceptance only.
+/// It is deliberately separate from `effect_ids`, which drive combat execution.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillCatalogEffect {
+    PassiveSpRecovery,
+    ShortRangePhysicalBlock,
+    ResurrectionOrUndeadAttack,
+    MaceWeaponAttack,
+    WeaponAndMagicAttackIncrease,
+    NextVariableCastReduction,
+    HolyWeaponElement,
+    HolyArmorArea,
+    GroundHealing,
+    SuppressPoisonRecoveryBlock,
+    StatusRecovery,
+    KyrieShield,
+    DoubleSpRegeneration,
+    IncreaseLuck,
+    Silence,
+    UndeadInstantKillOrHolyDamage,
+    DoubleNextHit,
+    HolyGroundAttack,
+    RedemptioUnresolved,
+}
+
+impl SkillCatalogEffect {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::PassiveSpRecovery => "passive_sp_recovery",
+            Self::ShortRangePhysicalBlock => "short_range_physical_block",
+            Self::ResurrectionOrUndeadAttack => "resurrection_or_undead_attack",
+            Self::MaceWeaponAttack => "mace_weapon_attack",
+            Self::WeaponAndMagicAttackIncrease => "weapon_and_magic_attack_increase",
+            Self::NextVariableCastReduction => "next_variable_cast_reduction",
+            Self::HolyWeaponElement => "holy_weapon_element",
+            Self::HolyArmorArea => "holy_armor_area",
+            Self::GroundHealing => "ground_healing",
+            Self::SuppressPoisonRecoveryBlock => "suppress_poison_recovery_block",
+            Self::StatusRecovery => "status_recovery",
+            Self::KyrieShield => "kyrie_shield",
+            Self::DoubleSpRegeneration => "double_sp_regeneration",
+            Self::IncreaseLuck => "increase_luck",
+            Self::Silence => "silence",
+            Self::UndeadInstantKillOrHolyDamage => "undead_instant_kill_or_holy_damage",
+            Self::DoubleNextHit => "double_next_hit",
+            Self::HolyGroundAttack => "holy_ground_attack",
+            Self::RedemptioUnresolved => "redemptio_unresolved",
+        }
+    }
+}
+
+/// Catalog-only catalyst metadata. Combat requests do not consume these items.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SkillItemCost {
+    item_id: String,
+    amount: u32,
+}
+
+impl SkillItemCost {
+    pub fn item_id(&self) -> &str {
+        &self.item_id
+    }
+
+    pub const fn amount(&self) -> u32 {
+        self.amount
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillExecutionState {
@@ -1302,6 +1374,18 @@ impl SkillDefinition {
 
     pub const fn job_id(&self) -> Option<CharacterJob> {
         self.job_id
+    }
+
+    pub const fn catalog_effect(&self) -> Option<SkillCatalogEffect> {
+        self.catalog_effect
+    }
+
+    pub const fn catalog_area_radius_m(&self) -> Option<u16> {
+        self.catalog_area_radius_m
+    }
+
+    pub fn item_costs(&self) -> &[SkillItemCost] {
+        &self.item_costs
     }
 
     pub fn max_rank(&self) -> u8 {
@@ -2069,6 +2153,12 @@ struct RawSkill {
     #[serde(default)]
     job_id: Option<CharacterJob>,
     #[serde(default)]
+    catalog_effect: Option<SkillCatalogEffect>,
+    #[serde(default)]
+    catalog_area_radius_m: Option<NonZeroU16>,
+    #[serde(default)]
+    item_costs: Vec<RawSkillItemCost>,
+    #[serde(default)]
     display_name: Option<String>,
     #[serde(default)]
     description: Option<String>,
@@ -2097,7 +2187,7 @@ struct RawSkill {
     #[serde(default)]
     success_formula: Option<SkillSuccessFormula>,
     target: TargetRule,
-    range_m: NonZeroU16,
+    range_m: u16,
     requires_line_of_sight: bool,
     mana_cost: u32,
     cast_ticks: u32,
@@ -2159,13 +2249,20 @@ struct RawSkillRankParameters {
     #[serde(default)]
     recovery_ticks: Option<u32>,
     #[serde(default)]
-    range_m: Option<NonZeroU16>,
+    range_m: Option<u16>,
     #[serde(default)]
     effect: Option<RawSkillRankEffectParameters>,
     #[serde(default)]
     execution_state: Option<SkillExecutionState>,
     #[serde(default)]
     effect_ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSkillItemCost {
+    item_id: String,
+    amount: NonZeroU32,
 }
 
 #[derive(Deserialize)]
@@ -3410,6 +3507,13 @@ impl ContentPack {
         for (index, raw_skill) in raw.skills.into_iter().enumerate() {
             let path = format!("$.skills[{index}]");
             validate_id(&file, &format!("{path}.id"), &raw_skill.id)?;
+            if raw_skill.execution_state.is_usable() && raw_skill.range_m == 0 {
+                return Err(ContentError::semantic(
+                    &file,
+                    format!("{path}.range_m"),
+                    "usable skill range must be greater than 0m".to_owned(),
+                ));
+            }
             let mut player_classes = std::collections::BTreeSet::new();
             for (class_index, class_id) in raw_skill.player_classes.iter().enumerate() {
                 validate_id(
@@ -3442,6 +3546,30 @@ impl ContentPack {
                         format!("duplicate player class '{class_id}'"),
                     ));
                 }
+            }
+            let mut item_costs = Vec::new();
+            let mut seen_item_cost_ids = std::collections::BTreeSet::new();
+            for (cost_index, raw_cost) in raw_skill.item_costs.into_iter().enumerate() {
+                let cost_path = format!("{path}.item_costs[{cost_index}]");
+                validate_id(&file, &format!("{cost_path}.item_id"), &raw_cost.item_id)?;
+                if !items.contains_key(&raw_cost.item_id) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{cost_path}.item_id"),
+                        format!("unknown catalyst item ID '{}'", raw_cost.item_id),
+                    ));
+                }
+                if !seen_item_cost_ids.insert(raw_cost.item_id.clone()) {
+                    return Err(ContentError::semantic(
+                        &file,
+                        format!("{cost_path}.item_id"),
+                        format!("duplicate catalyst item ID '{}'", raw_cost.item_id),
+                    ));
+                }
+                item_costs.push(SkillItemCost {
+                    item_id: raw_cost.item_id,
+                    amount: raw_cost.amount.get(),
+                });
             }
             let uses_legacy_effect_id = raw_skill.effect_ids.is_none();
             let effect_ids = match (raw_skill.effect_id, raw_skill.effect_ids) {
@@ -3499,7 +3627,9 @@ impl ContentPack {
                     Some(EffectDefinition::Revive { .. })
                 )
             });
-            if has_revive != matches!(raw_skill.target, TargetRule::FriendlyKnockedOut) {
+            if raw_skill.execution_state != SkillExecutionState::NotImplemented
+                && has_revive != matches!(raw_skill.target, TargetRule::FriendlyKnockedOut)
+            {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.target"),
@@ -3687,7 +3817,7 @@ impl ContentPack {
                     cooldown_ticks: raw_skill.cooldown_ticks,
                     gcd_ticks: raw_skill.gcd_ticks,
                     recovery_ticks: raw_skill.recovery_ticks,
-                    range_m: raw_skill.range_m.get(),
+                    range_m: raw_skill.range_m,
                     effect: SkillRankEffectParameters {
                         power_basis_points: 10_000,
                         flat_amount: 0,
@@ -3742,6 +3872,15 @@ impl ContentPack {
                     let execution_state = raw_rank
                         .execution_state
                         .unwrap_or(raw_skill.execution_state);
+                    if execution_state.is_usable()
+                        && raw_rank.range_m.unwrap_or(raw_skill.range_m) == 0
+                    {
+                        return Err(ContentError::semantic(
+                            &file,
+                            format!("{rank_path}.range_m"),
+                            "usable skill rank range must be greater than 0m".to_owned(),
+                        ));
+                    }
                     let rank_effect_ids = raw_rank.effect_ids.unwrap_or_else(|| effect_ids.clone());
                     if execution_state.is_usable()
                         && rank_effect_ids.is_empty()
@@ -3780,9 +3919,7 @@ impl ContentPack {
                             recovery_ticks: raw_rank
                                 .recovery_ticks
                                 .unwrap_or(raw_skill.recovery_ticks),
-                            range_m: raw_rank
-                                .range_m
-                                .map_or(raw_skill.range_m.get(), NonZeroU16::get),
+                            range_m: raw_rank.range_m.unwrap_or(raw_skill.range_m),
                             effect,
                             execution_state,
                             effect_ids: rank_effect_ids,
@@ -3848,7 +3985,9 @@ impl ContentPack {
                     active_instance_limit: ground.active_instance_limit.map(NonZeroU8::get),
                     conflict_skill_ids: ground.conflict_skill_ids,
                 })
-            } else if raw_skill.target == TargetRule::GroundPosition {
+            } else if raw_skill.target == TargetRule::GroundPosition
+                && raw_skill.execution_state.is_usable()
+            {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.ground_unit"),
@@ -3975,12 +4114,12 @@ impl ContentPack {
             }
 
             if raw_skill.dex_cast_reduction
-                && rank_parameters.iter().any(|rank| rank.cast_ticks() == 0)
+                && rank_parameters.iter().all(|rank| rank.cast_ticks() == 0)
             {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.dex_cast_reduction"),
-                    "DEX cast reduction requires a positive base cast time on every rank"
+                    "DEX cast reduction requires a positive base cast time on at least one rank"
                         .to_owned(),
                 ));
             }
@@ -4110,6 +4249,9 @@ impl ContentPack {
                 activation: raw_skill.activation,
                 effect_scope: raw_skill.effect_scope,
                 job_id: raw_skill.job_id,
+                catalog_effect: raw_skill.catalog_effect,
+                catalog_area_radius_m: raw_skill.catalog_area_radius_m.map(NonZeroU16::get),
+                item_costs,
                 rank_parameters,
                 effect_ids,
                 damage_formula: raw_skill.damage_formula,
@@ -4119,7 +4261,7 @@ impl ContentPack {
                 dex_cast_reduction: raw_skill.dex_cast_reduction,
                 success_formula: raw_skill.success_formula,
                 target: raw_skill.target,
-                range_m: raw_skill.range_m.get(),
+                range_m: raw_skill.range_m,
                 requires_line_of_sight: raw_skill.requires_line_of_sight,
                 mana_cost: raw_skill.mana_cost,
                 cast_ticks: raw_skill.cast_ticks,
@@ -5968,7 +6110,11 @@ fn nonzero_location(value: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContentPack, NpcPersonalityOverrides, validate_id};
+    use super::{
+        ContentPack, NpcPersonalityOverrides, SkillActivationKind, SkillExecutionState, TargetRule,
+        validate_id,
+    };
+    use crate::{CharacterJob, SkillTreeAcquisition, SkillTreeGrant};
 
     #[test]
     fn identifiers_only_need_a_non_whitespace_value() {
@@ -5999,6 +6145,513 @@ mod tests {
         assert!(
             NpcPersonalityOverrides::try_new(Some(101), None, None, None, None, None, None,)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn priest_catalog_keeps_every_fixed_rank_field_and_catalog_only_catalyst() {
+        let content = ContentPack::embedded_demo().unwrap();
+        assert_eq!(content.content_version(), "demo-v5");
+        let cases = [
+            (
+                "mg_srecovery",
+                vec![0; 10],
+                vec![0; 10],
+                vec![0; 10],
+                vec![0; 10],
+                0,
+            ),
+            (
+                "mg_safetywall",
+                vec![30, 30, 30, 35, 35, 35, 40, 40, 40, 40],
+                vec![80, 70, 70, 50, 40, 30, 20, 20, 20, 20],
+                vec![0; 10],
+                vec![100, 200, 300, 400, 500, 600, 700, 800, 900, 1000],
+                9,
+            ),
+            (
+                "all_resurrection",
+                vec![60; 4],
+                vec![120, 80, 40, 0],
+                vec![0, 20, 40, 60],
+                vec![0; 4],
+                9,
+            ),
+            (
+                "pr_macemastery",
+                vec![0; 10],
+                vec![0; 10],
+                vec![0; 10],
+                vec![0; 10],
+                0,
+            ),
+            (
+                "pr_impositio",
+                vec![13, 16, 19, 22, 25],
+                vec![0; 5],
+                vec![60; 5],
+                vec![1200; 5],
+                9,
+            ),
+            (
+                "pr_suffragium",
+                vec![8; 3],
+                vec![0; 3],
+                vec![40; 3],
+                vec![600, 400, 200],
+                9,
+            ),
+            (
+                "pr_aspersio",
+                vec![14, 18, 22, 26, 30],
+                vec![0; 5],
+                vec![40; 5],
+                vec![1200, 1800, 2400, 3000, 3600],
+                9,
+            ),
+            (
+                "pr_benedictio",
+                vec![20; 5],
+                vec![0; 5],
+                vec![0; 5],
+                vec![800, 1600, 2400, 3200, 4000],
+                9,
+            ),
+            (
+                "pr_sanctuary",
+                vec![15, 18, 21, 24, 27, 30, 33, 36, 39, 42],
+                vec![100; 10],
+                vec![0; 10],
+                vec![78, 138, 198, 258, 318, 378, 438, 498, 558, 618],
+                9,
+            ),
+            (
+                "pr_slowpoison",
+                vec![6, 8, 10, 12],
+                vec![0; 4],
+                vec![0; 4],
+                vec![200, 400, 600, 800],
+                9,
+            ),
+            ("pr_strecovery", vec![5], vec![0], vec![40], vec![600], 9),
+            (
+                "pr_kyrie",
+                vec![20, 20, 20, 25, 25, 25, 30, 30, 30, 35],
+                vec![40; 10],
+                vec![40; 10],
+                vec![2400; 10],
+                9,
+            ),
+            (
+                "pr_magnificat",
+                vec![40; 5],
+                vec![80; 5],
+                vec![40; 5],
+                vec![600, 900, 1200, 1500, 1800],
+                0,
+            ),
+            (
+                "pr_gloria",
+                vec![20; 5],
+                vec![0; 5],
+                vec![40; 5],
+                vec![200, 300, 400, 500, 600],
+                0,
+            ),
+            (
+                "pr_lexdivina",
+                vec![20, 20, 20, 20, 20, 18, 16, 14, 12, 10],
+                vec![0; 10],
+                vec![60; 10],
+                vec![600, 700, 800, 900, 1000, 1200, 1200, 1200, 1200, 1200],
+                5,
+            ),
+            (
+                "pr_turnundead",
+                vec![20; 10],
+                vec![20; 10],
+                vec![60; 10],
+                vec![0; 10],
+                5,
+            ),
+            ("pr_lexaeterna", vec![10], vec![0], vec![60], vec![12000], 9),
+            (
+                "pr_magnus",
+                vec![40, 42, 44, 46, 48, 50, 52, 54, 56, 58],
+                vec![300; 10],
+                vec![80; 10],
+                vec![100, 120, 140, 160, 180, 200, 220, 240, 260, 280],
+                9,
+            ),
+            ("pr_redemptio", vec![400], vec![80], vec![0], vec![0], 0),
+        ];
+
+        assert_eq!(cases.len(), 19);
+        assert_eq!(
+            cases
+                .iter()
+                .filter(|case| case.0 != "pr_redemptio")
+                .map(|case| case.1.len())
+                .sum::<usize>(),
+            118
+        );
+        for (id, mana, cast, acd, duration, range) in cases {
+            let skill = content
+                .skill(id)
+                .unwrap_or_else(|| panic!("missing skill {id}"));
+            assert_eq!(skill.job_id(), Some(CharacterJob::Priest), "{id}");
+            assert_eq!(skill.max_rank() as usize, mana.len(), "{id}");
+            assert!(skill.catalog_effect().is_some(), "{id}");
+            assert_eq!(skill.range_m(), range, "{id} catalog range");
+            for rank in 1..=skill.max_rank() {
+                let parameters = skill.rank_parameters(rank).unwrap();
+                let index = usize::from(rank - 1);
+                assert_eq!(
+                    parameters.execution_state(),
+                    SkillExecutionState::NotImplemented,
+                    "{id} rank {rank}"
+                );
+                assert!(parameters.effect_ids().is_empty(), "{id} rank {rank}");
+                assert_eq!(parameters.mana_cost(), mana[index], "{id} rank {rank} SP");
+                assert_eq!(parameters.hp_cost(), 0, "{id} rank {rank} HP");
+                assert_eq!(
+                    parameters.cast_ticks(),
+                    cast[index],
+                    "{id} rank {rank} cast"
+                );
+                assert_eq!(
+                    parameters.recovery_ticks(),
+                    acd[index],
+                    "{id} rank {rank} ACD"
+                );
+                assert_eq!(parameters.cooldown_ticks(), 0, "{id} rank {rank} cooldown");
+                assert_eq!(parameters.gcd_ticks(), 0, "{id} rank {rank} GCD");
+                assert_eq!(parameters.range_m(), range, "{id} rank {rank} range");
+                assert_eq!(
+                    parameters.effect().duration_ticks(),
+                    duration[index],
+                    "{id} rank {rank} duration"
+                );
+            }
+        }
+
+        for (id, activation, target, dex_cast_reduction) in [
+            (
+                "mg_srecovery",
+                SkillActivationKind::Passive,
+                TargetRule::SelfOnly,
+                false,
+            ),
+            (
+                "mg_safetywall",
+                SkillActivationKind::Active,
+                TargetRule::GroundPosition,
+                true,
+            ),
+            (
+                "all_resurrection",
+                SkillActivationKind::Active,
+                TargetRule::FriendlyKnockedOut,
+                true,
+            ),
+            (
+                "pr_macemastery",
+                SkillActivationKind::Passive,
+                TargetRule::SelfOnly,
+                false,
+            ),
+            (
+                "pr_impositio",
+                SkillActivationKind::Active,
+                TargetRule::Friendly,
+                false,
+            ),
+            (
+                "pr_suffragium",
+                SkillActivationKind::Active,
+                TargetRule::Friendly,
+                false,
+            ),
+            (
+                "pr_aspersio",
+                SkillActivationKind::Active,
+                TargetRule::FriendlyOrUndeadHostile,
+                false,
+            ),
+            (
+                "pr_benedictio",
+                SkillActivationKind::Active,
+                TargetRule::GroundPosition,
+                false,
+            ),
+            (
+                "pr_sanctuary",
+                SkillActivationKind::Active,
+                TargetRule::GroundPosition,
+                true,
+            ),
+            (
+                "pr_slowpoison",
+                SkillActivationKind::Active,
+                TargetRule::Friendly,
+                false,
+            ),
+            (
+                "pr_strecovery",
+                SkillActivationKind::Active,
+                TargetRule::Friendly,
+                false,
+            ),
+            (
+                "pr_kyrie",
+                SkillActivationKind::Active,
+                TargetRule::Friendly,
+                true,
+            ),
+            (
+                "pr_magnificat",
+                SkillActivationKind::Active,
+                TargetRule::SelfOnly,
+                true,
+            ),
+            (
+                "pr_gloria",
+                SkillActivationKind::Active,
+                TargetRule::SelfOnly,
+                false,
+            ),
+            (
+                "pr_lexdivina",
+                SkillActivationKind::Active,
+                TargetRule::Hostile,
+                false,
+            ),
+            (
+                "pr_turnundead",
+                SkillActivationKind::Active,
+                TargetRule::Hostile,
+                true,
+            ),
+            (
+                "pr_lexaeterna",
+                SkillActivationKind::Active,
+                TargetRule::Hostile,
+                false,
+            ),
+            (
+                "pr_magnus",
+                SkillActivationKind::Active,
+                TargetRule::GroundPosition,
+                true,
+            ),
+            (
+                "pr_redemptio",
+                SkillActivationKind::Active,
+                TargetRule::SelfOnly,
+                false,
+            ),
+        ] {
+            let skill = content.skill(id).unwrap();
+            assert_eq!(skill.activation(), activation, "{id} activation");
+            assert_eq!(skill.target(), target, "{id} source target");
+            assert_eq!(
+                skill.dex_cast_reduction(),
+                dex_cast_reduction,
+                "{id} source DEX cast flag"
+            );
+        }
+
+        for (skill_id, catalyst) in [
+            ("mg_safetywall", "blue_gemstone"),
+            ("all_resurrection", "blue_gemstone"),
+            ("pr_aspersio", "holy_water"),
+            ("pr_sanctuary", "blue_gemstone"),
+            ("pr_magnus", "blue_gemstone"),
+        ] {
+            let costs = content.skill(skill_id).unwrap().item_costs();
+            assert_eq!(costs.len(), 1, "{skill_id}");
+            assert_eq!(costs[0].item_id(), catalyst, "{skill_id}");
+            assert_eq!(costs[0].amount(), 1, "{skill_id}");
+        }
+        assert!(
+            content
+                .skill("pr_redemptio")
+                .unwrap()
+                .item_costs()
+                .is_empty()
+        );
+        assert_eq!(
+            content
+                .skill("pr_redemptio")
+                .unwrap()
+                .catalog_area_radius_m(),
+            Some(14)
+        );
+    }
+
+    #[test]
+    fn priest_tree_inherits_stable_acolyte_and_novice_ids_and_gates_rank_unlocks() {
+        let content = ContentPack::embedded_demo().unwrap();
+        let acolyte = content
+            .skill_tree_for_job("healer", CharacterJob::Acolyte)
+            .unwrap();
+        let priest = content
+            .skill_tree_for_job("healer", CharacterJob::Priest)
+            .unwrap();
+        assert_eq!(priest.inherits(), &[CharacterJob::Acolyte]);
+        for inherited_id in [
+            "acolyte_al_heal_rank_1",
+            "acolyte_al_holywater_rank_1",
+            "acolyte_al_holylight_rank_1",
+            "novice_nv_basic_rank_1",
+            "novice_nv_firstaid_rank_1",
+            "novice_we_callbaby_rank_1",
+        ] {
+            assert!(
+                acolyte.node(inherited_id).is_some(),
+                "Acolyte lost {inherited_id}"
+            );
+            assert!(
+                priest.node(inherited_id).is_some(),
+                "Priest did not inherit {inherited_id}"
+            );
+        }
+        assert!(acolyte.node("novice_nv_trickdead_rank_1").is_none());
+        assert!(priest.node("novice_nv_trickdead_rank_1").is_none());
+        assert!(acolyte.node("priest_pr_impositio_rank_1").is_none());
+        for skill_id in [
+            "al_dp",
+            "al_demonbane",
+            "al_ruwach",
+            "al_pneuma",
+            "al_teleport",
+            "al_warp",
+            "al_heal",
+            "al_incagi",
+            "al_decagi",
+            "al_holywater",
+            "al_crucis",
+            "al_angelus",
+            "al_blessing",
+            "al_cure",
+            "al_holylight",
+        ] {
+            assert!(content.skill(skill_id).is_some(), "Acolyte lost {skill_id}");
+            let node_id = format!("acolyte_{skill_id}_rank_1");
+            assert!(acolyte.node(&node_id).is_some(), "Acolyte lost {node_id}");
+            assert!(
+                priest.node(&node_id).is_some(),
+                "Priest lost inherited {node_id}"
+            );
+        }
+        assert_eq!(content.skill("al_holywater").unwrap().max_rank(), 1);
+        assert_eq!(content.skill("al_heal").unwrap().max_rank(), 10);
+
+        let rank_one = priest.node("priest_pr_impositio_rank_1").unwrap();
+        let rank_two = priest.node("priest_pr_impositio_rank_2").unwrap();
+        let dependent = priest.node("priest_pr_suffragium_rank_1").unwrap();
+        assert_eq!(rank_one.point_cost(), 1);
+        assert_eq!(rank_two.point_cost(), 1);
+        assert_eq!(rank_two.skill_prerequisites()[0].skill_id(), "pr_impositio");
+        assert_eq!(rank_two.skill_prerequisites()[0].rank(), 1);
+        assert_eq!(
+            dependent.skill_prerequisites()[0].skill_id(),
+            "pr_impositio"
+        );
+        assert_eq!(dependent.skill_prerequisites()[0].rank(), 2);
+
+        let expected_rank_one_prerequisites = [
+            ("mg_srecovery", vec![]),
+            (
+                "mg_safetywall",
+                vec![("pr_aspersio", 4), ("pr_sanctuary", 3)],
+            ),
+            (
+                "all_resurrection",
+                vec![("pr_strecovery", 1), ("mg_srecovery", 4)],
+            ),
+            ("pr_macemastery", vec![]),
+            ("pr_impositio", vec![]),
+            ("pr_suffragium", vec![("pr_impositio", 2)]),
+            (
+                "pr_aspersio",
+                vec![("al_holywater", 1), ("pr_impositio", 3)],
+            ),
+            ("pr_benedictio", vec![("pr_gloria", 3), ("pr_aspersio", 5)]),
+            ("pr_sanctuary", vec![("al_heal", 1)]),
+            ("pr_slowpoison", vec![]),
+            ("pr_strecovery", vec![]),
+            ("pr_kyrie", vec![("al_angelus", 2)]),
+            ("pr_magnificat", vec![]),
+            ("pr_gloria", vec![("pr_kyrie", 4), ("pr_magnificat", 3)]),
+            ("pr_lexdivina", vec![("al_ruwach", 1)]),
+            (
+                "pr_turnundead",
+                vec![("all_resurrection", 1), ("pr_lexdivina", 3)],
+            ),
+            ("pr_lexaeterna", vec![("pr_lexdivina", 5)]),
+            (
+                "pr_magnus",
+                vec![
+                    ("mg_safetywall", 1),
+                    ("pr_lexaeterna", 1),
+                    ("pr_turnundead", 3),
+                ],
+            ),
+        ];
+        for (skill_id, expected) in expected_rank_one_prerequisites {
+            let node = priest.node(&format!("priest_{skill_id}_rank_1")).unwrap();
+            let actual: Vec<_> = node
+                .skill_prerequisites()
+                .iter()
+                .map(|prerequisite| (prerequisite.skill_id(), prerequisite.rank()))
+                .collect();
+            assert_eq!(actual, expected, "{skill_id} source prerequisites");
+        }
+        for node in priest
+            .nodes()
+            .filter(|node| node.id().starts_with("priest_"))
+        {
+            if let SkillTreeGrant::Skill { skill_id, rank } = node.grant()
+                && *rank > 1
+            {
+                assert_eq!(
+                    node.skill_prerequisites()
+                        .iter()
+                        .map(|prerequisite| (prerequisite.skill_id(), prerequisite.rank()))
+                        .collect::<Vec<_>>(),
+                    vec![(skill_id.as_str(), *rank - 1)],
+                    "{} must link to exactly the preceding rank",
+                    node.id()
+                );
+            }
+        }
+
+        let magnus = priest.node("priest_pr_magnus_rank_1").unwrap();
+        let magnus_prereqs: Vec<_> = magnus
+            .skill_prerequisites()
+            .iter()
+            .map(|prerequisite| (prerequisite.skill_id(), prerequisite.rank()))
+            .collect();
+        assert_eq!(
+            magnus_prereqs,
+            vec![
+                ("mg_safetywall", 1),
+                ("pr_lexaeterna", 1),
+                ("pr_turnundead", 3)
+            ]
+        );
+        let redemptio = priest.node("priest_pr_redemptio_rank_1").unwrap();
+        assert_eq!(redemptio.acquisition(), SkillTreeAcquisition::Quest);
+        assert_eq!(redemptio.point_cost(), 0);
+        assert!(
+            matches!(redemptio.grant(), SkillTreeGrant::Skill { skill_id, rank: 1 } if skill_id == "pr_redemptio")
+        );
+        assert!(redemptio.description().contains("award path未実装"));
+        assert_eq!(
+            content.skill("al_holywater").unwrap().max_rank(),
+            1,
+            "Acolyte rank definitions must remain unchanged",
         );
     }
 }
