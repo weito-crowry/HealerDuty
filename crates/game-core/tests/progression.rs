@@ -891,6 +891,83 @@ fn job_change_respects_level_39_and_50_boundaries() {
 }
 
 #[test]
+fn acolyte_rank_tree_can_spend_all_job_points_at_levels_40_and_50() {
+    use healer_duty_core::CharacterJob;
+
+    for level in [40_u8, 50] {
+        let mut data: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+        let threshold = data["progression"]["job_xp_thresholds"][usize::from(level - 1)].clone();
+        data["monsters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["id"] == "slime")
+            .unwrap()["reward"]["job_xp"] = threshold;
+        let content =
+            ContentPack::load_json("acolyte-skill-point-budget.json", &data.to_string()).unwrap();
+        let (mut simulation, player, tank, enemy, los) =
+            setup_slime_battle(&content, Health::new(100, 100), 3);
+        simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill(tank, enemy, "tank_strike")],
+                &los,
+            )
+            .unwrap();
+
+        let tree = content
+            .skill_tree_for_job("healer", CharacterJob::Acolyte)
+            .unwrap();
+        loop {
+            let record = simulation.progression_character(player).unwrap();
+            if record.unspent_skill_points() == 0 {
+                break;
+            }
+
+            let mut learned_node = false;
+            for node in tree.nodes() {
+                if node.point_cost() == 0
+                    || !(node.id().starts_with("acolyte_") || node.id().starts_with("novice_"))
+                    || simulation
+                        .progression_character(player)
+                        .unwrap()
+                        .learned_nodes()
+                        .contains(node.id())
+                {
+                    continue;
+                }
+
+                if simulation
+                    .learn_skill_node(&content, player, node.id())
+                    .is_ok()
+                {
+                    learned_node = true;
+                    if simulation
+                        .progression_character(player)
+                        .unwrap()
+                        .unspent_skill_points()
+                        == 0
+                    {
+                        break;
+                    }
+                }
+            }
+            assert!(
+                learned_node,
+                "Job Lv.{level} has remaining skill points but no eligible Acolyte/Novice rank node"
+            );
+        }
+
+        let record = simulation.progression_character(player).unwrap();
+        let history = &record.skill_point_history()[&CharacterJob::Acolyte];
+        assert_eq!(record.job_level(), level);
+        assert_eq!(history.earned(), u32::from(level - 1));
+        assert_eq!(history.spent(), history.earned());
+        assert_eq!(record.unspent_skill_points(), 0);
+    }
+}
+
+#[test]
 fn quest_skill_nodes_are_catalogued_but_not_skill_point_learnable() {
     use healer_duty_core::SkillTreeAcquisition;
 
