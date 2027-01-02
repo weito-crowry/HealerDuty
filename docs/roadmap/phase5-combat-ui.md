@@ -9,10 +9,17 @@ Phase 5はcoreの戦闘状態・観測境界を変えずに、Godot画面の戦�
 | 5A | ゲームHUD、party list、対象選択 | 実装・自動受入済み。GUI目視はNOT_RUN |
 | 5B | content参照hotbar、cast/CD表示 | 実装・自動受入済み。GUI目視はNOT_RUN |
 | 5B2 | Priest転職UI・既存core bridge | 実装・自動受入済み。GUI目視/OS mouseはNOT_RUN |
+| 5C1 | Priest passive/基本支援技能のruntime接続 | 実装・自動受入済み。Windows GUI目視/OS mouseはNOT_RUN |
 | 5C | HP tierと独立した感知能力・観測拡張 | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5D | 戦闘演出、combat log | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5E | 戦闘後report、party操作UI | 実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
 | 5F | 統合操作性検証 | 実装・自動受入済み。viewport合成入力はPASS、Windows GUI目視/OS mouse eventはNOT_RUN |
+
+## 5C1受入記録 — 2027-01-02
+
+- [Phase 5-C1設計・検証記録](../design/phase5c1-priest-runtime.md)の範囲でMG_SRECOVERY/PR_MACEMASTERY/PR_IMPOSITIO/PR_MAGNIFICAT/PR_GLORIAを全rank runtimeへ接続した。Suffragium/Kyrieは`not_implemented`を維持。sourceとの差異、対象範囲、natural SP tick、武器型は設計記録に明示した。
+- `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo test --workspace`（538件/0 fail）、CLI progression/Phase 3-F、release GDExtension build/copy、`verify-godot.ps1`とprogression/HUD/save/field/balance/boss verifierは全てPASS。実時間は設計記録に一覧化した。
+- Windows GUI目視とOS mouse eventは`NOT_RUN`。headless受入から手動受入を推定しない。
 
 ## 5A/B確定範囲
 

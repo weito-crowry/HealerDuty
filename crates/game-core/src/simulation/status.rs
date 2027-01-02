@@ -383,6 +383,58 @@ impl StatusStore {
             .fold(0_i64, i64::saturating_add)
     }
 
+    pub fn weapon_attack_bonus(&self, target: EntityId, content: &ContentPack) -> u64 {
+        self.scaled_modifier_amount(target, content, |modifier| match modifier {
+            StatusModifier::WeaponAttackBonusPerRank { amount } => Some((*amount, true)),
+            _ => None,
+        })
+    }
+
+    pub fn magic_attack_bonus(&self, target: EntityId, content: &ContentPack) -> u64 {
+        self.scaled_modifier_amount(target, content, |modifier| match modifier {
+            StatusModifier::MagicAttackBonusPerRank { amount } => Some((*amount, true)),
+            _ => None,
+        })
+    }
+
+    pub fn mana_recovery_rate_basis_points(&self, target: EntityId, content: &ContentPack) -> u64 {
+        self.scaled_modifier_amount(target, content, |modifier| match modifier {
+            StatusModifier::ManaRecoveryRate { basis_points } => Some((*basis_points, false)),
+            _ => None,
+        })
+    }
+
+    fn scaled_modifier_amount(
+        &self,
+        target: EntityId,
+        content: &ContentPack,
+        select: impl Fn(&StatusModifier) -> Option<(u32, bool)>,
+    ) -> u64 {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.target == target)
+            .filter_map(|(key, instance)| {
+                let definition = content.status_definition(&key.status_id)?;
+                Some(definition.modifiers().iter().fold(0_u128, |sum, modifier| {
+                    let Some((amount, per_rank)) = select(modifier) else {
+                        return sum;
+                    };
+                    let rank = if per_rank {
+                        u128::from(instance.effect_rank)
+                    } else {
+                        1
+                    };
+                    sum.saturating_add(
+                        u128::from(amount)
+                            .saturating_mul(rank)
+                            .saturating_mul(u128::from(instance.stacks)),
+                    )
+                }))
+            })
+            .fold(0_u128, u128::saturating_add)
+            .min(u128::from(u64::MAX)) as u64
+    }
+
     pub fn adjust_physical_soft_defense_base(
         &self,
         target: EntityId,
@@ -792,6 +844,9 @@ impl Simulation {
                     | StatusModifier::DamageBonus { .. }
                     | StatusModifier::DamageReduction { .. }
                     | StatusModifier::HealingReceivedReduction { .. }
+                    | StatusModifier::WeaponAttackBonusPerRank { .. }
+                    | StatusModifier::MagicAttackBonusPerRank { .. }
+                    | StatusModifier::ManaRecoveryRate { .. }
                     | StatusModifier::StatBonus { .. }
                     | StatusModifier::StatBonusFlat { .. }
                     | StatusModifier::MovementSpeedRate { .. }

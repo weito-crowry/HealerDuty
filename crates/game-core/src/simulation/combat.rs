@@ -369,7 +369,8 @@ impl Simulation {
     ) -> Result<u32, CombatRejectionReason> {
         let attacker_stats = self.actor_effective_stats(content, actor);
         let target_stats = self.actor_effective_stats(content, target);
-        let attack = magic_attack_components_for_stats(attacker_stats, 0, 0)
+        let status_magic_attack = self.statuses.magic_attack_bonus(actor, content);
+        let attack = magic_attack_components_for_stats(attacker_stats, 0, status_magic_attack)
             .map_err(CombatRejectionReason::from)?;
         let offset = deterministic_matk_offset(
             self.tick,
@@ -1083,6 +1084,10 @@ impl Simulation {
                     EffectDefinition::ModifyThreat { mode } => {
                         self.apply_threat_effect(actor, target, mode, internal_effects)
                     }
+                    EffectDefinition::PassiveSpRecovery { .. }
+                    | EffectDefinition::MaceWeaponAttack { .. } => {
+                        return Err(CombatRejectionReason::PassiveSkillCannotBeActivated);
+                    }
                 }
             }
         } else {
@@ -1093,6 +1098,7 @@ impl Simulation {
                 actor,
                 skill.effect_scope(),
                 rank_parameters.range_m(),
+                skill.requires_line_of_sight(),
                 content,
                 line_of_sight,
             ) {
@@ -1274,6 +1280,7 @@ impl Simulation {
         actor: EntityId,
         scope: SkillEffectScope,
         radius_m: u16,
+        requires_line_of_sight: bool,
         content: &ContentPack,
         line_of_sight: &LineOfSightResults,
     ) -> Vec<EntityId> {
@@ -1304,11 +1311,13 @@ impl Simulation {
                     return false;
                 };
                 if !target.is_alive()
-                    || caster.position().distance_to(target.position()) > f64::from(radius_m)
+                    || (radius_m != 0 || scope != SkillEffectScope::PartyArea)
+                        && caster.position().distance_to(target.position()) > f64::from(radius_m)
                 {
                     return false;
                 }
-                if *candidate != actor
+                if requires_line_of_sight
+                    && *candidate != actor
                     && line_of_sight.get(actor, *candidate) != Some(LineOfSight::Clear)
                 {
                     return false;

@@ -286,7 +286,8 @@ impl Simulation {
                 )
                 || version == PRE_WORLD_TRANSFER_SCHEMA_VERSION
                     && saved_content_version == "demo-v3"))
-            || (content.content_version() == "demo-v5" && saved_content_version == "demo-v3");
+            || (matches!(content.content_version(), "demo-v5" | "demo-v6")
+                && saved_content_version == "demo-v3");
         if version == LEGACY_SAVE_SCHEMA_VERSION {
             let simulation = value
                 .get_mut("simulation")
@@ -309,6 +310,10 @@ impl Simulation {
             if (saved_content_version == "demo-v3" && content.content_version() == "demo-v4")
                 || (matches!(saved_content_version.as_str(), "demo-v3" | "demo-v4")
                     && content.content_version() == "demo-v5")
+                || (matches!(
+                    saved_content_version.as_str(),
+                    "demo-v3" | "demo-v4" | "demo-v5"
+                ) && content.content_version() == "demo-v6")
             {
                 migrate_legacy_content_version(&mut value, content.content_version())?;
             } else {
@@ -941,6 +946,10 @@ fn migrate_legacy_content_version(
             saved_content_version,
             "demo-v1" | "demo-v2" | "demo-v3" | "demo-v4"
         ) && current_content_version == "demo-v5"
+        || matches!(
+            saved_content_version,
+            "demo-v1" | "demo-v2" | "demo-v3" | "demo-v4" | "demo-v5"
+        ) && current_content_version == "demo-v6"
     {
         envelope.insert(
             "content_version".to_owned(),

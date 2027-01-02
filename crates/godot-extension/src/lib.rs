@@ -15,10 +15,10 @@ use healer_duty_core::{
     ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
     PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
     RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
-    SenseLevel, Simulation, SimulationError, SkillActivationKind, SkillTreeAcquisition,
-    SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
-    TeleportDestination, TeleportPlacement, TerrainAttributes, TerrainAttributesQuery,
-    TrainingCommand, WarpPortalDestination, WorldPosition, WorldTransfer,
+    SenseLevel, Simulation, SimulationError, SkillActivationKind, SkillEffectScope,
+    SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
+    TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TerrainAttributes,
+    TerrainAttributesQuery, TrainingCommand, WarpPortalDestination, WorldPosition, WorldTransfer,
 };
 
 struct HealerDutyExtension;
@@ -1673,6 +1673,14 @@ impl HealerCore {
                 match skill.activation() {
                     SkillActivationKind::Active => "active",
                     SkillActivationKind::Passive => "passive",
+                },
+            );
+            dictionary.set(
+                "effect_scope",
+                match skill.effect_scope() {
+                    SkillEffectScope::SingleTarget => "single_target",
+                    SkillEffectScope::PartyArea => "party_area",
+                    SkillEffectScope::HostileArea => "hostile_area",
                 },
             );
             dictionary.set("max_rank", i64::from(skill.max_rank()));

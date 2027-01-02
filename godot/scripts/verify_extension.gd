@@ -124,27 +124,60 @@ func _init() -> void:
 		"pr_turnundead": 10, "pr_lexaeterna": 1, "pr_magnus": 10,
 		"pr_redemptio": 1,
 	}
+	var priest_implemented := ["mg_srecovery", "pr_macemastery", "pr_impositio", "pr_magnificat", "pr_gloria"]
+	var priest_expectations := {
+		"mg_srecovery": {"mana": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cast": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "acd": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "duration": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "range": 0, "activation": "passive", "scope": "single_target"},
+		"pr_macemastery": {"mana": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cast": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "acd": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "duration": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "range": 0, "activation": "passive", "scope": "single_target"},
+		"pr_impositio": {"mana": [13, 16, 19, 22, 25], "cast": [0, 0, 0, 0, 0], "acd": [60, 60, 60, 60, 60], "duration": [1200, 1200, 1200, 1200, 1200], "range": 9, "activation": "active", "scope": "single_target"},
+		"pr_magnificat": {"mana": [40, 40, 40, 40, 40], "cast": [80, 80, 80, 80, 80], "acd": [40, 40, 40, 40, 40], "duration": [600, 900, 1200, 1500, 1800], "range": 0, "activation": "active", "scope": "party_area"},
+		"pr_gloria": {"mana": [20, 20, 20, 20, 20], "cast": [0, 0, 0, 0, 0], "acd": [40, 40, 40, 40, 40], "duration": [200, 300, 400, 500, 600], "range": 0, "activation": "active", "scope": "party_area"},
+	}
 	var priest_rank_total := 0
 	for skill_id in priest_max_ranks:
 		var priest_skill: Dictionary = presentations_by_id.get(skill_id, {})
 		var priest_ranks: Variant = priest_skill.get("rank_parameters", null)
-		if priest_skill.get("execution_state") != "not_implemented" or int(priest_skill.get("max_rank", 0)) != int(priest_max_ranks[skill_id]) or not priest_ranks is Array or priest_ranks.size() != int(priest_max_ranks[skill_id]) or str(priest_skill.get("catalog_effect", "")).is_empty():
-			_fail("Priest catalog bridge is missing rank or NotImplemented metadata for %s" % skill_id)
+		var implemented: bool = skill_id in priest_implemented
+		var expected_state := "implemented" if implemented else "not_implemented"
+		if priest_skill.get("execution_state") != expected_state or int(priest_skill.get("max_rank", 0)) != int(priest_max_ranks[skill_id]) or not priest_ranks is Array or priest_ranks.size() != int(priest_max_ranks[skill_id]) or str(priest_skill.get("catalog_effect", "")).is_empty():
+			_fail("Priest catalog bridge state or rank metadata is wrong for %s" % skill_id)
 			return
+		if implemented:
+			var expected: Dictionary = priest_expectations[skill_id]
+			if priest_skill.get("activation_kind") != expected["activation"] or priest_skill.get("effect_scope") != expected["scope"] or int(priest_skill.get("range_m", -1)) != int(expected["range"]):
+				_fail("Priest skill activation, scope, or passive range is wrong for %s" % skill_id)
+				return
+			var effect_description := str(priest_skill.get("description", ""))
+			var effect_terms: Array = {
+				"mg_srecovery": ["自然SP回復", "最大MP/500"],
+				"pr_macemastery": ["メイス", "3×rank"],
+				"pr_impositio": ["weapon ATK", "magic ATK", "5×rank"],
+				"pr_magnificat": ["自然SP回復量を2倍", "30〜90秒"],
+				"pr_gloria": ["LUKを30", "10〜30秒"],
+			}[skill_id]
+			for term in effect_terms:
+				if not effect_description.contains(str(term)):
+					_fail("Priest effect description is missing %s for %s" % [str(term), skill_id])
+					return
 		priest_rank_total += priest_ranks.size()
 		for rank_index in priest_ranks.size():
 			var priest_rank: Dictionary = priest_ranks[rank_index]
-			if int(priest_rank.get("rank", 0)) != rank_index + 1 or priest_rank.get("execution_state") != "not_implemented":
+			if int(priest_rank.get("rank", 0)) != rank_index + 1 or priest_rank.get("execution_state") != expected_state:
 				_fail("Priest rank execution state or ordering is wrong for %s rank %d" % [skill_id, rank_index + 1])
 				return
-			for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m", "effect_duration_ticks"]:
-				if priest_rank.has(hidden_value):
-					_fail("unimplemented Priest rank leaked usable %s metadata for %s" % [hidden_value, skill_id])
+			if implemented:
+				var expected: Dictionary = priest_expectations[skill_id]
+				if int(priest_rank.get("mana_cost", -1)) != int(expected["mana"][rank_index]) or int(priest_rank.get("cast_ticks", -1)) != int(expected["cast"][rank_index]) or int(priest_rank.get("recovery_ticks", -1)) != int(expected["acd"][rank_index]) or int(priest_rank.get("effect_duration_ticks", -1)) != int(expected["duration"][rank_index]) or int(priest_rank.get("range_m", -1)) != int(expected["range"]):
+					_fail("Priest implemented rank values are wrong for %s rank %d" % [skill_id, rank_index + 1])
 					return
-		for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m"]:
-			if priest_skill.has(hidden_value):
-				_fail("unimplemented Priest skill leaked usable %s metadata for %s" % [hidden_value, skill_id])
-				return
+			else:
+				for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m", "effect_duration_ticks"]:
+					if priest_rank.has(hidden_value):
+						_fail("unimplemented Priest rank leaked usable %s metadata for %s" % [hidden_value, skill_id])
+						return
+				for hidden_value in ["mana_cost", "hp_cost", "cast_ticks", "cooldown_ticks", "gcd_ticks", "recovery_ticks", "range_m"]:
+					if priest_skill.has(hidden_value):
+						_fail("unimplemented Priest skill leaked usable %s metadata for %s" % [hidden_value, skill_id])
+						return
 	if priest_rank_total != 119:
 		_fail("Priest normal rank budget plus Redemptio should contain 119 catalog rows")
 		return

@@ -154,14 +154,22 @@ func _gui_input(event: InputEvent) -> void:
 
 func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 	if str(skill.get("activation_kind", "active")) == "passive":
-		return "\n".join(PackedStringArray([
+		var passive_lines := PackedStringArray([
 			str(skill.get("display_name", skill.get("id", ""))),
 			str(skill.get("description", "")),
 			"常時効果・CombatRequestからの発動不可",
 			"習得rank: %d / %d" % [int(skill.get("learned_rank", 0)), int(skill.get("max_rank", 1))],
 			"選択rank: %d（効果量に不使用）" % int(skill.get("selected_rank", 1)),
-		]))
+		])
+		if skill_id == "mg_srecovery":
+			passive_lines.append("自然SP回復ごとに %d + %d×最大MP/500 を加算（8秒ごと）" % [3 * effective_rank, effective_rank])
+		elif skill_id == "pr_macemastery":
+			passive_lines.append("メイス / 両手メイス装備中: 通常攻撃weapon ATK +%d" % (3 * effective_rank))
+		return "\n".join(passive_lines)
 	var target_name := "自分" if skill.get("target_rule") == "self_only" else ("戦闘不能の味方" if skill.get("target_rule") == "friendly_knocked_out" else ("味方 / 不死の敵" if skill.get("target_rule") == "friendly_or_undead_hostile" else ("味方 / 悪魔・不死の敵" if skill.get("target_rule") == "friendly_or_demon_or_undead_hostile" else ("敵" if skill.get("target_rule") == "hostile" else "味方"))))
+	var party_area := str(skill.get("effect_scope", "single_target")) == "party_area"
+	if party_area:
+		target_name = "現在のparty roster全員"
 	if skill.get("target_rule") == "ground_position":
 		target_name = "地面（range %sm / 3×3m）" % int(skill.get("range_m", 0))
 	var rank_parameters := _rank_parameters(skill, effective_rank)
@@ -186,13 +194,22 @@ func _tooltip(skill: Dictionary, effective_rank: int) -> String:
 		"再使用: %s" % _seconds(int(rank_parameters.get("cooldown_ticks", skill.get("cooldown_ticks", 0)))),
 		"共通CD: %s" % _seconds(int(rank_parameters.get("gcd_ticks", skill.get("gcd_ticks", 0)))),
 		"回復: %s" % _seconds(int(rank_parameters.get("recovery_ticks", skill.get("recovery_ticks", 0)))),
-		"射程: %dm" % int(rank_parameters.get("range_m", skill.get("range_m", 0))),
+		("対象範囲: 現在のparty roster全員" if party_area else "射程: %dm" % int(rank_parameters.get("range_m", skill.get("range_m", 0)))),
 		"視線: %s" % ("必要" if skill.get("requires_line_of_sight", false) else "不要"),
 	])
 	if int(rank_parameters.get("hp_cost", 0)) > 0:
 		lines.append("HP: %d" % int(rank_parameters.get("hp_cost", 0)))
 	if skill_id == "al_blessing":
 		lines.append("STR/INT/DEX: +%d" % effective_rank)
+		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
+	if skill_id == "pr_impositio":
+		lines.append("武器ATK / 魔法ATK: +%d" % (5 * effective_rank))
+		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
+	if skill_id == "pr_magnificat":
+		lines.append("自然SP回復: +100%（現在のparty roster全員）")
+		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
+	if skill_id == "pr_gloria":
+		lines.append("LUK: +30（現在のparty roster全員）")
 		lines.append("効果時間: %s" % _seconds(int(rank_parameters.get("effect_duration_ticks", 0))))
 	if skill.get("damage_element") == "holy":
 		lines.append("属性: 聖")

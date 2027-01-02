@@ -2568,6 +2568,7 @@ impl Simulation {
         }
 
         self.advance_status_effects(content, &mut events, &mut internal_effects);
+        self.process_natural_mana_recovery(content);
         self.advance_autonomous_hunting(
             content,
             line_of_sight,
@@ -4771,6 +4772,17 @@ mod growth_routine_tests {
             0,
             level_40_xp - current_xp,
         );
+        for node_id in [
+            "acolyte_al_dp_rank_1",
+            "acolyte_al_dp_rank_2",
+            "acolyte_al_dp_rank_3",
+            "acolyte_al_angelus_rank_1",
+            "acolyte_al_angelus_rank_2",
+        ] {
+            simulation
+                .learn_skill_node(content, player, node_id)
+                .unwrap();
+        }
 
         let tree = content
             .skill_tree_for_job("healer", crate::CharacterJob::Acolyte)
@@ -4815,6 +4827,106 @@ mod growth_routine_tests {
         simulation
             .change_character_job(content, player, crate::CharacterJob::Priest)
             .unwrap();
+    }
+
+    fn priest_runtime_fixture(
+        content: ContentPack,
+        maximum_mp: u32,
+    ) -> (ContentPack, Simulation, EntityId, EntityId, EntityId) {
+        let mut simulation = Simulation::new();
+        let player = simulation
+            .spawn_entity_with_state(
+                Health::new(100, 100),
+                Mana::new(0, maximum_mp),
+                Faction::Ally,
+                WorldPosition::ZERO,
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                player,
+                FieldActorIdentity::new(FieldActorKind::Player, "player", "C1試験player"),
+                None,
+            )
+            .unwrap();
+        simulation.allocate_character_id(player).unwrap();
+        let rules = content.progression().unwrap();
+        simulation.progression.get_mut(&player).unwrap().apply_xp(
+            rules,
+            rules.base_xp_thresholds()[1],
+            rules.job_xp_thresholds_for(crate::CharacterJob::Acolyte)[1],
+        );
+        add_save_party(&content, &mut simulation, player);
+        promote_player_to_priest(&content, &mut simulation, player);
+        let priest_level_28_xp = rules.job_xp_thresholds_for(crate::CharacterJob::Priest)[27];
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .apply_xp(rules, 0, priest_level_28_xp);
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(0, maximum_mp);
+        let tank = *simulation.party_roster.iter().next().unwrap();
+        let enemy = simulation
+            .spawn_entity_with_state(
+                Health::new(20_000, 20_000),
+                Mana::new(0, 100),
+                Faction::Enemy,
+                WorldPosition::try_new(1.0, 0.0, 0.0).unwrap(),
+            )
+            .unwrap();
+        simulation
+            .register_field_actor(
+                &content,
+                enemy,
+                FieldActorIdentity::new(FieldActorKind::Monster, "slime", "試験敵"),
+                Some(NpcAssignment::new(enemy, NpcRole::Enemy, None)),
+            )
+            .unwrap();
+        (content, simulation, player, tank, enemy)
+    }
+
+    fn c1_free_weapon_shop_content() -> ContentPack {
+        let mut data: serde_json::Value =
+            serde_json::from_str(include_str!("../content/demo.json")).unwrap();
+        let shop = data["shops"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|shop| shop["id"] == "safe_camp")
+            .unwrap();
+        for item_id in ["practice_mace", "practice_two_hand_mace", "healing_staff"] {
+            let listing = shop["items"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| item["item_id"] == item_id)
+                .unwrap();
+            listing["buy_price"] = serde_json::json!(1);
+            listing["sell_price"] = serde_json::json!(1);
+        }
+        ContentPack::load_json("phase5c1-free-weapon-fixture.json", &data.to_string()).unwrap()
+    }
+
+    fn learn_priest_rank(
+        content: &ContentPack,
+        simulation: &mut Simulation,
+        player: EntityId,
+        skill_id: &str,
+        rank: u8,
+    ) {
+        for learned_rank in 1..=rank {
+            let node_id = format!("priest_{skill_id}_rank_{learned_rank}");
+            if simulation
+                .progression_character(player)
+                .is_some_and(|character| character.learned_skill_rank(skill_id) >= learned_rank)
+            {
+                continue;
+            }
+            simulation
+                .learn_skill_node(content, player, &node_id)
+                .unwrap_or_else(|error| panic!("learning {node_id} failed: {error:?}"));
+        }
     }
 
     fn learn_agi_rank_fixture(content: &ContentPack, simulation: &mut Simulation, actor: EntityId) {
@@ -5511,7 +5623,19 @@ mod growth_routine_tests {
         );
         let v4_resaved: serde_json::Value =
             serde_json::from_str(&restored_v4.save_json(&content, "forest").unwrap()).unwrap();
-        assert_eq!(v4_resaved["content_version"], "demo-v5");
+        assert_eq!(v4_resaved["content_version"], "demo-v6");
+
+        let mut version_five = current.clone();
+        version_five["content_version"] = serde_json::Value::from("demo-v5");
+        let restored_v5 =
+            Simulation::from_save_json(&content, "forest", &version_five.to_string()).unwrap();
+        assert_eq!(
+            restored_v5.progression_character(player).unwrap(),
+            simulation.progression_character(player).unwrap()
+        );
+        let v5_resaved: serde_json::Value =
+            serde_json::from_str(&restored_v5.save_json(&content, "forest").unwrap()).unwrap();
+        assert_eq!(v5_resaved["content_version"], "demo-v6");
 
         let mut version_three = current;
         version_three["content_version"] = serde_json::Value::from("demo-v3");
@@ -6157,5 +6281,408 @@ mod growth_routine_tests {
             .inventory();
         assert_eq!(inventory["empty_bottle"], 1);
         assert_eq!(inventory["holy_water"], stack_cap);
+    }
+
+    #[test]
+    fn priest_sp_recovery_passive_uses_rank_formula_fixed_tick_and_max_mp_cap() {
+        let content = ContentPack::embedded_demo().unwrap();
+        for rank in [1, 10] {
+            let (content, mut simulation, player, tank, _) =
+                priest_runtime_fixture(content.clone(), 1_000);
+            learn_priest_rank(&content, &mut simulation, player, "mg_srecovery", rank);
+            let passive_request = simulation
+                .advance_combat_tick(
+                    &content,
+                    &[CombatRequest::use_skill_at_rank(
+                        player,
+                        player,
+                        "mg_srecovery",
+                        rank,
+                    )],
+                    &LineOfSightResults::new(),
+                )
+                .unwrap();
+            assert_eq!(
+                passive_request.combat_rejections()[0].reason(),
+                CombatRejectionReason::PassiveSkillCannotBeActivated
+            );
+            assert_eq!(simulation.combat_status(player).unwrap().current_mp(), 0);
+            assert_eq!(
+                simulation
+                    .combat_status(player)
+                    .unwrap()
+                    .recovery_remaining_ticks(),
+                0
+            );
+
+            let intelligence = simulation
+                .actor_effective_stats(&content, player)
+                .intelligence();
+            let high_intelligence = if intelligence >= 120 {
+                (intelligence - 120) / 2 + 4
+            } else {
+                0
+            };
+            let natural_base = 1 + intelligence / 6 + 1_000 / 100 + high_intelligence;
+            let expected_passive = u32::from(rank) * (3 + 1_000 / 500);
+            for _ in 1..159 {
+                simulation
+                    .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                    .unwrap();
+            }
+            assert_eq!(simulation.tick(), 159);
+            assert_eq!(simulation.combat_status(player).unwrap().current_mp(), 0);
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+            assert_eq!(
+                simulation.combat_status(player).unwrap().current_mp(),
+                natural_base + expected_passive,
+                "rank {rank} recovers on tick 160"
+            );
+            assert_eq!(simulation.combat_status(tank).unwrap().current_mp(), 100);
+        }
+
+        let (content, mut simulation, player, tank, _) =
+            priest_runtime_fixture(ContentPack::embedded_demo().unwrap(), 1_000);
+        learn_priest_rank(&content, &mut simulation, player, "mg_srecovery", 10);
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(995, 1_000);
+        *simulation.world.health_mut(tank).unwrap() = Health::new(0, 180);
+        *simulation.world.mana_mut(tank).unwrap() = Mana::new(0, 100);
+        for _ in 0..160 {
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        assert_eq!(
+            simulation.combat_status(player).unwrap().current_mp(),
+            1_000
+        );
+        assert_eq!(simulation.combat_status(tank).unwrap().current_mp(), 0);
+    }
+
+    #[test]
+    fn impositio_refreshes_ranked_atk_bonuses_saves_and_expires_through_status_runtime() {
+        let (content, mut simulation, player, tank, enemy) =
+            priest_runtime_fixture(ContentPack::embedded_demo().unwrap(), 100);
+        learn_priest_rank(&content, &mut simulation, player, "pr_impositio", 5);
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(100, 100);
+        let first = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    tank,
+                    "pr_impositio",
+                    1,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(first.combat_rejections().is_empty());
+        assert_eq!(simulation.statuses.weapon_attack_bonus(tank, &content), 5);
+        assert_eq!(simulation.statuses.magic_attack_bonus(tank, &content), 5);
+        assert!(!simulation.statuses.has(player, "impositio"));
+        assert!(!simulation.statuses.has(enemy, "impositio"));
+
+        for _ in 0..59 {
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        let refresh = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    tank,
+                    "pr_impositio",
+                    5,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(refresh.combat_rejections().is_empty());
+        assert_eq!(simulation.statuses.weapon_attack_bonus(tank, &content), 25);
+        assert_eq!(simulation.statuses.magic_attack_bonus(tank, &content), 25);
+        assert_eq!(
+            simulation
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            60
+        );
+        let status = simulation
+            .statuses
+            .observations(tank, simulation.tick())
+            .into_iter()
+            .find(|status| status.id() == "impositio")
+            .unwrap();
+        assert_eq!(status.stacks(), 1);
+        assert!(status.remaining_ticks() >= 1_198);
+
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let mut restored = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+        assert_eq!(restored.statuses.weapon_attack_bonus(tank, &content), 25);
+        assert_eq!(restored.statuses.magic_attack_bonus(tank, &content), 25);
+        for _ in 0..1_200 {
+            restored
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        assert!(restored.statuses.has(tank, "impositio"));
+        restored
+            .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+            .unwrap();
+        assert!(!restored.statuses.has(tank, "impositio"));
+
+        *restored.world.mana_mut(player).unwrap() = Mana::new(0, 100);
+        let insufficient = restored
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    tank,
+                    "pr_impositio",
+                    5,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            insufficient.combat_rejections()[0].reason(),
+            CombatRejectionReason::NotEnoughMana
+        );
+        assert_eq!(restored.combat_status(player).unwrap().current_mp(), 0);
+        assert_eq!(
+            restored
+                .combat_status(player)
+                .unwrap()
+                .recovery_remaining_ticks(),
+            0
+        );
+        assert!(!restored.statuses.has(tank, "impositio"));
+    }
+
+    #[test]
+    fn magnificat_and_gloria_apply_to_remote_party_roster_members_but_not_enemies() {
+        let (content, mut simulation, player, tank, enemy) =
+            priest_runtime_fixture(ContentPack::embedded_demo().unwrap(), 100);
+        learn_priest_rank(&content, &mut simulation, player, "pr_kyrie", 4);
+        learn_priest_rank(&content, &mut simulation, player, "pr_magnificat", 3);
+        learn_priest_rank(&content, &mut simulation, player, "pr_gloria", 5);
+        simulation
+            .world
+            .set_position(tank, WorldPosition::try_new(100.0, 0.0, 0.0).unwrap());
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(100, 100);
+        *simulation.world.mana_mut(tank).unwrap() = Mana::new(0, 100);
+        *simulation.world.mana_mut(enemy).unwrap() = Mana::new(0, 100);
+        let started = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "pr_magnificat",
+                    1,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(started.combat_rejections().is_empty());
+        assert!(started.combat_events().iter().any(|event| matches!(
+            event,
+            CombatEvent::CastStarted { actor, skill_id, .. }
+                if *actor == player && skill_id == "pr_magnificat"
+        )));
+        for _ in 0..120 {
+            if simulation.combat_status(player).unwrap().cast().is_none() {
+                break;
+            }
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        assert!(simulation.combat_status(player).unwrap().cast().is_none());
+        assert_eq!(simulation.combat_status(player).unwrap().current_mp(), 60);
+        for actor in [player, tank] {
+            assert!(simulation.statuses.has(actor, "magnificat"));
+            assert_eq!(
+                simulation
+                    .statuses
+                    .mana_recovery_rate_basis_points(actor, &content),
+                10_000
+            );
+        }
+        assert!(!simulation.statuses.has(enemy, "magnificat"));
+        assert_eq!(
+            simulation
+                .statuses
+                .mana_recovery_rate_basis_points(enemy, &content),
+            0
+        );
+
+        let natural_recovery = |simulation: &Simulation, actor| {
+            let entity = simulation.world.entity(actor).unwrap();
+            let intelligence = simulation
+                .actor_effective_stats(&content, actor)
+                .intelligence();
+            1 + intelligence / 6
+                + entity.mana().maximum_mp() / 100
+                + if intelligence >= 120 {
+                    (intelligence - 120) / 2 + 4
+                } else {
+                    0
+                }
+        };
+        let expected_player_recovery = natural_recovery(&simulation, player);
+        let expected_tank_recovery = natural_recovery(&simulation, tank);
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(0, 100);
+        *simulation.world.mana_mut(tank).unwrap() = Mana::new(0, 100);
+        *simulation.world.mana_mut(enemy).unwrap() = Mana::new(0, 100);
+        while simulation.tick() < 160 {
+            simulation
+                .advance_combat_tick(&content, &[], &LineOfSightResults::new())
+                .unwrap();
+        }
+        assert_eq!(
+            simulation.combat_status(player).unwrap().current_mp(),
+            expected_player_recovery * 2
+        );
+        assert_eq!(
+            simulation.combat_status(tank).unwrap().current_mp(),
+            expected_tank_recovery * 2
+        );
+        assert_eq!(simulation.combat_status(enemy).unwrap().current_mp(), 0);
+
+        *simulation.world.mana_mut(player).unwrap() = Mana::new(100, 100);
+        let gloria = simulation
+            .advance_combat_tick(
+                &content,
+                &[CombatRequest::use_skill_at_rank(
+                    player,
+                    player,
+                    "pr_gloria",
+                    5,
+                )],
+                &LineOfSightResults::new(),
+            )
+            .unwrap();
+        assert!(gloria.combat_rejections().is_empty());
+        for actor in [player, tank] {
+            assert!(simulation.statuses.has(actor, "gloria"));
+            assert_eq!(
+                simulation.actor_effective_stats(&content, actor).luck(),
+                simulation
+                    .progression_character(actor)
+                    .unwrap()
+                    .base_stats()
+                    .luck() as u32
+                    + 30
+            );
+        }
+        assert!(!simulation.statuses.has(enemy, "gloria"));
+    }
+
+    #[test]
+    fn mace_mastery_recalculates_for_each_equipped_weapon_and_survives_save() {
+        let content = c1_free_weapon_shop_content();
+        let (rank_one_content, mut rank_one_simulation, rank_one_player, _, rank_one_enemy) =
+            priest_runtime_fixture(content.clone(), 100);
+        learn_priest_rank(
+            &rank_one_content,
+            &mut rank_one_simulation,
+            rank_one_player,
+            "pr_macemastery",
+            1,
+        );
+        rank_one_simulation
+            .progression
+            .get_mut(&rank_one_player)
+            .unwrap()
+            .receive(3, &BTreeMap::new());
+        let rank_one_mace = rank_one_simulation
+            .buy_item(
+                &rank_one_content,
+                rank_one_player,
+                "safe_camp",
+                "practice_mace",
+                1,
+            )
+            .unwrap()[0];
+        rank_one_simulation
+            .equip_item(&rank_one_content, rank_one_player, rank_one_mace)
+            .unwrap();
+        assert_eq!(
+            rank_one_simulation
+                .normal_attack_input(&rank_one_content, rank_one_player, rank_one_enemy, 1)
+                .unwrap()
+                .attack
+                .equipment_attack_bonus,
+            3
+        );
+
+        let (content, mut simulation, player, _, enemy) = priest_runtime_fixture(content, 100);
+        learn_priest_rank(&content, &mut simulation, player, "pr_macemastery", 10);
+        simulation
+            .progression
+            .get_mut(&player)
+            .unwrap()
+            .receive(3, &BTreeMap::new());
+        let mace = simulation
+            .buy_item(&content, player, "safe_camp", "practice_mace", 1)
+            .unwrap()[0];
+        let two_hand_mace = simulation
+            .buy_item(&content, player, "safe_camp", "practice_two_hand_mace", 1)
+            .unwrap()[0];
+        let staff = simulation
+            .buy_item(&content, player, "safe_camp", "healing_staff", 1)
+            .unwrap()[0];
+
+        simulation.equip_item(&content, player, mace).unwrap();
+        let mace_input = simulation
+            .normal_attack_input(&content, player, enemy, 1)
+            .unwrap();
+        assert_eq!(
+            simulation.normal_attack_weapon(&content, player).2,
+            crate::WeaponType::Mace
+        );
+        assert_eq!(mace_input.attack.equipment_attack_bonus, 30);
+
+        simulation.equip_item(&content, player, staff).unwrap();
+        let staff_input = simulation
+            .normal_attack_input(&content, player, enemy, 1)
+            .unwrap();
+        assert_eq!(
+            simulation.normal_attack_weapon(&content, player).2,
+            crate::WeaponType::Staff
+        );
+        assert_eq!(staff_input.attack.equipment_attack_bonus, 0);
+
+        simulation
+            .equip_item(&content, player, two_hand_mace)
+            .unwrap();
+        let two_hand_input = simulation
+            .normal_attack_input(&content, player, enemy, 1)
+            .unwrap();
+        assert_eq!(
+            simulation.normal_attack_weapon(&content, player).2,
+            crate::WeaponType::TwoHandMace
+        );
+        assert_eq!(two_hand_input.attack.equipment_attack_bonus, 30);
+        let snapshot = simulation.save_json(&content, "forest").unwrap();
+        let restored = Simulation::from_save_json(&content, "forest", &snapshot).unwrap();
+        assert_eq!(
+            restored
+                .normal_attack_input(&content, player, enemy, 1)
+                .unwrap()
+                .attack
+                .equipment_attack_bonus,
+            30
+        );
+        assert_eq!(
+            restored.normal_attack_weapon(&content, player).2,
+            crate::WeaponType::TwoHandMace
+        );
     }
 }

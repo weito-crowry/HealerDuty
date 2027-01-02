@@ -1263,12 +1263,30 @@ func _verify_priest_job_change_ui(main: Node, core: Object, hud: CanvasLayer, pl
 		return _job_change_test_failure("promotion changed the player's stable identity", fixture_path, roundtrip_path)
 	if promotion_button.visible or not status_label.text.contains("プリースト"):
 		return _job_change_test_failure("the existing progression dock did not refresh its current job and hide the completed promotion action", fixture_path, roundtrip_path)
-	var priest_unimplemented_found := false
+	var priest_implemented_found := false
 	for presentation in core.call("skill_presentations"):
 		if presentation is Dictionary and str(presentation.get("id", "")) == "pr_magnificat":
-			priest_unimplemented_found = str(presentation.get("execution_state", "")) == "not_implemented" and not bool(presentation.get("learned", false))
-	if not priest_unimplemented_found:
-		return _job_change_test_failure("promotion changed the catalog-only Priest skill execution state", fixture_path, roundtrip_path)
+			priest_implemented_found = str(presentation.get("execution_state", "")) == "implemented" and not bool(presentation.get("learned", false))
+	if not priest_implemented_found:
+		return _job_change_test_failure("promotion did not project the implemented but unlearned Priest skill state", fixture_path, roundtrip_path)
+	var priest_tree: Dictionary = core.call("player_skill_tree")
+	var priest_nodes: Dictionary = {}
+	for branch in priest_tree.get("branches", []):
+		if branch is Dictionary:
+			for node in branch.get("nodes", []):
+				if node is Dictionary:
+					priest_nodes[str(node.get("id", ""))] = node
+	var priest_effect_nodes := {
+		"priest_mg_srecovery_rank_10": "最大SP/500",
+		"priest_pr_macemastery_rank_10": "weapon ATK +30",
+		"priest_pr_impositio_rank_5": "weapon ATK / magic ATK +25",
+		"priest_pr_magnificat_rank_5": "自然SP回復 +100%",
+		"priest_pr_gloria_rank_5": "LUK +30",
+	}
+	for node_id in priest_effect_nodes:
+		var node: Dictionary = priest_nodes.get(node_id, {})
+		if node.get("execution_state") != "implemented" or not str(node.get("description", "")).contains(str(priest_effect_nodes[node_id])):
+			return _job_change_test_failure("the Priest skill tree did not show the implemented effect for %s" % node_id, fixture_path, roundtrip_path)
 
 	var save_before_duplicate: Dictionary = core.call("player_progression")
 	if bool(core.call("change_player_job_to_priest")) or core.call("player_progression") != save_before_duplicate or not str(core.call("last_error")).contains("転職は利用できません"):
@@ -1277,16 +1295,16 @@ func _verify_priest_job_change_ui(main: Node, core: Object, hud: CanvasLayer, pl
 		return _job_change_test_failure("the promoted character could not save at the normal noncombat boundary: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
 	var roundtrip_json := FileAccess.get_file_as_string(roundtrip_path)
 	var roundtrip_envelope: Variant = JSON.parse_string(roundtrip_json)
-	if not roundtrip_envelope is Dictionary or int(roundtrip_envelope.get("schema_version", 0)) != 7 or str(roundtrip_envelope.get("content_version", "")) != "demo-v5":
-		return _job_change_test_failure("the post-promotion save did not retain schema v7 and demo-v5", fixture_path, roundtrip_path)
+	if not roundtrip_envelope is Dictionary or int(roundtrip_envelope.get("schema_version", 0)) != 7 or str(roundtrip_envelope.get("content_version", "")) != "demo-v6":
+		return _job_change_test_failure("the post-promotion save did not retain schema v7 and demo-v6", fixture_path, roundtrip_path)
 	if not bool(core.call("load_from_path", roundtrip_path, map_id, false)):
-		return _job_change_test_failure("the promoted schema-v7 demo-v5 save did not roundtrip: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
+		return _job_change_test_failure("the promoted schema-v7 demo-v6 save did not roundtrip: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
 	main.call("_refresh_hud")
 	if core.call("player_progression") != save_before_duplicate or _learned_selected_rank_map(core) != before_selected_ranks:
 		return _job_change_test_failure("save roundtrip changed Priest/Acolyte progression or selected ranks", fixture_path, roundtrip_path)
 	_remove_job_change_test_file(fixture_path)
 	_remove_job_change_test_file(roundtrip_path)
-	print("PROGRESSION_VERIFY_JOB_CHANGE_PASS UI_confirmation=true job39_rejected=true job40_unspent_rejected=true job40_zero_points_promoted=true duplicate_atomic=true save=v7/demo-v5 roundtrip=true practice_fixture=false")
+	print("PROGRESSION_VERIFY_JOB_CHANGE_PASS UI_confirmation=true job39_rejected=true job40_unspent_rejected=true job40_zero_points_promoted=true duplicate_atomic=true save=v7/demo-v6 roundtrip=true practice_fixture=false")
 	return true
 
 
@@ -1297,7 +1315,7 @@ func _write_job_change_fixture(path: String, baseline_json: String, player_id: i
 	if not envelope_value is Dictionary:
 		return false
 	var envelope: Dictionary = envelope_value
-	if int(envelope.get("schema_version", 0)) != 7 or str(envelope.get("content_version", "")) != "demo-v5":
+	if int(envelope.get("schema_version", 0)) != 7 or str(envelope.get("content_version", "")) != "demo-v6":
 		return false
 	var progression_start := baseline_json.find("\"progression\":")
 	if progression_start < 0:
@@ -1314,7 +1332,7 @@ func _write_job_change_fixture(path: String, baseline_json: String, player_id: i
 		return false
 	var record_json := baseline_json.substr(record_start, record_end - record_start)
 	var earned := level - 1
-	# These exact cumulative thresholds seed a valid demo-v5 save for headless UI boundary checks.
+	# These exact cumulative thresholds seed a valid demo-v6 save for headless UI boundary checks.
 	var job_xp := 647604 if level == 39 else 755215
 	for field in ["job_level", "job_xp", "unspent_skill_points", "earned", "spent"]:
 		var value := level if field == "job_level" else job_xp if field == "job_xp" else earned if field in ["unspent_skill_points", "earned"] else 0

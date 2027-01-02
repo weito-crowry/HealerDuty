@@ -4,6 +4,7 @@ use crate::ai::{
     NpcAiState, NpcAssignment, NpcMovementKind, NpcRuntime, action_with_destination, empty_action,
     idle_or_follow_action,
 };
+use crate::content::{EffectDefinition, SkillActivationKind};
 use crate::party::{
     AutonomousHuntingState, CampRecoveryError, CampRecoverySummary, PartyHuntingMode, PartyOrder,
     PartyOrderError, PartyState,
@@ -21,6 +22,77 @@ use crate::{
 use super::{FieldActorRegistration, Simulation};
 
 impl Simulation {
+    /// Applies the source's fixed Pre-RE natural SP interval using the project's 50 ms tick.
+    /// rAthena's default 8,000 ms interval therefore maps to 160 deterministic simulation ticks.
+    pub(super) fn process_natural_mana_recovery(&mut self, content: &ContentPack) {
+        const NATURAL_SP_INTERVAL_TICKS: u64 = 160;
+        if self.tick % NATURAL_SP_INTERVAL_TICKS != 0 {
+            return;
+        }
+
+        let actors = self
+            .progression_characters()
+            .map(|(actor, _)| actor)
+            .collect::<Vec<_>>();
+        for actor in actors {
+            let Some(entity) = self.world.entity(actor) else {
+                continue;
+            };
+            if !entity.is_alive() {
+                continue;
+            }
+            let maximum_mp = entity.mana().maximum_mp();
+            let intelligence = self.actor_effective_stats(content, actor).intelligence();
+            let high_intelligence_bonus = if intelligence >= 120 {
+                (intelligence - 120) / 2 + 4
+            } else {
+                0
+            };
+            let base = 1_u64
+                .saturating_add(u64::from(intelligence / 6))
+                .saturating_add(u64::from(maximum_mp / 100))
+                .saturating_add(u64::from(high_intelligence_bonus));
+            let passive_bonus = self
+                .progression_character(actor)
+                .into_iter()
+                .flat_map(|character| character.learned_skill_ranks())
+                .filter_map(|(skill_id, rank)| {
+                    let skill = content.skill(skill_id)?;
+                    if skill.activation() != SkillActivationKind::Passive {
+                        return None;
+                    }
+                    let amount = content
+                        .effects_for_skill_rank(skill_id, *rank)?
+                        .into_iter()
+                        .filter_map(|effect| match effect {
+                            EffectDefinition::PassiveSpRecovery {
+                                flat_per_rank,
+                                maximum_mp_divisor,
+                            } => Some(
+                                u64::from(*rank)
+                                    .saturating_mul(u64::from(flat_per_rank).saturating_add(
+                                        u64::from(maximum_mp / maximum_mp_divisor),
+                                    )),
+                            ),
+                            _ => None,
+                        })
+                        .fold(0_u64, u64::saturating_add);
+                    Some(amount)
+                })
+                .fold(0_u64, u64::saturating_add);
+            let amount = base.saturating_add(passive_bonus);
+            let rate = self
+                .statuses
+                .mana_recovery_rate_basis_points(actor, content);
+            let recovered = u128::from(amount)
+                .saturating_mul(10_000_u128.saturating_add(u128::from(rate)))
+                / 10_000;
+            if let Some(mana) = self.world.mana_mut(actor) {
+                mana.restore(recovered.min(u128::from(u32::MAX)) as u32);
+            }
+        }
+    }
+
     pub fn can_return_party_to_camp(&self, content: &ContentPack) -> bool {
         self.camp_recovery_blocking_error(content).is_none()
     }

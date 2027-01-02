@@ -219,6 +219,8 @@ pub enum WeaponType {
     Dagger,
     OneHandSword,
     Staff,
+    Mace,
+    TwoHandMace,
 }
 
 /// Pre-RE attack flag used by ground defenses. It is content metadata, never inferred from the
@@ -235,7 +237,12 @@ impl WeaponType {
     /// Source-backed default for the weapon types represented by the current content pack.
     pub const fn default_attack_range_class(self) -> AttackRangeClass {
         match self {
-            Self::Fist | Self::Dagger | Self::OneHandSword | Self::Staff => AttackRangeClass::Short,
+            Self::Fist
+            | Self::Dagger
+            | Self::OneHandSword
+            | Self::Staff
+            | Self::Mace
+            | Self::TwoHandMace => AttackRangeClass::Short,
         }
     }
 }
@@ -247,6 +254,8 @@ impl WeaponType {
             Self::Dagger => "dagger",
             Self::OneHandSword => "one_hand_sword",
             Self::Staff => "staff",
+            Self::Mace => "mace",
+            Self::TwoHandMace => "two_hand_mace",
         }
     }
 }
@@ -1538,6 +1547,15 @@ pub enum StatusModifier {
     HealingReceivedReduction {
         basis_points: u32,
     },
+    WeaponAttackBonusPerRank {
+        amount: u32,
+    },
+    MagicAttackBonusPerRank {
+        amount: u32,
+    },
+    ManaRecoveryRate {
+        basis_points: u32,
+    },
     StatBonus {
         stat: BaseStat,
         amount: i32,
@@ -1617,14 +1635,38 @@ pub enum SkillEffect {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EffectDefinition {
-    Damage { amount: u32 },
-    Heal { amount: u32 },
-    Revive { hp_percent: u8, mp_percent: u8 },
-    ApplyStatus { status_id: String },
-    RemoveStatus { status_id: String },
-    Cleanse { maximum_count: u16 },
-    RestoreMana { amount: u32 },
-    ModifyThreat { mode: ThreatMode },
+    Damage {
+        amount: u32,
+    },
+    Heal {
+        amount: u32,
+    },
+    Revive {
+        hp_percent: u8,
+        mp_percent: u8,
+    },
+    ApplyStatus {
+        status_id: String,
+    },
+    RemoveStatus {
+        status_id: String,
+    },
+    Cleanse {
+        maximum_count: u16,
+    },
+    RestoreMana {
+        amount: u32,
+    },
+    ModifyThreat {
+        mode: ThreatMode,
+    },
+    PassiveSpRecovery {
+        flat_per_rank: u32,
+        maximum_mp_divisor: u32,
+    },
+    MaceWeaponAttack {
+        amount_per_rank: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2144,6 +2186,8 @@ struct RawEffect {
     hp_percent: Option<u8>,
     #[serde(default)]
     mp_percent: Option<u8>,
+    #[serde(default)]
+    maximum_mp_divisor: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -3507,7 +3551,16 @@ impl ContentPack {
         for (index, raw_skill) in raw.skills.into_iter().enumerate() {
             let path = format!("$.skills[{index}]");
             validate_id(&file, &format!("{path}.id"), &raw_skill.id)?;
-            if raw_skill.execution_state.is_usable() && raw_skill.range_m == 0 {
+            let passive_self_range_zero = raw_skill.activation == SkillActivationKind::Passive
+                && raw_skill.target == TargetRule::SelfOnly;
+            let party_aura_range_zero = raw_skill.activation == SkillActivationKind::Active
+                && raw_skill.effect_scope == SkillEffectScope::PartyArea
+                && raw_skill.target == TargetRule::SelfOnly;
+            if raw_skill.execution_state.is_usable()
+                && raw_skill.range_m == 0
+                && !passive_self_range_zero
+                && !party_aura_range_zero
+            {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.range_m"),
@@ -3874,6 +3927,8 @@ impl ContentPack {
                         .unwrap_or(raw_skill.execution_state);
                     if execution_state.is_usable()
                         && raw_rank.range_m.unwrap_or(raw_skill.range_m) == 0
+                        && !passive_self_range_zero
+                        && !party_aura_range_zero
                     {
                         return Err(ContentError::semantic(
                             &file,
@@ -4185,13 +4240,25 @@ impl ContentPack {
                 ));
             }
 
+            let is_passive_effect = |effect_id: &str| {
+                matches!(
+                    effects.get(effect_id),
+                    Some(
+                        EffectDefinition::PassiveSpRecovery { .. }
+                            | EffectDefinition::MaceWeaponAttack { .. }
+                    )
+                )
+            };
             if raw_skill.activation == SkillActivationKind::Passive
-                && (raw_skill.effect_scope != SkillEffectScope::SingleTarget
+                && (raw_skill.target != TargetRule::SelfOnly
+                    || raw_skill.effect_scope != SkillEffectScope::SingleTarget
                     || raw_skill.damage_formula.is_some()
                     || raw_skill.healing_formula.is_some()
                     || raw_skill.success_formula.is_some()
                     || area_targeting.is_some()
-                    || !effect_ids.is_empty()
+                    || effect_ids
+                        .iter()
+                        .any(|effect_id| !is_passive_effect(effect_id))
                     || rank_parameters.iter().any(|rank| {
                         rank.mana_cost() != 0
                             || rank.hp_cost() != 0
@@ -4199,13 +4266,16 @@ impl ContentPack {
                             || rank.cooldown_ticks() != 0
                             || rank.gcd_ticks() != 0
                             || rank.recovery_ticks() != 0
-                            || !rank.effect_ids().is_empty()
+                            || rank
+                                .effect_ids()
+                                .iter()
+                                .any(|effect_id| !is_passive_effect(effect_id))
                     }))
             {
                 return Err(ContentError::semantic(
                     &file,
                     format!("{path}.activation"),
-                    "passive skills cannot have active effects, area targeting, or resource/timing costs"
+                    "passive skills require self targeting and only passive effect definitions, with no area targeting or resource/timing costs"
                         .to_owned(),
                 ));
             }
@@ -5263,22 +5333,32 @@ fn parse_effect(
 ) -> Result<(String, EffectDefinition), ContentError> {
     let base = format!("$.effects[{index}]");
     validate_id(file, &format!("{base}.id"), &raw.id)?;
-    let (allow_amount, allow_status, allow_count, allow_resource, allow_mode, allow_revive) =
-        match raw.kind.as_str() {
-            "damage" | "heal" => (true, false, false, false, false, false),
-            "apply_status" | "remove_status" => (false, true, false, false, false, false),
-            "cleanse" => (false, false, true, false, false, false),
-            "restore_resource" => (true, false, false, true, false, false),
-            "modify_threat" => (false, false, false, false, true, false),
-            "revive" => (false, false, false, false, false, true),
-            _ => {
-                return Err(ContentError::semantic(
-                    file,
-                    format!("{base}.kind"),
-                    format!("unknown effect kind '{}'", raw.kind),
-                ));
-            }
-        };
+    let (
+        allow_amount,
+        allow_status,
+        allow_count,
+        allow_resource,
+        allow_mode,
+        allow_revive,
+        allow_mp_divisor,
+    ) = match raw.kind.as_str() {
+        "damage" | "heal" | "mace_weapon_attack" => {
+            (true, false, false, false, false, false, false)
+        }
+        "passive_sp_recovery" => (true, false, false, false, false, false, true),
+        "apply_status" | "remove_status" => (false, true, false, false, false, false, false),
+        "cleanse" => (false, false, true, false, false, false, false),
+        "restore_resource" => (true, false, false, true, false, false, false),
+        "modify_threat" => (false, false, false, false, true, false, false),
+        "revive" => (false, false, false, false, false, true, false),
+        _ => {
+            return Err(ContentError::semantic(
+                file,
+                format!("{base}.kind"),
+                format!("unknown effect kind '{}'", raw.kind),
+            ));
+        }
+    };
     for (field, present, allowed) in [
         ("amount", raw.amount.is_some(), allow_amount),
         ("status_id", raw.status_id.is_some(), allow_status),
@@ -5289,6 +5369,11 @@ fn parse_effect(
         ("basis_points", raw.basis_points.is_some(), allow_mode),
         ("hp_percent", raw.hp_percent.is_some(), allow_revive),
         ("mp_percent", raw.mp_percent.is_some(), allow_revive),
+        (
+            "maximum_mp_divisor",
+            raw.maximum_mp_divisor.is_some(),
+            allow_mp_divisor,
+        ),
     ] {
         if present && !allowed {
             return Err(ContentError::semantic(
@@ -5313,6 +5398,25 @@ fn parse_effect(
             })?,
         },
         "heal" => EffectDefinition::Heal { amount: amount()? },
+        "mace_weapon_attack" => EffectDefinition::MaceWeaponAttack {
+            amount_per_rank: amount()?,
+        },
+        "passive_sp_recovery" => {
+            let maximum_mp_divisor = raw
+                .maximum_mp_divisor
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    ContentError::semantic(
+                        file,
+                        format!("{base}.maximum_mp_divisor"),
+                        "passive_sp_recovery requires a positive maximum_mp_divisor".to_owned(),
+                    )
+                })?;
+            EffectDefinition::PassiveSpRecovery {
+                flat_per_rank: amount()?,
+                maximum_mp_divisor,
+            }
+        }
         "revive" => {
             let hp_percent = raw.hp_percent.ok_or_else(|| {
                 ContentError::semantic(
@@ -5535,6 +5639,10 @@ fn parse_status(
             "damage_bonus" | "damage_reduction" | "healing_received_reduction" => {
                 (false, false, true, false, false, false)
             }
+            "mana_recovery_rate" => (false, false, true, false, false, false),
+            "weapon_attack_per_rank" | "magic_attack_per_rank" => {
+                (true, false, false, false, false, false)
+            }
             "stat_bonus" | "stat_bonus_flat" => (false, true, false, true, false, false),
             "movement_speed_rate" => (false, true, false, false, false, false),
             "physical_soft_defense_percent" => (false, false, false, false, true, false),
@@ -5674,6 +5782,15 @@ fn parse_status(
                 basis_points: basis_points(100_000)?,
             },
             "healing_received_reduction" => StatusModifier::HealingReceivedReduction {
+                basis_points: basis_points(100_000)?,
+            },
+            "weapon_attack_per_rank" => {
+                StatusModifier::WeaponAttackBonusPerRank { amount: amount()? }
+            }
+            "magic_attack_per_rank" => {
+                StatusModifier::MagicAttackBonusPerRank { amount: amount()? }
+            }
+            "mana_recovery_rate" => StatusModifier::ManaRecoveryRate {
                 basis_points: basis_points(100_000)?,
             },
             "stat_bonus" => StatusModifier::StatBonus {
@@ -6151,7 +6268,7 @@ mod tests {
     #[test]
     fn priest_catalog_keeps_every_fixed_rank_field_and_catalog_only_catalyst() {
         let content = ContentPack::embedded_demo().unwrap();
-        assert_eq!(content.content_version(), "demo-v5");
+        assert_eq!(content.content_version(), "demo-v6");
         let cases = [
             (
                 "mg_srecovery",
@@ -6295,6 +6412,13 @@ mod tests {
                 .sum::<usize>(),
             118
         );
+        let implemented_ids = [
+            "mg_srecovery",
+            "pr_macemastery",
+            "pr_impositio",
+            "pr_magnificat",
+            "pr_gloria",
+        ];
         for (id, mana, cast, acd, duration, range) in cases {
             let skill = content
                 .skill(id)
@@ -6306,12 +6430,25 @@ mod tests {
             for rank in 1..=skill.max_rank() {
                 let parameters = skill.rank_parameters(rank).unwrap();
                 let index = usize::from(rank - 1);
+                let implemented = implemented_ids.contains(&id);
                 assert_eq!(
                     parameters.execution_state(),
-                    SkillExecutionState::NotImplemented,
+                    if implemented {
+                        SkillExecutionState::Implemented
+                    } else {
+                        SkillExecutionState::NotImplemented
+                    },
                     "{id} rank {rank}"
                 );
-                assert!(parameters.effect_ids().is_empty(), "{id} rank {rank}");
+                if implemented {
+                    assert_eq!(
+                        parameters.effect_ids(),
+                        skill.effect_ids(),
+                        "{id} rank {rank}"
+                    );
+                } else {
+                    assert!(parameters.effect_ids().is_empty(), "{id} rank {rank}");
+                }
                 assert_eq!(parameters.mana_cost(), mana[index], "{id} rank {rank} SP");
                 assert_eq!(parameters.hp_cost(), 0, "{id} rank {rank} HP");
                 assert_eq!(

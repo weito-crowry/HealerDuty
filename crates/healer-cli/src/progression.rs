@@ -453,7 +453,7 @@ pub fn run_save_scenario() -> Result<String, String> {
     )
     .unwrap();
     writeln!(output, "field cycle: 8 initial monsters, XP/reward→stat allocation→Barrier/HP sensing→shop/equipment/potion/material sale→continued fight").unwrap();
-    writeln!(output, "snapshot: tick={} schema v7/content demo-v5/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
+    writeln!(output, "snapshot: tick={} schema v7/content demo-v6/map forest; CharacterId 1..4; world/progression/items/report restored at same tick; statuses={}, cooldown actors={}, active/pending respawn={}/{}", save.saved_tick, save.status_entries, save.actors_with_remaining_cooldown, save.active_field_monsters, save.pending_respawns).unwrap();
     writeln!(output, "reward idempotence: previous report session {} unchanged on load; next victory granted as session {}", save.previous_reward_session_id, save.continued_reward_session_id).unwrap();
     writeln!(output, "new-process JSON read smoke: PASS").unwrap();
     Ok(output)
@@ -1219,6 +1219,32 @@ fn run_progressed_guardian(
         .ok_or_else(|| "normal guardian trial did not finalize its report".to_owned())?
         .ended_at_tick();
     let outcome = simulation.combat_report().unwrap().outcome();
+    if outcome != CombatOutcome::Victory {
+        let boss_vitals = simulation
+            .world()
+            .entity(boss)
+            .map(|entity| (entity.current_hp(), entity.maximum_hp()));
+        let party_vitals = party
+            .iter()
+            .filter_map(|actor| {
+                simulation.world().entity(*actor).map(|entity| {
+                    (
+                        actor.as_u64(),
+                        entity.current_hp(),
+                        entity.maximum_hp(),
+                        entity.mana().current_mp(),
+                        entity.mana().maximum_mp(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        return Err(format!(
+            "normal guardian did not reach Victory: tick={ticks}, boss_hp={boss_vitals:?}, party_hp_mp={party_vitals:?}, healer_cast={:?}",
+            simulation
+                .combat_status(player)
+                .and_then(|status| status.cast().map(|cast| cast.skill_id().to_owned()))
+        ));
+    }
     if outcome == CombatOutcome::Victory {
         for _ in 0..42 {
             let (line_of_sight, spatial) = cli_adapter_inputs(&simulation, content);
@@ -1420,7 +1446,7 @@ fn healer_request(
             ));
         }
     }
-    if status.current_mp() <= 20 && ready("meditation") {
+    if status.current_mp() <= status.maximum_mp() / 4 && ready("meditation") {
         return Some(CombatRequest::use_skill(player, player, "meditation"));
     }
     let target = enemies
@@ -3050,7 +3076,7 @@ mod tests {
         assert!(output.contains("retreat_return=true, rest_and_search_resume=true"));
         assert!(output.contains("progressed-support comparison: poison_spider x1"));
         assert!(output.contains("normal progression guardian: Victory"));
-        assert!(output.contains("party HP deficit at end/healer MP spent=289/346"));
+        assert!(output.contains("party HP deficit at end/healer MP spent=241/198"));
         assert!(output.contains("same fixture replay: PASS"));
     }
 }

@@ -886,7 +886,7 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     let saved = sim.save_json(&content, "forest").unwrap();
     let envelope: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(envelope["schema_version"], 7);
-    assert_eq!(envelope["content_version"], "demo-v5");
+    assert_eq!(envelope["content_version"], "demo-v6");
     let mut restored = Simulation::from_save_json(&content, "forest", &saved).unwrap();
     assert_eq!(
         restored.progression_character(player),

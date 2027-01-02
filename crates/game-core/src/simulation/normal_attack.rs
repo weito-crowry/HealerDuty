@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::ai::is_plain_damage_attack;
 use crate::content::{
     AttackRangeClass, EffectDefinition, Element, EquipmentSlot, ItemKind, Race,
-    UndeadDetectionType, WeaponType, is_undead, is_undead_or_demon,
+    SkillActivationKind, UndeadDetectionType, WeaponType, is_undead, is_undead_or_demon,
 };
 use crate::formulas::pre_renewal::demon_bane_attack_bonus;
 use crate::formulas::pre_renewal::{
@@ -590,7 +590,7 @@ impl Simulation {
             .fold(0_u64, u64::saturating_add)
     }
 
-    fn normal_attack_weapon(
+    pub(super) fn normal_attack_weapon(
         &self,
         content: &ContentPack,
         actor: EntityId,
@@ -620,6 +620,42 @@ impl Simulation {
             ),
             _ => (0, 0, WeaponType::Fist, 1, AttackRangeClass::Short),
         }
+    }
+
+    pub(super) fn mace_mastery_attack_bonus(
+        &self,
+        content: &ContentPack,
+        actor: EntityId,
+        weapon_type: WeaponType,
+    ) -> u64 {
+        if !matches!(weapon_type, WeaponType::Mace | WeaponType::TwoHandMace) {
+            return 0;
+        }
+        let Some(character) = self.progression_character(actor) else {
+            return 0;
+        };
+        character
+            .learned_skill_ranks()
+            .iter()
+            .filter_map(|(skill_id, rank)| {
+                let skill = content.skill(skill_id)?;
+                if skill.activation() != SkillActivationKind::Passive {
+                    return None;
+                }
+                Some(
+                    content
+                        .effects_for_skill_rank(skill_id, *rank)?
+                        .into_iter()
+                        .filter_map(|effect| match effect {
+                            EffectDefinition::MaceWeaponAttack { amount_per_rank } => {
+                                Some(u64::from(amount_per_rank).saturating_mul(u64::from(*rank)))
+                            }
+                            _ => None,
+                        })
+                        .fold(0_u64, u64::saturating_add),
+                )
+            })
+            .fold(0_u64, u64::saturating_add)
     }
 
     fn normal_attack_attack_range_class(
@@ -679,7 +715,7 @@ impl Simulation {
         .max(1)
     }
 
-    fn normal_attack_input(
+    pub(super) fn normal_attack_input(
         &self,
         content: &ContentPack,
         actor: EntityId,
@@ -725,10 +761,13 @@ impl Simulation {
                 0,
             )
         };
-        let attack = physical_attack_components(
-            attack_source,
-            self.demon_bane_bonus(content, actor, target),
-        )?;
+        let weapon_type = self.normal_attack_weapon(content, actor).2;
+        let passive_mace_bonus = self.mace_mastery_attack_bonus(content, actor, weapon_type);
+        let flat_attack_bonus = self
+            .demon_bane_bonus(content, actor, target)
+            .saturating_add(self.statuses.weapon_attack_bonus(actor, content))
+            .saturating_add(passive_mace_bonus);
+        let attack = physical_attack_components(attack_source, flat_attack_bonus)?;
         let defense = physical_defense_components(target_kind, target_stats, hard_defense, 0)?;
         Some(NormalAttackInput {
             attacker_kind,
@@ -863,6 +902,11 @@ fn add_signed_modifiers(
 }
 
 fn job_weapon_base_motion_milliseconds(job: CharacterJob, weapon: WeaponType) -> u32 {
+    if matches!(weapon, WeaponType::Mace | WeaponType::TwoHandMace) {
+        // C1 adds the weapon classes but not a new motion table. Reuse the existing sword
+        // bucket until a later source-backed weapon-speed pass defines mace-specific timing.
+        return job_weapon_base_motion_milliseconds(job, WeaponType::OneHandSword);
+    }
     match (job, weapon) {
         (CharacterJob::Acolyte | CharacterJob::Priest, WeaponType::Staff) => 600,
         (CharacterJob::Mage, WeaponType::Staff) => 700,
@@ -879,6 +923,9 @@ fn job_weapon_base_motion_milliseconds(job: CharacterJob, weapon: WeaponType) ->
         (CharacterJob::Acolyte | CharacterJob::Priest, WeaponType::OneHandSword) => 600,
         (CharacterJob::Swordman, WeaponType::Staff) => 600,
         (CharacterJob::Thief, WeaponType::Staff) => 600,
+        (_, WeaponType::Mace | WeaponType::TwoHandMace) => {
+            unreachable!("mace timing delegates to the existing one-hand sword bucket")
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 {
-  "content_version": "demo-v5",
+  "content_version": "demo-v6",
   "progression": {
     "base_level_cap": 99,
     "job_level_cap": 50,
@@ -63,7 +63,9 @@
     {"id":"blue_gemstone", "display_name":"ブルージェムストーン", "kind":"material", "stack_cap":99},
     {"id":"healing_staff", "display_name":"治癒杖", "kind":"equipment", "equipment":{"slot":"weapon", "weapon_type":"staff", "attack":10, "weapon_level":3, "range_m":1, "stat_bonuses":{"int":2}}},
     {"id":"cloth_armor", "display_name":"布の防具", "kind":"equipment", "equipment":{"slot":"armor", "stat_bonuses":{"vit":1}}},
-    {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}}
+    {"id":"sensing_charm", "display_name":"感知の護符", "kind":"equipment", "equipment":{"slot":"accessory", "perception_bonuses":[{"axis":"hp", "tier":"basic"}]}},
+    {"id": "practice_mace", "display_name": "訓練用メイス", "kind": "equipment", "equipment": {"slot": "weapon", "weapon_type": "mace", "attack": 8, "weapon_level": 1, "range_m": 1, "stat_bonuses": {}}},
+    {"id": "practice_two_hand_mace", "display_name": "訓練用両手メイス", "kind": "equipment", "equipment": {"slot": "weapon", "weapon_type": "two_hand_mace", "attack": 10, "weapon_level": 1, "range_m": 1, "stat_bonuses": {}}}
   ],
   "loot_tables": [
     {"id":"slime_drops", "entries":[{"item_id":"minor_healing_potion", "count":1, "chance_basis_points":1800},{"item_id":"forest_fiber", "count":1, "chance_basis_points":4500},{"item_id":"blue_gemstone", "count":1, "chance_basis_points":3500},{"item_id":"empty_bottle", "count":1, "chance_basis_points":1800}]},
@@ -138,7 +140,12 @@
       "id": "remove_cure_bite_scar",
       "kind": "remove_status",
       "status_id": "bite_scar"
-    }
+    },
+    {"id": "passive_sp_recovery", "kind": "passive_sp_recovery", "amount": 3, "maximum_mp_divisor": 500},
+    {"id": "mace_weapon_attack", "kind": "mace_weapon_attack", "amount": 3},
+    {"id": "apply_impositio", "kind": "apply_status", "status_id": "impositio"},
+    {"id": "apply_magnificat", "kind": "apply_status", "status_id": "magnificat"},
+    {"id": "apply_gloria", "kind": "apply_status", "status_id": "gloria"}
   ],
   "statuses": [
     {"id": "regeneration", "short_name": "再生", "description": "一定間隔でHPを回復します。", "classification": "beneficial", "duration_ticks": 100, "period_ticks": 20, "dispellable": true, "stacking": "refresh", "modifiers": [{"kind": "hot", "amount": 5}]},
@@ -232,7 +239,10 @@
       "dispellable": true,
       "stacking": "replace",
       "modifiers": []
-    }
+    },
+    {"id": "impositio", "short_name": "イムポシティオマヌス", "description": "weapon ATKとmagic ATKをrankに応じて増加させます。", "classification": "beneficial", "duration_ticks": 1200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "weapon_attack_per_rank", "amount": 5}, {"kind": "magic_attack_per_rank", "amount": 5}]},
+    {"id": "magnificat", "short_name": "マグニフィカート", "description": "自然SP回復量が100%増加します。", "classification": "beneficial", "duration_ticks": 600, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "mana_recovery_rate", "basis_points": 10000}]},
+    {"id": "gloria", "short_name": "グロリア", "description": "LUKが30増加します。", "classification": "beneficial", "duration_ticks": 200, "dispellable": true, "stacking": "replace", "modifiers": [{"kind": "stat_bonus_flat", "stat": "luck", "amount": 30}]}
   ],
   "skills": [
     {
@@ -517,7 +527,7 @@
       "description": "習得ランクに応じて、プレイヤーへDemonまたは検知されたUndeadの攻撃に対するsoft DEFを加えます。常時効果で、選択ランクは効果量に影響しません。",
       "execution_state": "implemented",
       "target": "self_only",
-      "range_m": 1,
+      "range_m": 0,
       "requires_line_of_sight": false,
       "mana_cost": 0,
       "cast_ticks": 0,
@@ -534,7 +544,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 2,
@@ -544,7 +554,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 3,
@@ -554,7 +564,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 4,
@@ -564,7 +574,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 5,
@@ -574,7 +584,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 6,
@@ -584,7 +594,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 7,
@@ -594,7 +604,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 8,
@@ -604,7 +614,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 9,
@@ -614,7 +624,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 10,
@@ -624,7 +634,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         }
       ],
       "activation": "passive"
@@ -639,7 +649,7 @@
       "description": "習得ランクに応じて、プレイヤーの物理攻撃へDemonまたは検知されたUndeadへのATKを加えます。常時効果で、選択ランクは効果量に影響しません。",
       "execution_state": "implemented",
       "target": "self_only",
-      "range_m": 1,
+      "range_m": 0,
       "requires_line_of_sight": false,
       "mana_cost": 0,
       "cast_ticks": 0,
@@ -656,7 +666,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 2,
@@ -666,7 +676,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 3,
@@ -676,7 +686,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 4,
@@ -686,7 +696,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 5,
@@ -696,7 +706,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 6,
@@ -706,7 +716,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 7,
@@ -716,7 +726,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 8,
@@ -726,7 +736,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 9,
@@ -736,7 +746,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         },
         {
           "rank": 10,
@@ -746,7 +756,7 @@
           "cooldown_ticks": 0,
           "gcd_ticks": 0,
           "recovery_ticks": 0,
-          "range_m": 1
+          "range_m": 0
         }
       ],
       "activation": "passive"
@@ -2293,9 +2303,9 @@
         "healer"
       ],
       "display_name": "SP回復力向上 (MG_SRECOVERY)",
-      "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。",
+      "description": "自然SP回復を8秒ごとに行い、回復量へrank×3 + rank×最大MP/500を加算します。",
       "catalog_effect": "passive_sp_recovery",
-      "execution_state": "not_implemented",
+      "execution_state": "implemented",
       "activation": "passive",
       "target": "self_only",
       "range_m": 0,
@@ -2310,7 +2320,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2320,11 +2330,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2334,11 +2347,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2348,11 +2364,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2362,11 +2381,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2376,11 +2398,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2390,11 +2415,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2404,11 +2432,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2418,11 +2449,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2432,11 +2466,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2446,8 +2483,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "passive_sp_recovery"
+          ]
         }
+      ],
+      "effect_ids": [
+        "passive_sp_recovery"
       ]
     },
     {
@@ -2713,9 +2756,9 @@
         "healer"
       ],
       "display_name": "メイス修練 (PR_MACEMASTERY)",
-      "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。",
+      "description": "メイスまたは両手メイスを装備中、通常攻撃ATKへ3×rankを加算します。",
       "catalog_effect": "mace_weapon_attack",
-      "execution_state": "not_implemented",
+      "execution_state": "implemented",
       "activation": "passive",
       "target": "self_only",
       "range_m": 0,
@@ -2730,7 +2773,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2740,11 +2783,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2754,11 +2800,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2768,11 +2817,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2782,11 +2834,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2796,11 +2851,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 6,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2810,11 +2868,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 7,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2824,11 +2885,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 8,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2838,11 +2902,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 9,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2852,11 +2919,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         },
         {
           "rank": 10,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 0,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2866,8 +2936,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 0
-          }
+          },
+          "effect_ids": [
+            "mace_weapon_attack"
+          ]
         }
+      ],
+      "effect_ids": [
+        "mace_weapon_attack"
       ]
     },
     {
@@ -2877,9 +2953,9 @@
         "healer"
       ],
       "display_name": "イムポシティオマヌス (PR_IMPOSITIO)",
-      "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。",
+      "description": "味方1人のweapon ATKとmagic ATKを各5×rank増加させます。効果は60秒です。",
       "catalog_effect": "weapon_and_magic_attack_increase",
-      "execution_state": "not_implemented",
+      "execution_state": "implemented",
       "activation": "active",
       "target": "friendly",
       "range_m": 9,
@@ -2894,7 +2970,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 13,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2904,11 +2980,14 @@
           "range_m": 9,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_impositio"
+          ]
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 16,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2918,11 +2997,14 @@
           "range_m": 9,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_impositio"
+          ]
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 19,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2932,11 +3014,14 @@
           "range_m": 9,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_impositio"
+          ]
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 22,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2946,11 +3031,14 @@
           "range_m": 9,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_impositio"
+          ]
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 25,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -2960,8 +3048,14 @@
           "range_m": 9,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_impositio"
+          ]
         }
+      ],
+      "effect_ids": [
+        "apply_impositio"
       ]
     },
     {
@@ -3683,9 +3777,9 @@
         "healer"
       ],
       "display_name": "マグニフィカート (PR_MAGNIFICAT)",
-      "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。",
+      "description": "現在のパーティ全員の自然SP回復量を2倍にします。rankに応じて30〜90秒持続します。",
       "catalog_effect": "double_sp_regeneration",
-      "execution_state": "not_implemented",
+      "execution_state": "implemented",
       "activation": "active",
       "target": "self_only",
       "range_m": 0,
@@ -3700,7 +3794,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 40,
           "hp_cost": 0,
           "cast_ticks": 80,
@@ -3710,11 +3804,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 600
-          }
+          },
+          "effect_ids": [
+            "apply_magnificat"
+          ]
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 40,
           "hp_cost": 0,
           "cast_ticks": 80,
@@ -3724,11 +3821,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 900
-          }
+          },
+          "effect_ids": [
+            "apply_magnificat"
+          ]
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 40,
           "hp_cost": 0,
           "cast_ticks": 80,
@@ -3738,11 +3838,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 1200
-          }
+          },
+          "effect_ids": [
+            "apply_magnificat"
+          ]
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 40,
           "hp_cost": 0,
           "cast_ticks": 80,
@@ -3752,11 +3855,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 1500
-          }
+          },
+          "effect_ids": [
+            "apply_magnificat"
+          ]
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 40,
           "hp_cost": 0,
           "cast_ticks": 80,
@@ -3766,9 +3872,16 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 1800
-          }
+          },
+          "effect_ids": [
+            "apply_magnificat"
+          ]
         }
-      ]
+      ],
+      "effect_ids": [
+        "apply_magnificat"
+      ],
+      "effect_scope": "party_area"
     },
     {
       "id": "pr_gloria",
@@ -3777,9 +3890,9 @@
         "healer"
       ],
       "display_name": "グロリア (PR_GLORIA)",
-      "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。",
+      "description": "現在のパーティ全員のLUKを30増加させます。rankに応じて10〜30秒持続します。",
       "catalog_effect": "increase_luck",
-      "execution_state": "not_implemented",
+      "execution_state": "implemented",
       "activation": "active",
       "target": "self_only",
       "range_m": 0,
@@ -3794,7 +3907,7 @@
       "rank_parameters": [
         {
           "rank": 1,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 20,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -3804,11 +3917,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 200
-          }
+          },
+          "effect_ids": [
+            "apply_gloria"
+          ]
         },
         {
           "rank": 2,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 20,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -3818,11 +3934,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 300
-          }
+          },
+          "effect_ids": [
+            "apply_gloria"
+          ]
         },
         {
           "rank": 3,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 20,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -3832,11 +3951,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 400
-          }
+          },
+          "effect_ids": [
+            "apply_gloria"
+          ]
         },
         {
           "rank": 4,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 20,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -3846,11 +3968,14 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 500
-          }
+          },
+          "effect_ids": [
+            "apply_gloria"
+          ]
         },
         {
           "rank": 5,
-          "execution_state": "not_implemented",
+          "execution_state": "implemented",
           "mana_cost": 20,
           "hp_cost": 0,
           "cast_ticks": 0,
@@ -3860,9 +3985,16 @@
           "range_m": 0,
           "effect": {
             "duration_ticks": 600
-          }
+          },
+          "effect_ids": [
+            "apply_gloria"
+          ]
         }
-      ]
+      ],
+      "effect_ids": [
+        "apply_gloria"
+      ],
+      "effect_scope": "party_area"
     },
     {
       "id": "pr_lexdivina",
@@ -6929,32 +7061,32 @@
         {
           "id": "priest_recovery",
           "display_name": "回復",
-          "description": "Priestの回復技能カタログ。効果は未実装です。"
+          "description": "Priestの回復・資源回復技能です。"
         },
         {
           "id": "priest_protection",
           "display_name": "防護",
-          "description": "Priestの防護技能カタログ。効果は未実装です。"
+          "description": "Priestの防護技能です。"
         },
         {
           "id": "priest_enhancement",
           "display_name": "強化",
-          "description": "Priestの強化技能カタログ。効果は未実装です。"
+          "description": "Priestの強化技能です。"
         },
         {
           "id": "priest_purification",
           "display_name": "浄化・救命",
-          "description": "Priestの浄化・救命技能カタログ。効果は未実装です。"
+          "description": "Priestの状態回復・救命技能です。"
         },
         {
           "id": "priest_holy_arts",
           "display_name": "Holy技能",
-          "description": "PriestのHoly技能カタログ。効果は未実装です。"
+          "description": "PriestのHoly技能です。"
         },
         {
           "id": "priest_self_management",
           "display_name": "自己管理",
-          "description": "Priestのpassive技能カタログ。効果は未実装です。"
+          "description": "Priestの常時効果と資源管理技能です。"
         }
       ],
       "nodes": [
@@ -6962,7 +7094,7 @@
           "id": "priest_mg_srecovery_rank_1",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.1",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 1。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -6977,7 +7109,7 @@
           "id": "priest_mg_srecovery_rank_2",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.2",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 2。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -6997,7 +7129,7 @@
           "id": "priest_mg_srecovery_rank_3",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.3",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 3。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7017,7 +7149,7 @@
           "id": "priest_mg_srecovery_rank_4",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.4",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 4。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7037,7 +7169,7 @@
           "id": "priest_mg_srecovery_rank_5",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.5",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 5。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7057,7 +7189,7 @@
           "id": "priest_mg_srecovery_rank_6",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.6",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 6。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7077,7 +7209,7 @@
           "id": "priest_mg_srecovery_rank_7",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.7",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 7。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7097,7 +7229,7 @@
           "id": "priest_mg_srecovery_rank_8",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.8",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 8。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7117,7 +7249,7 @@
           "id": "priest_mg_srecovery_rank_9",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.9",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 9。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7137,7 +7269,7 @@
           "id": "priest_mg_srecovery_rank_10",
           "branch": "priest_self_management",
           "display_name": "SP回復力向上 Lv.10",
-          "description": "原典効果: passive SP自然回復をrank×3 + rank×最大SP/500だけ増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: 自然SP回復にrank×3 + rank×最大SP/500を追加します。rank 10。",
           "grant": {
             "kind": "skill",
             "skill_id": "mg_srecovery",
@@ -7445,7 +7577,7 @@
           "id": "priest_pr_macemastery_rank_1",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.1",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +3。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7460,7 +7592,7 @@
           "id": "priest_pr_macemastery_rank_2",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.2",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +6。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7480,7 +7612,7 @@
           "id": "priest_pr_macemastery_rank_3",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.3",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +9。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7500,7 +7632,7 @@
           "id": "priest_pr_macemastery_rank_4",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.4",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +12。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7520,7 +7652,7 @@
           "id": "priest_pr_macemastery_rank_5",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.5",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +15。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7540,7 +7672,7 @@
           "id": "priest_pr_macemastery_rank_6",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.6",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +18。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7560,7 +7692,7 @@
           "id": "priest_pr_macemastery_rank_7",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.7",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +21。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7580,7 +7712,7 @@
           "id": "priest_pr_macemastery_rank_8",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.8",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +24。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7600,7 +7732,7 @@
           "id": "priest_pr_macemastery_rank_9",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.9",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +27。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7620,7 +7752,7 @@
           "id": "priest_pr_macemastery_rank_10",
           "branch": "priest_self_management",
           "display_name": "メイス修練 Lv.10",
-          "description": "原典効果:メイスまたは両手メイス装備中、weapon ATKをrankごとに+3。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "Passive効果: メイス / 2Hメイス装備時、通常攻撃weapon ATK +30。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_macemastery",
@@ -7640,7 +7772,7 @@
           "id": "priest_pr_impositio_rank_1",
           "branch": "priest_enhancement",
           "display_name": "イムポシティオマヌス Lv.1",
-          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: weapon ATK / magic ATK +5、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_impositio",
@@ -7655,7 +7787,7 @@
           "id": "priest_pr_impositio_rank_2",
           "branch": "priest_enhancement",
           "display_name": "イムポシティオマヌス Lv.2",
-          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: weapon ATK / magic ATK +10、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_impositio",
@@ -7675,7 +7807,7 @@
           "id": "priest_pr_impositio_rank_3",
           "branch": "priest_enhancement",
           "display_name": "イムポシティオマヌス Lv.3",
-          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: weapon ATK / magic ATK +15、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_impositio",
@@ -7695,7 +7827,7 @@
           "id": "priest_pr_impositio_rank_4",
           "branch": "priest_enhancement",
           "display_name": "イムポシティオマヌス Lv.4",
-          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: weapon ATK / magic ATK +20、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_impositio",
@@ -7715,7 +7847,7 @@
           "id": "priest_pr_impositio_rank_5",
           "branch": "priest_enhancement",
           "display_name": "イムポシティオマヌス Lv.5",
-          "description": "原典効果:対象のweapon ATKとmagic ATKを5×rank増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: weapon ATK / magic ATK +25、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_impositio",
@@ -8493,7 +8625,7 @@
           "id": "priest_pr_magnificat_rank_1",
           "branch": "priest_enhancement",
           "display_name": "マグニフィカート Lv.1",
-          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員の自然SP回復 +100%、30秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_magnificat",
@@ -8508,7 +8640,7 @@
           "id": "priest_pr_magnificat_rank_2",
           "branch": "priest_enhancement",
           "display_name": "マグニフィカート Lv.2",
-          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員の自然SP回復 +100%、45秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_magnificat",
@@ -8528,7 +8660,7 @@
           "id": "priest_pr_magnificat_rank_3",
           "branch": "priest_enhancement",
           "display_name": "マグニフィカート Lv.3",
-          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員の自然SP回復 +100%、60秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_magnificat",
@@ -8548,7 +8680,7 @@
           "id": "priest_pr_magnificat_rank_4",
           "branch": "priest_enhancement",
           "display_name": "マグニフィカート Lv.4",
-          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員の自然SP回復 +100%、75秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_magnificat",
@@ -8568,7 +8700,7 @@
           "id": "priest_pr_magnificat_rank_5",
           "branch": "priest_enhancement",
           "display_name": "マグニフィカート Lv.5",
-          "description": "原典効果:self-centered screen-wide statusでSP自然回復を100%増加。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員の自然SP回復 +100%、90秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_magnificat",
@@ -8588,7 +8720,7 @@
           "id": "priest_pr_gloria_rank_1",
           "branch": "priest_enhancement",
           "display_name": "グロリア Lv.1",
-          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員のLUK +30、10秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_gloria",
@@ -8612,7 +8744,7 @@
           "id": "priest_pr_gloria_rank_2",
           "branch": "priest_enhancement",
           "display_name": "グロリア Lv.2",
-          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員のLUK +30、15秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_gloria",
@@ -8632,7 +8764,7 @@
           "id": "priest_pr_gloria_rank_3",
           "branch": "priest_enhancement",
           "display_name": "グロリア Lv.3",
-          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員のLUK +30、20秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_gloria",
@@ -8652,7 +8784,7 @@
           "id": "priest_pr_gloria_rank_4",
           "branch": "priest_enhancement",
           "display_name": "グロリア Lv.4",
-          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員のLUK +30、25秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_gloria",
@@ -8672,7 +8804,7 @@
           "id": "priest_pr_gloria_rank_5",
           "branch": "priest_enhancement",
           "display_name": "グロリア Lv.5",
-          "description": "原典効果:self-centered screen-wide statusでLUK+30。効果実行は未実装。 習得後も効果実行は未実装です。",
+          "description": "効果: 現在のparty roster全員のLUK +30、30秒。",
           "grant": {
             "kind": "skill",
             "skill_id": "pr_gloria",
@@ -9341,20 +9473,68 @@
   ],
   "shops": [
     {
-      "id":"safe_camp",
-      "display_name":"キャンプ用品",
-      "position":{"x":0.0, "y":0.0, "z":0.0},
-      "radius_m":6,
-      "items":[
-        {"item_id":"minor_healing_potion", "buy_price":6, "sell_price":2},
-        {"item_id":"minor_mana_potion", "buy_price":6, "sell_price":2},
-        {"item_id":"healing_staff", "buy_price":20, "sell_price":7},
-        {"item_id":"cloth_armor", "buy_price":15, "sell_price":5},
-        {"item_id":"sensing_charm", "buy_price":18, "sell_price":6},
-        {"item_id":"blue_gemstone", "buy_price":2, "sell_price":1},
-        {"item_id":"empty_bottle", "buy_price":1, "sell_price":1},
-        {"item_id":"forest_fiber", "sell_price":1},
-        {"item_id":"guardian_core", "sell_price":5}
+      "id": "safe_camp",
+      "display_name": "キャンプ用品",
+      "position": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      },
+      "radius_m": 6,
+      "items": [
+        {
+          "item_id": "minor_healing_potion",
+          "buy_price": 6,
+          "sell_price": 2
+        },
+        {
+          "item_id": "minor_mana_potion",
+          "buy_price": 6,
+          "sell_price": 2
+        },
+        {
+          "item_id": "healing_staff",
+          "buy_price": 20,
+          "sell_price": 7
+        },
+        {
+          "item_id": "cloth_armor",
+          "buy_price": 15,
+          "sell_price": 5
+        },
+        {
+          "item_id": "sensing_charm",
+          "buy_price": 18,
+          "sell_price": 6
+        },
+        {
+          "item_id": "blue_gemstone",
+          "buy_price": 2,
+          "sell_price": 1
+        },
+        {
+          "item_id": "empty_bottle",
+          "buy_price": 1,
+          "sell_price": 1
+        },
+        {
+          "item_id": "forest_fiber",
+          "sell_price": 1
+        },
+        {
+          "item_id": "guardian_core",
+          "sell_price": 5
+        },
+        {
+          "item_id": "practice_mace",
+          "buy_price": 18,
+          "sell_price": 6
+        },
+        {
+          "item_id": "practice_two_hand_mace",
+          "buy_price": 22,
+          "sell_price": 7
+        }
       ]
     }
   ]

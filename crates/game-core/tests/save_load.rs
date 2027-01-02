@@ -552,7 +552,7 @@ fn legacy_v2_mnd_migration_refunds_only_allocated_points_and_clamps_resources_on
     let saved = migrated.save_json(&content, "forest").unwrap();
     let saved_value: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_value["schema_version"], 7);
-    assert_eq!(saved_value["content_version"], "demo-v5");
+    assert_eq!(saved_value["content_version"], "demo-v6");
     assert!(
         saved_value["simulation"]["progression"]["1"]["base_stats"]
             .get("mind")
