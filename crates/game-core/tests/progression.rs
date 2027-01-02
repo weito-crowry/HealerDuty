@@ -1,7 +1,7 @@
 use healer_duty_core::{
-    BaseStat, CombatRejectionReason, CombatRequest, ContentPack, Faction, FieldActorIdentity,
-    FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana, NpcAssignment, NpcRole,
-    ProgressionError, ProgressionRole, Simulation, WorldPosition,
+    BaseStat, CombatRejectionReason, CombatRequest, ContentPack, EquipmentSlot, Faction,
+    FieldActorIdentity, FieldActorKind, Health, LineOfSight, LineOfSightResults, Mana,
+    NpcAssignment, NpcRole, ProgressionError, ProgressionRole, Simulation, WorldPosition,
 };
 
 const DEMO: &str = include_str!("../content/demo.json");
@@ -646,6 +646,7 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
         .find(|entry| entry["id"] == "slime")
         .unwrap();
     slime["reward"]["job_xp"] = serde_json::json!(threshold);
+    slime["reward"]["currency"] = serde_json::json!(100);
     data["skills"]
         .as_array_mut()
         .unwrap()
@@ -696,11 +697,15 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
         .iter_mut()
         .find(|node| node["id"] == "barrier")
         .unwrap();
-    // A fixture representing the future complete first-job tree's 39 spent points.
-    node["point_cost"] = serde_json::json!(39);
+    // Use one high-cost node plus the prerequisite and selected Acolyte rank nodes.
+    node["point_cost"] = serde_json::json!(35);
     let content = ContentPack::load_json("job-change-fixture.json", &data.to_string()).unwrap();
     let (mut sim, player, tank, enemy, los) =
         setup_slime_battle(&content, Health::new(100, 100), 3);
+    assert_eq!(
+        sim.validate_character_job_change(player, CharacterJob::Priest),
+        Err(ProgressionError::CombatActive)
+    );
     assert_eq!(
         sim.change_character_job(&content, player, CharacterJob::Priest),
         Err(ProgressionError::CombatActive)
@@ -712,13 +717,46 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     )
     .unwrap();
     assert_eq!(sim.progression_character(player).unwrap().job_level(), 40);
+    assert_eq!(
+        sim.validate_character_job_change(player, CharacterJob::Priest),
+        Err(ProgressionError::UnspentJobPoints)
+    );
     let before = sim.progression_character(player).unwrap().clone();
     assert_eq!(
         sim.change_character_job(&content, player, CharacterJob::Priest),
         Err(ProgressionError::UnspentJobPoints)
     );
     assert_eq!(sim.progression_character(player).unwrap(), &before);
+    let staff_instance = sim
+        .buy_item(&content, player, "safe_camp", "healing_staff", 1)
+        .unwrap()[0];
+    sim.equip_item(&content, player, staff_instance).unwrap();
+    sim.buy_item(&content, player, "safe_camp", "minor_healing_potion", 2)
+        .unwrap();
     sim.learn_skill_node(&content, player, "barrier").unwrap();
+    sim.learn_skill_node(&content, player, "acolyte_al_heal_rank_2")
+        .unwrap();
+    sim.learn_skill_node(&content, player, "acolyte_al_heal_rank_3")
+        .unwrap();
+    sim.learn_skill_node(&content, player, "acolyte_al_incagi_rank_1")
+        .unwrap();
+    sim.learn_skill_node(&content, player, "acolyte_al_incagi_rank_2")
+        .unwrap();
+    sim.select_skill_rank(&content, player, "al_incagi", 2)
+        .unwrap();
+    let player_character_id = sim.allocate_character_id(player).unwrap();
+    let before_transition = sim.progression_character(player).unwrap().clone();
+    assert_eq!(before_transition.inventory()["minor_healing_potion"], 2);
+    assert_eq!(
+        before_transition.equipped_instance_id(EquipmentSlot::Weapon),
+        Some(staff_instance)
+    );
+    let before_entity = sim.world().entity(player).unwrap();
+    let before_combat_status = sim.combat_status(player).unwrap();
+    let before_equipment = before_transition
+        .equipment_instances()
+        .map(|item| (item.instance_id(), item.item_id().to_owned()))
+        .collect::<Vec<_>>();
     sim.change_character_job(&content, player, CharacterJob::Priest)
         .unwrap();
     let changed = sim.progression_character(player).unwrap().clone();
@@ -728,6 +766,61 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     );
     assert_eq!(changed.previous_job_level(), Some(40));
     assert!(changed.knows_skill("barrier"));
+    assert_eq!(changed.base_level(), before_transition.base_level());
+    assert_eq!(changed.base_xp(), before_transition.base_xp());
+    assert_eq!(changed.base_stats(), before_transition.base_stats());
+    assert_eq!(
+        changed.equipment_stat_bonuses(),
+        before_transition.equipment_stat_bonuses()
+    );
+    assert_eq!(
+        changed.unspent_stat_points(),
+        before_transition.unspent_stat_points()
+    );
+    assert_eq!(changed.wallet(), before_transition.wallet());
+    assert_eq!(changed.inventory(), before_transition.inventory());
+    assert_eq!(changed.learned_nodes(), before_transition.learned_nodes());
+    assert_eq!(changed.learned_skills(), before_transition.learned_skills());
+    assert_eq!(
+        changed.learned_skill_ranks(),
+        before_transition.learned_skill_ranks()
+    );
+    assert_eq!(
+        changed.selected_skill_ranks(),
+        before_transition.selected_skill_ranks()
+    );
+    assert_eq!(changed.selected_skill_rank("al_incagi"), 2);
+    assert_eq!(
+        changed
+            .equipment_instances()
+            .map(|item| (item.instance_id(), item.item_id().to_owned()))
+            .collect::<Vec<_>>(),
+        before_equipment
+    );
+    for slot in [
+        EquipmentSlot::Weapon,
+        EquipmentSlot::Armor,
+        EquipmentSlot::Accessory,
+    ] {
+        assert_eq!(
+            changed.equipped_instance_id(slot),
+            before_transition.equipped_instance_id(slot)
+        );
+    }
+    let after_entity = sim.world().entity(player).unwrap();
+    let after_combat_status = sim.combat_status(player).unwrap();
+    assert_eq!(after_entity.current_hp(), before_entity.current_hp());
+    assert_eq!(after_entity.maximum_hp(), before_entity.maximum_hp());
+    assert_eq!(after_entity.mana(), before_entity.mana());
+    assert_eq!(
+        after_combat_status.current_mp(),
+        before_combat_status.current_mp()
+    );
+    assert_eq!(
+        after_combat_status.maximum_mp(),
+        before_combat_status.maximum_mp()
+    );
+    assert_eq!(sim.character_id(player), Some(player_character_id));
     assert_eq!(changed.unspent_skill_points(), 0);
     assert_eq!(
         changed.skill_point_history()[&CharacterJob::Acolyte].earned(),
@@ -753,7 +846,15 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
         sim.change_character_job(&content, player, CharacterJob::Priest),
         Err(ProgressionError::InvalidJobChange)
     );
-    sim.allocate_character_id(player).unwrap();
+    let after_first_transition = sim.progression_character(player).unwrap().clone();
+    assert_eq!(
+        sim.validate_character_job_change(player, CharacterJob::Priest),
+        Err(ProgressionError::InvalidJobChange)
+    );
+    assert_eq!(
+        sim.progression_character(player).unwrap(),
+        &after_first_transition
+    );
     sim.allocate_character_id(tank).unwrap();
     let mut assignments = vec![NpcAssignment::new(tank, NpcRole::Tank, Some(player))];
     for (role, definition) in [(NpcRole::Melee, "melee_dps"), (NpcRole::Mage, "magic_dps")] {
@@ -783,6 +884,9 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     }
     sim.configure_npc_roster(&content, &assignments).unwrap();
     let saved = sim.save_json(&content, "forest").unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(envelope["schema_version"], 7);
+    assert_eq!(envelope["content_version"], "demo-v5");
     let mut restored = Simulation::from_save_json(&content, "forest", &saved).unwrap();
     assert_eq!(
         restored.progression_character(player),
@@ -825,9 +929,8 @@ fn job_change_contract_preserves_first_job_history_and_uses_second_curve() {
     assert_eq!(priest.job_level(), 29);
     assert_eq!(priest.unspent_skill_points(), 28);
     assert!(priest.knows_skill("barrier"));
-    restored
-        .learn_skill_node(&content, player, "acolyte_al_heal_rank_2")
-        .unwrap();
+    assert_eq!(priest.selected_skill_rank("al_incagi"), 2);
+    assert!(priest.learned_nodes().contains("acolyte_al_heal_rank_3"));
 }
 
 #[test]
@@ -877,18 +980,35 @@ fn job_change_respects_level_39_and_50_boundaries() {
         );
         assert_eq!(allocated.unspent_skill_points(), 0);
         let before = sim.progression_character(player).unwrap().clone();
+        let validation = sim.validate_character_job_change(player, CharacterJob::Priest);
         let result = sim.change_character_job(&content, player, CharacterJob::Priest);
         if level == 39 {
+            assert_eq!(validation, Err(ProgressionError::JobLevelTooLow));
             assert_eq!(result, Err(ProgressionError::JobLevelTooLow));
             assert_eq!(sim.progression_character(player).unwrap(), &before);
         } else {
+            assert_eq!(validation, Ok(()));
             result.unwrap();
+            let changed = sim.progression_character(player).unwrap();
+            assert_eq!(changed.job(), CharacterJob::Priest);
+            assert_eq!(changed.job_level(), 1);
+            assert_eq!(changed.job_xp(), 0);
+            assert_eq!(changed.unspent_skill_points(), 0);
             assert_eq!(
-                sim.progression_character(player)
-                    .unwrap()
-                    .previous_job_level(),
-                Some(level)
+                changed.skill_point_history()[&CharacterJob::Priest].earned(),
+                0
             );
+            assert_eq!(
+                changed.skill_point_history()[&CharacterJob::Priest].spent(),
+                0
+            );
+            assert_eq!(changed.previous_job_level(), Some(level));
+            let after_change = changed.clone();
+            assert_eq!(
+                sim.change_character_job(&content, player, CharacterJob::Priest),
+                Err(ProgressionError::InvalidJobChange)
+            );
+            assert_eq!(sim.progression_character(player).unwrap(), &after_change);
         }
     }
 }

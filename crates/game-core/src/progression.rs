@@ -49,6 +49,9 @@ impl CharacterJob {
     }
 }
 
+/// Minimum Acolyte job level accepted by the existing direct Priest transition.
+pub const ACOLYTE_TO_PRIEST_MIN_JOB_LEVEL: u8 = 40;
+
 /// The six allocatable base attributes used by current progression.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1189,15 +1192,14 @@ impl CharacterProgression {
         Ok(())
     }
 
-    /// Internal transition contract. The player-facing interaction belongs to a later phase.
-    pub(crate) fn change_job(&mut self, target: CharacterJob) -> Result<(), ProgressionError> {
+    pub(crate) fn validate_job_change(&self, target: CharacterJob) -> Result<(), ProgressionError> {
         if self.role != ProgressionRole::Player {
             return Err(ProgressionError::NotPlayerCharacter);
         }
         if self.job != CharacterJob::Acolyte || target != CharacterJob::Priest {
             return Err(ProgressionError::InvalidJobChange);
         }
-        if self.job_level < 40 {
+        if self.job_level < ACOLYTE_TO_PRIEST_MIN_JOB_LEVEL {
             return Err(ProgressionError::JobLevelTooLow);
         }
         if self.unspent_skill_points != 0 {
@@ -1209,6 +1211,12 @@ impl CharacterProgression {
         if previous_history.earned != previous_history.spent {
             return Err(ProgressionError::UnspentJobPoints);
         }
+        Ok(())
+    }
+
+    /// Applies the validated direct job transition without resetting other progression state.
+    pub(crate) fn change_job(&mut self, target: CharacterJob) -> Result<(), ProgressionError> {
+        self.validate_job_change(target)?;
         self.previous_job_level = Some(self.job_level);
         self.previous_job_nodes = self.learned_nodes.clone();
         self.job = target;

@@ -6,18 +6,19 @@ use healer_duty_routines::{RoutineKind, RoutineManager};
 mod routine_bridge;
 mod save_storage;
 use healer_duty_core::{
-    AreaTargetShape, BaseStat, BehaviorMovementRequest, CampaignId, CombatEvent, CombatOutcome,
-    CombatRequest, ContentPack, EntityId, EquipmentSlot, Faction, FieldActorIdentity,
-    FieldActorKind, FieldLifecycleEvent, GroundPositionQuery, GrowthDecision, GrowthDomain, Health,
-    HealthCondition, HealthObservation, InventoryError, ItemEffect, ItemKind, LineOfSight,
-    LineOfSightResults, Mana, MapFlags, NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate,
-    NpcSpatialQuery, NpcSpatialSnapshot, ObservationTier, PartyHuntingMode, PartyOrder,
-    PerceivedCombatEvent, PerceivedEvent, PerceivedEventKind, PerceptionAxis, PerceptionSettings,
-    ProgressionError, RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure,
-    RoutineFailureKind, SenseLevel, Simulation, SimulationError, SkillActivationKind,
-    SkillTreeAcquisition, SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification,
-    TargetRule, TelegraphId, TeleportDestination, TeleportPlacement, TerrainAttributes,
-    TerrainAttributesQuery, TrainingCommand, WarpPortalDestination, WorldPosition, WorldTransfer,
+    ACOLYTE_TO_PRIEST_MIN_JOB_LEVEL, AreaTargetShape, BaseStat, BehaviorMovementRequest,
+    CampaignId, CharacterJob, CombatEvent, CombatOutcome, CombatRequest, ContentPack, EntityId,
+    EquipmentSlot, Faction, FieldActorIdentity, FieldActorKind, FieldLifecycleEvent,
+    GroundPositionQuery, GrowthDecision, GrowthDomain, Health, HealthCondition, HealthObservation,
+    InventoryError, ItemEffect, ItemKind, LineOfSight, LineOfSightResults, Mana, MapFlags,
+    NpcAction, NpcAssignment, NpcRole, NpcSpatialCandidate, NpcSpatialQuery, NpcSpatialSnapshot,
+    ObservationTier, PartyHuntingMode, PartyOrder, PerceivedCombatEvent, PerceivedEvent,
+    PerceivedEventKind, PerceptionAxis, PerceptionSettings, ProgressionError,
+    RejectedCombatRequest, RewardFailure, RoutineDomain, RoutineFailure, RoutineFailureKind,
+    SenseLevel, Simulation, SimulationError, SkillActivationKind, SkillTreeAcquisition,
+    SkillTreeGrant, SkillTreeNodeDomain, SpaceQuery, StatusClassification, TargetRule, TelegraphId,
+    TeleportDestination, TeleportPlacement, TerrainAttributes, TerrainAttributesQuery,
+    TrainingCommand, WarpPortalDestination, WorldPosition, WorldTransfer,
 };
 
 struct HealerDutyExtension;
@@ -835,6 +836,10 @@ impl HealerCore {
         );
         dictionary.set("class_id", character.class_id());
         dictionary.set("class_name", class_name);
+        dictionary.set(
+            "job_id",
+            format!("{:?}", character.job()).to_ascii_lowercase(),
+        );
         dictionary.set("job_name", character.job().name());
         dictionary.set(
             "job_level_cap",
@@ -1049,6 +1054,66 @@ impl HealerCore {
         }
         dictionary.set("equipped_slots", &equipped_slots);
         dictionary
+    }
+
+    #[func]
+    fn player_job_change_status(&self) -> VarDictionary {
+        let mut status = VarDictionary::new();
+        let (Some(player), Some(character)) = (
+            self.player_id,
+            self.player_id
+                .and_then(|actor| self.simulation.progression_character(actor)),
+        ) else {
+            status.set("enabled", false);
+            status.set("eligible", false);
+            status.set("reason", "成長データを読み込めません。");
+            return status;
+        };
+        let job_id = format!("{:?}", character.job()).to_ascii_lowercase();
+        let validation = self
+            .simulation
+            .validate_character_job_change(player, CharacterJob::Priest);
+        status.set("enabled", true);
+        status.set("current_job_id", job_id);
+        status.set("current_job_name", character.job().name());
+        status.set("job_level", i64::from(character.job_level()));
+        status.set(
+            "unspent_skill_points",
+            i64::from(character.unspent_skill_points()),
+        );
+        status.set(
+            "required_job_level",
+            i64::from(ACOLYTE_TO_PRIEST_MIN_JOB_LEVEL),
+        );
+        status.set("target_job_id", "priest");
+        status.set("target_job_name", CharacterJob::Priest.name());
+        status.set("eligible", validation.is_ok());
+        status.set(
+            "reason",
+            validation.map_or_else(progression_error_japanese, |_| "転職できます。"),
+        );
+        status
+    }
+
+    #[func]
+    fn change_player_job_to_priest(&mut self) -> bool {
+        let (Some(player), Some(content)) = (self.player_id, self.content.as_ref()) else {
+            self.last_error = Some("成長データを読み込めません。".to_owned());
+            return false;
+        };
+        match self
+            .simulation
+            .change_character_job(content, player, CharacterJob::Priest)
+        {
+            Ok(()) => {
+                self.last_error = None;
+                true
+            }
+            Err(error) => {
+                self.last_error = Some(progression_error_japanese(error).to_owned());
+                false
+            }
+        }
     }
 
     #[func]

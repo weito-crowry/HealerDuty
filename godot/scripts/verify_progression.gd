@@ -104,6 +104,21 @@ func _verify_progression() -> void:
 		_fail("initial growth must leave 48 points unspent and maintain normal player resources")
 		_finish(1)
 		return
+	var promotion_seed_path := ProjectSettings.globalize_path(
+		"user://HealerDuty/phase5b2-promotion-seed-%d.json" % OS.get_process_id()
+	)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://HealerDuty"))
+	_remove_job_change_test_file(promotion_seed_path)
+	if not bool(core.call("save_to_path", promotion_seed_path, "forest")):
+		_fail("normal field could not capture the core-generated seed save for the job-change UI acceptance: %s" % str(core.call("last_error")))
+		_finish(1)
+		return
+	var promotion_baseline_json := FileAccess.get_file_as_string(promotion_seed_path)
+	_remove_job_change_test_file(promotion_seed_path)
+	if promotion_baseline_json.is_empty():
+		_fail("normal field seed save for the job-change UI acceptance was empty")
+		_finish(1)
+		return
 	if not core.call("allocate_progression_stat", "int", 7):
 		_fail("normal field acceptance could not spend available starting points on INT before the first encounter")
 		_finish(1)
@@ -658,6 +673,9 @@ func _verify_progression() -> void:
 		int(final_growth.get("wallet", 0)),
 		latest_target,
 	])
+	if not _verify_priest_job_change_ui(main, core, hud, player_id, promotion_baseline_json):
+		_finish(1)
+		return
 	_finish(0)
 
 
@@ -1146,6 +1164,295 @@ func _equipment_instance_for(core: Object, item_id: String) -> Dictionary:
 		if instance is Dictionary and str(instance.get("id", "")) == item_id:
 			return instance
 	return {}
+
+
+func _verify_priest_job_change_ui(main: Node, core: Object, hud: CanvasLayer, player_id: int, baseline_json: String) -> bool:
+	print("PROGRESSION_VERIFY_JOB_CHANGE_BEGIN path=normal_main_scene_hud_confirmation_bridge")
+	if bool(main.get("training_fixture_mode")) or bool(core.call("is_practice_fixture_mode")):
+		_fail("job-change UI acceptance must run through the normal field without practice fixture access")
+		return false
+	var map_id := str(core.call("world_transfer_state").get("map_id", ""))
+	var fixture_path := ProjectSettings.globalize_path(
+		"user://HealerDuty/phase5b2-job-change-fixture-%d.json" % OS.get_process_id()
+	)
+	var roundtrip_path := ProjectSettings.globalize_path(
+		"user://HealerDuty/phase5b2-job-change-roundtrip-%d.json" % OS.get_process_id()
+	)
+	_remove_job_change_test_file(fixture_path)
+	_remove_job_change_test_file(roundtrip_path)
+	var promotion_button := hud.get_node_or_null("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/JobTransition/PromoteButton") as Button
+	var status_label := hud.get_node_or_null("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/StatsPage/JobTransition/Status") as Label
+	var confirmation := hud.get_node_or_null("Layout/JobChangeConfirmation") as ConfirmationDialog
+	if promotion_button == null or status_label == null or confirmation == null:
+		return _job_change_test_failure("the existing progression stats page is missing its promotion controls", fixture_path, roundtrip_path)
+	hud.call("_set_open_dock", "progression")
+	hud.call("_select_progression_tab", "stats")
+	if not _write_job_change_fixture(fixture_path, baseline_json, player_id, 39):
+		return _job_change_test_failure("could not create the valid schema-v7 Job Lv.39 seed", fixture_path, roundtrip_path)
+	if not bool(core.call("load_from_path", fixture_path, map_id, false)):
+		return _job_change_test_failure("normal field rejected the Job Lv.39 seed: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
+	main.call("_refresh_hud")
+	var level_39_status: Dictionary = core.call("player_job_change_status")
+	var level_39_before: Dictionary = core.call("player_progression")
+	if int(level_39_status.get("job_level", 0)) != 39 or bool(level_39_status.get("eligible", true)) or not str(level_39_status.get("reason", "")).contains("必要Job Lv.") or not status_label.text.contains("Job Lv.40以上"):
+		return _job_change_test_failure("Job Lv.39 should display the core rejection and Job Lv.40 requirement: status=%s label=%s" % [str(level_39_status), status_label.text], fixture_path, roundtrip_path)
+	if not _confirm_job_change_through_hud(hud, promotion_button, confirmation):
+		return _job_change_test_failure("the Job Lv.39 button did not use the visible confirmation dialog", fixture_path, roundtrip_path)
+	if core.call("player_progression") != level_39_before or not str(core.call("last_error")).contains("必要Job Lv."):
+		return _job_change_test_failure("Job Lv.39 rejection changed progression or did not return the core reason", fixture_path, roundtrip_path)
+
+	if not _write_job_change_fixture(fixture_path, baseline_json, player_id, 40):
+		return _job_change_test_failure("could not create the valid schema-v7 Job Lv.40 seed", fixture_path, roundtrip_path)
+	if not bool(core.call("load_from_path", fixture_path, map_id, false)):
+		return _job_change_test_failure("normal field rejected the Job Lv.40 seed: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
+	main.call("_refresh_hud")
+	var level_40_status: Dictionary = core.call("player_job_change_status")
+	var level_40_unspent_before: Dictionary = core.call("player_progression")
+	if int(level_40_status.get("job_level", 0)) != 40 or int(level_40_status.get("unspent_skill_points", 0)) != 39 or bool(level_40_status.get("eligible", true)) or not str(level_40_status.get("reason", "")).contains("未使用のスキル点"):
+		return _job_change_test_failure("Job Lv.40 with unspent points should show the core rejection: %s" % str(level_40_status), fixture_path, roundtrip_path)
+	if not _confirm_job_change_through_hud(hud, promotion_button, confirmation):
+		return _job_change_test_failure("the Job Lv.40 unspent-point case did not use the visible confirmation dialog", fixture_path, roundtrip_path)
+	if core.call("player_progression") != level_40_unspent_before or not str(core.call("last_error")).contains("未使用のスキル点"):
+		return _job_change_test_failure("unspent-point rejection changed progression or did not return the core reason", fixture_path, roundtrip_path)
+
+	var skill_tree_rows := hud.get_node("Layout/ProgressionPanel/Content/ProgressionScroll/Items/Phase7CDControls/SkillsPage/SkillTreeRows/SkillTreeGraphScroll/SkillTreeGraph") as Control
+	hud.call("_select_progression_tab", "skills")
+	if not _spend_all_skill_points_through_hud(main, core, skill_tree_rows):
+		return _job_change_test_failure("the visible skill tree could not spend the valid Job Lv.40 point budget through its signals", fixture_path, roundtrip_path)
+	var selected_skill_id := ""
+	for presentation in core.call("skill_presentations"):
+		if presentation is Dictionary and int(presentation.get("learned_rank", 0)) >= 2:
+			selected_skill_id = str(presentation.get("id", ""))
+			break
+	if selected_skill_id.is_empty():
+		return _job_change_test_failure("Job Lv.40 point spending did not expose a learned multi-rank Acolyte skill", fixture_path, roundtrip_path)
+	hud.skill_rank_selection_requested.emit(selected_skill_id, 2)
+	main.call("_refresh_hud")
+	var before_growth: Dictionary = core.call("player_progression")
+	var before_tree: Dictionary = core.call("player_skill_tree")
+	var before_selected_ranks := _learned_selected_rank_map(core)
+	var before_acolyte_nodes := _learned_job_nodes(before_tree, "acolyte")
+	var before_acolyte_history := _job_point_history(before_tree, "acolyte")
+	var before_actor := _entity_by_id(core, player_id)
+	var before_combat_status: Dictionary = core.call("combat_status", player_id)
+	var before_field_identity := _field_actor_for(core, player_id)
+	var selected_skill_ranks: Array = before_selected_ranks.get(selected_skill_id, [0, 0])
+	if int(before_growth.get("unspent_skill_points", -1)) != 0 or int(before_tree.get("skill_points", -1)) != 0 or selected_skill_ranks.size() < 2 or int(selected_skill_ranks[1]) != 2:
+		return _job_change_test_failure("the UI setup did not finish at zero points with a selected rank: growth=%s rank=%s" % [str(before_growth), str(before_selected_ranks)], fixture_path, roundtrip_path)
+	if not bool(core.call("player_job_change_status").get("eligible", false)):
+		return _job_change_test_failure("the core did not accept the Job Lv.40 zero-point state before confirmation", fixture_path, roundtrip_path)
+	if not _confirm_job_change_through_hud(hud, promotion_button, confirmation):
+		return _job_change_test_failure("the eligible Job Lv.40 promotion did not use the visible confirmation dialog", fixture_path, roundtrip_path)
+	var after_growth: Dictionary = core.call("player_progression")
+	var after_tree: Dictionary = core.call("player_skill_tree")
+	if str(after_growth.get("job_id", "")) != "priest" or str(after_growth.get("job_name", "")) != "プリースト" or int(after_growth.get("job_level", 0)) != 1 or int(after_growth.get("job_xp", -1)) != 0 or int(after_growth.get("unspent_skill_points", -1)) != 0:
+		return _job_change_test_failure("the normal UI/bridge did not produce Priest Job Lv.1 / XP0 / 0 points: %s" % str(after_growth), fixture_path, roundtrip_path)
+	if after_tree.get("job_id", "") != "priest" or not after_tree.get("inherits", []).has("acolyte"):
+		return _job_change_test_failure("the skill tree did not switch to the Priest tree with Acolyte inheritance", fixture_path, roundtrip_path)
+	if _learned_job_nodes(after_tree, "acolyte") != before_acolyte_nodes or _job_point_history(after_tree, "acolyte") != before_acolyte_history or _learned_selected_rank_map(core) != before_selected_ranks:
+		return _job_change_test_failure("Acolyte learned nodes, selected ranks, or point history changed during promotion", fixture_path, roundtrip_path)
+	for key in ["base_level", "base_xp", "unspent_stat_points", "base_stats", "stats", "wallet", "items", "equipment_instances", "equipped_slots"]:
+		if after_growth.get(key) != before_growth.get(key):
+			return _job_change_test_failure("promotion changed preserved progression field %s" % key, fixture_path, roundtrip_path)
+	var after_actor := _entity_by_id(core, player_id)
+	var after_combat_status: Dictionary = core.call("combat_status", player_id)
+	var after_field_identity := _field_actor_for(core, player_id)
+	if int(after_actor.get("current_hp", -1)) != int(before_actor.get("current_hp", -2)) or int(after_actor.get("maximum_hp", -1)) != int(before_actor.get("maximum_hp", -2)) or int(after_combat_status.get("current_mp", -1)) != int(before_combat_status.get("current_mp", -2)) or int(after_combat_status.get("maximum_mp", -1)) != int(before_combat_status.get("maximum_mp", -2)):
+		return _job_change_test_failure("promotion changed current or maximum HP/MP", fixture_path, roundtrip_path)
+	if int(after_field_identity.get("character_id", -1)) != int(before_field_identity.get("character_id", -2)) or int(after_field_identity.get("id", -1)) != player_id:
+		return _job_change_test_failure("promotion changed the player's stable identity", fixture_path, roundtrip_path)
+	if promotion_button.visible or not status_label.text.contains("プリースト"):
+		return _job_change_test_failure("the existing progression dock did not refresh its current job and hide the completed promotion action", fixture_path, roundtrip_path)
+	var priest_unimplemented_found := false
+	for presentation in core.call("skill_presentations"):
+		if presentation is Dictionary and str(presentation.get("id", "")) == "pr_magnificat":
+			priest_unimplemented_found = str(presentation.get("execution_state", "")) == "not_implemented" and not bool(presentation.get("learned", false))
+	if not priest_unimplemented_found:
+		return _job_change_test_failure("promotion changed the catalog-only Priest skill execution state", fixture_path, roundtrip_path)
+
+	var save_before_duplicate: Dictionary = core.call("player_progression")
+	if bool(core.call("change_player_job_to_priest")) or core.call("player_progression") != save_before_duplicate or not str(core.call("last_error")).contains("転職は利用できません"):
+		return _job_change_test_failure("the duplicate bridge request was not rejected atomically", fixture_path, roundtrip_path)
+	if not bool(core.call("save_to_path", roundtrip_path, map_id)):
+		return _job_change_test_failure("the promoted character could not save at the normal noncombat boundary: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
+	var roundtrip_json := FileAccess.get_file_as_string(roundtrip_path)
+	var roundtrip_envelope: Variant = JSON.parse_string(roundtrip_json)
+	if not roundtrip_envelope is Dictionary or int(roundtrip_envelope.get("schema_version", 0)) != 7 or str(roundtrip_envelope.get("content_version", "")) != "demo-v5":
+		return _job_change_test_failure("the post-promotion save did not retain schema v7 and demo-v5", fixture_path, roundtrip_path)
+	if not bool(core.call("load_from_path", roundtrip_path, map_id, false)):
+		return _job_change_test_failure("the promoted schema-v7 demo-v5 save did not roundtrip: %s" % str(core.call("last_error")), fixture_path, roundtrip_path)
+	main.call("_refresh_hud")
+	if core.call("player_progression") != save_before_duplicate or _learned_selected_rank_map(core) != before_selected_ranks:
+		return _job_change_test_failure("save roundtrip changed Priest/Acolyte progression or selected ranks", fixture_path, roundtrip_path)
+	_remove_job_change_test_file(fixture_path)
+	_remove_job_change_test_file(roundtrip_path)
+	print("PROGRESSION_VERIFY_JOB_CHANGE_PASS UI_confirmation=true job39_rejected=true job40_unspent_rejected=true job40_zero_points_promoted=true duplicate_atomic=true save=v7/demo-v5 roundtrip=true practice_fixture=false")
+	return true
+
+
+func _write_job_change_fixture(path: String, baseline_json: String, player_id: int, level: int) -> bool:
+	if level not in [39, 40]:
+		return false
+	var envelope_value: Variant = JSON.parse_string(baseline_json)
+	if not envelope_value is Dictionary:
+		return false
+	var envelope: Dictionary = envelope_value
+	if int(envelope.get("schema_version", 0)) != 7 or str(envelope.get("content_version", "")) != "demo-v5":
+		return false
+	var progression_start := baseline_json.find("\"progression\":")
+	if progression_start < 0:
+		return false
+	var record_key := "\"%d\":" % player_id
+	var record_key_start := baseline_json.find(record_key, progression_start)
+	if record_key_start < 0:
+		return false
+	var record_start := baseline_json.find("{", record_key_start + record_key.length())
+	if record_start < 0:
+		return false
+	var record_end := _json_object_end(baseline_json, record_start)
+	if record_end <= record_start:
+		return false
+	var record_json := baseline_json.substr(record_start, record_end - record_start)
+	var earned := level - 1
+	# These exact cumulative thresholds seed a valid demo-v5 save for headless UI boundary checks.
+	var job_xp := 647604 if level == 39 else 755215
+	for field in ["job_level", "job_xp", "unspent_skill_points", "earned", "spent"]:
+		var value := level if field == "job_level" else job_xp if field == "job_xp" else earned if field in ["unspent_skill_points", "earned"] else 0
+		record_json = _replace_json_integer_field(record_json, field, value)
+		if record_json.is_empty():
+			return false
+	var fixture_json := baseline_json.substr(0, record_start) + record_json + baseline_json.substr(record_end)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(fixture_json)
+	file.close()
+	return true
+
+
+func _replace_json_integer_field(json: String, field: String, value: int) -> String:
+	var field_regex := RegEx.new()
+	if field_regex.compile("\\\"%s\\\"\\s*:\\s*\\d+" % field) != OK:
+		return ""
+	var field_match := field_regex.search(json)
+	if field_match == null:
+		return ""
+	var matched_text := field_match.get_string()
+	var colon_index := matched_text.find(":")
+	if colon_index < 0:
+		return ""
+	var replacement := matched_text.substr(0, colon_index + 1) + str(value)
+	return json.substr(0, field_match.get_start()) + replacement + json.substr(field_match.get_end())
+
+
+func _json_object_end(json: String, object_start: int) -> int:
+	var depth := 0
+	var in_string := false
+	var escaped := false
+	for index in range(object_start, json.length()):
+		var character := json.substr(index, 1)
+		if in_string:
+			if escaped:
+				escaped = false
+			elif character == "\\":
+				escaped = true
+			elif character == "\"":
+				in_string = false
+			continue
+		if character == "\"":
+			in_string = true
+		elif character == "{":
+			depth += 1
+		elif character == "}":
+			depth -= 1
+			if depth == 0:
+				return index + 1
+	return -1
+
+
+func _confirm_job_change_through_hud(hud: CanvasLayer, button: Button, confirmation: ConfirmationDialog) -> bool:
+	if not button.visible or button.disabled:
+		return false
+	button.pressed.emit()
+	if not confirmation.visible:
+		return false
+	confirmation.confirmed.emit()
+	confirmation.hide()
+	return true
+
+
+func _spend_all_skill_points_through_hud(main: Node, core: Object, tree_rows: Control) -> bool:
+	var attempts := 0
+	while int(core.call("player_progression").get("unspent_skill_points", 0)) > 0 and attempts < 100:
+		attempts += 1
+		var tree: Dictionary = core.call("player_skill_tree")
+		var progressed := false
+		for branch in tree.get("branches", []):
+			if not branch is Dictionary:
+				continue
+			for node in branch.get("nodes", []):
+				if not node is Dictionary or bool(node.get("learned", false)) or int(node.get("cost", 0)) <= 0 or str(node.get("job_id", "")) not in ["novice", "acolyte"]:
+					continue
+				var node_id := str(node.get("id", ""))
+				var button := _find_button_meta(tree_rows, "skill_node_id", node_id)
+				if button == null or not bool(button.get_meta("available", false)):
+					continue
+				var points_before := int(core.call("player_progression").get("unspent_skill_points", 0))
+				button.pressed.emit()
+				main.call("_refresh_hud")
+				progressed = int(core.call("player_progression").get("unspent_skill_points", 0)) < points_before
+				if progressed:
+					break
+			if progressed:
+				break
+		if not progressed:
+			return false
+	return int(core.call("player_progression").get("unspent_skill_points", -1)) == 0
+
+
+func _learned_job_nodes(tree: Dictionary, job_id: String) -> Dictionary:
+	var result := {}
+	for branch in tree.get("branches", []):
+		if not branch is Dictionary:
+			continue
+		for node in branch.get("nodes", []):
+			if node is Dictionary and bool(node.get("learned", false)) and str(node.get("job_id", "")) in ["novice", job_id]:
+				result[str(node.get("id", ""))] = [str(node.get("grant_id", "")), int(node.get("grant_rank", 0))]
+	return result
+
+
+func _job_point_history(tree: Dictionary, job_id: String) -> Dictionary:
+	for history in tree.get("skill_point_history", []):
+		if history is Dictionary and str(history.get("job_id", "")) == job_id:
+			return history.duplicate(true)
+	return {}
+
+
+func _learned_selected_rank_map(core: Object) -> Dictionary:
+	var result := {}
+	for presentation in core.call("skill_presentations"):
+		if presentation is Dictionary and int(presentation.get("learned_rank", 0)) > 0:
+			result[str(presentation.get("id", ""))] = [int(presentation.get("learned_rank", 0)), int(presentation.get("selected_rank", 0))]
+	return result
+
+
+func _field_actor_for(core: Object, actor_id: int) -> Dictionary:
+	for actor in core.call("field_actor_projections"):
+		if actor is Dictionary and int(actor.get("id", -1)) == actor_id:
+			return actor
+	return {}
+
+
+func _job_change_test_failure(message: String, fixture_path: String, roundtrip_path: String) -> bool:
+	_fail(message)
+	_remove_job_change_test_file(fixture_path)
+	_remove_job_change_test_file(roundtrip_path)
+	return false
+
+
+func _remove_job_change_test_file(path: String) -> void:
+	if not path.is_empty() and FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
 
 
 func _labels_contain(container: VBoxContainer, needle: String) -> bool:

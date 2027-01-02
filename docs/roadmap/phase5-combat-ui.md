@@ -8,6 +8,7 @@ Phase 5はcoreの戦闘状態・観測境界を変えずに、Godot画面の戦�
 | --- | --- | --- |
 | 5A | ゲームHUD、party list、対象選択 | 実装・自動受入済み。GUI目視はNOT_RUN |
 | 5B | content参照hotbar、cast/CD表示 | 実装・自動受入済み。GUI目視はNOT_RUN |
+| 5B2 | Priest転職UI・既存core bridge | 実装・自動受入済み。GUI目視/OS mouseはNOT_RUN |
 | 5C | HP tierと独立した感知能力・観測拡張 | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5D | 戦闘演出、combat log | 実装・自動受入済み。GUI目視/OS mouse eventはNOT_RUN |
 | 5E | 戦闘後report、party操作UI | 実装・自動受入済み。Windows GUI目視/OS mouse eventはNOT_RUN |
@@ -73,5 +74,5 @@ skill slotは1〜0の10枠とU/M/T/R、Q alias。playerの既存14 demo skillを
 
 ## 後続段階
 
-- Phase 5A〜5Fの実装・自動受入は完了。実機GUIとOS mouseの手動確認はREADMEのチェックリストに沿って後続実施する。
+- Phase 5A〜5Fの実装・自動受入とPhase 5B2補完は完了。実機GUIとOS mouseの手動確認はREADMEのチェックリストに沿って後続実施する。
 - Phase 4の未参加敵assignment課題はPhase 6の複数敵移行へ維持する。Phase 5でworld rosterを追加しない。

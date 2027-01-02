@@ -18,6 +18,7 @@ signal skill_rank_use_requested(skill_id: String, rank: int)
 signal skill_rank_selection_requested(skill_id: String, rank: int)
 signal skill_node_learn_requested(node_id: String)
 signal progression_allocate_requested(stat: String, count: int)
+signal job_change_requested
 signal item_use_requested(item_id: String)
 signal shop_buy_requested(shop_id: String, item_id: String, quantity: int)
 signal stack_sell_requested(shop_id: String, item_id: String, quantity: int)
@@ -164,6 +165,9 @@ var _progression_pages: Dictionary = {}
 var _progression_tab_buttons: Dictionary = {}
 var _active_progression_tab := "skills"
 var _progression_auto_resume := false
+var _job_change_status_label: Label
+var _job_change_button: Button
+var _job_change_confirmation: ConfirmationDialog
 var _skill_graph_scroll: ScrollContainer
 var _skill_tree_graph: SkillTreeGraph
 var _skill_detail_title: Label
@@ -1074,6 +1078,30 @@ func _create_progression_extra_views() -> void:
 	_move_control(progression_stats_label, stats_page)
 	_move_control(progression_stat_select.get_parent(), stats_page)
 	_move_control(progression_allocation_status, stats_page)
+	var job_transition := VBoxContainer.new()
+	job_transition.name = "JobTransition"
+	job_transition.add_theme_constant_override("separation", 4)
+	stats_page.add_child(job_transition)
+	_job_change_status_label = Label.new()
+	_job_change_status_label.name = "Status"
+	_job_change_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_job_change_status_label.add_theme_font_size_override("font_size", 11)
+	_job_change_status_label.text = "職業変更情報を読み込みます。"
+	job_transition.add_child(_job_change_status_label)
+	_job_change_button = Button.new()
+	_job_change_button.name = "PromoteButton"
+	_job_change_button.text = "プリーストへ転職…"
+	_job_change_button.custom_minimum_size.y = 34.0
+	_job_change_button.focus_mode = Control.FOCUS_NONE
+	_job_change_button.pressed.connect(_request_job_change_confirmation)
+	job_transition.add_child(_job_change_button)
+	_job_change_confirmation = ConfirmationDialog.new()
+	_job_change_confirmation.name = "JobChangeConfirmation"
+	_job_change_confirmation.title = "転職の確認"
+	_job_change_confirmation.ok_button_text = "転職する"
+	_job_change_confirmation.cancel_button_text = "戻る"
+	_job_change_confirmation.confirmed.connect(_emit_job_change_request)
+	ui_root.add_child(_job_change_confirmation)
 	_move_control(save_note, stats_page)
 	var inventory_page := VBoxContainer.new()
 	inventory_page.name = "InventoryPage"
@@ -1149,6 +1177,17 @@ func _emit_progression_allocation() -> void:
 	progression_allocate_requested.emit(stat, int(progression_count.value))
 
 
+func _request_job_change_confirmation() -> void:
+	if not is_instance_valid(_job_change_confirmation) or not _job_change_button.visible:
+		return
+	_job_change_confirmation.dialog_text = "プリーストへ転職します。アコライトの習得node・技能・point履歴は保持され、Job Lv.とJob XPは1 / 0に切り替わります。転職後はこの操作を繰り返せません。\n\n転職しますか？"
+	_job_change_confirmation.popup_centered()
+
+
+func _emit_job_change_request() -> void:
+	job_change_requested.emit()
+
+
 func apply_progression_view(state: Dictionary) -> void:
 	_progression_state = state.duplicate(true)
 	progression_toggle.disabled = state.is_empty()
@@ -1161,6 +1200,8 @@ func apply_progression_view(state: Dictionary) -> void:
 		progression_stats_label.text = ""
 		progression_wallet_label.text = "所持金 --"
 		progression_items_label.text = "所持品なし"
+		_job_change_status_label.text = "職業変更情報を読み込めません。"
+		_job_change_button.visible = false
 		_refresh_stat_allocation()
 		return
 	progression_class_label.text = "%s　Base Lv.%d / Job Lv.%d" % [
@@ -1203,6 +1244,28 @@ func apply_progression_view(state: Dictionary) -> void:
 			item_lines.append("%s ×%d" % [str(item.get("display_name", item.get("id", "item"))), int(item.get("count", 0))])
 	progression_items_label.text = "所持品: " + (" / ".join(item_lines) if not item_lines.is_empty() else "なし")
 	_refresh_inventory_controls()
+	_refresh_job_change_status(state.get("job_change_status", {}))
+
+
+func _refresh_job_change_status(value: Variant) -> void:
+	var status: Dictionary = value if value is Dictionary else {}
+	var current_job := str(status.get("current_job_name", _progression_state.get("job_name", "")))
+	var job_level := int(status.get("job_level", _progression_state.get("job_level", 1)))
+	var required_job_level := int(status.get("required_job_level", 0))
+	var unspent_points := int(status.get("unspent_skill_points", _progression_state.get("unspent_skill_points", 0)))
+	var reason := str(status.get("reason", "転職情報を取得できません。"))
+	if required_job_level > 0:
+		_job_change_status_label.text = "現在: %s Job Lv.%d / 条件: Job Lv.%d以上・未配分スキルpoint 0（現在%d）\n%s" % [
+			current_job,
+			job_level,
+			required_job_level,
+			unspent_points,
+			reason,
+		]
+	else:
+		_job_change_status_label.text = "現在: %s Job Lv.%d\n%s" % [current_job, job_level, reason]
+	_job_change_button.visible = bool(status.get("enabled", false)) and str(status.get("current_job_id", "")) == "acolyte"
+	_job_change_button.disabled = not bool(status.get("enabled", false))
 
 
 func _refresh_stat_allocation() -> void:

@@ -45,9 +45,9 @@ pub use perception::{
 };
 pub use position::{CoordinateAxis, PositionCommitError, WorldPosition, WorldPositionError};
 pub use progression::{
-    BaseStat, BaseStats, CharacterJob, CharacterProgression, EquipmentInstance, InventoryError,
-    ProgressionClass, ProgressionError, ProgressionGain, ProgressionRole, ProgressionRules,
-    SkillPointHistory, StatAllocationQuote,
+    ACOLYTE_TO_PRIEST_MIN_JOB_LEVEL, BaseStat, BaseStats, CharacterJob, CharacterProgression,
+    EquipmentInstance, InventoryError, ProgressionClass, ProgressionError, ProgressionGain,
+    ProgressionRole, ProgressionRules, SkillPointHistory, StatAllocationQuote,
 };
 pub use routine::{
     BehaviorCharacterIdentity, BehaviorCombatRequest, BehaviorContext, BehaviorDecision,

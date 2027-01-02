@@ -159,6 +159,7 @@ func _connect_hud() -> void:
 	hud.combat_retreat_requested.connect(_retreat_combat_session)
 	hud.boss_rechallenge_requested.connect(_rechallenge_boss)
 	hud.progression_allocate_requested.connect(_allocate_progression_stat)
+	hud.job_change_requested.connect(_change_player_job_to_priest)
 	hud.skill_node_learn_requested.connect(_learn_skill_node)
 	hud.item_use_requested.connect(_use_item)
 	hud.shop_buy_requested.connect(_buy_shop_item)
@@ -3036,6 +3037,16 @@ func _allocate_progression_stat(stat: String, count: int) -> void:
 	_refresh_hud()
 
 
+func _change_player_job_to_priest() -> void:
+	if core == null:
+		return
+	if core.call("change_player_job_to_priest"):
+		hud.set_feedback("プリーストに転職しました。")
+	else:
+		hud.set_feedback(_core_feedback("転職できませんでした。"))
+	_refresh_hud()
+
+
 func _learn_skill_node(node_id: String) -> void:
 	if core == null:
 		return
@@ -3186,6 +3197,7 @@ func _refresh_hud() -> void:
 	var combat_status: Dictionary = core.call("combat_status", player_id) if player_id >= 0 else {}
 	hud.apply_view(view, selected_entity_id, session, report, party, combat_status, int(core.call("current_tick")))
 	var progression: Dictionary = core.call("player_progression")
+	progression["job_change_status"] = core.call("player_job_change_status")
 	hud.apply_progression_view(progression)
 	hud.sync_skill_presentations(core.call("skill_presentations"))
 	hud.apply_skill_tree_view(core.call("player_skill_tree"), current_tiers)

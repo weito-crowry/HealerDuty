@@ -1615,10 +1615,9 @@ impl Simulation {
         character.select_skill_rank(skill_id, rank)
     }
 
-    /// Internal job transition used by the progression contract. No player UI is exposed yet.
-    pub fn change_character_job(
-        &mut self,
-        content: &ContentPack,
+    /// Returns the same core-owned result that a job transition would use, without mutation.
+    pub fn validate_character_job_change(
+        &self,
         actor: EntityId,
         target: crate::CharacterJob,
     ) -> Result<(), ProgressionError> {
@@ -1634,6 +1633,20 @@ impl Simulation {
         {
             return Err(ProgressionError::CharacterUnavailable);
         }
+        self.progression
+            .get(&actor)
+            .ok_or(ProgressionError::UnknownCharacter)?
+            .validate_job_change(target)
+    }
+
+    /// Applies the direct job transition after validating the core-owned contract.
+    pub fn change_character_job(
+        &mut self,
+        content: &ContentPack,
+        actor: EntityId,
+        target: crate::CharacterJob,
+    ) -> Result<(), ProgressionError> {
+        self.validate_character_job_change(actor, target)?;
         self.progression
             .get_mut(&actor)
             .ok_or(ProgressionError::UnknownCharacter)?
