@@ -4,7 +4,7 @@ use healer_duty_core::{
     AreaTargetShape, BehaviorContext, BehaviorMovementCandidate, BehaviorSecondaryCondition,
     EntityId, Faction, GrowthContext, HealthCondition, HealthObservation, LineOfSight,
     ObservationTier, PartyContext, PartyOrder, PerceivedEntity, PerceptionAxis,
-    PlayerBehaviorContext, RoutineCandidateId, TargetRule,
+    PlayerBehaviorContext, RoutineCandidateId, SkillEffectScope, TargetRule,
 };
 use serde_json::{Value, json};
 
@@ -47,6 +47,9 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                     healer_duty_core::SkillActivationKind::Active => "active",
                     healer_duty_core::SkillActivationKind::Passive => "passive"
                 },
+                "execution_state": skill.execution_state().key(),
+                "effect_scope": skill_effect_scope(skill.effect_scope()),
+                "effect_ids": skill.effect_ids(),
                 "target": target_rule(skill.target()),
                 "attack_range_class": attack_range_class(skill.attack_range_class()),
                 "ground_unit": skill.ground_unit().map(|ground| json!({
@@ -74,6 +77,8 @@ pub(crate) fn behavior(context: &BehaviorContext<'_>) -> Result<ProjectedContext
                 "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
                     "rank": rank.rank(),
                     "display_name": rank.display_name(),
+                    "execution_state": rank.execution_state().key(),
+                    "effect_ids": rank.effect_ids(),
                     "mana_cost": rank.mana_cost(),
                     "cast_ticks": rank.cast_ticks(),
                     "cooldown_ticks": rank.cooldown_ticks(),
@@ -328,6 +333,9 @@ pub(crate) fn player_behavior(
                     healer_duty_core::SkillActivationKind::Active => "active",
                     healer_duty_core::SkillActivationKind::Passive => "passive"
                 },
+                "execution_state": skill.execution_state().key(),
+                "effect_scope": skill_effect_scope(skill.effect_scope()),
+                "effect_ids": skill.effect_ids(),
                 "target": target_rule(skill.target()),
                 "attack_range_class": attack_range_class(skill.attack_range_class()),
                 "ground_unit": skill.ground_unit().map(|ground| json!({
@@ -358,6 +366,8 @@ pub(crate) fn player_behavior(
                 "rank_parameters": skill.rank_parameters().iter().map(|rank| json!({
                     "rank": rank.rank(),
                     "display_name": rank.display_name(),
+                    "execution_state": rank.execution_state().key(),
+                    "effect_ids": rank.effect_ids(),
                     "mana_cost": rank.mana_cost(),
                     "cast_ticks": rank.cast_ticks(),
                     "cooldown_ticks": rank.cooldown_ticks(),
@@ -792,6 +802,14 @@ fn project_behavior_candidate(
     })
 }
 
+fn skill_effect_scope(scope: SkillEffectScope) -> &'static str {
+    match scope {
+        SkillEffectScope::SingleTarget => "single_target",
+        SkillEffectScope::PartyArea => "party_area",
+        SkillEffectScope::HostileArea => "hostile_area",
+    }
+}
+
 fn target_rule(target: TargetRule) -> &'static str {
     match target {
         TargetRule::SelfOnly => "self",
@@ -885,8 +903,8 @@ fn ensure_context_size(value: &Value) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{crafting_effect, target_rule, world_transfer};
-    use healer_duty_core::{SkillCraftingEffect, SkillWorldTransfer, TargetRule};
+    use super::{crafting_effect, skill_effect_scope, target_rule, world_transfer};
+    use healer_duty_core::{SkillCraftingEffect, SkillEffectScope, SkillWorldTransfer, TargetRule};
     use serde_json::json;
 
     #[test]
@@ -894,6 +912,14 @@ mod tests {
         assert_eq!(
             target_rule(TargetRule::FriendlyOrDemonOrUndeadHostile),
             "friendly_or_demon_or_undead_hostile"
+        );
+    }
+
+    #[test]
+    fn lua_projection_names_party_effect_scope() {
+        assert_eq!(
+            skill_effect_scope(SkillEffectScope::PartyArea),
+            "party_area"
         );
     }
 

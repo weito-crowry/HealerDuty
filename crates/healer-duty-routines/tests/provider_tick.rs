@@ -134,7 +134,30 @@ fn player_slot_runs_real_lua_with_ruwach_projection_and_resets_on_switch() {
     );
     root.write(
         "player/heal.lua",
-        "return { decide = function(ctx, state) state = state or {}; local found_heal = false; local found_passive = false; local found_ruwach = false; for _, skill in ipairs(ctx.skills) do if skill.id == 'al_heal' then found_heal = skill.activation_kind == 'active' end; if skill.id == 'al_dp' then found_passive = skill.activation_kind == 'passive' and skill.learned_rank == 1 and skill.selected_rank == 1 and not skill.ready end; if skill.id == 'al_ruwach' then found_ruwach = skill.activation_kind == 'active' and skill.learned_rank == 1 and skill.selected_rank == 1 and skill.mana_cost == 10 and skill.cast_ticks == 0 and skill.cooldown_ticks == 0 and skill.gcd_ticks == 0 and skill.recovery_ticks == 0 and skill.requires_line_of_sight == false and skill.rank_parameters[1].effect.power_basis_points == 14500 and skill.rank_parameters[1].effect.duration_ticks == 200 end end; if not found_heal or not found_passive or not found_ruwach then error('active/passive/Ruwach skill projection mismatch') end; local count = (state.count or 0) + 1; return { decision = { reason = tostring(count), combat = { kind = 'use_skill', skill_id = 'al_heal', target_id = ctx.self.id } }, state = { count = count } } end }",
+        r#"return { decide = function(ctx, state)
+            state = state or {}
+            local found_heal, found_passive, found_ruwach = false, false, false
+            for _, skill in ipairs(ctx.skills) do
+                local rank1 = skill.rank_parameters[1]
+                if skill.id == "al_heal" then found_heal = skill.activation_kind == "active" end
+                if skill.id == "al_dp" then
+                    found_passive = skill.activation_kind == "passive" and skill.learned_rank == 1 and skill.selected_rank == 1
+                        and skill.execution_state == "implemented" and skill.effect_scope == "single_target"
+                        and rank1.execution_state == "implemented" and not skill.ready
+                end
+                if skill.id == "al_ruwach" then
+                    found_ruwach = skill.activation_kind == "active" and skill.learned_rank == 1 and skill.selected_rank == 1
+                        and skill.execution_state == "implemented" and skill.effect_scope == "single_target"
+                        and #skill.effect_ids > 0 and rank1.execution_state == "implemented" and #rank1.effect_ids > 0
+                        and skill.mana_cost == 10 and skill.cast_ticks == 0 and skill.cooldown_ticks == 0
+                        and skill.gcd_ticks == 0 and skill.recovery_ticks == 0 and skill.requires_line_of_sight == false
+                        and rank1.effect.power_basis_points == 14500 and rank1.effect.duration_ticks == 200
+                end
+            end
+            if not found_heal or not found_passive or not found_ruwach then error("active/passive/Ruwach skill projection mismatch") end
+            local count = (state.count or 0) + 1
+            return { decision = { reason = tostring(count), combat = { kind = "use_skill", skill_id = "al_heal", target_id = ctx.self.id } }, state = { count = count } }
+        end }"#,
     );
     root.write(
         "player/support.lua",

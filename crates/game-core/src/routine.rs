@@ -18,8 +18,9 @@ use crate::{
     CombatStatus, EntityId, GroundPositionQuery, HealthObservation, LineOfSight,
     MonsterCombatLoadout, MonsterSecondaryCondition, NpcPersonalityOverrides,
     NpcPersonalityProfile, NpcRole, PerceivedEntity, PerceptionSettings, PerceptionView,
-    ProgressionRole, SenseLevel, SkillActivationKind, SkillTreeGrant, StatusObservation,
-    TargetRule, TelegraphId, TelegraphVisual, WarpPortalDestination, WorldPosition,
+    ProgressionRole, SenseLevel, SkillActivationKind, SkillEffectScope, SkillExecutionState,
+    SkillTreeGrant, StatusObservation, TargetRule, TelegraphId, TelegraphVisual,
+    WarpPortalDestination, WorldPosition,
 };
 
 /// Candidate token issued for one actor, target, decision tick, and adapter result row.
@@ -110,6 +111,9 @@ pub struct BehaviorSkill {
     display_name: String,
     description: String,
     activation: SkillActivationKind,
+    execution_state: SkillExecutionState,
+    effect_scope: SkillEffectScope,
+    effect_ids: Vec<String>,
     target: TargetRule,
     attack_range_class: Option<crate::AttackRangeClass>,
     ground_unit: Option<BehaviorGroundUnit>,
@@ -214,11 +218,18 @@ impl BehaviorSkill {
                     )
                 },
             );
+        let execution_state = selected.map_or(SkillExecutionState::NotImplemented, |rank| {
+            rank.execution_state()
+        });
+        let effect_ids = selected.map_or_else(Vec::new, |rank| rank.effect_ids().to_vec());
         Self {
             id,
             display_name: skill.display_name().to_owned(),
             description: skill.description().to_owned(),
             activation: skill.activation(),
+            execution_state,
+            effect_scope: skill.effect_scope(),
+            effect_ids,
             target: skill.target(),
             attack_range_class: skill.attack_range_class(),
             ground_unit: skill.ground_unit().map(|ground| BehaviorGroundUnit {
@@ -245,7 +256,8 @@ impl BehaviorSkill {
             learned_rank,
             selected_rank,
             rank_parameters: skill.rank_parameters_all().to_vec(),
-            ready: skill.activation() == SkillActivationKind::Active
+            ready: execution_state.is_usable()
+                && skill.activation() == SkillActivationKind::Active
                 && combat_status.cast().is_none()
                 && combat_status.current_mp() >= mana_cost
                 && cooldown_remaining_ticks == 0
@@ -265,6 +277,15 @@ impl BehaviorSkill {
     }
     pub const fn activation(&self) -> SkillActivationKind {
         self.activation
+    }
+    pub const fn execution_state(&self) -> SkillExecutionState {
+        self.execution_state
+    }
+    pub const fn effect_scope(&self) -> SkillEffectScope {
+        self.effect_scope
+    }
+    pub fn effect_ids(&self) -> &[String] {
+        &self.effect_ids
     }
     pub const fn target(&self) -> TargetRule {
         self.target
@@ -2919,7 +2940,8 @@ mod player_behavior_tests {
     };
     use crate::{
         ContentPack, Faction, FieldActorIdentity, FieldActorKind, Health, LineOfSight, Mana,
-        NpcAssignment, NpcRole, Simulation, SkillActivationKind, WorldPosition,
+        NpcAssignment, NpcRole, Simulation, SkillActivationKind, SkillEffectScope,
+        SkillExecutionState, WorldPosition,
     };
 
     #[test]
@@ -3069,6 +3091,8 @@ mod player_behavior_tests {
             1,
         );
         assert_eq!(passive.activation(), SkillActivationKind::Passive);
+        assert_eq!(passive.execution_state(), SkillExecutionState::Implemented);
+        assert_eq!(passive.effect_scope(), SkillEffectScope::SingleTarget);
         assert_eq!(passive.learned_rank(), 10);
         assert_eq!(passive.selected_rank(), 1);
         assert!(!passive.ready());
@@ -3095,5 +3119,36 @@ mod player_behavior_tests {
             target: player,
         });
         assert!(resolve_player_behavior_decision(&context, &decision, false).is_err());
+
+        let unimplemented = content.skill("pr_suffragium").expect("unimplemented skill");
+        let unimplemented_skill = BehaviorSkill::from_content_ranked(
+            unimplemented,
+            "pr_suffragium".to_owned(),
+            &status,
+            0,
+            3,
+            3,
+        );
+        assert_eq!(
+            unimplemented_skill.execution_state(),
+            SkillExecutionState::NotImplemented
+        );
+        assert!(!unimplemented_skill.ready());
+
+        let party_aura = content.skill("pr_magnificat").expect("party aura");
+        let party_aura_skill = BehaviorSkill::from_content_ranked(
+            party_aura,
+            "pr_magnificat".to_owned(),
+            &status,
+            0,
+            3,
+            3,
+        );
+        assert_eq!(
+            party_aura_skill.execution_state(),
+            SkillExecutionState::Implemented
+        );
+        assert_eq!(party_aura_skill.effect_scope(), SkillEffectScope::PartyArea);
+        assert_eq!(party_aura_skill.effect_ids(), ["apply_magnificat"]);
     }
 }

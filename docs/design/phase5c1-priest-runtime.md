@@ -31,25 +31,25 @@ Passiveの効果は習得済みrankから毎tickの計算時に読み、装備�
 
 Magnificat/Gloriaは`SelfOnly` requestと`PartyArea` effect scopeを組み合わせる。area radius 0はこのself-centered party scopeに限定し、候補は決定的EntityId順で適用する。statusは既存のReplace stackingを使用し、同一status再適用ではrankとdurationを更新する。effectに追加のRNG判定はない。
 
-GDExtensionのtyped skill presentationは`activation_kind`、実rankの`execution_state`とrank valuesに加え`effect_scope`を返す。HUD tooltipはparty roster範囲、ATK/MATK/LUK/SP回復効果、durationをcontent rankから表示する。skill tree node stateはcore rank stateを投影し、実装済み5技能の案内文からNotImplemented説明を除く。status名/説明/残り時間は既存PerceptionView境界を通す。
+GDExtensionのtyped skill presentationは`activation_kind`、実rankの`execution_state`とrank valuesに加え`effect_scope`を返す。HUD tooltipはparty roster範囲、ATK/MATK/LUK/SP回復効果、durationをcontent rankから表示する。skill tree node stateはcore rank stateを投影し、実装済み5技能の案内文からNotImplemented説明を除く。Luaのbehavior/player contextもrank別`execution_state`/`effect_ids`とskill `effect_scope`を投影し、activeの未実装rankを`ready`にしない。status名/説明/残り時間は既存PerceptionView境界を通す。
 
 save schemaはv7を維持し、`demo-v1`〜`demo-v5`の既存recognized migrationを`demo-v6`へ加算移行する。C1 status、learned ranks、equipped weapon、MP値はSimulation snapshotに含む。
 
 ## 受入項目
 
-- Rust: 5技能の全rank state/values/effect IDs、passive request拒否、SP不足のatomic rejection、Impositio rank refresh/status expiry/save roundtrip、Magnificat/Gloria party scopeと敵除外、160 tick natural recovery、rank式、MAX MP cap、KO skip、Mace/TwoHandMace切替後のpassive再計算とsave/load。
+- Rust: 5技能の全rank state/values/effect IDs、passive request拒否、SP不足のatomic rejection、Impositio rank refresh/status expiry/save roundtrip、Magnificat/Gloria party scopeと敵除外、160 tick natural recovery、rank式、MAX MP cap、KO skip、Mace/TwoHandMace切替後のpassive再計算とsave/load。Lua integrationはrank execution state/effect ID/effect scopeを投影し、未実装rankをnot readyとして確認する。
 - Godot: typed bridgeで実装rank values/scopeを投影、skill treeで5技能のrank state、party scopeとactual effectをtooltipへ表示。通常main scene verifierから既存Acolyte/UI/save v7回帰も確認する。
 - 実行コマンド、実経過時間、件数、結果はcloseoutで記録する。Windows GUI目視/OS mouse eventは行っていない場合`NOT_RUN`とする。
 
 ## 受入closeout — 2027-01-02
 
-- `cargo fmt --all -- --check`: PASS、2.67秒。`cargo check --workspace`: PASS、4.31秒。`cargo test --workspace`: PASS、538件/41 test binary、失敗0、41.52秒。
-- `cargo run --quiet -p healer-duty-cli -- --progression-scenario`: PASS、6.23秒。通常progression/skill learning/item use/save v7・demo-v6 readbackを確認。`cargo run --quiet -p healer-duty-cli -- --phase3f-integration-scenario`: PASS、9.57秒。合成シナリオ再生一致を確認。
-- Windows x64 VS 2022 native environmentで`./scripts/build-godot.ps1`: PASS、0.76秒。release DLLのsource/copy SHA-256は一致（`43EA5C8F86F512137E022F55B3E652F9881EEE6E3BCB760740472D76AB5CE7D5`）。
-- `./scripts/verify-godot.ps1`: PASS、1.17秒。`./scripts/verify-progression.ps1`: PASS、305.14秒。`./scripts/verify-hud.ps1`: PASS、13.48秒。`./scripts/verify-save.ps1`: PASS、5.30秒。`./scripts/verify-field.ps1`: PASS、21.68秒。`./scripts/verify-balance.ps1`: PASS、10.72秒。`./scripts/verify-boss.ps1`: PASS、34.64秒。
+- `cargo fmt --all -- --check`: PASS、4.17秒。`cargo check --workspace`: PASS、18.97秒。`cargo test --workspace`: PASS、539件/41 test binary、失敗0、887.50秒。通常のLua player routine projection testは`execution_state`/`effect_scope`/effect IDsを実contextで確認した。
+- `cargo run --quiet -p healer-duty-cli -- --progression-scenario`: PASS、11.98秒。通常progression/skill learning/item use/save v7・demo-v6 readbackを確認。`cargo run --quiet -p healer-duty-cli -- --phase3f-integration-scenario`: PASS、12.80秒。合成シナリオ再生一致を確認。
+- Windows x64 VS 2022 native environmentで`./scripts/build-godot.ps1`: PASS、96.96秒。release DLLのsource/copy SHA-256は一致（`2A0574193011031D7C9A155F8658E2C1FF649CCADA3078CF82C1402B1828BB79`）。
+- `./scripts/verify-godot.ps1`: PASS、6.07秒。`./scripts/verify-progression.ps1`: PASS、313.94秒。`./scripts/verify-hud.ps1`: PASS、16.91秒。`./scripts/verify-save.ps1`: PASS、6.03秒。`./scripts/verify-field.ps1`: PASS、22.59秒。`./scripts/verify-balance.ps1`: PASS、10.95秒。`./scripts/verify-boss.ps1`: PASS、34.82秒。
 - Godot検証では既存Acolyte rank projection、転職UI、save v7/demo-v6 roundtrip、14技能hotbar、field combat、通常進行、guardian再戦を維持。Progression/balance verifierの同一fixture再生はPASS。balance scenarioのGUI/OS mouse/render FPSはNOT_RUN。
 - 自然SP回復を通常runtimeに加えた影響でCLI guardian fixtureの回復判断を最大MPの25%以下へ調整した（旧条件は20 MP以下）。通常CombatRequestのまま実行し、再生一致とVictoryを確認。最終fixtureのparty HP deficit/healer MP spentは241/198。
-- 計測した上記コマンド合計は457.19秒（7分37.19秒）。`git diff --check`: PASS。Windows GUI目視とOS mouse event: `NOT_RUN`。
+- 計測した上記コマンド合計は1443.69秒（24分03.69秒）。`git diff --check`: PASS。Windows GUI目視とOS mouse event: `NOT_RUN`。
 
 ## 参照
 

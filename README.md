@@ -57,7 +57,7 @@ Phase 4-B1ではAcolyte 15技能と対象Novice継承3技能のID、rank上限�
 
 Phase 5-B1では固定rAthena Pre-RE sourceからPriest通常18技能とRedemptio quest技能の全rank metadata、前提、触媒、Acolyte/Novice継承treeを`demo-v5` contentへ登録します。全rankは`not_implemented`で、戦闘効果や触媒消費は行いません。save schema v7を維持し、demo-v4/v3のcontent migrationと職別point ledger roundtripを確認します。[Phase 5-B1契約](docs/design/phase5b1-priest-skill-catalog-and-save-compat.md)を参照してください。
 
-TaskHub #1035 Phase 5-C1では、固定rAthena Pre-RE commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`を照合元としてMG_SRECOVERY/PR_MACEMASTERYのpassive rank効果とPR_IMPOSITIO/PR_MAGNIFICAT/PR_GLORIAをcore通常runtimeへ接続します。party auraは現行party rosterへ投影し、Mace masteryは装備weapon typeから再計算します。contentは`demo-v6`、save schema v7を維持します。数値と自然SP tick/party範囲/weapon typeのsource差異は[Phase 5-C1契約](docs/design/phase5c1-priest-runtime.md)に記録します。Suffragium/Kyrieは未実装を維持します。
+TaskHub #1035 Phase 5-C1では、固定rAthena Pre-RE commit `1c3305835acb7387463b9e1395c2b58082bc8a1b`を照合元としてMG_SRECOVERY/PR_MACEMASTERYのpassive rank効果とPR_IMPOSITIO/PR_MAGNIFICAT/PR_GLORIAをcore通常runtimeへ接続します。party auraは現行party rosterへ投影し、Mace masteryは装備weapon typeから再計算します。contentは`demo-v6`、save schema v7を維持します。Godot HUD/typed bridgeに加えLua behavior contextにもrank別execution state/effect IDとeffect scopeを投影し、未実装rankはreadyにしません。数値と自然SP tick/party範囲/weapon typeのsource差異は[Phase 5-C1契約](docs/design/phase5c1-priest-runtime.md)に記録します。Suffragium/Kyrieは未実装を維持します。
 
 Phase 4-B3ではRace/Element/element levelをcontent正本へ追加し、AL_HEALのrank 1〜10、Undead対象可否、Holy属性damageを共通戦闘経路へ接続します。プレイヤーは敵UndeadへAL_HEALをdamageとして使えますが、味方Undeadは対象にできません。NPCは味方Undeadを通常回復できます。既存save schema v6は変更しません。[Phase 4-B3設計・受入](docs/design/phase4b3-race-element-undead-heal.md)を参照してください。
 
